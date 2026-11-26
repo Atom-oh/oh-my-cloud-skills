@@ -30,7 +30,7 @@ Second opinions, decisions, ADRs, and implementation pipelines with peer review.
 | `review` | Evidence-checked findings and disagreements | Available peers; solo allowed with notice |
 | `decide` | Option comparison and the host's recommendation | Available peers; solo allowed with notice |
 | `adr` | Alternatives, tradeoffs, and an ADR draft | Available peers; solo allowed with notice |
-| `sync-context` | Shared AGENTS.md and Kiro steering bridge | Local context validation |
+| `sync-context` | Shared AGENTS.md and Kiro steering bridge | Opposite-host cross-review and local candidate validation |
 | `consensus` | Host implementation with plan and final review gates | READY peer required |
 | `harness` | Worktree implementation by an eligible peer or explicitly selected host mode | Fresh READY raw-CLI reviewer required; host owns verification and commits |
 

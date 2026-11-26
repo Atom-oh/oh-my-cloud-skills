@@ -63,7 +63,7 @@ Use the Draw.io layout generator for supported AWS patterns. Validate XML and la
 
 ## Documents and sites {#documents-sites-and-workshops}
 
-The document agent writes reports and comparisons. GitBook supplies multi-page navigation and rich documentation components. Brochure builds product/solution landing pages; gh-home builds a personal profile with experience, skills, and selected work. For a profile refresh, confirm before overwriting an existing `index.html` and preserve unrelated CNAME, robots.txt, and analytics files.
+GitBook supplies multi-page navigation and rich documentation components. Brochure builds product/solution landing pages; gh-home builds a personal profile with experience, skills, and selected work. For a profile refresh, confirm before overwriting an existing `index.html` and preserve unrelated CNAME, robots.txt, and analytics files.
 
 ## Revision and review {#revision-and-review}
 

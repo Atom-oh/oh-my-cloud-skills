@@ -30,18 +30,18 @@ Create web presentations, editable PowerPoint decks, diagrams, documents, brochu
 
 | Output | Skill or agent |
 | --- | --- |
-| Interactive HTML slides | reactive-presentation |
-| Native editable AWS light PowerPoint | aws-light-fcd |
-| AWS Draw.io architecture | architecture-diagram |
-| Animated traffic or scenario diagram | animated-diagram |
-| Light hand-drawn overview diagram for a slide opener | sketch-diagram |
-| Step-by-step animated flow scene for a slide | line-art-scene |
-| GitBook documentation | gitbook |
-| Product/solution landing page | brochure |
-| Personal profile/portfolio | gh-home |
-| Remarp issue annotations | slide-fix |
+| Interactive HTML slides | [reactive-presentation](/docs/aws-content-plugin/skills/reactive-presentation) |
+| Native editable AWS light PowerPoint | [aws-light-fcd](/docs/aws-content-plugin/skills/aws-light-fcd) |
+| AWS Draw.io architecture | [architecture-diagram](/docs/aws-content-plugin/skills/architecture-diagram) |
+| Animated traffic or scenario diagram | [animated-diagram](/docs/aws-content-plugin/skills/animated-diagram) |
+| Light hand-drawn overview diagram for a slide opener | [sketch-diagram](/docs/aws-content-plugin/skills/sketch-diagram) |
+| Step-by-step animated flow scene for a slide | [line-art-scene](/docs/aws-content-plugin/skills/line-art-scene) |
+| GitBook documentation | [gitbook](/docs/aws-content-plugin/skills/gitbook) |
+| Product/solution landing page | [brochure](/docs/aws-content-plugin/skills/brochure) |
+| Personal profile/portfolio | [gh-home](/docs/aws-content-plugin/skills/gh-home) |
+| Remarp issue annotations | [slide-fix](/docs/aws-content-plugin/skills/slide-fix) |
 
-The presentation dispatcher selects web or native PowerPoint based on the requested format. Static diagrams use Draw.io; complex architecture inside a web slide uses HTML/CSS; small linear sequences can use Canvas. For a friendly opener use the hand-drawn sketch-diagram, and for a flow explained one key press at a time use line-art-scene. An external Archify composition can be embedded as an artifact, but Archify is not an additional bundled marketplace plugin.
+Choose reactive-presentation for a web deck or aws-light-fcd for an editable PowerPoint. Static diagrams use Draw.io; complex architecture inside a web slide uses HTML/CSS; small linear sequences can use Canvas. For a friendly opener use the hand-drawn sketch-diagram, and for a flow explained one key press at a time use line-art-scene. An external Archify composition can be embedded as an artifact, but Archify is not an additional bundled marketplace plugin.
 
 ## Build and review {#build-and-review}
 

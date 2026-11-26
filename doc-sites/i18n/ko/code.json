@@ -21,7 +21,7 @@
     "message": "두 호스트에서 프로젝트 구조, 지침, ADR, 런북과 문서를 관리합니다."
   },
   "home.plugin.aws-content-plugin.description": {
-    "message": "웹·PowerPoint 발표 자료, 아키텍처 다이어그램, 워크숍, 브로셔와 프로필을 만듭니다."
+    "message": "웹·PowerPoint 발표 자료, 아키텍처 다이어그램, 브로셔와 프로필을 만듭니다."
   },
   "home.plugin.aws-ops-plugin.description": {
     "message": "인프라, 보안, 관측성과 비용에 걸쳐 AWS·EKS 상태를 진단합니다."
@@ -42,10 +42,10 @@
     "message": "필요한 플러그인을 선택해 사용하는 호스트에 설치하고, 원하는 작업을 자연어로 요청합니다. 가이드에서 설정, 검증 방법과 각 통합의 적용 범위를 확인하세요."
   },
   "release.notice": {
-    "message": "v2.0.0이 출시되었습니다."
+    "message": "co-agent 1.x를 사용 중인가요?"
   },
   "release.guide": {
-    "message": "릴리스 노트와 co-agent 마이그레이션"
+    "message": "v2.0.0 마이그레이션 가이드"
   },
   "theme.ErrorPageContent.title": {
     "message": "페이지에 오류가 발생하였습니다.",
@@ -1450,5 +1450,221 @@
   },
   "studio.openDemo": {
     "message": "이전 인터랙티브 예제 열기"
+  },
+  "workflows.sketch-diagram.output": {
+    "message": "인라인 SVG"
+  },
+  "workflows.sketch-diagram.title": {
+    "message": "첫 슬라이드에 흐름 그리기"
+  },
+  "workflows.sketch-diagram.summary": {
+    "message": "편집자가 검토를 요청한 문서가 어디로 이동하는지 한눈에 보여 줍니다."
+  },
+  "workflows.sketch-diagram.prompt": {
+    "message": "sketch-diagram으로 편집 절차의 첫 슬라이드를 만들어 줘. 초안을 검토자에게 보내고, 수정 요청은 편집자에게 돌아가고, 승인된 글은 발행으로 이어지는 흐름을 그려 줘. 두 갈래에 각각 이름을 붙여 줘."
+  },
+  "workflows.sketch-diagram.result": {
+    "message": "Remarp HTML 블록 하나에 테마를 따르는 SVG가 들어갑니다. 점이 멈춰도 화살표와 레이블로 문서의 이동 경로를 읽을 수 있습니다."
+  },
+  "workflows.sketch-diagram.check": {
+    "message": "밝은 테마와 어두운 테마에서 두 경로를 따라가세요. 동작 줄이기를 켠 뒤 정지된 그림에서 수정 요청이 편집자에게 돌아가는지 확인하세요."
+  },
+  "workflows.line-art-scene.output": {
+    "message": "단계별 슬라이드 장면"
+  },
+  "workflows.line-art-scene.title": {
+    "message": "요청 경로를 한 단계씩 발표하기"
+  },
+  "workflows.line-art-scene.summary": {
+    "message": "발표자가 키를 누를 때마다 요청이 다음 단계로 이동합니다."
+  },
+  "workflows.line-art-scene.prompt": {
+    "message": "line-art-scene으로 브라우저의 API 요청, 데이터베이스 조회, 응답을 설명해 줘. 전체 장면에서 시작해 아래쪽 화살표를 누를 때마다 한 단계씩 보여 주고 PDF에도 단계 목록을 넣어 줘."
+  },
+  "workflows.line-art-scene.result": {
+    "message": "단계별 설명 패널과 내보내기용 텍스트가 있는 Remarp 슬라이드입니다. 빌드 디렉터리를 HTTP로 열면 장면 모듈을 불러옵니다."
+  },
+  "workflows.line-art-scene.check": {
+    "message": "아래쪽과 위쪽 화살표를 차례로 눌러 패킷과 설명이 함께 바뀌는지 확인하세요. 슬라이드에 다시 들어가 전체 장면이 보이는지, PDF에서 단계 목록을 읽을 수 있는지도 확인하세요."
+  },
+  "workflows.peer-setup.output": {
+    "message": "리뷰어 준비 상태"
+  },
+  "workflows.peer-setup.title": {
+    "message": "참여 가능한 리뷰어 확인하기"
+  },
+  "workflows.peer-setup.summary": {
+    "message": "검토나 구현 절차를 고르기 전에 실제 호출로 리뷰어 상태를 확인합니다."
+  },
+  "workflows.peer-setup.prompt": {
+    "message": "이 저장소에서 co-agent setup을 실행해 줘. 현재 호스트를 식별하고 설정된 피어 호출 경로를 점검해서 이번 변경을 검토할 수 있는 리뷰어를 알려 줘."
+  },
+  "workflows.peer-setup.result": {
+    "message": "점검한 피어별 호출 경로와 호출 결과를 담은 준비 상태 기록입니다."
+  },
+  "workflows.peer-setup.check": {
+    "message": "호출에 실패한 피어의 원인을 읽으세요. Kiro를 이번 변경의 리뷰어로 포함하기 전에 작업이 Kiro의 AWS 참여 범위인지도 확인하세요."
+  },
+  "workflows.peer-config.output": {
+    "message": "적용 중인 설정"
+  },
+  "workflows.peer-config.title": {
+    "message": "리뷰 설정의 출처 찾기"
+  },
+  "workflows.peer-config.summary": {
+    "message": "PR 자동 수정 반복 횟수가 어디에서 결정되는지 찾습니다."
+  },
+  "workflows.peer-config.prompt": {
+    "message": "co-agent configure로 이 저장소에서 PR 자동 수정을 몇 번까지 반복하는지, 어떤 설정에서 정한 값인지 알려 줘. 설정은 조회만 해 줘."
+  },
+  "workflows.peer-config.result": {
+    "message": "실제 반복 한도와 그 값을 제공한 기본 설정 또는 재정의 파일을 확인할 수 있습니다."
+  },
+  "workflows.peer-config.check": {
+    "message": "표시된 값을 출처 파일과 대조하세요. 재정의가 있으면 설정을 편집하기 전에 어느 범위의 파일에서 읽었는지 확인하세요."
+  },
+  "workflows.peer-adr.output": {
+    "message": "검토한 ADR 초안"
+  },
+  "workflows.peer-adr.title": {
+    "message": "리뷰어와 ADR 초안 작성하기"
+  },
+  "workflows.peer-adr.summary": {
+    "message": "팀이 결정을 내린 이유와 다시 검토할 조건을 기록합니다."
+  },
+  "workflows.peer-adr.prompt": {
+    "message": "co-agent ADR로 작업 대기열을 공유할지 작업 유형별로 나눌지 결정한 기록을 작성해 줘. 장애 격리 요건과 운영 인력을 먼저 묻고, 참여 가능한 리뷰어와 대안을 검토해 이견도 기록해 줘."
+  },
+  "workflows.peer-adr.result": {
+    "message": "결정, 검토한 대안, 예상 결과와 실제 참여한 리뷰어가 담긴 ADR 초안입니다."
+  },
+  "workflows.peer-adr.check": {
+    "message": "권고의 근거가 팀의 제약 조건과 연결되는지 확인하세요. 실제 검토자를 확인하고 채택 여부는 결정권자가 기록하세요."
+  },
+  "workflows.sync-context.output": {
+    "message": "검토한 AGENTS.md"
+  },
+  "workflows.sync-context.title": {
+    "message": "호스트 간 프로젝트 지침 공유하기"
+  },
+  "workflows.sync-context.summary": {
+    "message": "독립적으로 작성한 지침 초안을 대조해 검증된 파일 하나로 정리합니다."
+  },
+  "workflows.sync-context.prompt": {
+    "message": "이 저장소에서 co-agent sync-context를 실행해 줘. 손으로 작성한 지침을 보존하고 초안을 교차 검토한 뒤 후보 검증 결과와 Kiro 지침 연결 상태를 보여 줘."
+  },
+  "workflows.sync-context.result": {
+    "message": "검증한 AGENTS.md 후보와 검토 참여 기록이 나옵니다. 독립 검토를 수행할 수 없으면 기존 파일을 유지합니다."
+  },
+  "workflows.sync-context.check": {
+    "message": "후보의 명령을 프로젝트의 실제 명령과 대조하세요. 보고된 크기와 검증 결과를 확인하고 손으로 작성한 지침을 교체하기 전에 차이를 검토하세요."
+  },
+  "workflows.scaffolder.output": {
+    "message": "문서 배치안"
+  },
+  "workflows.scaffolder.title": {
+    "message": "프로젝트 지침을 둘 위치 정하기"
+  },
+  "workflows.scaffolder.summary": {
+    "message": "저장소 공통 명령과 개별 모듈 지침을 어디에 둘지 정합니다."
+  },
+  "workflows.scaffolder.prompt": {
+    "message": "project-scaffolder로 패키지 매니페스트와 기존 지침을 읽어 줘. 현재 호스트를 기준으로 공통 테스트 명령과 API 모듈에만 적용되는 규칙을 각각 어디에 둘지 보여 줘."
+  },
+  "workflows.scaffolder.result": {
+    "message": "루트 지침과 모듈 지침의 위치, 테스트 명령의 출처를 담은 배치안입니다."
+  },
+  "workflows.scaffolder.check": {
+    "message": "명령이 정의된 매니페스트를 여세요. API 디렉터리 밖에서는 공통 규칙만 적용되는 위치인지 확인하세요."
+  },
+  "workflows.reference-doc.output": {
+    "message": "계층별 참조 문서"
+  },
+  "workflows.reference-doc.title": {
+    "message": "API 계층 참조 문서 작성하기"
+  },
+  "workflows.reference-doc.summary": {
+    "message": "유지보수자가 수정할 코드를 색인에서 찾도록 참조 문서를 만듭니다."
+  },
+  "workflows.reference-doc.prompt": {
+    "message": "add-reference-doc로 api 계층 문서를 만들어 줘. 기존 참조 문서를 확인하고 실제 라우트에서 근거를 찾아 색인 항목과 프로젝트 지침의 링크를 보여 줘."
+  },
+  "workflows.reference-doc.result": {
+    "message": "docs/reference 아래 API 참조 문서, INDEX.md의 색인 항목, 담당 지침에서 이어지는 링크가 생깁니다."
+  },
+  "workflows.reference-doc.check": {
+    "message": "색인에서 문서를 연 뒤 설명된 라우트 하나를 소스에서 찾으세요. 이전에 직접 작성한 메모가 보존됐는지도 확인하세요."
+  },
+  "workflows.readme.output": {
+    "message": "프로젝트 README"
+  },
+  "workflows.readme.title": {
+    "message": "실행 가능한 빠른 시작 안내 쓰기"
+  },
+  "workflows.readme.summary": {
+    "message": "처음 방문한 사람이 설치 후 첫 결과를 직접 볼 수 있게 안내합니다."
+  },
+  "workflows.readme.prompt": {
+    "message": "이 저장소에서 generate-readme를 사용해 줘. 매니페스트와 잠금 파일, 스크립트를 확인하고 기존 소개 글을 보존하면서 앱을 실행하는 가장 짧은 지원 절차를 적어 줘."
+  },
+  "workflows.readme.result": {
+    "message": "프로젝트에서 확인한 사전 조건, 설치·실행 명령, 첫 사용 예시가 담긴 README입니다."
+  },
+  "workflows.readme.check": {
+    "message": "깨끗한 체크아웃에서 빠른 시작을 따라 실행하세요. 안내한 첫 결과가 나오는지 보고 저장소 안의 링크도 열어 보세요."
+  },
+  "workflows.changelog.output": {
+    "message": "미출시 변경 기록"
+  },
+  "workflows.changelog.title": {
+    "message": "마지막 릴리스 이후 변경 기록하기"
+  },
+  "workflows.changelog.summary": {
+    "message": "커밋 범위에서 사용자가 확인할 수 있는 변경 내용을 추립니다."
+  },
+  "workflows.changelog.prompt": {
+    "message": "generate-changelog를 unreleased 모드로 실행해 줘. 마지막 릴리스 이후의 변경을 기존 항목과 대조하고 빠진 사용자 대상 변경만 한 번씩 추가해 줘."
+  },
+  "workflows.changelog.result": {
+    "message": "저장소에 반영된 변경이 Unreleased 섹션에 기록됩니다."
+  },
+  "workflows.changelog.check": {
+    "message": "각 항목을 커밋이나 변경 내역과 대조하세요. 중복을 찾고 기존 릴리스 날짜와 버전이 실제 이력과 일치하는지 확인하세요."
+  },
+  "workflows.project-health.output": {
+    "message": "프로젝트 상태 보고서"
+  },
+  "workflows.project-health.title": {
+    "message": "호스트별 저장소 설정 점검하기"
+  },
+  "workflows.project-health.summary": {
+    "message": "기여자가 쓰게 될 프로젝트 지침과 훅, 문서를 점검합니다."
+  },
+  "workflows.project-health.prompt": {
+    "message": "이 저장소와 호스트에 project-init 상태 점검을 실행해 줘. Codex에서는 source-command-health-check를 사용하고, 실패한 항목별로 근거와 검증 가능한 최소 수정 방법을 보여 줘."
+  },
+  "workflows.project-health.result": {
+    "message": "확인한 경로와 적용 가능한 점검 항목, 발견 사항이 담긴 프로젝트 설정 보고서입니다."
+  },
+  "workflows.project-health.check": {
+    "message": "인용한 파일을 열어 보고된 차이를 재현하고 수정 후 같은 점검을 다시 실행하세요. 호스트별 요구 사항은 선택한 호스트 설정과 대조하세요."
+  },
+  "workflows.migrate-hooks.output": {
+    "message": "이전 미리보기"
+  },
+  "workflows.migrate-hooks.title": {
+    "message": "이전 Claude 훅의 변경 사항 미리 보기"
+  },
+  "workflows.migrate-hooks.summary": {
+    "message": "프로젝트에서 사용 중인 훅을 이전하기 전에 바뀔 파일을 확인합니다."
+  },
+  "workflows.migrate-hooks.prompt": {
+    "message": "이 프로젝트의 이전 Claude Code 파일에 migrate-hooks를 --dry-run으로 실행해 줘. 영향을 받는 훅, 설정, 에이전트 정의와 이전 결과를 확인하는 방법을 알려 줘."
+  },
+  "workflows.migrate-hooks.result": {
+    "message": "수정이 필요한 이전 Claude 파일 목록이 나옵니다. 미리보기에서는 대상 파일을 수정하지 않습니다."
+  },
+  "workflows.migrate-hooks.check": {
+    "message": "미리보기를 .claude/settings.json 및 거기에 등록된 훅과 비교하세요. 작업 트리에 변경이 생겼는지 확인하세요. Codex에서 호출할 때도 대상은 Claude Code 파일이어야 합니다."
   }
 }

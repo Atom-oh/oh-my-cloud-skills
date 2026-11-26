@@ -21,8 +21,7 @@ title: "Getting started"
 
 This marketplace contains six plugins for Claude Code and Codex. Plugin definitions and helper scripts are the product; this site documents their workflows.
 
-The current release is **v2.0.0**. Read the [release notes and migration guide](/docs/releases/v2.0.0)
-before updating an existing co-agent setup that selected Antigravity.
+Check the [marketplace changelog](https://github.com/Atom-oh/oh-my-cloud-skills/blob/main/CHANGELOG.md) for release changes. If your co-agent configuration still selects Antigravity, follow the [v2.0.0 migration guide](/docs/releases/v2.0.0).
 
 <span id="plugins" />
 

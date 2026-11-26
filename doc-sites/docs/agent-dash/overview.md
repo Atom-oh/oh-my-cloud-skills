@@ -12,12 +12,7 @@ reports the agent-team roster as text.
 
 ## What it shows {#what-it-shows}
 
-The pane lists the session's subagents, teammates and workflow agents as a delegation
-tree. Each row shows the agent's name, type, status and how long it has been in that
-status. A row whose agent is waiting adds `waits on <agent> (est.)`. Each row has an
-`open` button that opens that agent's conversation in the main view. A summary line
-such as `3 running · 1 waiting (est.) · 2 done` also appears in the status line and in
-a band above the prompt.
+The pane opens in `View: Map`. Working agents have cards with their task, latest tool activity and estimated waits. Use `open` to read an agent’s conversation. Press `m` to switch to `View: List` and trace the delegation tree, including idle and finished agents. The status line summarizes the counts. The band above the prompt appears while an agent is working.
 
 A wait is an estimate. agent-dash infers it from spawn and message events: a parent
 waits on a child it started in the foreground, and a sender waits on a message target
@@ -56,8 +51,6 @@ marketplace that is not managed.
 
 ## Get started {#get-started}
 
-Install it with `/plugin install agent-dash@oh-my-cloud-skills` and start a new
-session. The mod needs Claude Code 2.1.300 or later. In Codex, select
-`agent-dash:agent-status` from the skill picker; it reads the agent-team roster and
-task files and reports them without changing anything. The source lives under
-`plugins/agent-dash/`.
+[Install agent-dash for your host and check the first result](/docs/agent-dash/installation).
+
+[Read the team roster and task files](/docs/agent-dash/skills/agent-status)
