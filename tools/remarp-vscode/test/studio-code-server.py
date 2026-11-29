@@ -188,32 +188,39 @@ def smoke(page, workspace, entry, synthetic, artifacts):
             page.screenshot(path=str(artifacts / 'source-undo.png'))
         page.get_by_role('tab', name=re.compile('Remarp Design Studio')).click()
         shell.locator('#viewport').wait_for(state='visible')
-    candidate_flow = False
+    headless = False
     if synthetic:
-        # Manual-handoff flow: the user pastes replacement slide source, previews a
-        # compiled candidate, and only Apply mutates the (unsaved) document.
-        for outcome in ['reject', 'apply']:
-            page.get_by_role('tab', name=re.compile('Remarp Design Studio')).click()
-            proposal = shell.locator('#proposal')
-            proposal.evaluate("(element) => element.closest('details').open = true")
-            proposal.fill(proposal.input_value().replace('First body', 'Pasted host candidate'))
-            shell.locator('#propose').click()
+        # Deterministic providers run on the real Extension Host, not in the browser.
+        # No external API or authentication is needed for this integration fixture.
+        for provider in ['claude', 'kiro', 'codex']:
+            shell.locator('#aiProvider').select_option(provider)
+            shell.locator('#prompt').fill('Improve the First body')
+            shell.locator('#generateAI').click()
             shell.wait_for_function("() => !document.querySelector('#candidate').hidden", timeout=75000)
             page.get_by_role('tab', name=re.compile('Remarp Design Studio')).click()
             shell.wait_for_function("() => document.querySelector('#status').textContent === 'Candidate — Apply or Reject'", timeout=30000)
-            assert (workspace / entry).read_text() == SOURCE, 'Candidate saved source without Apply'
-            if outcome == 'apply':
+            assert (workspace / entry).read_text() == SOURCE, 'AI candidate saved source without Apply'
+            if provider == 'codex':
                 shell.locator('#apply').click()
-                shell.wait_for_function("() => document.querySelector('#proposal').value.includes('Pasted host candidate')", timeout=75000)
+                shell.wait_for_function("() => document.querySelector('#proposal').value.includes('Headless host candidate')", timeout=75000)
                 check_render(page, shell)
                 shell.locator('#undo').click()
-                shell.wait_for_function("() => document.querySelector('#proposal').value.includes('First body') && !document.querySelector('#proposal').value.includes('Pasted host candidate')", timeout=75000)
+                shell.wait_for_function("() => document.querySelector('#proposal').value.includes('First body') && !document.querySelector('#proposal').value.includes('Headless host candidate')", timeout=75000)
                 check_render(page, shell)
             else:
                 shell.locator('#reject').click()
                 check_render(page, shell)
-            assert (workspace / entry).read_text() == SOURCE
-        candidate_flow = True
+        page.get_by_role('tab', name=re.compile('Remarp Design Studio')).click()
+        shell.locator('#aiProvider').select_option('claude')
+        shell.locator('#prompt').fill('Wait then improve body')
+        shell.locator('#generateAI').click()
+        shell.locator('#cancelAI').wait_for(state='visible')
+        shell.locator('#cancelAI').click()
+        shell.wait_for_function("() => document.querySelector('#cancelAI').hidden")
+        page.wait_for_timeout(3500)
+        assert shell.locator('#candidate').is_hidden(), 'Cancelled AI returned a late candidate'
+        assert (workspace / entry).read_text() == SOURCE
+        headless = True
     interaction = False if synthetic else check_project_interaction(page, shell)
     renderer(shell).wait_for_function("""() => Array.from(document.images).filter(
         image => image.src.startsWith('data:')).every(image => image.complete && image.naturalWidth > 0)""")
@@ -223,7 +230,7 @@ def smoke(page, workspace, entry, synthetic, artifacts):
     return {'slides': shell.locator('#slides .slide-item').count(), 'dimensions': dimensions,
             'displayed_canvas': displayed,
             'rendered': True, 'opaque_sandbox': True, 'forgery_rejected': True,
-            'real_host_edit_and_undo': synthetic, 'manual_candidate_reject_apply_undo': candidate_flow, 'authored_tabs': interaction,
+            'real_host_edit_and_undo': synthetic, 'headless_all_providers_candidate_apply_undo_cancel': headless, 'authored_tabs': interaction,
             'loaded_embedded_images': embedded_images}
 
 
@@ -273,8 +280,30 @@ def main():
             shutil.copyfile(EXTENSION / name, installed / name)
         user = root / 'user/User'
         user.mkdir(parents=True)
+        fake_ai = root / 'fake-ai'
+        fake_ai.write_text("""#!/usr/bin/env python3
+import json, pathlib, sys, time
+args = sys.argv[1:]
+if args[0] == 'chat':
+    request = pathlib.Path('request.txt').read_text()
+else:
+    request = sys.stdin.read()
+data = json.loads(request.split('\\n', 1)[1])
+if data['request'].startswith('Wait'):
+    time.sleep(3)
+source = data['source'].replace('First body', 'Headless host candidate')
+if args[0] == 'exec':
+    pathlib.Path(args[args.index('--output-last-message') + 1]).write_text(source)
+elif args[0] == 'chat':
+    print(json.dumps({'type': 'sessionUpdate', 'data': {'update': {'sessionUpdate': 'agent_message_chunk', 'content': {'type': 'text', 'text': source}}}}))
+    print(json.dumps({'type': 'runFinished', 'data': {'status': 'success', 'stopReason': 'end_turn', 'finalText': source, 'finalTextTruncated': False}}))
+else:
+    print(json.dumps({'type': 'result', 'result': source}))
+""")
+        fake_ai.chmod(0o700)
         (user / 'settings.json').write_text(json.dumps({
             'remarp.buildScriptPath': str(args.compiler.resolve()),
+            **{f'remarp.ai.{provider}.executable': str(fake_ai) for provider in ['claude', 'kiro', 'codex']},
             'workbench.startupEditor': 'none', 'extensions.autoCheckUpdates': False,
             'extensions.autoUpdate': False, 'telemetry.telemetryLevel': 'off',
             'chat.disableAIFeatures': True, 'files.autoSave': 'off',

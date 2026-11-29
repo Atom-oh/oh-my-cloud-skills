@@ -32,6 +32,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   press) and `NOTE_MARK_IN_META` (a `↓` in a `[요약]`/`[출처]`/`[약어]` layer or inside `{...}`), which decode
   the note strings and so also work on decks compiled by `remarp_to_slides.py`; `measure_deck.py`
   `STEP_MARKS` (the `↓` count in a slide's notes versus the Down presses it really takes).
+- Add explicit headless AI generation to Remarp extension 0.3.0 Design Studio,
+  defaulting to Claude with selectable Kiro/Codex and provider-specific executable,
+  model and effort settings, plus a shared timeout. Bound private request context, support
+  cancellation/stale-result rejection, and compile a candidate plus read-only diff
+  before explicit Apply. Retain the clipboard workflow; no automatic source saving
+  or AI calls on opening Studio.
 
 ### Fixed
 

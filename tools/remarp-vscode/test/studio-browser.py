@@ -146,25 +146,54 @@ const file=path.join(p.root,'shell.html');fs.writeFileSync(file,shell);process.s
     def requests(self, kind):
         return self.page.evaluate('(kind)=>window.requests.filter(m=>m.type===kind)', kind)
 
-    def test_candidate_controls_apply_only_on_explicit_request(self):
-        self.publish('candidate', dict(self.fixture['data'][1], proposalId='candidate-fixture', ready=False))
+    def test_headless_provider_settings_generation_cancel_and_candidate_controls(self):
+        self.publish('aiSettings', {'provider': 'claude', 'profiles': {'claude': {'model': 'sonnet', 'effort': 'high'}, 'codex': {'model': 'test-model', 'effort': 'low'}}})
+        self.assertEqual(self.page.locator('#aiProvider').input_value(), 'claude')
+        self.assertIn('sonnet', self.page.locator('#aiProfile').inner_text())
+        self.page.locator('#aiProvider').select_option('codex')
+        self.assertIn('test-model', self.page.locator('#aiProfile').inner_text())
+        self.page.locator('#aiSettings').click()
+        self.assertEqual(len(self.requests('aiSettings')), 1)
+        self.page.locator('#prompt').fill('Improve spacing')
+        self.page.locator('#generateAI').click()
+        request = self.requests('generateAI')[-1]
+        self.assertEqual(request['provider'], 'codex')
+        self.assertEqual(request['prompt'], 'Improve spacing')
+        self.assertEqual(request['slide'], 's0')
+        before = self.page.locator('#proposal').input_value()
+        self.publish('aiStatus', {'busy': True, 'message': 'Generating with codex — source unchanged'})
+        self.page.wait_for_function("() => document.querySelector('#aiStatus').textContent.includes('Generating with codex')")
+        self.assertTrue(self.page.locator('#generateAI').is_disabled())
+        self.assertTrue(self.page.locator('#propose').is_disabled())
+        self.assertTrue(self.page.locator('#aiProvider').is_disabled())
+        self.assertTrue(self.page.locator('#cancelAI').is_visible())
+        self.page.locator('#cancelAI').click()
+        self.assertEqual(len(self.requests('cancelAI')), 1)
+        self.publish('aiStatus', {'busy': False, 'message': 'Cancelled — source unchanged'})
+        self.page.wait_for_function("() => document.querySelector('#aiStatus').textContent.includes('Cancelled')")
+        self.assertTrue(self.page.locator('#cancelAI').is_hidden())
+        self.assertEqual(self.page.locator('#proposal').input_value(), before)
+        self.assertTrue(self.page.locator('#generateAI').is_enabled())
+        self.publish('candidate', dict(self.fixture['data'][1], proposalId='headless-fixture', ready=False))
         self.page.wait_for_function("() => document.querySelector('#status').textContent === 'Candidate — Apply or Reject'")
         self.assertTrue(self.page.locator('#candidate').is_visible())
+        self.assertTrue(self.page.locator('#generateAI').is_disabled())
         self.assertFalse(self.requests('applyProposal'))
         self.page.locator('#apply').click()
-        self.assertEqual(self.requests('applyProposal')[-1]['proposalId'], 'candidate-fixture')
+        self.assertEqual(self.requests('applyProposal')[-1]['proposalId'], 'headless-fixture')
         self.assertEqual(self.errors, [])
 
-    def test_authored_renderer_cannot_forge_host_commands(self):
+    def test_authored_renderer_cannot_start_an_ai_job_or_change_settings(self):
         self.renderer().evaluate("""() => {
-            parent.postMessage({type:'propose',value:'FORGED'}, '*');
-            parent.postMessage({type:'applyProposal',proposalId:'FORGED'}, '*');
-            parent.postMessage({type:'status',ready:true,message:'FORGED'}, '*');
+            parent.postMessage({type:'generateAI',provider:'claude',prompt:'FORGED'}, '*');
+            parent.postMessage({type:'aiSettings',provider:'kiro'}, '*');
+            parent.postMessage({type:'aiStatus',busy:true,message:'FORGED'}, '*');
         }""")
         self.page.wait_for_timeout(150)
-        self.assertFalse(self.requests('propose'))
-        self.assertFalse(self.requests('applyProposal'))
-        self.assertNotEqual(self.page.locator('#status').inner_text(), 'FORGED')
+        self.assertFalse(self.requests('generateAI'))
+        self.assertFalse(self.requests('aiSettings'))
+        self.assertEqual(self.page.locator('#aiProvider').input_value(), 'claude')
+        self.assertTrue(self.page.locator('#cancelAI').is_hidden())
         self.assertEqual(self.errors, [])
 
     def test_initial_compile_error_is_visible_without_a_map_and_source_remains_available(self):

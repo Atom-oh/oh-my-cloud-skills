@@ -21,6 +21,8 @@ export declare class StudioSession implements vscode.Disposable {
     private stages;
     private diffKeys;
     private messages;
+    private ai?;
+    private aiState?;
     private readonly rendererNonce;
     private readonly hostChannel;
     private viewState?;
@@ -40,5 +42,11 @@ export declare class StudioSession implements vscode.Disposable {
     private apply;
     private showDiff;
     private receive;
+    private previewCandidate;
+    private aiConfig;
+    private postAISettings;
+    private aiStatus;
+    private cancelAI;
+    private beginAI;
     dispose(): void;
 }

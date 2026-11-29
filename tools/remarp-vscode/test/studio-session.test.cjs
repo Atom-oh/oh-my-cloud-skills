@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const Module = require('node:module');
+let configValues = {};
 let root, docs, changes, received, messages, applies, diffs, clipboard, sessions, listening, attempts, revealed, panels;
 const disposable = () => ({dispose(){}});
 const uri = file => ({fsPath:file,scheme:'file',toString:()=>`file://${file}`});
@@ -15,7 +16,7 @@ const vscode = {
     WorkspaceEdit:class { edits=[]; replace(uri,range,text){this.edits.push({uri,range,text});} },
     commands:{executeCommand:async(...args)=>diffs.push(args)},
     env:{clipboard:{writeText:async s=>{clipboard=s;}}},
-    workspace:{isTrusted:true,get textDocuments(){return [...docs.values()];},
+    workspace:{isTrusted:true,getConfiguration:()=>({get:(key,fallback)=>configValues[key] ?? fallback}),onDidChangeConfiguration:disposable,get textDocuments(){return [...docs.values()];},
         onDidChangeTextDocument:fn=>{changes.push(fn);return disposable();},
         createFileSystemWatcher:()=>({dispose(){},onDidChange:disposable,onDidCreate:disposable,onDidDelete:disposable}),
         openTextDocument:async file=>docs.get(file.fsPath)||makeDoc(file.fsPath,fs.readFileSync(file.fsPath,'utf8')),
@@ -42,7 +43,7 @@ function makeDoc(file,text){const d={fileName:file,uri:uri(file),text,version:1,
 async function waitFor(type,after=0){for(let n=0;n<200;n++){const m=messages.slice(after).find(m=>m.type===type);if(m)return m;await new Promise(r=>setTimeout(r,10));}throw new Error(`No ${type}: ${JSON.stringify(messages.map(({frameHtml,...m})=>m))}`);}
 async function open(){const d=makeDoc(path.join(root,'deck.remarp.md'),source);fs.writeFileSync(d.fileName,'OLD DISK SOURCE');const session=new StudioSession(uri(path.resolve(__dirname,'..')),d,compiler);sessions.push(session);return {session,d,built:await waitFor('compiled')};}
 async function send(session,message){received(message);await session.messages;}
-beforeEach(()=>{root=fs.mkdtempSync(path.join(os.tmpdir(),'studio-session-'));docs=new Map();changes=[];messages=[];applies=[];diffs=[];sessions=[];clipboard='';listening=true;attempts=[];revealed=[];panels=[];vscode.workspace.isTrusted=true;});
+beforeEach(()=>{configValues={};root=fs.mkdtempSync(path.join(os.tmpdir(),'studio-session-'));docs=new Map();changes=[];messages=[];applies=[];diffs=[];sessions=[];clipboard='';listening=true;attempts=[];revealed=[];panels=[];vscode.workspace.isTrusted=true;});
 afterEach(async()=>{sessions.forEach(s=>s.dispose());await new Promise(r=>setTimeout(r,20));fs.rmSync(root,{recursive:true,force:true});});
 test('Studio compiles unsaved snapshots without saving or touching published output',async()=>{
     const {d,built}=await open();assert.equal(fs.readFileSync(d.fileName,'utf8'),'OLD DISK SOURCE');
@@ -156,8 +157,8 @@ test('a failed rebuild replays both the last good frame and stale error without 
     session.ready=false;session.post({type:'status',ready:false,message:'Building — previous preview is stale'});
     session.error(new Error('Broken source'));
     messages=[];await send(session,{type:'ready'});
-    assert.deepEqual(messages.map(m=>m.type),['compiled','status','error']);
-    assert.ok(messages.every(m=>m.ready===false));assert.equal(messages.find(m=>m.type==='compiled').frameHtml,built.frameHtml);
+    assert.deepEqual(messages.map(m=>m.type),['aiSettings','compiled','status','error']);
+    assert.ok(messages.filter(m=>m.type!=='aiSettings').every(m=>m.ready===false));assert.equal(messages.find(m=>m.type==='compiled').frameHtml,built.frameHtml);
     assert.match(messages.at(-1).status,/previous preview is stale/);
 });
 test('candidate preview state survives a repeat ready handshake',async()=>{
@@ -166,10 +167,62 @@ test('candidate preview state survives a repeat ready handshake',async()=>{
     const candidate=await waitFor('candidate');messages=[];await send(session,{type:'ready'});
     assert.equal(messages.at(-1).type,'candidate');assert.equal(messages.at(-1).proposalId,candidate.proposalId);assert.equal(messages.at(-1).ready,false);
 });
-test('VS Code closing the tab cleans up without touching the disposed webview',async()=>{
-    const {session}=await open(),temporary=session.temporary,panel=panels.at(-1);
-    assert.ok(fs.existsSync(temporary));
+function fakeAI(delay=0,extra='') {
+    const file=path.join(root,'fake-ai');
+    fs.writeFileSync(file,`#!${process.execPath}\nprocess.stdin.resume();process.stdin.on('end',()=>setTimeout(()=>{${extra}require('fs').writeSync(1,JSON.stringify({type:'result',result:${JSON.stringify(source.slice(source.indexOf('@type:')).replace('First body','Headless candidate'))}}));},${delay}));`,{mode:0o700});
+    configValues['claude.executable']=file;return file;
+}
+test('headless Generate creates a compiled candidate and diff, but only Apply mutates unsaved source',async()=>{
+    const {session,d,built}=await open(),initial=d.text;fakeAI();
+    await send(session,{type:'generateAI',generation:built.generation,slide:'s0',provider:'claude',prompt:'Shorten the body'});
+    const candidate=await waitFor('candidate');assert.equal(d.text,initial);assert.equal(applies.length,0);assert.ok(diffs.length);assert.match(candidate.manifest.slides[0].source,/Headless candidate/);
+    await send(session,{type:'applyProposal',proposalId:candidate.proposalId});assert.match(d.text,/Headless candidate/);assert.equal(applies.length,1);assert.equal(fs.readFileSync(d.fileName,'utf8'),'OLD DISK SOURCE');
+});
+test('Cancel remains responsive while headless generation runs and never offers a late candidate',async()=>{
+    const {session,d,built}=await open(),initial=d.text;fakeAI(400);
+    await send(session,{type:'generateAI',generation:built.generation,slide:'s0',provider:'claude',prompt:'Edit'});assert.ok(session.ai);
+    await send(session,{type:'cancelAI'});assert.equal(session.ai,undefined);await new Promise(r=>setTimeout(r,600));
+    assert.equal(d.text,initial);assert.equal(applies.length,0);assert.ok(!messages.some(m=>m.type==='candidate'));assert.ok(messages.some(m=>m.type==='aiStatus'&&/cancelled/.test(m.message)));
+});
+test('typing cancels headless generation and preserves newly typed source',async()=>{
+    const {session,d,built}=await open();fakeAI(400);
+    await send(session,{type:'generateAI',generation:built.generation,slide:'s0',provider:'claude',prompt:'Edit'});
+    d.text=d.text.replace('First body','User typed body');d.version++;changes.forEach(fn=>fn({document:d}));await new Promise(r=>setTimeout(r,600));
+    assert.match(d.text,/User typed body/);assert.equal(applies.length,0);assert.ok(!messages.some(m=>m.type==='candidate'));assert.equal(session.ai,undefined);
+});
+test('trust revoked during headless execution discards the result',async()=>{
+    const {session,d,built}=await open(),initial=d.text;fakeAI(100);
+    await send(session,{type:'generateAI',generation:built.generation,slide:'s0',provider:'claude',prompt:'Edit'});vscode.workspace.isTrusted=false;
+    const error=await waitFor('error');assert.match(error.message,/trust changed/);assert.equal(d.text,initial);assert.equal(applies.length,0);assert.ok(!session.proposal);
+});
+test('unsupported providers and invalid prompts never start a CLI; duplicate requests do not overlap',async()=>{
+    const {session,built}=await open();fakeAI(300);
+    for(const change of [{provider:'gemini'},{prompt:''}])await send(session,{type:'generateAI',generation:built.generation,slide:'s0',provider:'claude',prompt:'Edit',...change});
+    assert.equal(session.ai,undefined);
+    await send(session,{type:'generateAI',generation:built.generation,slide:'s0',provider:'claude',prompt:'Edit'});const job=session.ai;
+    await send(session,{type:'generateAI',generation:built.generation,slide:'s0',provider:'codex',prompt:'Edit'});assert.equal(session.ai,job);await send(session,{type:'cancelAI'});
+});
+test('closing a Studio panel cancels headless work and ignores late completion',async()=>{
+    const {session,d,built}=await open(),initial=d.text;fakeAI(300);
+    await send(session,{type:'generateAI',generation:built.generation,slide:'s0',provider:'claude',prompt:'Edit'});session.dispose();await new Promise(r=>setTimeout(r,450));
+    assert.equal(session.ai,undefined);assert.equal(d.text,initial);assert.ok(!messages.some(m=>m.type==='candidate'));
+});
+test('VS Code closing the tab during headless work cleans up without touching the disposed webview',async()=>{
+    const {session,built}=await open(),temporary=session.temporary,panel=panels.at(-1);fakeAI(300);
+    await send(session,{type:'generateAI',generation:built.generation,slide:'s0',provider:'claude',prompt:'Edit'});assert.ok(session.ai);
     const sent=attempts.length;panel.disposed=true;assert.doesNotThrow(()=>panel.fireDispose());
-    await waitUntil(()=>!fs.existsSync(temporary));
-    assert.equal(panel.lateAccess,0);assert.equal(attempts.length,sent);
+    await waitUntil(()=>!fs.existsSync(temporary));await new Promise(r=>setTimeout(r,450));
+    assert.equal(session.ai,undefined);assert.equal(panel.lateAccess,0);assert.equal(attempts.length,sent);
+});
+test('headless settings expose model and effort, default to Claude, and are accessible before rendering',async()=>{
+    const {session}=await open();configValues['claude.model']='sonnet';configValues['claude.effort']='high';
+    await send(session,{type:'ready'});const settings=messages.find(m=>m.type==='aiSettings');assert.equal(settings.provider,'claude');assert.deepEqual(settings.profiles.claude,{model:'sonnet',effort:'high'});
+    await send(session,{type:'aiSettings'});assert.ok(diffs.some(args=>args[0]==='workbench.action.openSettings'&&args[1]==='remarp.ai'));
+});
+
+test('headless extra slide separators are rejected by the compiler map, not applied',async()=>{
+    const {session,d,built}=await open(),initial=d.text;
+    const file=path.join(root,'extra-slide-ai');fs.writeFileSync(file,`#!${process.execPath}\nrequire('fs').writeSync(1,JSON.stringify({type:'result',result:'## First\\nBody\\n---\\n## Unexpected extra\\nBody'}));`,{mode:0o700});configValues['claude.executable']=file;
+    await send(session,{type:'generateAI',generation:built.generation,slide:'s0',provider:'claude',prompt:'Edit'});
+    const error=await waitFor('error');assert.match(error.message,/structure|another slide/);assert.equal(d.text,initial);assert.equal(applies.length,0);assert.ok(!session.proposal);
 });

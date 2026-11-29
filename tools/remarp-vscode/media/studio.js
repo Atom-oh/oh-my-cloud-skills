@@ -11,6 +11,7 @@
     let manifest, generation, ready = false, slideIndex = saved.slide || 0, selected, mode = saved.mode || 'design';
     let scale = .4, dimensions = { width:1920, height:1080 }, bounds = [], proposalId;
     let draftDirty = false, draftGeneration, dragging;
+    let aiBusy = false, aiProfiles = {};
     let renderTimer, renderPending = false, pendingReady = false;
     $('zoom').value = saved.zoom || 'fit';
     const slide = () => manifest?.slides[slideIndex];
@@ -21,11 +22,14 @@
     function notice(message) { $('diagnostics').textContent = message; $('diagnostics').hidden = false; }
     function status(value, message) {
         ready = value; $('status').textContent = message; $('status').classList.toggle('stale', !ready);
-        $('fields').querySelectorAll('input,textarea,select,button').forEach(e => e.disabled = !ready);
-        $('settings').querySelectorAll('select').forEach(e => e.disabled = !ready);
-        for (const id of ['copy','issue','undo','redo']) $(id).disabled = !ready;
+        $('fields').querySelectorAll('input,textarea,select,button').forEach(e => e.disabled = !ready || aiBusy);
+        $('settings').querySelectorAll('select').forEach(e => e.disabled = !ready || aiBusy);
+        for (const id of ['copy','issue','undo','redo']) $(id).disabled = !ready || aiBusy;
         $('source').disabled = false; // The host can reveal the entry even when compilation fails.
-        $('propose').disabled = !ready || (draftDirty && draftGeneration !== generation);
+        $('generateAI').disabled = !ready || aiBusy || draftDirty || !!proposalId;
+        $('aiProvider').disabled = aiBusy;
+        $('cancelAI').hidden = !aiBusy;
+        $('propose').disabled = !ready || aiBusy || (draftDirty && draftGeneration !== generation);
         overlay();
     }
     function view() {
@@ -73,7 +77,7 @@
         if (n?.geometry) {
             const inputs = {}, g = n.geometry;
             for (const key of ['x','y','width','height']) inputs[key] = field(key, g[key], () => {}, { number:true });
-            const b = button('Apply geometry', () => edit('geometry', Object.fromEntries(Object.entries(inputs).map(([k,e]) => [k,Number(e.value)]))), $('fields')); b.disabled = !ready;
+            const b = button('Apply geometry', () => edit('geometry', Object.fromEntries(Object.entries(inputs).map(([k,e]) => [k,Number(e.value)]))), $('fields')); b.disabled = !ready || aiBusy;
             if (n.step || n.lineEnd) field('Reveal step', n.step?.value || 0, value => edit('step', value), { number:true });
         }
         if (n?.cssTarget && s.cssEditable) {
@@ -119,16 +123,16 @@
         for (const rect of bounds) {
             const n = slide()?.nodes.find(n => n.id === rect.id); if (!n) continue;
             const b = button('', () => { selected = n.id; inspector(); overlay(); }, $('overlay'), 'hit');
-            b.setAttribute('aria-label', `Select ${n.label}`); b.disabled = !ready; b.classList.toggle('selected', n.id === selected);
+            b.setAttribute('aria-label', `Select ${n.label}`); b.disabled = !ready || aiBusy; b.classList.toggle('selected', n.id === selected);
             Object.assign(b.style, { left:rect.x * scale + 'px', top:rect.y * scale + 'px', width:rect.width * scale + 'px', height:rect.height * scale + 'px' });
-            if (n.geometry && ready) {
+            if (n.geometry && ready && !aiBusy) {
                 b.addEventListener('pointerdown', e => drag(e, n, rect, b, false));
                 if (selected === n.id) { const h = document.createElement('span'); h.className = 'handle'; h.setAttribute('aria-hidden','true'); b.append(h); h.addEventListener('pointerdown', e => { e.stopPropagation(); drag(e,n,rect,b,true); }); }
             }
         }
     }
     function drag(event, n, rect, element, resize) {
-        if (event.button !== 0 || !rect.canvasScale || !ready) return;
+        if (event.button !== 0 || !rect.canvasScale || !ready || aiBusy) return;
         event.preventDefault(); selected = n.id; inspector();
         element.setPointerCapture(event.pointerId);
         dragging = { x:event.clientX, y:event.clientY, node:n, rect, element, resize, value:{ ...n.geometry }, moved:false };
@@ -180,6 +184,15 @@
         // A descendant can post to this window too, but never receives the host
         // token. Renderer observations above cannot enter this command branch.
         if (!hostChannel || data.studioChannel !== hostChannel) return;
+        if (data.type === 'aiSettings') {
+            aiProfiles = data.profiles || {};
+            if (['claude','kiro','codex'].includes(data.provider)) $('aiProvider').value = data.provider;
+            aiProfile(); return;
+        }
+        if (data.type === 'aiStatus') {
+            aiBusy = !!data.busy; $('aiStatus').textContent = data.message;
+            status(ready, $('status').textContent); return;
+        }
         if (data.type === 'compiled' || data.type === 'candidate') {
             const old = slide(); manifest = data.manifest; generation = data.generation;
             if (!manifest || manifest.version !== 1 || !manifest.slides.length) return;
@@ -211,6 +224,18 @@
     $('design').onclick = () => { mode = 'design'; view(); }; $('play').onclick = () => { mode = 'play'; view(); };
     $('zoom').onchange = zoom; $('refresh').onclick = () => send('refresh'); $('source').onclick = () => send('reveal');
     $('undo').onclick = () => send('undo'); $('redo').onclick = () => send('redo');
+    function aiProfile() {
+        const p = aiProfiles[$('aiProvider').value] || {};
+        $('aiProfile').textContent = `Model: ${p.model || 'CLI default'} · Effort: ${p.effort || 'CLI default'}`;
+    }
+    $('aiProvider').onchange = aiProfile;
+    $('aiSettings').onclick = () => send('aiSettings');
+    $('generateAI').onclick = () => {
+        if (ready && !aiBusy && !draftDirty && !proposalId) {
+            $('generateAI').disabled = true; send('generateAI', { provider:$('aiProvider').value, prompt:$('prompt').value });
+        }
+    };
+    $('cancelAI').onclick = () => send('cancelAI');
     $('copy').onclick = () => send('copyRequest', { prompt:$('prompt').value }); $('issue').onclick = () => edit('issue',$('prompt').value);
     $('proposal').oninput = () => { draftDirty = true; if (draftGeneration === undefined) draftGeneration = generation; status(ready,$('status').textContent); };
     const reset = button('Reset draft from source', () => { if (!draftDirty || confirm('Discard this source draft?')) { $('proposal').value = slide()?.source || ''; draftDirty = false; draftGeneration = generation; status(ready,$('status').textContent); } }, $('proposal').parentElement);
