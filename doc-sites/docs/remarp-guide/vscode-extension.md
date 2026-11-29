@@ -212,7 +212,7 @@ The [dated maintainer review](https://github.com/Atom-oh/oh-my-cloud-skills/blob
 
 - **0.2.0 in code-server:** Studio's host-message and nested-resource delivery could fail even though mocked browser tests passed; 0.3.0 fixes this startup path. Still verify Studio in a real code-server Extension Host, and keep the standalone compiled deck as the final check.
 - **Local 0.3.0 card-body editing:** structural Markdown such as a code fence can alter later slide structure. Use plain text for a bounded visual edit; make structural changes in source and validate the whole deck.
-- **Local 0.3.0 CSS imports:** quoted local imports can be omitted during staging and prevent Studio from rendering. Keep a directly usable stylesheet or use standalone output until that staging path is corrected.
+- **CSS imports in 0.2.0:** quoted local imports could be omitted during staging and prevent Studio from rendering; 0.2.1 stages them.
 - **Unsubmitted proposal drafts:** navigating in Play can discard the draft. Copy it out or finish the candidate/apply decision before moving to another slide.
 
 These findings describe the reviewed implementations, not a promise that every installation has the same behavior. The development build also excludes arbitrary nested documents and dynamic local resource loading from its bundled Studio renderer; use the standalone deck for embedded diagrams and final presentation testing.

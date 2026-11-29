@@ -70,11 +70,11 @@ test('stale generation after source typing cannot overwrite the changed document
 });
 test('candidate preview and readonly diff do not mutate source; Apply is one revision-checked edit',async()=>{
     const {session,d,built}=await open(), initial=d.text;
-    await send(session,{type:'propose',generation:built.generation,slide:'s0',value:built.manifest.slides[0].source.replace('First body','AI candidate body')});
+    await send(session,{type:'propose',generation:built.generation,slide:'s0',value:built.manifest.slides[0].source.replace('First body','Candidate body')});
     const candidate=await waitFor('candidate');assert.equal(d.text,initial);assert.equal(applies.length,0);assert.equal(diffs[0][0],'vscode.diff');
-    await send(session,{type:'applyProposal',proposalId:candidate.proposalId});assert.equal(applies.length,1);assert.match(d.text,/AI candidate body/);
+    await send(session,{type:'applyProposal',proposalId:candidate.proposalId});assert.equal(applies.length,1);assert.match(d.text,/Candidate body/);
 });
-test('Reject and an expired AI proposal never modify source',async()=>{
+test('Reject and an expired proposal never modify source',async()=>{
     const {session,d,built}=await open(), initial=d.text;
     await send(session,{type:'propose',generation:built.generation,slide:'s0',value:built.manifest.slides[0].source.replace('First body','Candidate')});
     const candidate=await waitFor('candidate');await send(session,{type:'reject'});assert.equal(d.text,initial);
