@@ -48,7 +48,8 @@ The extension's version is separate from the cloud-skills plugin version. In the
 | --- | --- |
 | Checked-in 0.1.0 VSIX | An older package without the Design Studio command |
 | Earlier 0.2.0 source | Studio and both preview commands with the manual AI handoff only. Its Studio had real-host delivery/resource problems in code-server |
-| Maintained repository source 0.3.0 | Studio, both preview commands, the manual AI handoff and explicit **Generate with AI**, plus the code-server Studio startup fix. This guide does not establish that it is publicly released |
+| Source 0.2.1 | Studio and both preview commands with the manual AI handoff, plus the code-server Studio startup fix and the preview aspect-ratio fix |
+| Maintained repository source 0.3.0 | Everything in 0.2.1 plus explicit **Generate with AI**. This guide does not establish that it is publicly released |
 
 For code-server Studio, obtain a build that the maintainer has tested in a real code-server Extension Host. Do not install the old checked-in VSIX expecting Studio, or downgrade a newer installation just to match a filename in an example. If your package has different commands, compare its installed manifest rather than assuming every feature below is present.
 
@@ -199,7 +200,7 @@ Changes made in the presentation's browser-only speaker-note editor are separate
 | Markdown file is not recognized | Remarp filename/frontmatter, saved initial file, and language mode |
 | Compiler not found | Explicit compiler path on the server and Python 3 available to its Extension Host |
 | Unknown studio command | The configured compiler is older than the Studio interface; choose the matching compiler |
-| Studio stays blank in code-server | Check the installed version and diagnostics. 0.2.0 had real-host startup problems that 0.3.0 fixes; install 0.3.0, verify it in the real code-server Extension Host, or use the standalone compiled deck |
+| Studio stays blank in code-server | Check the installed version and diagnostics. 0.2.0 had real-host startup problems that 0.2.1 and later fix; install 0.3.0, verify it in the real code-server Extension Host, or use the standalone compiled deck |
 | Source changed but the compiled preview did not | Run Build and Preview Compiled HTML again; that panel does not continuously rebuild |
 | Image changed but Studio shows the old image | Use Refresh and keep referenced assets inside the project |
 | A field or diagram cannot be edited | Use Reveal in source; not every source construct has a safe visual-edit capability |
@@ -210,7 +211,7 @@ Changes made in the presentation's browser-only speaker-note editor are separate
 
 The [dated maintainer review](https://github.com/Atom-oh/oh-my-cloud-skills/blob/main/docs/reference/2026-11-14-remarp-code-server-review.md) distinguished the then-current main source (0.2.0) from a separately installed 0.3.0 development build:
 
-- **0.2.0 in code-server:** Studio's host-message and nested-resource delivery could fail even though mocked browser tests passed; 0.3.0 fixes this startup path. Still verify Studio in a real code-server Extension Host, and keep the standalone compiled deck as the final check.
+- **0.2.0 in code-server:** Studio's host-message and nested-resource delivery could fail even though mocked browser tests passed; 0.2.1 fixed this startup path. Still verify Studio in a real code-server Extension Host, and keep the standalone compiled deck as the final check.
 - **Local 0.3.0 card-body editing:** structural Markdown such as a code fence can alter later slide structure. Use plain text for a bounded visual edit; make structural changes in source and validate the whole deck.
 - **CSS imports in 0.2.0:** quoted local imports could be omitted during staging and prevent Studio from rendering; 0.2.1 stages them.
 - **Unsubmitted proposal drafts:** navigating in Play can discard the draft. Copy it out or finish the candidate/apply decision before moving to another slide.
