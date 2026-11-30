@@ -105,7 +105,7 @@ class ReviewGateTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.work = Path(temporary.name)
         (self.work / "slot").mkdir()
-        labels = "codex/FULL\nkiro-opus/FULL\nkiro-gpt/FULL\n"
+        labels = "codex/FULL\n"
         for name in ("expected.txt", "responded.txt"):
             (self.work / name).write_text(labels)
         for label in labels.splitlines():
@@ -231,22 +231,22 @@ class ReviewGateTests(unittest.TestCase):
         # "=== REVIEW COVERAGE STATUS ===" *before* it decides, and the gate trusts
         # that informed verdict instead of re-checking coverage state itself. A
         # PASSED review must pass here regardless of these flags/files.
-        for flag in ("kiro-diff-truncated.flag", "panel-cell-truncated.flag", "coverage-severe.flag"):
+        for flag in ("diff-truncated.flag", "panel-cell-truncated.flag", "coverage-severe.flag"):
             with self.subTest(flag=flag):
                 path = self.work / flag
                 path.touch()
                 self.assertEqual("pass", self.gate(review())["result"])
                 path.unlink()
         self.assertEqual("pass", self.gate(review(), panel_truncated="1")["result"])
-        (self.work / "degraded-models.txt").write_text("kiro-opus\n")
+        (self.work / "degraded-models.txt").write_text("codex\n")
         self.assertEqual("pass", self.gate(review())["result"])
         (self.work / "degraded-models.txt").unlink()
-        (self.work / "responded.txt").write_text("codex/FULL\nkiro-gpt/FULL\n")
+        (self.work / "responded.txt").write_text("")
         self.assertEqual("pass", self.gate(review())["result"])
         (self.work / "expected.txt").unlink()
         self.assertEqual("pass", self.gate(review())["result"])
         # An active Critical/Major finding still blocks regardless of coverage state.
-        (self.work / "degraded-models.txt").write_text("kiro-opus\n")
+        (self.work / "degraded-models.txt").write_text("codex\n")
         self.assertEqual("fail", self.gate(review(major="- Visible blocking finding."))["result"])
 
     def publish(self, phase, comments, head="a" * 40, base_ref="main", comment_body=None, **flags):

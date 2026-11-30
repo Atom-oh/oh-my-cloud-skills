@@ -49,7 +49,7 @@ record_result() {
 
 # Diagnostics are defense in depth, not a read sandbox. Scrub credentials before
 # clipping, use a file to avoid pipefail/SIGPIPE, then flatten annotation newlines.
-# ADR-011 records residual risk; ADR-013 closes the prior Kiro fs_read grant.
+# ADR-011 records residual risk.
 chair_err_excerpt() {  # $1=stderr file, $2=byte cap (default 500)
   local f="$1" cap="${2:-500}" tmp
   [ -f "$f" ] || return 0
@@ -134,8 +134,8 @@ ansi = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))")
 log_prefix = re.compile(r"^(?:\[(?:error|fatal|warning|warn|info)\]|(?:error|fatal|warning|warn|info)\s*:)\s*", re.I)
 model_code = re.compile(r"\b(?:INVALID_MODEL_ID|ModelNotFoundException|invalid_model|model_not_found)\b", re.I)
 transient_code = re.compile(r"\b(?:ThrottlingException|TooManyRequestsException|ServiceQuotaExceededException|RESOURCE_EXHAUSTED)\b", re.I)
-usage_code = re.compile(r"\b(?:MONTHLY_REQUEST_COUNT|UsageLimitReachedError|insufficient_quota)\b", re.I)
-account_limit = re.compile(r"(?:insufficient credits|monthly request limit (?:reached|exceeded)|usage limit (?:reached|exceeded)|billing hard limit reached|you have reached (?:the limit for overages|your (?:monthly|usage|credit) limit))\b", re.I)
+usage_code = re.compile(r"\binsufficient_quota\b", re.I)
+account_limit = re.compile(r"(?:insufficient credits|usage limit (?:reached|exceeded)|billing hard limit reached|you have reached your (?:monthly|usage|credit) limit)\b", re.I)
 def classify(line):
     body = log_prefix.sub("", line)
     diagnostic_prefix = body != line or line.startswith("An error occurred (")
@@ -145,10 +145,8 @@ def classify(line):
         return "model_selection"
     if re.match(r"failed to set model\b|(?:invalid|unknown|unsupported)\s+model\b|model\s+.{0,100}\s+(?:not found|not available|unsupported)\b", body, re.I):
         return "model_selection"
-    if re.match(r"no agent with name\b|Json supplied at .* is invalid\b", body, re.I):
-        return "agent_fallback"
     if re.match(r"(?:falling back|using (?:a )?fallback|fallback model)\b", body, re.I):
-        return "agent_fallback" if re.search(r"agent|user specified default", body, re.I) else "model_fallback"
+        return "model_fallback"
     if (usage_code.match(body) or (diagnostic_prefix and usage_code.search(body))
             or account_limit.match(body) or re.match(r"quota exceeded\b", body, re.I)
             or ((diagnostic_prefix or transient_code.match(body)) and account_limit.search(body))):

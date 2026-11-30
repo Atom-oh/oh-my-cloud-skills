@@ -154,7 +154,7 @@ class PublicationTests(unittest.TestCase):
             (work / "slot").mkdir()
             (work / "base-context.md").write_text("Trusted synthetic context.")
             (work / "diff.txt").write_text("Synthetic diff.")
-            labels = "codex/FULL\nkiro-opus/FULL\nkiro-gpt/FULL\n"
+            labels = "codex/FULL\n"
             for name in ("responded.txt", "expected.txt"):
                 (work / name).write_text(labels)
             for cell in labels.splitlines():

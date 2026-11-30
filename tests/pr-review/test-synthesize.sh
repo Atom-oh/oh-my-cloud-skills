@@ -101,8 +101,8 @@ rm -rf "$WORK" "$BIN"
 
 # (c) 크리덴셜 스크럽이 체어 stdin 까지 실제로 도달하기 전에 적용되는지(end-to-end).
 setup; mkclaude_pass
-echo "CRITICAL: found AKIAABCDEFGHIJKLMNOP hardcoded in config" > "$WORK/slot/kiro-opus-L3.md"
-echo "kiro-opus/L3" >> "$WORK/responded.txt"
+echo "CRITICAL: found AKIAABCDEFGHIJKLMNOP hardcoded in config" > "$WORK/slot/codex-L3.md"
+echo "codex/L3" >> "$WORK/responded.txt"
 if ! bash "$SCRIPT" "$WORK/diff.txt" "$WORK" 999 "test pr" "$WORK/review.md" >/dev/null 2>&1; then
   fail "synthesize (c) script exits 0 with a credential-bearing cell" "exited non-zero"
 fi
@@ -121,7 +121,7 @@ rm -rf "$WORK" "$BIN"
 setup; mkclaude_pass
 echo "codex-finding" > "$WORK/slot/codex-L2.md"
 echo "codex/L2" >> "$WORK/responded.txt"
-printf 'kiro-opus\nkiro-gpt\nkiro-glm\n' > "$WORK/degraded-models.txt"
+echo codex > "$WORK/degraded-models.txt"
 if ! bash "$SCRIPT" "$WORK/diff.txt" "$WORK" 999 "test pr" "$WORK/review.md" >/dev/null 2>&1; then
   fail "synthesize (d) script exits 0 with a degraded-models.txt present" "exited non-zero"
 fi
@@ -139,7 +139,7 @@ rm -rf "$WORK" "$BIN"
 setup; mkclaude_pass
 echo "codex-finding" > "$WORK/slot/codex-L2.md"
 echo "codex/L2" >> "$WORK/responded.txt"
-printf 'kiro-opus\nkiro-gpt\nkiro-glm\n' > "$WORK/degraded-models.txt"
+echo codex > "$WORK/degraded-models.txt"
 : > "$WORK/coverage-severe.flag"
 if ! bash "$SCRIPT" "$WORK/diff.txt" "$WORK" 999 "test pr" "$WORK/review.md" >/dev/null 2>&1; then
   fail "synthesize (e) script exits 0 even with coverage-severe.flag set" "exited non-zero"
@@ -219,24 +219,6 @@ grep -qx "chair_error=1" "$GITHUB_ENV" 2>/dev/null \
 unset GITHUB_ENV
 rm -rf "$WORK" "$BIN"
 
-# (i) Kiro diff truncation 배너 (20차 리뷰 MAJOR L4-1) — run-panel.sh 가 남긴
-# kiro-diff-truncated.flag 가 있으면 리뷰 상단에 배너가 붙고, VERDICT 는 강제되지 않은 채
-# 그대로 마지막 줄로 남아야 한다(truncation 은 severe 와 달리 fail-closed 대상이 아님).
-setup; mkclaude_pass
-echo "codex-finding" > "$WORK/slot/codex-L2.md"
-echo "codex/L2" >> "$WORK/responded.txt"
-: > "$WORK/kiro-diff-truncated.flag"
-if ! bash "$SCRIPT" "$WORK/diff.txt" "$WORK" 999 "test pr" "$WORK/review.md" >/dev/null 2>&1; then
-  fail "synthesize (i) script exits 0 with a kiro-diff-truncated.flag present" "exited non-zero"
-fi
-grep -q "Kiro diff truncated" "$WORK/review.md" 2>/dev/null \
-  && pass "synthesize (i) kiro-diff-truncated banner appears in the review" \
-  || fail "synthesize (i) kiro-diff-truncated banner appears in the review" "banner missing"
-[ "$(tail -1 "$WORK/review.md")" = "VERDICT: PASS" ] \
-  && pass "synthesize (i) VERDICT stays the last line despite the prepended banner" \
-  || fail "synthesize (i) VERDICT stays the last line despite the prepended banner" "got: $(tail -1 "$WORK/review.md")"
-rm -rf "$WORK" "$BIN"
-
 # (j) 새 출력 섹션(메모리 루프) — 체어가 MEMORY CANDIDATES + PANEL QUALITY 두 섹션을 낸 **뒤**
 # VERDICT: PASS 를 마지막 줄로 내면, chair_valid() 를 그대로 통과해(폴백 미발동) 두 섹션이
 # review.md 에 살아남아야 하고, PANEL-QUALITY: 줄은 로컬 호스트가 파싱하는 고정 형식
@@ -251,7 +233,7 @@ echo "- (none)"
 echo ""
 echo "### PANEL QUALITY"
 echo "PANEL-QUALITY: codex-l2=0/3"
-echo "PANEL-QUALITY: kiro-opus-l3=1/2"
+echo "PANEL-QUALITY: codex-l3=1/2"
 echo ""
 echo "VERDICT: PASS"
 EOF
@@ -341,7 +323,7 @@ rm -rf "$WORK" "$BIN"
 # A format error cannot erase a primary chair's semantic blocking finding.
 setup
 export MOCK_FALLBACK_CALLED="$WORK/fallback-called"
-for cell in codex/FULL kiro-opus/FULL kiro-gpt/FULL; do
+for cell in codex/FULL; do
   printf '%s\n' "$cell" >> "$WORK/responded.txt"
   printf 'Completed review.\n' > "$WORK/slot/${cell/\//-}.md"
 done
@@ -405,7 +387,7 @@ write_report() {  # $1=file $2=MAJOR body $3=verdict
 for RETRY_CASE in pass_then_clean blocked_then_published blocked_then_clean; do
   setup
   export MOCK_FALLBACK_CALLED="$WORK/fallback-called"
-  for cell in codex/FULL kiro-opus/FULL kiro-gpt/FULL; do
+  for cell in codex/FULL; do
     printf '%s\n' "$cell" >> "$WORK/responded.txt"
     printf 'Completed review.\n' > "$WORK/slot/${cell/\//-}.md"
   done
@@ -467,7 +449,7 @@ for SIZE_CASE in original expanded; do
   setup
   export MOCK_FALLBACK_CALLED="$WORK/fallback-called"
   export MOCK_BLOCKED_REPORT="$WORK/primary-blocked.md"
-  for cell in codex/FULL kiro-opus/FULL kiro-gpt/FULL; do
+  for cell in codex/FULL; do
     printf '%s\n' "$cell" >> "$WORK/responded.txt"
     printf 'Completed review.\n' > "$WORK/slot/${cell/\//-}.md"
   done
@@ -570,8 +552,7 @@ rm -rf "$WORK" "$BIN"
 setup; mkclaude_pass
 echo "codex-finding" > "$WORK/slot/codex-L2.md"
 echo "codex/L2" >> "$WORK/responded.txt"
-printf 'kiro-opus\nkiro-gpt\n' > "$WORK/degraded-models.txt"
-echo "kiro-opus startup check failed (exit 1)" > "$WORK/kiro-preflight.flag"
+echo codex > "$WORK/degraded-models.txt"
 : > "$WORK/coverage-severe.flag"
 printf 'diff truncated to the first 3000 of 4200 lines' > "$WORK/diff-truncated.flag"
 if ! bash "$SCRIPT" "$WORK/diff.txt" "$WORK" 999 "test pr" "$WORK/review.md" >/dev/null 2>&1; then
@@ -580,12 +561,9 @@ fi
 grep -q "=== REVIEW COVERAGE STATUS" "$WORK/synth-stdin.txt" 2>/dev/null \
   && pass "synthesize (l) coverage status block appears in chair stdin" \
   || fail "synthesize (l) coverage status block appears in chair stdin" "block missing"
-grep -q "Configured reviewer(s) did not respond: kiro-opus, kiro-gpt" "$WORK/synth-stdin.txt" 2>/dev/null \
+grep -q "Configured reviewer(s) did not respond: codex" "$WORK/synth-stdin.txt" 2>/dev/null \
   && pass "synthesize (l) degraded-models signal reaches the chair before it decides" \
   || fail "synthesize (l) degraded-models signal reaches the chair before it decides"
-grep -q "Kiro preflight failed: kiro-opus startup check failed" "$WORK/synth-stdin.txt" 2>/dev/null \
-  && pass "synthesize (l) kiro-preflight signal reaches the chair before it decides" \
-  || fail "synthesize (l) kiro-preflight signal reaches the chair before it decides"
 grep -q "diff truncated to the first 3000 of 4200 lines" "$WORK/synth-stdin.txt" 2>/dev/null \
   && pass "synthesize (l) the workflow's shared diff-truncation fact reaches the chair" \
   || fail "synthesize (l) the workflow's shared diff-truncation fact reaches the chair"
@@ -619,18 +597,18 @@ rm -rf "$WORK" "$BIN"
 # an empty slot file must reach the chair even when no model is fully degraded
 # (legacy multi-lens case: a model responds for one lens but not another).
 setup; mkclaude_pass
-printf 'codex/L1\ncodex/L2\nkiro-opus/L1\n' > "$WORK/expected.txt"
+printf 'codex/L1\ncodex/L2\ncodex/L3\n' > "$WORK/expected.txt"
 echo "codex-L1-finding" > "$WORK/slot/codex-L1.md"
 echo "codex/L1" >> "$WORK/responded.txt"
-: > "$WORK/slot/kiro-opus-L1.md"
-echo "kiro-opus/L1" >> "$WORK/responded.txt"
+: > "$WORK/slot/codex-L3.md"
+echo "codex/L3" >> "$WORK/responded.txt"
 if ! bash "$SCRIPT" "$WORK/diff.txt" "$WORK" 999 "test pr" "$WORK/review.md" >/dev/null 2>&1; then
   fail "synthesize (n) script exits 0 with a roster mismatch and an empty slot" "exited non-zero"
 fi
 grep -q "Configured review cell(s) did not complete: codex/L2" "$WORK/synth-stdin.txt" 2>/dev/null \
   && pass "synthesize (n) a missing per-cell response reaches the chair even though no model is fully degraded" \
   || fail "synthesize (n) a missing per-cell response reaches the chair even though no model is fully degraded"
-grep -q "Configured review cell(s) produced no usable output: codex/L2, kiro-opus/L1" "$WORK/synth-stdin.txt" 2>/dev/null \
+grep -q "Configured review cell(s) produced no usable output: codex/L2, codex/L3" "$WORK/synth-stdin.txt" 2>/dev/null \
   && pass "synthesize (n) an empty slot file for a responded cell reaches the chair" \
   || fail "synthesize (n) an empty slot file for a responded cell reaches the chair"
 rm -rf "$WORK" "$BIN"
