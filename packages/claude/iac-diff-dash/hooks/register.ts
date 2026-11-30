@@ -12,8 +12,11 @@ const SHOW_TIMEOUT_MS = 20_000
 // `$.fs.read` refuses an answer over 4 MiB; a range read keeps a large binary plan
 // readable (it only has to fail JSON.parse to go to `terraform show`).
 const READ_LIMIT = 4 * 1024 * 1024
-const MAX_REVIEW = 10
-const MAX_ENTRY = 200
+// Caps for text that reaches the model or the person: errors and notices, and a
+// plan path named in the review prompt.
+const MAX_TEXT = 200
+const MAX_PATH = 300
+const KIND = { terraform: 'Terraform plan', cloudformation: 'CloudFormation change set' } as const
 const USAGE = 'usage: /iac-diff <plan file> | /iac-diff stop'
 const DASH_ERROR = 'iac-diff: a file name may not start with "-"'
 const DIR_DASH_ERROR = 'plan directory may not start with "-"'
@@ -22,8 +25,11 @@ const DIR_DASH_ERROR = 'plan directory may not start with "-"'
 // `$.fs.read` uses, `cwd` an absolute directory, or undefined for the session's.
 type Source = { file: string; readPath: string; cwd?: string }
 
-// Module state
+// Module state. `planFrom`/`planVia` describe where the shown plan came from (a failed
+// load keeps the plan, so they can differ from `source`, the last load requested).
 let plan: Plan | null = null
+let planFrom: Source | null = null
+let planVia: 'json' | 'show' = 'json'
 let source: Source | null = null
 let error: string | null = null
 let notice: string | null = null
@@ -68,17 +74,56 @@ function sourceOf(file: string, base: string | null, dir?: string): Source | nul
   return { file, readPath: isAbs(file) ? file : joinDir(cwd, file), cwd }
 }
 
-/** One `action type address` entry, whitespace collapsed and length capped (the file is untrusted). */
-function entry(c: Plan['changes'][number]): string {
-  const s = `${c.action} ${c.type} ${c.address}`.replace(/\s+/g, ' ').trim()
-  return s.length > MAX_ENTRY ? s.slice(0, MAX_ENTRY - 1) + '…' : s
+/**
+ * Removes terminal escape sequences (OSC, CSI, their C1 forms, any other ESC pair) and
+ * every C0/C1 control character; tabs and newlines become spaces.
+ */
+function stripControls(text: string): string {
+  return text
+    .replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)?/g, '')
+    .replace(/\u009d[^\u0007\u009c]*(?:\u0007|\u009c)?/g, '')
+    .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '')
+    .replace(/\u009b[0-?]*[ -/]*[@-~]/g, '')
+    .replace(/\u001b[@-_]?/g, '')
+    .replace(/[\t\n\r]/g, ' ')
+    .replace(/[\u0000-\u001f\u007f-\u009f]/g, '')
 }
 
-function reviewPrompt(p: Plan): string | null {
-  const high = p.changes.filter((c) => c.risk === 'high')
-  if (high.length === 0) return null
-  const list = high.slice(0, MAX_REVIEW).map(entry).join('; ')
-  return `iac-diff-dash shows ${high.length} high-risk changes (${list}). Review each against intent and tell me whether it is safe to apply; do not apply anything.`
+/** An error or notice as it may reach the model or a surface: controls removed, one line, capped. */
+function clean(text: string): string {
+  const s = stripControls(text).replace(/\s+/g, ' ').trim()
+  return s.length > MAX_TEXT ? s.slice(0, MAX_TEXT - 1) + '…' : s
+}
+
+/** A path fit to name in the prompt (controls removed), or null: empty, too long, or a backtick. */
+function promptPath(p: string): string | null {
+  const s = stripControls(p).trim()
+  return s === '' || s.length > MAX_PATH || s.includes('`') ? null : s
+}
+
+/**
+ * The review prompt carries only counts, the plan kind and where the plan is. No
+ * address, type or reason: those come from an untrusted file and would read as the
+ * person's own words. The model inspects the plan itself, as tool output.
+ */
+function reviewPrompt(p: Plan, from: Source | null, via: 'json' | 'show'): string | null {
+  const n = p.changes.filter((c) => c.risk === 'high').length
+  if (n === 0) return null
+  let how = 'open the loaded plan file'
+  if (from !== null && via === 'json') {
+    const f = promptPath(from.readPath)
+    if (f !== null) how = `read \`${f}\``
+  } else if (from !== null) {
+    const f = promptPath(from.file)
+    const d = from.cwd === undefined ? undefined : promptPath(from.cwd)
+    if (f !== null && d !== null) how = `run \`terraform show -json ${f}\`` + (d === undefined ? '' : ` in \`${d}\``)
+  }
+  return `iac-diff-dash shows ${n} high-risk changes in a ${KIND[p.source]} (${summaryLine(p)}). Inspect it yourself: ${how}. Review each high-risk delete or replace against intent and tell me whether it is safe to apply; do not apply anything.`
+}
+
+/** A text-only command answer: for the person, kept out of model requests. */
+function say(text: string) {
+  return { text, isTextDisplayOnly: true as const }
 }
 
 function statusText(): string | undefined {
@@ -110,7 +155,7 @@ function parsePlan(json: unknown): { plan: Plan } | { error: string } {
 
 /** Records a failed load: the previous plan stays, the error goes above it. */
 function fail($, message: string) {
-  error = message
+  error = clean(message)
   notice = null
   $.ui.status(statusText())
 }
@@ -122,7 +167,7 @@ function fail($, message: string) {
 async function load($, src: Source) {
   const gen = ++generation
   source = src
-  notice = 'reading ' + src.file + '…'
+  notice = clean('reading ' + src.file + '…')
   try {
     let text: string
     try {
@@ -175,6 +220,8 @@ async function load($, src: Source) {
       return
     }
     plan = parsed.plan
+    planFrom = src
+    planVia = isJson ? 'json' : 'show'
     error = null
     notice = null
     fetchedAt = Date.now()
@@ -197,12 +244,12 @@ async function show($) {
   // panel get the summary as command text instead.
   try {
     const surfaces = await $.session.surfaces()
-    if (!surfaces.some((x) => x === 'terminal' || x === 'desktop')) return { text: fallbackText() }
+    if (!surfaces.some((x) => x === 'terminal' || x === 'desktop')) return say(fallbackText())
     const placed = await $.ui.open({ id: PANE_ID, title: 'IaC diff', focus: true, closeOnEscape: true })
-    if (placed && typeof placed === 'object' && placed.isPlaced === false) return { text: fallbackText() }
+    if (placed && typeof placed === 'object' && placed.isPlaced === false) return say(fallbackText())
     return {}
   } catch {
-    return { text: fallbackText() }
+    return say(fallbackText())
   }
 }
 
@@ -225,6 +272,7 @@ export function register(on) {
       // Drop any in-flight load so it cannot restore the plan or the status line.
       generation += 1
       plan = null
+      planFrom = null
       source = null
       error = null
       notice = null
@@ -236,13 +284,13 @@ export function register(on) {
       try {
         $.ui.invalidate('ui.render')
       } catch {}
-      return { text: 'iac-diff-dash stopped' }
+      return say('iac-diff-dash stopped')
     }
     // A leading `-` would read as a flag to terraform: refuse before any read or run.
-    if (a.startsWith('-')) return { text: DASH_ERROR }
+    if (a.startsWith('-')) return say(DASH_ERROR)
     if (a === '') {
       // Bare /iac-diff reloads the last source, or explains the command.
-      if (source === null) return { text: USAGE }
+      if (source === null) return say(USAGE)
       await load($, source)
     } else {
       let base: string | null = null
@@ -250,7 +298,7 @@ export function register(on) {
         base = await $.session.cwd()
       } catch {}
       const src = sourceOf(a, base)
-      if (src === null) return { text: USAGE }
+      if (src === null) return say(USAGE)
       await load($, src)
     }
     return show($)
@@ -288,7 +336,7 @@ export function register(on) {
   on('ui.render', { component: 'Pane' }, async ($, e, next) => {
     if (e.requestId !== PANE_ID) return next(e)
     const p = plan
-    const prompt = p ? reviewPrompt(p) : null
+    const prompt = p ? reviewPrompt(p, planFrom, planVia) : null
     return buildPane($.ui.resolve(e), p, { error, notice, fetchedAt }, {
       onRefresh: () => {
         if (source) void load($, source)
