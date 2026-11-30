@@ -2,6 +2,10 @@ name: Package Remarp tools
 on:
   push:
     tags: ['remarp-v*']
+  pull_request:
+    paths:
+      - 'tools/remarp-mac/**'
+      - '.github/workflows/remarp-release.yml'
   workflow_dispatch:
 
 permissions:
@@ -17,6 +21,13 @@ jobs:
           node-version: '22'
       - run: python3 -B -m unittest discover -s tests -v
         working-directory: tools/remarp-mac
+      - name: Verify native menu wiring and document states
+        working-directory: tools/remarp-mac
+        run: |
+          xcrun swiftc -swift-version 5 -target "$(uname -m)-apple-macosx13.0" \
+            app/{Native,SessionClock,Presentation,Studio,Commands}.swift tests/MenuCheck.swift \
+            -o "$RUNNER_TEMP/remarp-menu-check"
+          "$RUNNER_TEMP/remarp-menu-check"
       - run: tools/remarp-mac/scripts/package-release.sh
       - uses: actions/upload-artifact@v4
         with:

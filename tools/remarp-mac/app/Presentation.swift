@@ -46,9 +46,9 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
         for view in [previews, box] { view.widthAnchor.constraint(equalTo: main.widthAnchor).isActive = true }
         install(main, in: presenter)
     }
-    func start() {
+    func start(at index: Int) {
         clock = SessionClock()
-        player.onReady = { [weak self] in self?.player.evaluateJavaScript("deck.hideSidebar()") }
+        player.onReady = { [weak self] in self?.player.evaluateJavaScript("deck.hideSidebar(); if (\(index) > 0) deck.showSlide(\(index),false)") }
         next.onReady = { [weak self] in
             self?.next.evaluateJavaScript("deck.hideSidebar()")
             self?.nextLoaded = true; self?.nextIndex = -2
@@ -111,15 +111,20 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
         time.stringValue = String(format: "%02d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
         guard presenter.isVisible, !busy, !ended else { return }
         busy = true
-        player.evaluateJavaScript("[deck.currentSlide, deck.nextVisibleIndex(deck.currentSlide,1), deck.totalSlides]") { [weak self] value, _ in
+        let state = """
+        (() => { const i = deck.currentSlide, note = deck.presenterNotes?.[i + 1];
+          return [i, deck.nextVisibleIndex(i,1), deck.totalSlides,
+                  typeof note === 'string' ? note : (note?.text || '')]; })()
+        """
+        player.evaluateJavaScript(state) { [weak self] value, _ in
             guard let self = self else { return }
             self.busy = false
-            guard !self.ended, let info = value as? [Int], info.count == 3 else { return }
-            let i = info[0], n = info[1]
+            guard !self.ended, let info = value as? [Any], info.count == 4,
+                  let i = info[0] as? Int, let n = info[1] as? Int, let count = info[2] as? Int else { return }
             if self.slideIndex != i {
                 self.slideIndex = i
-                self.position.stringValue = "\(i + 1) / \(info[2])"
-                self.notes.string = self.slides.indices.contains(i) ? self.slides[i]["notes"] as? String ?? "" : ""
+                self.position.stringValue = "\(i + 1) / \(count)"
+                self.notes.string = self.slides.indices.contains(i) ? self.slides[i]["notes"] as? String ?? "" : info[3] as? String ?? ""
             }
             if n != self.nextIndex && self.nextLoaded {
                 self.nextIndex = n; self.next.isHidden = n < 0

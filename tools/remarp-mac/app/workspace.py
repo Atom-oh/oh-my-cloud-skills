@@ -13,7 +13,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import Request, HTTPRedirectHandler, build_opener
 
-from render import build, digest, initial_source, safe, unpack
+from render import build, digest, initial_source, open_html, safe, unpack
 
 LIMIT = 96 * 1024 * 1024
 ROOT = Path(os.environ.get("REACTIVE_LIBRARY", Path.home() / "Library/Application Support/Reactive Studio"))
@@ -86,6 +86,7 @@ def view(folder):
     gen = folder / meta["gen"]
     data = read(gen / "data.json")
     return dict(id=folder.name, title=meta["title"], url=meta.get("url",""), version=meta.get("version",0),
+                localHTML=meta.get("localHTML", False), sourcePath=meta.get("sourcePath",""),
                 generation=meta["gen"], entry=str(gen / "public/index.html"), slides=data["slides"],
                 sizes=(data["private"] or {}).get("sizes", {}), editable=data["private"] is not None,
                 dirty=meta["hash"] != meta.get("published"))
@@ -107,8 +108,21 @@ def run(req):
         return sorted((dict(id=f.parent.name, title=read(f)["title"], url=read(f).get("url",""),
                             touched=f.stat().st_mtime) for f in ROOT.glob("*/head.json")),
                       key=lambda d:d["touched"], reverse=True)
+    if op == "new":
+        title = req.get("title", "").strip()
+        if not title or len(title) > 120 or any(ord(ch) < 32 for ch in title):
+            raise ValueError("한 줄로 1~120자의 발표 제목을 입력하세요.")
+        from html import escape
+        source = ('---\nremarp: true\nlang: ko\ntitle: ' + json.dumps(title, ensure_ascii=False) +
+                  '\n---\n\n@type: cover\n# ' + escape(title) + '\n')
+        private = {"entry":"deck.remarp.md","sources":{"deck.remarp.md":source},"assets":{},"sizes":{}}
+        return compile_generation(create_folder(), {"title":title}, private)
     if op == "import":
         path = Path(req["path"]).resolve(strict=True)
+        if path.is_file() and path.suffix.lower() in (".html", ".htm"):
+            files, metadata = open_html(path)
+            # An existing HTML deck may contain private notes. Keep this copy playback-only.
+            return commit_generation(create_folder(), metadata, files, None, [])
         private = initial_source(path)
         return compile_generation(create_folder(), {"title":path.name}, private, path if path.is_dir() else path.parent)
     if op == "download":
@@ -147,6 +161,19 @@ def run(req):
         private = data["private"]
         if private is None:
             raise ValueError("편집 키로 원본을 여세요.")
+        if op == "insert":
+            index = req["index"]
+            if type(index) is not int or not 0 <= index < len(data["slides"]):
+                raise ValueError("슬라이드를 선택하세요.")
+            current = data["slides"][index]
+            filename = current["file"]
+            raw = private["sources"][filename].encode("utf-16-le")
+            offset = 2 * current["span"]["end"]
+            section = "\n\n---\n\n## 새 슬라이드\n".replace("\n", current["eol"]).encode("utf-16-le")
+            private["sources"][filename] = (raw[:offset] + section + raw[offset:]).decode("utf-16-le")
+            private["sizes"] = {(str(int(k) + 1) if k.isdecimal() and int(k) > index else k): v
+                                for k, v in private["sizes"].items()}
+            return compile_generation(folder, meta, private)
         if op == "save":
             i = req["index"]
             slide = data["slides"][i]

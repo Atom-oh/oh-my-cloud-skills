@@ -18,6 +18,13 @@ class LocalHandler(SimpleHTTPRequestHandler):
         path = folder.joinpath(*parts[3:]).resolve()
         return str(path) if path.is_relative_to(folder.resolve()) and path.is_file() else missing
 
+    def end_headers(self):
+        self.send_header("Content-Security-Policy",
+                         "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval'; "
+                         "style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; "
+                         "form-action 'none'; base-uri 'none'")
+        super().end_headers()
+
     def send_head(self):
         if self.headers.get("Host") != "127.0.0.1:%d" % self.server.server_port:
             self.send_error(403)

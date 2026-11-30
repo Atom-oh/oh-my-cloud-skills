@@ -11,5 +11,11 @@
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+<key>CFBundleDocumentTypes</key><array><dict>
+<key>CFBundleTypeName</key><string>Remarp presentation HTML</string>
+<key>LSItemContentTypes</key><array><string>public.html</string></array>
+<key>CFBundleTypeRole</key><string>Viewer</string>
+<key>LSHandlerRank</key><string>Alternate</string>
+</dict></array>
 <key>NSPrincipalClass</key><string>NSApplication</string>
 </dict></plist>

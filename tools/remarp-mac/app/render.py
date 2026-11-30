@@ -37,20 +37,34 @@ def unpack(files, folder):
         path.write_bytes(base64.b64decode(value, validate=True))
 
 class Assets(HTMLParser):
-    def __init__(self):
+    def __init__(self, local_playback=False):
         super().__init__()
+        self.local_playback = local_playback
+        self.metadata = {}
+        self.styles = []
+        self.in_style = False
         self.links = []
         self.scripts = []
         self.in_script = False
     def handle_data(self, data):
         if self.in_script:
             self.scripts.append(data)
+        if self.in_style:
+            self.styles.append(data)
     def handle_endtag(self, tag):
+        if tag == "style":
+            self.in_style = False
         if tag == "script":
             self.in_script = False
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
-        if tag == "template" and "notes" in attrs.get("class", "").split():
+        if tag == "meta" and attrs.get("name"):
+            self.metadata[attrs["name"].lower()] = attrs.get("content") or ""
+        if tag == "style":
+            self.in_style = True
+        if attrs.get("style"):
+            self.styles.append(attrs["style"])
+        if not self.local_playback and tag == "template" and "notes" in attrs.get("class", "").split():
             raise ValueError("발표자 노트를 Remarp :::notes 블록으로 옮겨 주세요.")
         if tag == "script":
             self.in_script = True
@@ -61,7 +75,7 @@ class Assets(HTMLParser):
         if attrs.get("srcset") and "data:" not in attrs["srcset"]:
             self.links.extend(item.split()[0] for item in attrs["srcset"].split(",") if item.strip())
 
-def resource_files(output, source, html):
+def resource_files(output, source, html, *, local_playback=False):
     files, pending = {}, [("index.html", html.encode())]
     while pending:
         name, data = pending.pop()
@@ -74,16 +88,18 @@ def resource_files(output, source, html):
         text = data.decode()
         links = []
         if suffix == ".html":
-            refs = Assets()
+            refs = Assets(local_playback)
             refs.feed(text)
             links.extend(refs.links)
             links.extend(json.loads(m) for m in re.findall(r'\b(?:logoSrc|logoDarkSrc):\s*("(?:[^"\\]|\\.)*")', text))
         if suffix in (".html", ".css", ".svg"):
-            links.extend(re.findall(r"""url\(\s*['"]?([^'"()]+?)['"]?\s*\)""", text))
+            css = "\n".join(refs.styles) if suffix == ".html" else text
+            links.extend(re.findall(r"""url\(\s*['"]?([^'"()]+?)['"]?\s*\)""", css))
         if suffix in (".js", ".mjs", ".html"):
             script = "\n".join(refs.scripts) if suffix == ".html" else text
             script = re.sub(r"/\*.*?\*/|^\s*//[^\n]*", "", script, flags=re.S|re.M)
             links.extend(re.findall(r"""(?:\.src\s*=|\b(?:src|icon|poster)\s*:)\s*['"](\.{1,2}/[^'"]+)['"]""", script))
+            links.extend(re.findall(r"""\bdrawIcon\(\s*ctx\s*,\s*['"]([^'"]+)['"]""", script))
             links.extend(re.findall(r"""new URL\(\s*['"](\.{1,2}/[^'"]+)['"],\s*import\.meta\.url""", script))
             links.extend(re.findall(r"""(?:\bfrom\s+|\bimport\s*\(?\s*)['"](\.{1,2}/[^'"]+)['"]""", script))
         for link in links:
@@ -197,3 +213,22 @@ def build(private, staging, imported=None):
         if name != "index.html" and not (output / name).is_file():
             private["assets"][name] = data
     return files, slides
+
+def open_html(path):
+    html = path.read_text(encoding="utf-8-sig")
+    refs = Assets(local_playback=True)
+    refs.feed(html)
+    if refs.metadata.get("generator", "").lower() != "remarp" and not any(
+            re.search(r"\bnew\s+SlideFramework\s*\(", script) for script in refs.scripts):
+        raise ValueError("Remarp 슬라이드 HTML을 선택하세요.")
+    files = resource_files(path.parent, path.parent, html, local_playback=True)
+    metadata = {"title": path.name, "localHTML": True}
+    source = refs.metadata.get("remarp-source", "")
+    if source == "index" and refs.metadata.get("remarp-block") == "merged":
+        if compiler._discover_sources(path.parent):
+            metadata["sourcePath"] = str(path.parent)
+    elif source and Path(source).name == source and source.lower().endswith(".md"):
+        candidate = path.parent / source
+        if candidate.is_file() and candidate.resolve().parent == path.parent:
+            metadata["sourcePath"] = str(candidate)
+    return files, metadata

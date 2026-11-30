@@ -10,7 +10,7 @@ Use macOS 13 or later, Xcode Command Line Tools with Swift 5.8 or later, and Pyt
 ./tools/remarp-mac/scripts/build.sh --run
 ```
 
-The script builds for the current Mac's architecture, runs the clock check, applies an ad hoc signature and prints the executable and bundle sizes. Open a Remarp project or try `tools/remarp-mac/tests/example.remarp.md`. The app lives at `tools/remarp-mac/build/remarp.app`. Outside distribution with Developer ID signing and notarization requires separate Apple credentials.
+The script builds for the current Mac's architecture, runs the clock check, applies an ad hoc signature and prints the executable and bundle sizes. Use **File → Open** (⌘O) or Finder’s **Open With → remarp** on a compiled Remarp HTML file. Opening HTML preserves the built slides and their local resources in a playback-only copy. Keep the HTML beside its assets. When its metadata identifies a nearby Remarp source, **Home → Edit Source** opens a separate editable copy. You can also open a Remarp project directly or try `tools/remarp-mac/tests/example.remarp.md`. The app lives at `tools/remarp-mac/build/remarp.app`. Outside distribution with Developer ID signing and notarization requires separate Apple credentials.
 
 ## Package the app and VS Code extension
 
@@ -35,7 +35,9 @@ For a CI-built GitHub Release, push a new `remarp-v*` tag on the tested commit. 
 
 ## Present and share
 
-Import a Markdown file or a multi-block Remarp project. Select a slide to edit its source, notes and text size. Agent settings accept individual Claude, Codex and Kiro executable paths and models. Review a proposed body or notes change before applying it. In presenter mode an extended display shows the audience slides and the Mac displays notes, previews and elapsed time. Press P to toggle presenter view and Esc to end the session.
+The native menus and four ribbon tabs use Korean labels. **홈** includes New, Open, recent documents, source editing, slide insertion, save and publish. **서식** controls body size, its scope and private note size. **슬라이드 쇼** controls presenter mode and starting position. **AI** selects and configures the agent and reviews suggestions. ⌘N creates a local deck, ⌘S saves, ⌘Return presents from the beginning, and ⇧⌘Return starts at the current slide. During a presentation use the Slide Show menu to pause the timer, switch screens or finish.
+
+Import a Markdown file or a multi-block Remarp project to edit and publish. Select a slide to edit its source, notes and text size. Agent settings accept individual Claude, Codex and Kiro executable paths and models. Review a proposed body or notes change before applying it. In presenter mode an extended display shows the audience slides and the Mac displays notes, previews and elapsed time. Press P to toggle presenter view and Esc to end the session.
 
 To try the sharing API on the same Mac:
 
