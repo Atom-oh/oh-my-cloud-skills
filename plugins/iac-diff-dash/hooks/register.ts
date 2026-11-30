@@ -95,30 +95,40 @@ function clean(text: string): string {
   return s.length > MAX_TEXT ? s.slice(0, MAX_TEXT - 1) + '…' : s
 }
 
-/** A path fit to name in the prompt (controls removed), or null: empty, too long, or a backtick. */
+// Only these characters may appear in a path the prompt names: no spaces, quotes,
+// shell metacharacters or controls, so a hostile file name can carry no prose or syntax.
+const SAFE_PATH_RE = /^[A-Za-z0-9._\/@+-]+$/
+
+/** The path as given when it is safe to name in the prompt, else null (never altered). */
 function promptPath(p: string): string | null {
-  const s = stripControls(p).trim()
-  return s === '' || s.length > MAX_PATH || s.includes('`') ? null : s
+  return SAFE_PATH_RE.test(p) && !p.startsWith('-') && p.length <= MAX_PATH ? p : null
 }
 
 /**
  * The review prompt carries only counts, the plan kind and where the plan is. No
  * address, type or reason: those come from an untrusted file and would read as the
- * person's own words. The model inspects the plan itself, as tool output.
+ * person's own words. The model inspects the plan itself, as tool output. A path is
+ * named only when promptPath allows it, and never inside a command string.
  */
 function reviewPrompt(p: Plan, from: Source | null, via: 'json' | 'show'): string | null {
   const n = p.changes.filter((c) => c.risk === 'high').length
   if (n === 0) return null
-  let how = 'open the loaded plan file'
+  let how = 'Open the loaded plan file yourself.'
   if (from !== null && via === 'json') {
     const f = promptPath(from.readPath)
-    if (f !== null) how = `read \`${f}\``
+    if (f !== null) how = `Read the plan at ${f} yourself.`
   } else if (from !== null) {
     const f = promptPath(from.file)
-    const d = from.cwd === undefined ? undefined : promptPath(from.cwd)
-    if (f !== null && d !== null) how = `run \`terraform show -json ${f}\`` + (d === undefined ? '' : ` in \`${d}\``)
+    if (f !== null) {
+      const inspect = `inspect the plan file at ${f} yourself with \`terraform show -json\`.`
+      if (from.cwd === undefined) how = 'I' + inspect.slice(1)
+      else {
+        const d = promptPath(from.cwd)
+        how = `From the directory ${d ?? 'it was planned in'}, ${inspect}`
+      }
+    }
   }
-  return `iac-diff-dash shows ${n} high-risk changes in a ${KIND[p.source]} (${summaryLine(p)}). Inspect it yourself: ${how}. Review each high-risk delete or replace against intent and tell me whether it is safe to apply; do not apply anything.`
+  return `iac-diff-dash shows ${n} high-risk changes in a ${KIND[p.source]} (${summaryLine(p)}). ${how} Review each high-risk delete or replace against intent and tell me whether it is safe to apply; do not apply anything.`
 }
 
 /** A text-only command answer: for the person, kept out of model requests. */

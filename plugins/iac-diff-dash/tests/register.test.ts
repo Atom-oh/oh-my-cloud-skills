@@ -403,7 +403,7 @@ const CONTROL = /[\u0000-\u001f\u007f-\u009f]/
 /** The review prompt: counts and the plan's location only, never plan-derived text. */
 function reviewPromptFor(plan: ReturnType<typeof buildPlan>, how: string): string {
   const n = plan.changes.filter((c) => c.risk === 'high').length
-  return `iac-diff-dash shows ${n} high-risk changes in a ${KIND[plan.source]} (${summaryLine(plan)}). Inspect it yourself: ${how}. Review each high-risk delete or replace against intent and tell me whether it is safe to apply; do not apply anything.`
+  return `iac-diff-dash shows ${n} high-risk changes in a ${KIND[plan.source]} (${summaryLine(plan)}). ${how} Review each high-risk delete or replace against intent and tell me whether it is safe to apply; do not apply anything.`
 }
 
 async function pressReview($) {
@@ -421,7 +421,7 @@ test('review button (JSON plan) submits counts and the file path only, no addres
   const r = await $.command.run({ command: 'iac-diff', args: 'plan.json' })
   await pressReview($)
 
-  expect(s.prompts).toEqual([reviewPromptFor(AWS_PLAN, 'read `/work/plan.json`')])
+  expect(s.prompts).toEqual([reviewPromptFor(AWS_PLAN, 'Read the plan at /work/plan.json yourself.')])
   const p = s.prompts[0]
   for (const c of AWS_PLAN.changes) {
     expect(p).not.toContain(c.address)
@@ -438,7 +438,7 @@ test('review button (binary plan) tells the model to run terraform show itself, 
   await $.command.run({ command: 'iac-diff', args: 'tfplan' })
   await pressReview($)
 
-  expect(s.prompts).toEqual([reviewPromptFor(AWS_PLAN, 'run `terraform show -json tfplan` in `/work`')])
+  expect(s.prompts).toEqual([reviewPromptFor(AWS_PLAN, 'From the directory /work, inspect the plan file at tfplan yourself with `terraform show -json`.')])
 })
 
 test('review prompt counts every high-risk change and names none of them', async ($, on) => {
@@ -470,8 +470,8 @@ test('crafted Terraform address and CloudFormation logical id never reach the re
   await pressReview($)
 
   expect(s.prompts).toEqual([
-    reviewPromptFor(buildPlan(tf), 'read `/work/tf.json`'),
-    reviewPromptFor(buildPlan(cs), 'read `/work/cs.json`'),
+    reviewPromptFor(buildPlan(tf), 'Read the plan at /work/tf.json yourself.'),
+    reviewPromptFor(buildPlan(cs), 'Read the plan at /work/cs.json yourself.'),
   ])
   for (const p of s.prompts) {
     expect(p.startsWith('iac-diff-dash shows 1 high-risk changes in a ')).toBe(true)
@@ -492,20 +492,83 @@ test('a plan path over 300 characters or with a backtick is named only as the lo
   await pressReview($)
 
   expect(s.prompts).toEqual([
-    reviewPromptFor(AWS_PLAN, 'open the loaded plan file'),
-    reviewPromptFor(AWS_PLAN, 'open the loaded plan file'),
+    reviewPromptFor(AWS_PLAN, 'Open the loaded plan file yourself.'),
+    reviewPromptFor(AWS_PLAN, 'Open the loaded plan file yourself.'),
   ])
 })
 
-test('control characters in a plan path are stripped from the review prompt', async ($, on) => {
+test('a plan path with control characters is not named in the review prompt', async ($, on) => {
   const name = 'pl\u0007an\u001b[31m.json'
   const s = stubs(on, { files: { ['/work/' + name]: AWS_JSON } })
 
   await $.command.run({ command: 'iac-diff', args: name })
   await pressReview($)
 
+  expect(s.prompts).toEqual([reviewPromptFor(AWS_PLAN, 'Open the loaded plan file yourself.')])
   expect(s.prompts[0]).not.toMatch(CONTROL)
-  expect(s.prompts[0]).toContain('read `/work/plan.json`')
+})
+
+test('a JSON plan path with shell metacharacters is not named in the review prompt', async ($, on) => {
+  const name = 'plan; rm -rf ~.json'
+  const s = stubs(on, { files: { ['/work/' + name]: AWS_JSON } })
+
+  await $.command.run({ command: 'iac-diff', args: name })
+  await pressReview($)
+
+  expect(s.prompts).toEqual([reviewPromptFor(AWS_PLAN, 'Open the loaded plan file yourself.')])
+  for (const bad of ['rm -rf', 'plan;', '~']) expect(s.prompts[0]).not.toContain(bad)
+})
+
+test('a binary plan file name with a space is not named in the review prompt', async ($, on) => {
+  const s = stubs(on, { files: { '/work/my plan.tfplan': BINARY_PLAN } })
+
+  await $.command.run({ command: 'iac-diff', args: 'my plan.tfplan' })
+  await pressReview($)
+
+  expect(s.argvs).toEqual([SHOW('my plan.tfplan')])
+  expect(s.prompts).toEqual([reviewPromptFor(AWS_PLAN, 'Open the loaded plan file yourself.')])
+  expect(s.prompts[0]).not.toContain('my plan')
+})
+
+test('a binary plan path inside a directory is named, outside any command string', async ($, on) => {
+  const s = stubs(on, { files: { '/work/infra/plan.tfplan': BINARY_PLAN } })
+
+  await $.command.run({ command: 'iac-diff', args: 'infra/plan.tfplan' })
+  await pressReview($)
+
+  expect(s.prompts).toEqual([
+    reviewPromptFor(AWS_PLAN, 'From the directory /work, inspect the plan file at infra/plan.tfplan yourself with `terraform show -json`.'),
+  ])
+  expect(s.prompts[0]).not.toContain('`terraform show -json infra')
+})
+
+test('a plan directory with a space is not named; the file still is', async ($, on) => {
+  const s = stubs(on, { files: { '/work/my dir/tfplan': BINARY_PLAN } })
+  const clock = mock.clock(on)
+
+  await $.session.start(SESSION)
+  await $.tool.call({ tool: 'Bash', command: 'cd "my dir" && terraform plan -out=tfplan' })
+  await clock.settle()
+  expect(s.inits[0]?.cwd).toBe('/work/my dir')
+  await pressReview($)
+
+  expect(s.prompts).toEqual([
+    reviewPromptFor(AWS_PLAN, 'From the directory it was planned in, inspect the plan file at tfplan yourself with `terraform show -json`.'),
+  ])
+  expect(s.prompts[0]).not.toContain('my dir')
+})
+
+test('a session directory with a $ is not named; the file still is', async ($, on) => {
+  const s = stubs(on, { cwd: '/w$rk', files: { '/w$rk/tfplan': BINARY_PLAN } })
+
+  await $.command.run({ command: 'iac-diff', args: 'tfplan' })
+  await pressReview($)
+
+  expect(s.inits[0]?.cwd).toBe('/w$rk')
+  expect(s.prompts).toEqual([
+    reviewPromptFor(AWS_PLAN, 'From the directory it was planned in, inspect the plan file at tfplan yourself with `terraform show -json`.'),
+  ])
+  expect(s.prompts[0]).not.toContain('$')
 })
 
 test('an error with an OSC sequence and 500 characters is cleaned and capped on every sink', async ($, on) => {

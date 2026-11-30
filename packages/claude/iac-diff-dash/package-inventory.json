@@ -40,7 +40,7 @@
       "executable": false
     },
     "hooks/register.ts": {
-      "sha256": "f54424217e28f449a2fe75c59845c2a693f2958dd78659362f06c624b255e1fa",
+      "sha256": "17a1ccc0223b2f1b058912375460bf7e20f77de4e6308b652a8b876b0db9b4a7",
       "executable": false
     },
     "skills/iac-diff-status/SKILL.md": {
@@ -68,7 +68,7 @@
       "executable": false
     },
     "tests/register.test.ts": {
-      "sha256": "e7a29585ece55d9bb96537d2f3f6d1ead131f839b6f78e533412a25aa0d87529",
+      "sha256": "99541d1c72798393441abebb4920ea196a2a25744c923c54f1b1ab7a04bba6f5",
       "executable": false
     },
     "tests/risk.test.ts": {
