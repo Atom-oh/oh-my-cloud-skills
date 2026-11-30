@@ -22,6 +22,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Add the `iac-diff-dash` plugin, the marketplace's third Claude Code mod. `/iac-diff <file>`
+  opens a pane with a Terraform plan or CloudFormation/CDK change set ranked by destroy
+  risk (stateful deletes and replaces, IAM deletes and CloudFormation replacements first),
+  keeps a status line and shows a toast when deletes or replaces are present. It loads a
+  plan after a successful `terraform plan -out=X` or
+  `aws cloudformation describe-change-set … > X`. It is read-only: the only process it runs
+  is `terraform show -json`, it never reads before/after values, and its review button hands
+  Claude a prompt with counts and the plan path only. The read-only `iac-diff-status` skill
+  gives the same report as text for Codex, the VS Code chat panel and `claude -p`.
 - reactive-presentation: step guidance for presenters. `deck.getStepInfo()` reports how many presses a
   slide has left in Down's real order, a registered slide action may return `state()` as
   `{cur, total}`, and the new `rp:slideshown` and `rp:stepchange` events join `rp:slidechange`

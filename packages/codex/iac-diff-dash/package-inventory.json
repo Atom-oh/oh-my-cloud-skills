@@ -12,15 +12,23 @@
       "executable": false
     },
     "CLAUDE.md": {
-      "sha256": "16b8c8688d9d4e20ef496ffa4932f21f406d61cec7fa71bd8396ba6562b5d084",
+      "sha256": "db9be56699c7682b1e3935f24efab4cf622f050394f6bd046e9ed49f02bd69d9",
+      "executable": false
+    },
+    "README.md": {
+      "sha256": "84843f5003e072feba34a906606b13888a4d634be72db46d559a9085e7b5b3c4",
       "executable": false
     },
     "skills/iac-diff-status/SKILL.md": {
-      "sha256": "38f9113e37a74e15df77733fd707cd2684d71599fe0f03d9ba403b3130a88dbc",
+      "sha256": "53c0d8a396de4dbaf89c574cc558594a9d9f3a5bdde06f1f1a3dd25c14a57638",
+      "executable": false
+    },
+    "skills/iac-diff-status/references/plan-formats.md": {
+      "sha256": "1a0ab9f0e61667e569c08d8065eaa433f1c3c48a2b382f93953ff2ffb7e0f43f",
       "executable": false
     },
     ".codex-plugin/skills/iac-diff-status/SKILL.md": {
-      "sha256": "ec8d89a6114d9d7dac1e6e1d4058ece868c47f3b13bfe35666d40cb0d32511a2",
+      "sha256": "e0566bcc5bb1bc1c8420482ce9f806ddee13a1e652e4a61076fa6fcdd0e3f7df",
       "executable": false
     },
     ".codex-plugin/inventory.json": {
