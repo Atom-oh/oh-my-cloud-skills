@@ -19,12 +19,24 @@
       "sha256": "85611758e003c35bd02064dd9520252f514697d4deab5a99810d3f159b4002d7",
       "executable": false
     },
+    "hooks/lib/model.ts": {
+      "sha256": "e1265047e8544cb2ba7f233499c4648ed0b3e1216521d7e9cca378d227112c69",
+      "executable": false
+    },
+    "hooks/lib/risk.ts": {
+      "sha256": "3286214642e8a1dd14a045192ae4a1e8331cd3e5e29a8b7aabad9a8f17d607ac",
+      "executable": false
+    },
     "hooks/register.ts": {
       "sha256": "cc8e24a9af8257cfc58a1959c0a60a5d77e8cdebf5065dd7abb4ed86d9a30bfc",
       "executable": false
     },
     "skills/iac-diff-status/SKILL.md": {
       "sha256": "38f9113e37a74e15df77733fd707cd2684d71599fe0f03d9ba403b3130a88dbc",
+      "executable": false
+    },
+    "tests/risk.test.ts": {
+      "sha256": "d456f045f6eead59a9687e0b964f76ea03f0ec946bae7d959e08a49d72440bbd",
       "executable": false
     }
   }
