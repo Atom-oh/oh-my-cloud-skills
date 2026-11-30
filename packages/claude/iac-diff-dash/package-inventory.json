@@ -19,6 +19,10 @@
       "sha256": "85611758e003c35bd02064dd9520252f514697d4deab5a99810d3f159b4002d7",
       "executable": false
     },
+    "hooks/lib/adapters/terraform.ts": {
+      "sha256": "2fe9a7f3778584ab10fde5535691c49bef3d4672e6134d561fac3e0cd45e9914",
+      "executable": false
+    },
     "hooks/lib/model.ts": {
       "sha256": "e1265047e8544cb2ba7f233499c4648ed0b3e1216521d7e9cca378d227112c69",
       "executable": false
@@ -35,8 +39,20 @@
       "sha256": "38f9113e37a74e15df77733fd707cd2684d71599fe0f03d9ba403b3130a88dbc",
       "executable": false
     },
+    "tests/fixtures/terraform-aws.ts": {
+      "sha256": "6c6311b5fab5fce9ba459d0f30fc5ca0c96366ad1f0742fd4cb1ddf492d3ea40",
+      "executable": false
+    },
+    "tests/fixtures/terraform-real.ts": {
+      "sha256": "ec5f4433d0bd1bf051798f226e529cf5f07ac3feccbaaf7c5560b2c8b54d73be",
+      "executable": false
+    },
     "tests/risk.test.ts": {
       "sha256": "d456f045f6eead59a9687e0b964f76ea03f0ec946bae7d959e08a49d72440bbd",
+      "executable": false
+    },
+    "tests/terraform.test.ts": {
+      "sha256": "92f1e701c804e18bf5a1144561911c43fcca3024af6cf620641fd2ceae008bfb",
       "executable": false
     }
   }
