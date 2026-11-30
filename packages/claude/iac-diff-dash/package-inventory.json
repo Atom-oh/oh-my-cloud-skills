@@ -19,6 +19,10 @@
       "sha256": "85611758e003c35bd02064dd9520252f514697d4deab5a99810d3f159b4002d7",
       "executable": false
     },
+    "hooks/lib/adapters/cloudformation.ts": {
+      "sha256": "cc21db5724eb758bc59e2b1b3cb01896c623903b23324775d12413c36d351480",
+      "executable": false
+    },
     "hooks/lib/adapters/terraform.ts": {
       "sha256": "2fe9a7f3778584ab10fde5535691c49bef3d4672e6134d561fac3e0cd45e9914",
       "executable": false
@@ -37,6 +41,14 @@
     },
     "skills/iac-diff-status/SKILL.md": {
       "sha256": "38f9113e37a74e15df77733fd707cd2684d71599fe0f03d9ba403b3130a88dbc",
+      "executable": false
+    },
+    "tests/cloudformation.test.ts": {
+      "sha256": "6cacfb5ac90f5372b04ee26f66def4e1e9e56969e56db143efd48c83c8a7dd05",
+      "executable": false
+    },
+    "tests/fixtures/changeset.ts": {
+      "sha256": "8f3141dd80fecb6484f4371f3b1e8b3f2c94eec1ce68043c6c83d6559c456fa4",
       "executable": false
     },
     "tests/fixtures/terraform-aws.ts": {
