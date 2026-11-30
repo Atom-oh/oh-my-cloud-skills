@@ -321,14 +321,15 @@ export class StudioSession implements vscode.Disposable {
     private aiConfig(provider: AIProvider): AIConfig {
         const config = vscode.workspace.getConfiguration('remarp.ai', this.entry.uri);
         return validateAIConfig({ provider,
-            executable: config.get<string>(`${provider}.executable`, provider === 'kiro' ? 'kiro-cli' : provider),
+            executable: config.get<string>(`${provider}.executable`, provider),
             model: config.get<string>(`${provider}.model`, '').trim(),
-            effort: config.get<string>(`${provider}.effort`, ''), timeoutSeconds: config.get<number>('timeoutSeconds', 180)
+            effort: config.get<string>(`${provider}.effort`, ''), timeoutSeconds: config.get<number>('timeoutSeconds', 180),
+            ...(provider === 'codex' ? { modelProvider: config.get<string>('codex.modelProvider', '').trim(), awsRegion: config.get<string>('codex.awsRegion', '').trim() } : {})
         });
     }
     private postAISettings(): void {
         const config = vscode.workspace.getConfiguration('remarp.ai', this.entry.uri);
-        this.post({ type: 'aiSettings', provider: config.get<string>('provider', 'claude'),
+        this.post({ type: 'aiSettings', provider: ((value: string) => providers.includes(value as AIProvider) ? value : 'claude')(config.get<string>('provider', 'claude')),
             profiles: Object.fromEntries(providers.map(provider => [provider, {
                 model: config.get<string>(`${provider}.model`, ''), effort: config.get<string>(`${provider}.effort`, '')
             }])) });

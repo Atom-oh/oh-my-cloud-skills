@@ -1,4 +1,4 @@
-export declare const providers: readonly ["claude", "kiro", "codex"];
+export declare const providers: readonly ["claude", "codex"];
 export type AIProvider = typeof providers[number];
 export interface AIConfig {
     provider: AIProvider;
@@ -6,6 +6,10 @@ export interface AIConfig {
     model: string;
     effort: string;
     timeoutSeconds: number;
+    /** Codex only: configured model provider (for example amazon-bedrock). Empty keeps Codex's default login. */
+    modelProvider?: string;
+    /** Codex only: AWS region, used solely with modelProvider amazon-bedrock. */
+    awsRegion?: string;
 }
 export interface AIJob {
     result: Promise<string>;

@@ -3,21 +3,24 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { spawn } from 'child_process';
-import { randomBytes } from 'crypto';
-import { pathToFileURL } from 'url';
 
-export const providers = ['claude', 'kiro', 'codex'] as const;
+export const providers = ['claude', 'codex'] as const;
 export type AIProvider = typeof providers[number];
-export interface AIConfig { provider: AIProvider; executable: string; model: string; effort: string; timeoutSeconds: number; }
+export interface AIConfig {
+    provider: AIProvider; executable: string; model: string; effort: string; timeoutSeconds: number;
+    /** Codex only: configured model provider (for example amazon-bedrock). Empty keeps Codex's default login. */
+    modelProvider?: string;
+    /** Codex only: AWS region, used solely with modelProvider amazon-bedrock. */
+    awsRegion?: string;
+}
 export interface AIJob { result: Promise<string>; cancel(): void; }
 const limit = 1024 * 1024;
 const efforts: Record<AIProvider, string[]> = {
     claude: ['', 'low', 'medium', 'high', 'xhigh', 'max'],
-    kiro: ['', 'low', 'medium', 'high', 'xhigh', 'max'],
     codex: ['', 'minimal', 'low', 'medium', 'high', 'xhigh']
 };
 export function aiProvider(value: unknown): AIProvider {
-    if (!providers.includes(value as AIProvider)) { throw new Error('Choose Claude, Kiro or Codex.'); }
+    if (!providers.includes(value as AIProvider)) { throw new Error('Choose Claude or Codex.'); }
     return value as AIProvider;
 }
 export function validateAIConfig(config: AIConfig): AIConfig {
@@ -30,6 +33,13 @@ export function validateAIConfig(config: AIConfig): AIConfig {
         throw new Error('Use a model ID or leave Model empty for the CLI default.');
     }
     if (!efforts[config.provider].includes(config.effort)) { throw new Error('Unsupported effort for this provider. Check Remarp AI settings.'); }
+    const modelProvider = config.modelProvider ?? '', awsRegion = config.awsRegion ?? '';
+    if (typeof modelProvider !== 'string' || (modelProvider && !/^[a-z][a-z0-9_-]{0,63}$/.test(modelProvider))) {
+        throw new Error('Codex model provider must be a configured provider ID such as amazon-bedrock, or empty.');
+    }
+    if (typeof awsRegion !== 'string' || (awsRegion && !/^[a-z]{2}(?:-[a-z]+)+-\d$/.test(awsRegion))) {
+        throw new Error('AWS region must look like us-east-1, or be empty.');
+    }
     if (!Number.isInteger(config.timeoutSeconds) || config.timeoutSeconds < 10 || config.timeoutSeconds > 1800) {
         throw new Error('AI timeout must be 10–1,800 seconds.');
     }
@@ -48,7 +58,7 @@ export function aiRequest(source: string, request: unknown): string {
 /** Files written here are private and temporary, never in the presentation project. */
 export function prepareAI(config: AIConfig, prompt: string, directory: string): { args: string[]; stdin: string } {
     validateAIConfig(config);
-    let args: string[], stdin = prompt;
+    let args: string[]; const stdin = prompt;
     if (config.provider === 'claude') {
         args = ['--print', '--output-format', 'json', '--no-session-persistence', '--safe-mode', '--tools', '',
             '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}'];
@@ -56,31 +66,23 @@ export function prepareAI(config: AIConfig, prompt: string, directory: string): 
         args = ['exec', '--sandbox', 'read-only', '--ephemeral', '--ignore-user-config', '--ignore-rules', '--skip-git-repo-check',
             '--disable', 'shell_tool', '--disable', 'unified_exec', '--disable', 'hooks',
             '-c', 'web_search="disabled"', '--color', 'never', '--output-last-message', path.join(directory, 'response.md')];
+        // --ignore-user-config hides ~/.codex/config.toml, so a non-default model provider is passed explicitly.
+        // Both values were validated above and cannot carry quotes or whitespace.
+        if (config.modelProvider) {
+            args.push('-c', `model_provider=${JSON.stringify(config.modelProvider)}`);
+            if (config.modelProvider === 'amazon-bedrock' && config.awsRegion) {
+                args.push('-c', `model_providers.amazon-bedrock.aws.region=${JSON.stringify(config.awsRegion)}`);
+            }
+        }
     } else {
-        // Kiro versions differ on stdin support. A configured resource avoids putting
-        // private source in argv, without granting a file-read or shell tool.
-        const name = 'remarp-slide-' + randomBytes(8).toString('hex');
-        const agents = path.join(directory, '.kiro', 'agents'); fs.mkdirSync(agents, { recursive: true, mode: 0o700 });
-        fs.writeFileSync(path.join(directory, 'request.txt'), prompt, { mode: 0o600 });
-        fs.writeFileSync(path.join(agents, name + '.json'), JSON.stringify({ name,
-            description: 'Return a replacement Remarp slide from the supplied request resource.',
-            prompt: 'Process only request.txt. Return replacement Remarp source only. Do not use tools.',
-            tools: [], resources: [pathToFileURL(path.join(directory, 'request.txt')).href],
-            mcpServers: {}, includeMcpJson: false, hooks: []
-        }), { mode: 0o600 });
-        fs.mkdirSync(path.join(directory, '.kiro', 'settings'), { recursive: true, mode: 0o700 });
-        fs.writeFileSync(path.join(directory, '.kiro', 'settings', 'cli.json'), JSON.stringify({
-            'chat.disableInheritingDefaultResources': true, 'chat.enableKnowledge': false, 'chat.enableCodeIntelligence': false
-        }), { mode: 0o600 });
-        args = ['chat', '--agent', name, '--no-interactive', '--output-format', 'stream-json', '--wrap', 'never'];
-        stdin = '';
+        throw new Error('Choose Claude or Codex.');
     }
     if (config.model) { args.push('--model', config.model); }
     if (config.effort) {
         if (config.provider === 'codex') { args.push('-c', `model_reasoning_effort=${JSON.stringify(config.effort)}`); }
         else { args.push('--effort', config.effort); }
     }
-    args.push(config.provider === 'codex' ? '-' : config.provider === 'kiro' ? 'Perform the edit specified in the request.txt resource.' : '');
+    args.push(config.provider === 'codex' ? '-' : '');
     // Claude reads piped input with no positional prompt.
     if (config.provider === 'claude') { args.pop(); }
     return { args, stdin };
@@ -101,35 +103,7 @@ export function aiResponse(provider: AIProvider, stdout: string, directory: stri
         }
         value = fs.readFileSync(file, 'utf8');
     } else {
-        value = '';
-        let finished = false;
-        if (/no agent with name|Falling back to user specified default|Json supplied at .* is invalid/i.test(stdout)) {
-            throw new Error('Kiro ignored the restricted agent and fell back to its default agent. Update the CLI and retry.');
-        }
-        for (const line of stdout.split(/\r?\n/).filter(s => s.trim())) {
-            let event: any;
-            // Warnings and banners are skipped; success still requires runFinished.
-            try { event = JSON.parse(line); } catch { continue; }
-            if (!event || typeof event !== 'object') { continue; }
-            // ACP session updates are the only accepted text: reasoning, tool
-            // results, banners and diagnostics must never become slide source.
-            const update = event.data?.update || event.params?.update || event.update || event;
-            if (update.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text' && typeof update.content.text === 'string') {
-                value += update.content.text;
-            }
-            if (event.type === 'runFinished') {
-                if (event.data?.status !== 'success' || event.data?.stopReason !== 'end_turn') {
-                    throw new Error('Kiro did not complete the request successfully.');
-                }
-                finished = true;
-                if (!event.data.finalTextTruncated && typeof event.data.finalText === 'string') { value = event.data.finalText; }
-            }
-            if (event.type === 'error' || event.error || /interrupted|cancelled|refused|error/.test(event.type || '') ||
-                (event.result?.stopReason && event.result.stopReason !== 'end_turn')) {
-                throw new Error('Kiro did not complete the request. Check CLI login, model and usage limits.');
-            }
-        }
-        if (!finished) { throw new Error('Kiro stream ended without a successful runFinished event. Update the CLI and retry.'); }
+        throw new Error('Choose Claude or Codex.');
     }
     value = value.trim();
     const fenced = /^```(?:remarp|markdown|md)?\s*\r?\n([\s\S]*?)\r?\n```$/i.exec(value);
@@ -143,7 +117,7 @@ export function aiResponse(provider: AIProvider, stdout: string, directory: stri
 function failure(provider: AIProvider, stderr: string): Error {
     // Never surface raw CLI output: it may echo slide data, prompts or credentials.
     if (/not logged in|authentication|unauthorized|login|api.key|401/i.test(stderr)) {
-        return new Error(`${provider}: authentication failed. Authenticate this CLI in the code-server terminal (Kiro may require KIRO_API_KEY).`);
+        return new Error(`${provider}: authentication failed. Authenticate this CLI in the code-server terminal.`);
     }
     if (/unexpected argument|unknown option|unrecognized|invalid.*effort/i.test(stderr)) {
         return new Error(`${provider}: CLI rejected an option. Update the CLI or choose a supported model/effort in Remarp AI settings.`);
@@ -186,9 +160,6 @@ export function startAI(config: AIConfig, prompt: string): AIJob {
                     if (reason) { throw reason; }
                     if (cancelled) { throw new Error('AI request cancelled — source unchanged.'); }
                     if (code !== 0) { throw failure(config.provider, stderr); }
-                    if (config.provider === 'kiro' && config.model && /(?:model[^\n]*(?:unavailable|not available|could not|cannot|failed|unable)|(?:could not|cannot|failed|unable)[^\n]*model)/i.test(stderr)) {
-                        throw new Error('Kiro could not use the configured model. Choose an available model; fallback output was discarded.');
-                    }
                     resolve(aiResponse(config.provider, stdout, directory));
                 } catch (error) { reject(error); }
                 finally { fs.rmSync(directory, { recursive: true, force: true }); }

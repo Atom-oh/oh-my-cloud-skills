@@ -2,7 +2,7 @@
   "name": "remarp-vscode",
   "displayName": "Remarp Slides",
   "description": "Author reactive presentations with the remarp markdown format",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "publisher": "aws-cloud-skills",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -137,7 +137,6 @@
           "type": "string",
           "enum": [
             "claude",
-            "kiro",
             "codex"
           ],
           "default": "claude",
@@ -174,35 +173,25 @@
           "default": "",
           "description": "claude reasoning effort. Empty uses the CLI default. Supported levels depend on the selected model and CLI version."
         },
-        "remarp.ai.kiro.executable": {
-          "type": "string",
-          "default": "kiro-cli",
-          "scope": "machine",
-          "description": "kiro CLI command name or absolute executable path on the extension host. Not a shell command. Requires a current CLI supporting the headless flags."
-        },
-        "remarp.ai.kiro.model": {
-          "type": "string",
-          "default": "",
-          "description": "kiro model ID or alias. Empty uses the CLI default. Available models depend on your provider account; no shared catalog is assumed."
-        },
-        "remarp.ai.kiro.effort": {
-          "type": "string",
-          "enum": [
-            "",
-            "low",
-            "medium",
-            "high",
-            "xhigh",
-            "max"
-          ],
-          "default": "",
-          "description": "kiro reasoning effort. Empty uses the CLI default. Supported levels depend on the selected model and CLI version."
-        },
         "remarp.ai.codex.executable": {
           "type": "string",
           "default": "codex",
           "scope": "machine",
           "description": "codex CLI command name or absolute executable path on the extension host. Not a shell command. Requires a current CLI supporting the headless flags."
+        },
+        "remarp.ai.codex.modelProvider": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "pattern": "^$|^[a-z][a-z0-9_-]{0,63}$",
+          "description": "Codex model provider ID, for example amazon-bedrock. Empty uses Codex's default login. Needed when Codex authenticates through a configured model provider, because Remarp runs Codex with --ignore-user-config."
+        },
+        "remarp.ai.codex.awsRegion": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "pattern": "^$|^[a-z]{2}(?:-[a-z]+)+-\\d$",
+          "description": "AWS region for the amazon-bedrock Codex model provider, for example us-east-1. Used only when the model provider is amazon-bedrock."
         },
         "remarp.ai.codex.model": {
           "type": "string",

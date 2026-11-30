@@ -192,7 +192,7 @@ def smoke(page, workspace, entry, synthetic, artifacts):
     if synthetic:
         # Deterministic providers run on the real Extension Host, not in the browser.
         # No external API or authentication is needed for this integration fixture.
-        for provider in ['claude', 'kiro', 'codex']:
+        for provider in ['claude', 'codex']:
             shell.locator('#aiProvider').select_option(provider)
             shell.locator('#prompt').fill('Improve the First body')
             shell.locator('#generateAI').click()
@@ -284,26 +284,20 @@ def main():
         fake_ai.write_text("""#!/usr/bin/env python3
 import json, pathlib, sys, time
 args = sys.argv[1:]
-if args[0] == 'chat':
-    request = pathlib.Path('request.txt').read_text()
-else:
-    request = sys.stdin.read()
+request = sys.stdin.read()
 data = json.loads(request.split('\\n', 1)[1])
 if data['request'].startswith('Wait'):
     time.sleep(3)
 source = data['source'].replace('First body', 'Headless host candidate')
 if args[0] == 'exec':
     pathlib.Path(args[args.index('--output-last-message') + 1]).write_text(source)
-elif args[0] == 'chat':
-    print(json.dumps({'type': 'sessionUpdate', 'data': {'update': {'sessionUpdate': 'agent_message_chunk', 'content': {'type': 'text', 'text': source}}}}))
-    print(json.dumps({'type': 'runFinished', 'data': {'status': 'success', 'stopReason': 'end_turn', 'finalText': source, 'finalTextTruncated': False}}))
 else:
     print(json.dumps({'type': 'result', 'result': source}))
 """)
         fake_ai.chmod(0o700)
         (user / 'settings.json').write_text(json.dumps({
             'remarp.buildScriptPath': str(args.compiler.resolve()),
-            **{f'remarp.ai.{provider}.executable': str(fake_ai) for provider in ['claude', 'kiro', 'codex']},
+            **{f'remarp.ai.{provider}.executable': str(fake_ai) for provider in ['claude', 'codex']},
             'workbench.startupEditor': 'none', 'extensions.autoCheckUpdates': False,
             'extensions.autoUpdate': False, 'telemetry.telemetryLevel': 'off',
             'chat.disableAIFeatures': True, 'files.autoSave': 'off',

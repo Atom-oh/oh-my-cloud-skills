@@ -27,20 +27,10 @@ test('Codex is ephemeral read-only with isolated config, tools disabled and prov
  assert.ok(!p.args.some(x=>x.includes('dangerously')||x.includes('full-auto')));
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
-test('Kiro supplies private source as a resource, not argv, and grants no tools or MCP',()=>{
- const root=temp();try{const p=prepareAI(config('kiro','kiro-cli',{effort:'low'}),'PRIVATE_SOURCE',root);
- assert.ok(!p.args.includes('--trust-tools='));assert.ok(!p.args.some(x=>x.includes('PRIVATE_SOURCE')));assert.equal(p.stdin,'');
- const agent=JSON.parse(fs.readFileSync(path.join(root,'.kiro/agents',fs.readdirSync(path.join(root,'.kiro/agents'))[0])));
- assert.deepEqual(agent.tools,[]);assert.equal(agent.includeMcpJson,false);assert.deepEqual(agent.mcpServers,{});assert.deepEqual(agent.hooks,[]);assert.match(agent.resources[0],/request.txt$/);
- assert.equal(fs.readFileSync(path.join(root,'request.txt'),'utf8'),'PRIVATE_SOURCE');assert.equal(fs.statSync(path.join(root,'request.txt')).mode&0o777,0o600);
- }finally{fs.rmSync(root,{recursive:true,force:true});}
-});
 test('only final provider text becomes a candidate, not reasoning or tool output',()=>{
  const root=temp();try{
  assert.equal(aiResponse('claude',JSON.stringify({type:'result',result:'```md\n## New\n```'}),root),'## New\n');
  assert.throws(()=>aiResponse('claude',JSON.stringify({type:'result',is_error:true,result:'## Bad'}),root));
- const text=[{params:{update:{sessionUpdate:'agent_thought_chunk',content:{type:'text',text:'hidden'}}}},{params:{update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'## 결과'}}}}].concat([{type:'runFinished',data:{status:'success',stopReason:'end_turn'}}]).map(JSON.stringify).join('\n');
- assert.equal(aiResponse('kiro',text,root),'## 결과\n');assert.throws(()=>aiResponse('kiro','banner',root));assert.throws(()=>aiResponse('kiro',text+'\n'+JSON.stringify({error:'failed'}),root));
  fs.writeFileSync(path.join(root,'response.md'),'## Codex');assert.equal(aiResponse('codex','progress text ignored',root),'## Codex\n');
  for(const source of ['','---\nremarp: true\n---\n## New','x'.repeat(100001)])assert.throws(()=>aiResponse('claude',JSON.stringify({type:'result',result:source}),root));
  }finally{fs.rmSync(root,{recursive:true,force:true});}
@@ -52,12 +42,10 @@ test('runner uses a private scratch cwd, preserves UTF-8, cleans up and never st
  const cwd=fs.readFileSync(path.join(root,'cwd'),'utf8');assert.notEqual(cwd,root);assert.ok(!fs.existsSync(cwd));assert.ok(!fs.existsSync('/tmp/remarp-AI-unsafe'));
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
-test('Codex runner reads the final-message file; Kiro runner reads only ACP message chunks',async()=>{
+test('Codex runner reads the final-message file',async()=>{
  const root=temp();try{
  const codex=fake(root,`const a=process.argv;require('fs').writeFileSync(a[a.indexOf('--output-last-message')+1],'## Codex');`);
  assert.equal(await startAI(config('codex',codex),'data').result,'## Codex\n');
- const kiro=fake(root,`require('fs').writeSync(1,[{type:'sessionUpdate',data:{update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'## Kiro'}}}},{type:'runFinished',data:{status:'success',stopReason:'end_turn',finalText:'## Kiro',finalTextTruncated:false}}].map(JSON.stringify).join('\\n'));`);
- assert.equal(await startAI(config('kiro',kiro),'data').result,'## Kiro\n');
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 test('missing CLI and nonzero failure do not expose raw credentials or prompts',async()=>{
@@ -80,24 +68,6 @@ test('oversized output terminates the CLI rather than buffering unbounded conten
 test('timeout kills a nonresponsive CLI without accepting partial output',async()=>{
  const root=temp();try{const cli=fake(root,`require('fs').writeSync(1,'{"type":"result"');process.on('SIGTERM',()=>{});setInterval(()=>{},1000);`);await assert.rejects(startAI(config('claude',cli),'data').result,/timed out/);}finally{fs.rmSync(root,{recursive:true,force:true});}
 });
-test('Kiro requires a successful completion event and ignores reasoning and truncated final metadata',()=>{
- const root=temp();try{
- const chunk={type:'sessionUpdate',data:{update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'## Good'}}}};
- assert.throws(()=>aiResponse('kiro',JSON.stringify(chunk),root),/without a successful/);
- const end={type:'runFinished',data:{status:'success',stopReason:'end_turn',finalText:'## Truncated',finalTextTruncated:true}};
- assert.equal(aiResponse('kiro',[chunk,end].map(JSON.stringify).join('\n'),root),'## Good\n');
- end.data.status='interrupted';assert.throws(()=>aiResponse('kiro',[chunk,end].map(JSON.stringify).join('\n'),root));
- }finally{fs.rmSync(root,{recursive:true,force:true});}
-});
-test('Kiro skips non-JSON and non-object lines but rejects agent fallback and streams without runFinished',()=>{
- const root=temp();try{
- const ok=[{type:'sessionUpdate',data:{update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'## Good'}}}},{type:'runFinished',data:{status:'success',stopReason:'end_turn'}}].map(JSON.stringify).join('\n');
- assert.equal(aiResponse('kiro','WARNING: update available\n'+ok,root),'## Good\n');
- assert.equal(aiResponse('kiro','null\n42\n"text"\n'+ok,root),'## Good\n');
- assert.throws(()=>aiResponse('kiro','Falling back to user specified default\n'+ok,root),/fell back/);
- assert.throws(()=>aiResponse('kiro','WARNING: update available\nbanner text',root),/without a successful/);
- }finally{fs.rmSync(root,{recursive:true,force:true});}
-});
 test('Codex response rejects symlinks and non-regular files without reading them',()=>{
  const root=temp();try{const file=path.join(root,'response.md');fs.mkdirSync(file);assert.throws(()=>aiResponse('codex','',root),/bounded/);fs.rmdirSync(file);fs.symlinkSync('/dev/null',file);assert.throws(()=>aiResponse('codex','',root),/bounded/);}finally{fs.rmSync(root,{recursive:true,force:true});}
 });
@@ -109,4 +79,24 @@ test('POSIX cancellation kills an inherited child process as well as its parent'
  const job=startAI(config('claude',cli),'data');for(let n=0;n<100&&!fs.existsSync(started);n++)await new Promise(r=>setTimeout(r,10));assert.ok(fs.existsSync(started));
  job.cancel();await assert.rejects(job.result,/cancelled/);await new Promise(r=>setTimeout(r,1200));assert.ok(!fs.existsSync(late));
  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+test('retired and unknown providers are rejected by the adapter',()=>{
+ for(const p of ['kiro','gemini'])assert.throws(()=>aiProvider(p));assert.throws(()=>validateAIConfig(config('kiro','kiro-cli')));
+});
+test('Codex passes an explicit model provider and Bedrock region only when configured',()=>{
+ const root=temp();try{
+ const none=prepareAI(config('codex'),'x',root).args;assert.ok(!none.some(a=>a.startsWith('model_provider')||a.startsWith('model_providers')));assert.ok(none.includes('--ignore-user-config'));
+ const p=prepareAI(config('codex','codex',{model:'m',modelProvider:'amazon-bedrock',awsRegion:'us-east-1'}),'x',root).args;
+ assert.ok(p.includes('--ignore-user-config'));assert.equal(p[p.indexOf('model_provider="amazon-bedrock"')-1],'-c');
+ assert.ok(p.includes('model_providers.amazon-bedrock.aws.region="us-east-1"'));assert.equal(p[p.indexOf('--model')+1],'m');assert.equal(p.at(-1),'-');
+ const q=prepareAI(config('codex','codex',{modelProvider:'amazon-bedrock'}),'x',root).args;assert.ok(q.includes('model_provider="amazon-bedrock"'));assert.ok(!q.some(a=>a.includes('aws.region')));
+ const r=prepareAI(config('codex','codex',{modelProvider:'custom_1',awsRegion:'us-east-1'}),'x',root).args;assert.ok(r.includes('model_provider="custom_1"'));assert.ok(!r.some(a=>a.includes('aws.region')));
+ const s=prepareAI(config('codex','codex',{awsRegion:'us-east-1'}),'x',root).args;assert.ok(!s.some(a=>a.includes('model_provider')||a.includes('aws.region')));
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+test('Codex model provider and AWS region reject quotes, spaces and TOML injection',()=>{
+ for(const modelProvider of ['x"; y','Bedrock','a b','1abc','amazon-bedrock"\nfoo="bar','a'.repeat(65),'x=y'])assert.throws(()=>validateAIConfig(config('codex','codex',{modelProvider})),/model provider/);
+ for(const awsRegion of ['us-east-1"','us east 1','US-EAST-1','us-east','x"; y','us-east-1\n'])assert.throws(()=>validateAIConfig(config('codex','codex',{modelProvider:'amazon-bedrock',awsRegion})),/region/);
+ assert.doesNotThrow(()=>validateAIConfig(config('codex','codex',{modelProvider:'amazon-bedrock',awsRegion:'ap-northeast-2'})));
+ assert.doesNotThrow(()=>validateAIConfig(config('codex','codex',{modelProvider:'',awsRegion:''})));
 });

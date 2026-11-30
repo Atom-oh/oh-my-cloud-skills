@@ -33,11 +33,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the note strings and so also work on decks compiled by `remarp_to_slides.py`; `measure_deck.py`
   `STEP_MARKS` (the `↓` count in a slide's notes versus the Down presses it really takes).
 - Add explicit headless AI generation to Remarp extension 0.3.0 Design Studio,
-  defaulting to Claude with selectable Kiro/Codex and provider-specific executable,
+  defaulting to Claude with selectable Codex and provider-specific executable,
   model and effort settings, plus a shared timeout. Bound private request context, support
   cancellation/stale-result rejection, and compile a candidate plus read-only diff
   before explicit Apply. Retain the clipboard workflow; no automatic source saving
   or AI calls on opening Studio.
+
+### Changed
+
+- Remove Kiro from Remarp extension AI generation (extension 0.3.1): the providers are
+  Claude (default) and Codex, the `remarp.ai.kiro.*` settings are gone, and a stale
+  `remarp.ai.provider: "kiro"` falls back to Claude. Codex can use a configured model
+  provider such as Amazon Bedrock through the new machine-scoped
+  `remarp.ai.codex.modelProvider` and `remarp.ai.codex.awsRegion` settings, which pass
+  explicit `-c` overrides while `--ignore-user-config` stays in force.
 
 ### Fixed
 

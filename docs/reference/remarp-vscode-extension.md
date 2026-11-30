@@ -68,7 +68,7 @@ complex domain-specific language (DSL) and arbitrary DOM/layout operations are n
 resolve to actual hyphenated renderer IDs. Canvas drags account for both editor and
 Canvas scales; pointer release commits once and Escape cancels.
 
-AI uses either explicit headless generation (Claude by default; Kiro or Codex selectable)
+AI uses either explicit headless generation (Claude by default; Codex selectable)
 or clipboard handoff with pasted replacement source. Both produce a candidate that is
 compiled and shown as a read-only virtual-document diff before Apply/Reject. Source changes
 expire proposals, cancellation is honored and stale results are discarded; nothing calls a
