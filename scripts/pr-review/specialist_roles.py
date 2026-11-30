@@ -9,9 +9,6 @@ import sys
 
 ROLES = {
     "codex": ("correctness", "Trace changed code, data flow, edge cases, tests and regressions."),
-    "kiro-opus": ("aws", "Check AWS infrastructure, IAM, network, secrets and applicable security/privacy boundaries."),
-    "kiro-gpt": ("operations", "Check deployment, recovery, observability, resource lifecycle, budgets and operational documentation."),
-    "kiro-glm": ("contracts", "Check API/schema/configuration compatibility, documentation promises and integration boundaries."),
 }
 
 
@@ -72,17 +69,11 @@ def model_family(tag, model):
         return "openai"
     if "claude" in model:
         return "anthropic"
-    if model.startswith("glm-"):
-        return "zhipu"
     return "unknown"
 
 
-def assignments(codex_enabled, kiro_cells):
+def assignments(codex_enabled):
     cells = [("codex", "default")] if codex_enabled else []
-    for line in kiro_cells.splitlines():
-        if line.strip():
-            model, tag = line.rsplit(":", 1)
-            cells.append((tag, model))
     result = [{"tag": tag, "role": ROLES[tag][0], "model": model,
                "family": model_family(tag, model)} for tag, model in cells]
     if not result or len({r["role"] for r in result}) != len(result):
@@ -105,7 +96,7 @@ def main():
     if args.command == "prompt":
         print(role_prompt(args.tag, args.context.read_text()), end="")
     elif args.command == "manifest":
-        print(json.dumps(assignments(args.codex_enabled == "1", sys.stdin.read()), indent=2))
+        print(json.dumps(assignments(args.codex_enabled == "1"), indent=2))
     else:
         roles = json.loads(args.manifest.read_text())
         families = {r["family"] for r in roles} - {"unknown"}

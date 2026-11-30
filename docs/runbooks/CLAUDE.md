@@ -9,8 +9,8 @@ This repository ships the registered plugins for Claude Code and Codex. Plugin
 releases have no application-server or database migration lifecycle. The public
 guide's Node Web Function, authentication and quota store are documented in
 `../../doc-sites/infra/README.md`. `plugin-release.md` covers releases; CI review
-operations live in `../ci-pr-review-runbook.md`. Kiro startup, no-tools-agent and
-quota diagnostics are in `pr-review-panel.md`.
+operations live in `../ci-pr-review-runbook.md`. Provider-failure diagnostics and coverage
+reporting for the Codex reviewer panel are in `pr-review-panel.md`.
 
 Release procedures must cover all registered Claude manifests, all registered Codex manifests,
 both marketplaces, generated-output freshness and the shared `v{version}` tag.

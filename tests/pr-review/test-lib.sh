@@ -150,7 +150,7 @@ cat > "$MEM_SECTIONS" <<'EOF'
 ## 패널 셀 판단 질
 | 셀 | 판단 질 |
 |----|--------|
-| kiro-cell | low-signal |
+| codex-cell | low-signal |
 
 ## 다음 리뷰 지침
 - always verify the file-based cap idiom
@@ -159,7 +159,7 @@ MEM_SEC_RC=0
 MEM_SEC_OUT="$(memory_excerpt "$MEM_SECTIONS")" || MEM_SEC_RC=$?
 MEM_SEC_OK=1
 case "$MEM_SEC_OUT" in *"패널 셀 판단 질"*) MEM_SEC_OK=0 ;; esac
-case "$MEM_SEC_OUT" in *"kiro-cell"*) MEM_SEC_OK=0 ;; esac
+case "$MEM_SEC_OUT" in *"codex-cell"*) MEM_SEC_OK=0 ;; esac
 case "$MEM_SEC_OUT" in *"반복 진짜 문제"*) : ;; *) MEM_SEC_OK=0 ;; esac
 case "$MEM_SEC_OUT" in *"SIGPIPE trap keeps recurring"*) : ;; *) MEM_SEC_OK=0 ;; esac
 case "$MEM_SEC_OUT" in *"다음 리뷰 지침"*) : ;; *) MEM_SEC_OK=0 ;; esac
@@ -185,7 +185,7 @@ cat > "$MEM_SECTIONS_EN" <<'EOF'
 ## Panel-cell judgment quality (cumulative)
 | cell | unsupported |
 |----|--------|
-| kiro-cell | low-signal |
+| codex-cell | low-signal |
 
 ## Next-review guidance
 - always verify the file-based cap idiom
@@ -194,7 +194,7 @@ MEM_SEC_EN_RC=0
 MEM_SEC_EN_OUT="$(memory_excerpt "$MEM_SECTIONS_EN")" || MEM_SEC_EN_RC=$?
 MEM_SEC_EN_OK=1
 case "$MEM_SEC_EN_OUT" in *"Panel-cell judgment quality"*) MEM_SEC_EN_OK=0 ;; esac
-case "$MEM_SEC_EN_OUT" in *"kiro-cell"*) MEM_SEC_EN_OK=0 ;; esac
+case "$MEM_SEC_EN_OUT" in *"codex-cell"*) MEM_SEC_EN_OK=0 ;; esac
 case "$MEM_SEC_EN_OUT" in *"Recurring real issues"*) : ;; *) MEM_SEC_EN_OK=0 ;; esac
 case "$MEM_SEC_EN_OUT" in *"SIGPIPE trap keeps recurring"*) : ;; *) MEM_SEC_EN_OK=0 ;; esac
 case "$MEM_SEC_EN_OUT" in *"Next-review guidance"*) : ;; *) MEM_SEC_EN_OK=0 ;; esac

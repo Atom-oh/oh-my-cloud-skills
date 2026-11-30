@@ -19,18 +19,6 @@ COVERAGE_NOTICE=""
 if [ -s "$WORK/degraded-models.txt" ]; then
   COVERAGE_NOTICE+="- Configured reviewer(s) did not respond: $(tr '\n' ',' < "$WORK/degraded-models.txt" | sed 's/,$//; s/,/, /g')."$'\n'
 fi
-if [ -s "$WORK/kiro-preflight.flag" ]; then
-  COVERAGE_NOTICE+="- Kiro preflight failed: $(tr '\n' ' ' < "$WORK/kiro-preflight.flag" | sed 's/ *$//'). No Kiro cell received PR input."$'\n'
-fi
-if [ -s "$WORK/kiro-quota.flag" ]; then
-  COVERAGE_NOTICE+="- Kiro request quota exhausted: $(tr '\n' ' ' < "$WORK/kiro-quota.flag" | sed 's/ *$//')."$'\n'
-fi
-if [ -s "$WORK/kiro-agent-fallback.flag" ]; then
-  COVERAGE_NOTICE+="- Kiro no-tools contract violated: $(tr '\n' ' ' < "$WORK/kiro-agent-fallback.flag" | sed 's/ *$//'). Its response was discarded."$'\n'
-fi
-if [ -f "$WORK/kiro-diff-truncated.flag" ]; then
-  COVERAGE_NOTICE+="- Kiro's copy of the diff was truncated (exceeded KIRO_DIFF_CAP); it reviewed only a prefix."$'\n'
-fi
 if [ -f "$WORK/diff-truncated.flag" ]; then
   COVERAGE_NOTICE+="- The shared diff was truncated before any reviewer, including you, saw it$(
     [ -s "$WORK/diff-truncated.flag" ] && printf ' (%s)' "$(cat "$WORK/diff-truncated.flag")"
@@ -386,40 +374,6 @@ fi
 if [ -s "$WORK/degraded-models.txt" ]; then
   DEGRADED="$(tr '\n' ',' < "$WORK/degraded-models.txt" | sed 's/,$//; s/,/, /g')"
   { echo "**Review coverage incomplete**: [$DEGRADED] did not respond. The chair was informed of this gap before deciding (ADR-026); its verdict above governs."
-    echo ""
-    cat "$OUT"
-  } > "$OUT.tmp" && mv "$OUT.tmp" "$OUT"
-fi
-
-# Startup failure means no PR input reached Kiro; show the diagnostic separately.
-if [ -s "$WORK/kiro-preflight.flag" ]; then
-  PREFLIGHT_DETAIL="$(tr '\n' ' ' < "$WORK/kiro-preflight.flag" | sed 's/ *$//')"
-  { echo "**Kiro preflight failed**: $PREFLIGHT_DETAIL Kiro reviews did not start because the no-tools check failed. See docs/runbooks/pr-review-panel.md."
-    echo ""
-    cat "$OUT"
-  } > "$OUT.tmp" && mv "$OUT.tmp" "$OUT"
-fi
-
-# Quota evidence explains missing coverage; it never substitutes for a review.
-if [ -s "$WORK/kiro-quota.flag" ]; then
-  QUOTA_DETAIL="$(tr '\n' ' ' < "$WORK/kiro-quota.flag" | sed 's/ *$//')"
-  { echo "**Kiro request quota exhausted**: $QUOTA_DETAIL Resolve the account limit before retrying; required review coverage remains incomplete. See docs/runbooks/pr-review-panel.md."
-    echo ""
-    cat "$OUT"
-  } > "$OUT.tmp" && mv "$OUT.tmp" "$OUT"
-fi
-
-# A fallback may return plausible text with exit 0; its response is discarded.
-if [ -s "$WORK/kiro-agent-fallback.flag" ]; then
-  AGENTFAIL_DETAIL="$(tr '\n' ' ' < "$WORK/kiro-agent-fallback.flag" | sed 's/ *$//')"
-  { echo "**Kiro no-tools contract violated**: $AGENTFAIL_DETAIL Responses were discarded because the CLI fell back to its default agent. Verify the CLI version and agent schema; see docs/runbooks/pr-review-panel.md."
-    echo ""
-    cat "$OUT"
-  } > "$OUT.tmp" && mv "$OUT.tmp" "$OUT"
-fi
-
-if [ -f "$WORK/kiro-diff-truncated.flag" ]; then
-  { echo "**Kiro diff truncated**: input exceeded KIRO_DIFF_CAP. Kiro reviewed only a prefix; the chair was informed of this gap before deciding (ADR-026); its verdict above governs."
     echo ""
     cat "$OUT"
   } > "$OUT.tmp" && mv "$OUT.tmp" "$OUT"

@@ -36,7 +36,7 @@ GitHub configuration; do not infer its current state from this document.
    the freshness gate, not the review, verifies those copies. Nothing is dropped by the ordering.
 4. With `ROLE_REVIEW=1`, the workflow creates one common FULL context and adds one
    distinct specialist prompt per configured peer. The supplied diff arrives on
-   stdin or as embedded text; Kiro receives no file tools. Base facts
+   stdin or as embedded text; reviewers receive no file tools. Base facts
    describe base, so a proposed head change may intentionally update them.
 5. `run-panel.sh` records expected/responded cells, failures and truncation evidence.
    `synthesize.sh` supplies the same verified context, diff and peer reports to the
@@ -45,30 +45,12 @@ GitHub configuration; do not infer its current state from this document.
 6. `review_gate.py` validates the final Issues structure and required coverage. The
    final comment is bound to the current HEAD/run; a failed/error gate fails the job.
 
-## Kiro startup and failure diagnostics
-
-This section applies only while a Kiro cell is enabled. The committed defaults enable
-Codex alone (see Configuration and bounds), so no Kiro CLI preflight or review runs.
-
-Kiro cells use the validated `pr-review-notools` agent with no tools, resources or
-MCP servers. A fixed canary request tests each configured model before any Kiro
-cell receives PR input. Every model must return exactly `NO_TOOLS` with successful
-CLI completion and no fallback, quota or tool-use diagnostic. Each startup request
-uses `KIRO_PREFLIGHT_TIMEOUT`; it is separate from the review-cell deadline.
-
-Preflight failure withholds all Kiro reviews. Agent fallback discards the affected
-response even when it looks valid. Known monthly/overage account-limit diagnostics stop cell retries
-and explain the missing coverage. A generic service-quota exception alone is not
-classified as account exhaustion; ordinary review retries remain bounded. All existing semantic acceptance rules still apply.
-See [the Kiro panel runbook](runbooks/pr-review-panel.md) for diagnosis and the
-historical CLI assumptions behind the mechanism.
-
 ## Decision contract
 
 - `PENDING`: review is not complete. A previous result does not approve this HEAD.
 - `PASSED`: final Critical/Major sections are explicitly empty and the chair
   completed successfully. Since ADR-026, the chair is told about any degraded
-  coverage (a failed Kiro cell, a truncated diff, a coverage collapse) *before*
+  coverage (a failed reviewer cell, a truncated diff, a coverage collapse) *before*
   deciding, via `synthesize.sh`'s `=== REVIEW COVERAGE STATUS ===` block, and
   reaching PASS despite a listed gap requires the chair to state why in its
   Summary; the gate no longer independently re-checks coverage completeness.
@@ -120,10 +102,6 @@ existing fallback chair runs as before, unless the retry ended in a terminal pro
 failure, in which case the fallback is skipped exactly as after a terminal primary
 failure. There is exactly one retry. A discarded retry leaves a content-free notice in
 the step log, and the fallback warning names the attempt and cap that last failed.
-The legacy Kiro CLI can render away Markdown code markers, so Kiro is asked for
-narrative findings and plain path/line references, without code snippets or inline
-markup. This preserves its AWS/operations review responsibility and avoids guessing
-which missing markers the renderer removed. Model IDs, engine flags and budgets stay fixed.
 
 A claim needs a concrete trigger, affected path and verified consequence. Shared or
 previously shipped code is not exempt if the PR exposes a real defect. Source skills,
@@ -143,11 +121,10 @@ The production workflow requires exactly one FULL input; legacy helper tests may
 use multiple lenses without `ROLE_REVIEW=1`.
 Do not infer active membership from old ADR examples or a fixed model-count label.
 Codex explicitly requests `global.openai.gpt-6-astra` while retaining the runner's
-existing provider configuration. The committed defaults enable Codex only: the Kiro Opus, Kiro GPT and Kiro GLM cells
-stay defined and disabled, so re-enabling one is a reviewed change to the defaults. A
-re-enabled Kiro GPT cell requests `gpt-5.6-sol`; Kiro model IDs come from the
-validated panel configuration. Provider catalogs are
-independent and their strings need not match.
+existing provider configuration. Codex is the only reviewer cell. The former Kiro cells
+were retired; a stale `kiro-*` entry in the defaults or the local override is ignored
+with a `retired cell` warning. Provider catalogs are independent and their strings need
+not match.
 
 The workflow's region/endpoint and chair configuration, `run-panel.sh` deadline/input
 limits, and `synthesize.sh` output/timeout limits are authoritative. Do not restate
@@ -159,11 +136,10 @@ reducing/splitting input or diagnosing the failed provider; never raise/disable 
 merely to make a degraded panel look complete. Every enabled required reviewer is
 still expected to finish; a reviewer that doesn't is reported to the chair (ADR-026)
 as fact, not silently hidden, even though it no longer mechanically fails the check.
-Intentional roster changes need owner-approved configuration review; do not drop Kiro
-Opus or another cell just to avoid a finding. The Kiro cells were disabled by default at
-the repository owner's request, not because of a finding. A single remaining vendor triggers
-`coverage-severe.flag`, reported to the chair the same way, when a configured vendor
-fails. Intentionally disabled cells are excluded from the expected roster. Specialist
+Intentional roster changes need owner-approved configuration review; do not drop a
+cell just to avoid a finding. Coverage collapse is the case where Codex is dead: it sets
+`coverage-severe.flag`, reported to the chair the same way. Intentionally disabled cells
+are excluded from the expected roster. Specialist
 mode's family-diversity check (`specialist_roles.py gate`) sets the same
 `coverage-severe.flag` on a high-risk diff with fewer than
 two recognized model families for code, configuration, instructions, decisions,
@@ -183,9 +159,6 @@ high-risk diff reports this gap to the chair; the chair's own model is not a pan
 | Configured cell | Role |
 | --- | --- |
 | Codex | Correctness: code/data flow, edge cases, regression tests |
-| Kiro Opus, only if enabled | AWS and security: IAM, networking, secrets, privacy boundaries |
-| Kiro GPT, only if enabled | Operations: deployment, recovery, observability, budgets |
-| Kiro GLM, only if enabled | Contracts: API/schema/configuration and documentation promises |
 
 The adapter does not add providers or override `panel_config.py`. Every enabled
 role receives the same supplied input and must return; another role cannot fill
@@ -195,7 +168,7 @@ The panel keeps `run-panel.sh DIFF LENSES WORK`; chair arguments remain
 
 The chair remains mandatory: peer Markdown is not a structured severity
 attestation sufficient for a clean fast path. L1 checks, context validation,
-per-cell total deadlines, no-tools preflight, fallback/quota checks, truncation
+per-cell total deadlines, fallback/quota checks, truncation
 flags, semantic verdict parsing and HEAD-bound publication remain in force.
 The added role header is included in the 128 KiB per-argument check; oversize
 input fails coverage rather than silently losing text.
@@ -209,17 +182,13 @@ The distributable workflow remains a separate source:
 by its `scripts/review_gate.py`. This adapter changes this repository's configured
 workflow, not that generic template.
 
-Anchored provider diagnostics are checked before accepting panel, startup or chair
+Anchored provider diagnostics are checked before accepting panel or chair
 output, even after exit zero. Model-selection/implicit fallback and account usage
 failures are terminal and retained; a later retry or chair fallback cannot erase
 them. Service throttles retain the existing bounded recovery. Quoted/fenced diff
-examples are not provider failures. These rules apply to Codex and Claude as well
-as Kiro; no retry, time or byte limit is increased.
-
-Startup remains one fail-closed attempt per configured Kiro model within its
-existing timeout; transient startup failure requires a later review run. Bounded
-transient retry/fallback applies to review cells and chairs, not startup. This
-keeps the existing startup request count and execution budgets unchanged.
+examples are not provider failures. These rules apply to Codex and Claude; no retry,
+time or byte limit is increased. See [the panel runbook](runbooks/pr-review-panel.md)
+for provider diagnosis.
 
 
 ## Provider data boundary
