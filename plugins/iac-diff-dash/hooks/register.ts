@@ -80,22 +80,26 @@ function sourceOf(file: string, base: string | null, dir?: string): Source | nul
   return { file, readPath: isAbs(file) ? file : joinDir(cwd, file), cwd }
 }
 
+const hasDotDot = (p: string) => p.split('/').includes('..')
+
 /**
- * The terraform show runs for a binary plan. A file with a directory part runs first
- * as its base name from its own directory (where `.terraform` and the providers
- * usually are), then once in the original form. A base name that would parse as a
- * flag, or a relative directory with no session directory to resolve it, skips the
- * first form.
+ * The terraform show runs for a binary plan. `terraform show` executes the provider
+ * plugins under `.terraform` in its working directory, so it only ever runs in the
+ * session directory (or the observed `dir`), or in a subdirectory of it. A relative
+ * file with a directory part and no `..` segment (in the file or the joined run
+ * directory) runs first as its base name from its own directory, where `.terraform`
+ * usually is, then once in the original form. Anything else (an absolute path, a
+ * `..` segment, a base name that would parse as a flag, no session directory) runs
+ * once in the original form. Symlinks are not resolved: the check is lexical.
  */
 function showRuns(src: Source): ShowRun[] {
   const original: ShowRun = src.cwd !== undefined ? { arg: src.file, cwd: src.cwd } : { arg: src.file }
   const slash = src.file.lastIndexOf('/')
-  if (slash === -1) return [original]
+  if (slash <= 0 || isAbs(src.file) || src.cwd === undefined) return [original]
+  if (hasDotDot(src.file) || hasDotDot(src.cwd)) return [original]
   const name = src.file.slice(slash + 1)
-  const dirPart = src.file.slice(0, slash) || '/'
-  const dir = isAbs(src.file) ? dirPart : src.cwd !== undefined ? joinDir(src.cwd, dirPart) : null
-  if (dir === null || name === '' || name.startsWith('-')) return [original]
-  return [{ arg: name, cwd: dir }, original]
+  if (name === '' || name.startsWith('-')) return [original]
+  return [{ arg: name, cwd: joinDir(src.cwd, src.file.slice(0, slash)) }, original]
 }
 
 /** An error or notice as it may reach the model or a surface: controls removed, one line, capped. */

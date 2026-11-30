@@ -767,13 +767,49 @@ test('a terraform show timeout is not retried', async ($, on) => {
   expect(r.text).toBe('iac: terraform show timed out after 20s')
 })
 
-test('an absolute plan path runs from its directory first', async ($, on) => {
-  const s = stubs(on, { files: { '/plans/a/tfplan': BINARY_PLAN } })
+// terraform show executes providers from .terraform in its cwd: it never runs in a
+// directory outside the session directory (or the observed dir).
+for (const [args, readPath] of [
+  ['/tmp/x/tfplan', '/tmp/x/tfplan'],
+  ['../other/tfplan', '/other/tfplan'],
+  ['infra/../../x/tfplan', '/x/tfplan'],
+] as const) {
+  test(`${args} runs exactly once, from the session directory with the full path`, async ($, on) => {
+    const s = stubs(on, { files: { [readPath]: BINARY_PLAN }, showExit: 1, showStderr: 'Error: Failed to load plugin schemas', surfaces: [] })
 
-  await $.command.run({ command: 'iac-diff', args: '/plans/a/tfplan' })
+    const r = await $.command.run({ command: 'iac-diff', args })
 
-  expect(s.argvs).toEqual([SHOW('tfplan')])
-  expect(s.inits[0]?.cwd).toBe('/plans/a')
+    // The engine normalizes the read path; terraform still gets the path as given.
+    expect(s.reads).toEqual([readPath])
+    expect(s.argvs).toEqual([SHOW(args)])
+    expect(s.inits.map((i) => i?.cwd)).toEqual(['/work'])
+    // One run: no retry hint.
+    expect(r.text).toBe('iac: Error: Failed to load plugin schemas')
+  })
+}
+
+test('observer: a plan under a cd with .. runs once in that directory', async ($, on) => {
+  const s = stubs(on, { files: { '/x/infra/p': BINARY_PLAN } })
+  const clock = mock.clock(on)
+
+  await $.session.start(SESSION)
+  await $.tool.call({ tool: 'Bash', command: 'cd ../x && terraform plan -out=infra/p' })
+  await clock.settle()
+
+  expect(s.argvs).toEqual([SHOW('infra/p')])
+  expect(s.inits.map((i) => i?.cwd)).toEqual(['/work/../x'])
+})
+
+test('observer: -chdir=infra plan -out=out/p runs first from infra/out, inside the plan directory', async ($, on) => {
+  const s = stubs(on, { files: { '/work/infra/out/p': BINARY_PLAN } })
+  const clock = mock.clock(on)
+
+  await $.session.start(SESSION)
+  await $.tool.call({ tool: 'Bash', command: 'terraform -chdir=infra plan -out=out/p' })
+  await clock.settle()
+
+  expect(s.argvs).toEqual([SHOW('p')])
+  expect(s.inits.map((i) => i?.cwd)).toEqual(['/work/infra/out'])
 })
 
 test('a base name starting with - is never passed alone: only the original form runs', async ($, on) => {
