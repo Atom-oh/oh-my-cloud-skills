@@ -23,22 +23,75 @@ plan or change set yourself. A Terraform plan is a binary file written by
 `terraform plan -out=<file>`; a change set is JSON saved from
 `aws cloudformation describe-change-set … > <file>`.
 
-### Step 2: Read it as JSON
+### Step 2: Extract only the rows
 
-- Terraform plan: run `terraform show -json <planfile>` from the directory it was
-  planned in. Never run `terraform plan` or `terraform apply`. Refuse a file name
-  that starts with `-`.
-- CloudFormation or CDK change set: read the saved JSON file directly. Do not call
-  AWS to create, describe or execute a change set.
-- A file that is already Terraform plan JSON (`resource_changes`) can be read directly.
+Raw plan JSON holds before/after values that may be secrets, so never print it: do
+not run `terraform show -json <planfile>` on its own, `cat`, `jq .` or any command
+whose output is the raw JSON. Point a values-free filter at it instead. Each filter
+prints one row per change and no value fields (no `before`, `after`,
+`after_unknown`, `BeforeContext`, `AfterContext` or `Details`). Pass the file path as
+a quoted shell argument, never inside the script text. Never run `terraform plan` or
+`terraform apply`; refuse a file name that starts with `-`.
 
-If the command fails or the JSON has neither `resource_changes` nor `Changes`, say
-so and stop.
+Terraform plan (binary): the raw JSON goes straight into the filter, so it never
+reaches the tool output. Run it from the directory the plan was made in. It prints
+`<action> <type> <address>` and skips data sources and `no-op`, `read` and `forget`.
+
+```bash
+terraform show -json "$PLANFILE" | python3 -c '
+import json, sys
+m = {"create": "create", "update": "update", "delete": "delete",
+     "delete,create": "replace", "create,delete": "replace"}
+d = json.load(sys.stdin)
+for rc in d["resource_changes"]:
+    a = m.get(",".join(rc["change"]["actions"]))
+    if rc.get("mode") != "data" and a:
+        print(a, rc["type"], rc["address"])
+'
+```
+
+A saved Terraform JSON plan (already has `resource_changes`): same filter, file as
+the argument.
+
+```bash
+python3 -c '
+import json, sys
+m = {"create": "create", "update": "update", "delete": "delete",
+     "delete,create": "replace", "create,delete": "replace"}
+with open(sys.argv[1]) as f:
+    d = json.load(f)
+for rc in d["resource_changes"]:
+    a = m.get(",".join(rc["change"]["actions"]))
+    if rc.get("mode") != "data" and a:
+        print(a, rc["type"], rc["address"])
+' "$PLANFILE"
+```
+
+CloudFormation or CDK change-set JSON (saved from `describe-change-set`): prints
+`<Action> <Replacement or -> <ResourceType> <LogicalResourceId>` for `Resource`
+entries. Do not call AWS to create, describe or execute a change set.
+
+```bash
+python3 -c '
+import json, sys
+with open(sys.argv[1]) as f:
+    d = json.load(f)
+for c in d["Changes"]:
+    r = c.get("ResourceChange") if isinstance(c, dict) else None
+    if (isinstance(r, dict) and c.get("Type") == "Resource"
+            and isinstance(r.get("ResourceType"), str) and isinstance(r.get("LogicalResourceId"), str)):
+        print(r.get("Action"), r.get("Replacement") or "-", r["ResourceType"], r["LogicalResourceId"])
+' "$CHANGESET_FILE"
+```
+
+If a filter fails (missing `resource_changes` or `Changes`, bad JSON, a terraform
+error), say so and stop; do not fall back to printing the file.
 
 ### Step 3: Classify
 
-Apply the action mapping and risk table in the reference to each change. Skip the
-entries it skips.
+Classify the printed rows with the risk table in
+[references/plan-formats.md](references/plan-formats.md). For a change set, map each
+`Action` and `Replacement` to an action with the CloudFormation table there.
 
 ## Output format
 
@@ -49,8 +102,8 @@ value; they may hold secrets.
 
 ```text
 iac: 1 replace, 1 delete, 3 update, 2 create
-HIGH   replace aws_db_instance.main — stateful resource aws_db_instance is replaced
-MEDIUM delete aws_sqs_queue.old — aws_sqs_queue is deleted
+HIGH   replace aws_db_instance aws_db_instance.main — stateful resource aws_db_instance is replaced
+MEDIUM delete aws_sqs_queue aws_sqs_queue.old — aws_sqs_queue is deleted
 Low risk: 5 (create, update)
 ```
 
@@ -59,7 +112,8 @@ informational and that applying stays a human or CI decision.
 
 ## Boundaries
 
-- Read-only. The only command is `terraform show -json`; do not run plan, apply,
-  deploy, or any AWS call.
+- Read-only. The only external command is `terraform show -json`, and only piped
+  into the filter; do not run plan, apply, deploy, any AWS call, or a command that
+  prints the raw JSON.
 - Do not apply, approve or merge. When the user wants a high-risk change reviewed,
   explain each against the stated intent and leave the decision to them.

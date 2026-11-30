@@ -1,6 +1,6 @@
 # Architecture
 
-oh-my-cloud-skills is a Claude Code and Codex plugin marketplace with six plugins.
+oh-my-cloud-skills is a Claude Code and Codex plugin marketplace with seven plugins.
 Its plugin packages ship Markdown procedures and Python/Bash/Node helpers.
 Internal docs live in `docs/`; the public React learning workspace and Docusaurus
 reference library live in `doc-sites/`. A Node HTTP server on Lambda Web Functions
