@@ -132,7 +132,7 @@ function utf8Bytes(text: string): number {
 function cutJson(text: string): boolean {
   if (!/^\s*[{[]/.test(text)) return false
   const n = utf8Bytes(text)
-  return n >= READ_LIMIT || (text.endsWith(REPLACEMENT_CHAR) &&n >= READ_LIMIT - 3)
+  return n >= READ_LIMIT || (text.endsWith(REPLACEMENT_CHAR) && n >=READ_LIMIT - 3)
 }
 
 // Only these characters may appear in a path the prompt names: no spaces, quotes,

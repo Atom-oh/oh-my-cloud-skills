@@ -48,7 +48,7 @@
       "executable": false
     },
     "hooks/register.ts": {
-      "sha256": "9f684d7d9d8950263aa52e7fccfbc8044c396dbbf3d9082b28d0518f7b5a0c8d",
+      "sha256": "748f33eb939997aa7d73f0bc55cb2af4e615065313de01361234c1e56150904c",
       "executable": false
     },
     "skills/iac-diff-status/SKILL.md": {
