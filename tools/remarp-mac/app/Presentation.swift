@@ -79,15 +79,15 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
         timer = t
     }
     @objc func arrange() {
-        let screens = NSScreen.screens
+        let screens: [NSScreen] = NSScreen.screens
         guard let first = screens.first else { presenter.orderOut(nil); return }
         presenter.orderOut(nil)
         func displayID(_ screen: NSScreen) -> CGDirectDisplayID {
             (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
         }
-        let home = screens.first { CGDisplayIsBuiltin(displayID($0)) != 0 } ?? first
+        let home: NSScreen = screens.first(where: { CGDisplayIsBuiltin(displayID($0)) != 0 }) ?? first
         let external = screens.first { $0 != home && CGDisplayIsInMirrorSet(displayID($0)) == 0 }
-        let target = (swap ? home : external) ?? home
+        let target: NSScreen = swap ? home : (external ?? home)
         audience.setFrame(target.frame, display: true)
         audience.orderFrontRegardless()
         if let external = external, presenterEnabled {
