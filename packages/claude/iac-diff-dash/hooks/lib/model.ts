@@ -3,10 +3,12 @@
 // Code APIs, no Node APIs. The adapters and risk.ts import only types from this file,
 // and type imports are erased, so the value imports below form no runtime cycle.
 import { assessRisk } from './risk.ts'
-import { parseTerraformPlan } from './adapters/terraform.ts'
-import { parseChangeSet } from './adapters/cloudformation.ts'
+import { parseTerraformPlanDetailed } from './adapters/terraform.ts'
+import { parseChangeSetDetailed } from './adapters/cloudformation.ts'
+import { cleanText } from './sanitize.ts'
 
 export type Source = 'terraform' | 'cloudformation'
+export const SOURCE_KIND: Record<Source, string> = { terraform: 'Terraform plan', cloudformation: 'CloudFormation change set' }
 // `replace?` is CloudFormation `Replacement: Conditional`.
 export type Action = 'create' | 'update' | 'delete' | 'replace' | 'replace?'
 export type Risk = 'high' | 'medium' | 'low'
@@ -24,35 +26,78 @@ export type Change = {
 // e.g. Terraform `action_reason`.
 export type RawChange = Omit<Change, 'risk' | 'reasons'> & { hint?: string }
 
-export type Plan = { source: Source; changes: Change[]; counts: Record<Action, number> }
+// `warnings` are fixed strings built from enum-like facts and counts, never plan text.
+export type Plan = { source: Source; changes: Change[]; counts: Record<Action, number>; warnings: string[] }
+
+/** A plan that cannot be shown; its message is fixed text and safe to show. */
+export class PlanError extends Error {}
 
 function isRec(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v)
 }
 
+/**
+ * A Terraform plan has a `resource_changes` array, or (with no resources at all, where
+ * Terraform omits that key) a string `format_version` plus `terraform_version` or
+ * `planned_values`. `terraform show -json` of a state also has `format_version` and
+ * `terraform_version`, but `values` instead of `planned_values`: that is not a plan.
+ */
 export function detectFormat(json: unknown): Source | null {
   if (!isRec(json)) return null
   if (Array.isArray(json.resource_changes)) return 'terraform'
+  if (json.resource_changes === undefined && typeof json.format_version === 'string') {
+    if (isRec(json.planned_values)) return 'terraform'
+    if (typeof json.terraform_version === 'string' && !('values' in json)) return 'terraform'
+  }
   if (Array.isArray(json.Changes)) return 'cloudformation'
   return null
 }
 
 const RISK_ORDER: Record<Risk, number> = { high: 0, medium: 1, low: 2 }
+// Caps for plan-derived text, applied once here so every surface gets clean text.
+const MAX_ADDRESS = 200
+const MAX_TYPE = 120
+const MAX_HINT = 120
+const MAX_REASON = 200
 
 export function buildPlan(json: unknown): Plan {
   const source = detectFormat(json)
-  if (source === null) throw new Error('unrecognized plan format')
-  const raw = source === 'terraform' ? parseTerraformPlan(json) : parseChangeSet(json)
+  if (source === null) throw new PlanError('unrecognized plan format')
+  let raw: RawChange[]
+  let unrecognized: number
+  const warnings: string[] = []
+  if (source === 'terraform') {
+    const t = parseTerraformPlanDetailed(json)
+    raw = t.changes
+    unrecognized = t.unrecognized
+    warnings.push(...t.warnings)
+  } else {
+    const c = parseChangeSetDetailed(json)
+    if (c.notReady !== null) throw new PlanError(c.notReady)
+    raw = c.changes
+    unrecognized = c.unrecognized
+    warnings.push(...c.warnings)
+  }
+  if (unrecognized > 0) warnings.push(`${unrecognized} change(s) with unrecognized actions were not classified`)
   const counts: Record<Action, number> = { create: 0, update: 0, delete: 0, replace: 0, 'replace?': 0 }
   const changes: Change[] = raw.map((r) => {
-    const { hint, ...rest } = r
+    // Classify on the raw type, then sanitize every text field once.
     const a = assessRisk(r)
     counts[r.action]++
-    return { ...rest, risk: a.risk, reasons: hint ? [...a.reasons, hint] : a.reasons }
+    const reasons = a.reasons.map((x) => cleanText(x, MAX_REASON))
+    if (r.hint) reasons.push(cleanText(r.hint, MAX_HINT))
+    return {
+      source: r.source,
+      address: cleanText(r.address, MAX_ADDRESS),
+      type: cleanText(r.type, MAX_TYPE),
+      action: r.action,
+      risk: a.risk,
+      reasons,
+    }
   })
   // Array.prototype.sort is stable, so order inside a risk band is the adapter's order.
   changes.sort((x, y) => RISK_ORDER[x.risk] - RISK_ORDER[y.risk])
-  return { source, changes, counts }
+  return { source, changes, counts, warnings }
 }
 
 const SUMMARY_ORDER: Action[] = ['replace', 'replace?', 'delete', 'update', 'create']

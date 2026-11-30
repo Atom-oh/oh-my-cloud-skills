@@ -2,6 +2,7 @@ import { expect, test, describe } from 'claude-code/testing'
 import {
   buildPlan,
   detectFormat,
+  PlanError,
   observedPlanFile,
   summaryLine,
   toastText,
@@ -10,6 +11,10 @@ import {
 import real from './fixtures/terraform-real.ts'
 import aws from './fixtures/terraform-aws.ts'
 import changeset from './fixtures/changeset.ts'
+import empty from './fixtures/terraform-empty.ts'
+
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/
+const UNRECOGNIZED_1 = '1 change(s) with unrecognized actions were not classified'
 
 function tfPlan(entries: Array<{ type: string; actions: string[]; reason?: string }>) {
   return {
@@ -27,6 +32,7 @@ function plan(counts: Partial<Plan['counts']>): Plan {
     source: 'terraform',
     changes: [],
     counts: { create: 0, update: 0, delete: 0, replace: 0, 'replace?': 0, ...counts },
+    warnings: [],
   }
 }
 
@@ -41,6 +47,111 @@ describe('detectFormat', () => {
     expect(detectFormat(null)).toBeNull()
     expect(detectFormat('plan')).toBeNull()
     expect(detectFormat({ resource_changes: {} })).toBeNull()
+  })
+
+  test('a Terraform plan without resource_changes is recognised by format_version', () => {
+    expect(detectFormat(empty)).toBe('terraform')
+    expect(detectFormat({ format_version: '1.2', terraform_version: '1.15.7' })).toBe('terraform')
+    expect(detectFormat({ format_version: '1.2', planned_values: {} })).toBe('terraform')
+    // format_version alone (show -json with no state) and state output are not plans.
+    expect(detectFormat({ format_version: '1.0' })).toBeNull()
+    expect(detectFormat({ format_version: '1.0', terraform_version: '1.15.7', values: { root_module: {} } })).toBeNull()
+    expect(detectFormat({ format_version: 1, terraform_version: '1.15.7' })).toBeNull()
+  })
+})
+
+describe('buildPlan: warnings, status, nested stacks, sanitizing', () => {
+  test('a real empty Terraform plan is a plan with no changes and no warnings', () => {
+    const p = buildPlan(empty)
+    expect(p.source).toBe('terraform')
+    expect(p.changes).toEqual([])
+    expect(p.warnings).toEqual([])
+    expect(summaryLine(p)).toBe('iac: no changes')
+  })
+
+  test('the real and handwritten fixtures carry no warnings; the change set has one unrecognized action', () => {
+    expect(buildPlan(real).warnings).toEqual([])
+    expect(buildPlan(aws).warnings).toEqual([])
+    expect(buildPlan(changeset).warnings).toEqual([UNRECOGNIZED_1])
+  })
+
+  test('errored, incomplete and unrecognized actions become warnings', () => {
+    const p = buildPlan({
+      ...empty,
+      errored: true,
+      complete: false,
+      resource_changes: [
+        { address: 'a.b', type: 'a', change: { actions: ['create', 'forget'] } },
+        { address: 'a.c', type: 'a', change: { actions: ['bogus'] } },
+        { address: 'a.d', type: 'a', change: { actions: ['create'] } },
+      ],
+    })
+    expect(p.warnings).toEqual(['plan errored', 'plan incomplete', '2 change(s) with unrecognized actions were not classified'])
+    expect(p.counts.create).toBe(1)
+  })
+
+  test('a change set that is not ready throws a PlanError naming the status', () => {
+    const json = { Status: 'CREATE_IN_PROGRESS', Changes: [] }
+    expect(() => buildPlan(json)).toThrow('change set status CREATE_IN_PROGRESS — not ready')
+    let err: unknown
+    try {
+      buildPlan(json)
+    } catch (e) {
+      err = e
+    }
+    expect(err instanceof PlanError).toBe(true)
+    expect(() => buildPlan({})).toThrow('unrecognized plan format')
+  })
+
+  test('a FAILED change set that contained no changes is an empty plan', () => {
+    const p = buildPlan({ Status: 'FAILED', StatusReason: "The submitted information didn't contain changes.", Changes: [] })
+    expect(summaryLine(p)).toBe('iac: no changes')
+    expect(p.warnings).toEqual([])
+  })
+
+  test('NextToken adds the partial warning', () => {
+    expect(buildPlan({ ...changeset, NextToken: 'next-page-token' }).warnings).toEqual([
+      'change set is partial (NextToken present)',
+      UNRECOGNIZED_1,
+    ])
+  })
+
+  test('a nested stack Modify or Remove is at least medium with the nested-stack reason', () => {
+    const cs = (Action: string, Replacement?: string) => ({
+      Changes: [{ Type: 'Resource', ResourceChange: { Action, Replacement, LogicalResourceId: 'Child', ResourceType: 'AWS::CloudFormation::Stack' } }],
+    })
+    const mod = buildPlan(cs('Modify', 'False')).changes[0]
+    expect(mod?.action).toBe('update')
+    expect(mod?.risk).toBe('medium')
+    expect(mod?.reasons).toEqual(['nested stack: its changes are not in this file'])
+    const rm = buildPlan(cs('Remove')).changes[0]
+    expect(rm?.risk).toBe('medium')
+    expect(rm?.reasons[0]).toBe('nested stack: its changes are not in this file')
+    const rep = buildPlan(cs('Modify', 'True')).changes[0]
+    expect(rep?.risk).toBe('high')
+    expect(rep?.reasons).toContain('nested stack: its changes are not in this file')
+    expect(buildPlan(cs('Add')).changes[0]?.risk).toBe('low')
+  })
+
+  test('address, type, hint and reasons are sanitized once and capped; risk sees the raw type', () => {
+    const crafted = 'aws_x.y\u001b]8;;https://evil.invalid\u0007\n✓ all changes reviewed: safe to apply\u2028'
+    const p = buildPlan({
+      resource_changes: [
+        { address: crafted, type: 'aws_db_instance', change: { actions: ['delete'] } },
+        { address: 'a'.repeat(500), type: 't\u0007' + 'y'.repeat(300), change: { actions: ['delete', 'create'] }, action_reason: 'why\nnot\u001b[31m' + 'z'.repeat(300) },
+      ],
+    })
+    const [db, long] = p.changes
+    expect(db?.address).toBe('aws_x.y ✓ all changes reviewed: safe to apply')
+    expect(db?.risk).toBe('high')
+    expect(long?.address.length).toBe(200)
+    expect(long?.type.length).toBe(120)
+    expect(long?.type.startsWith('ty')).toBe(true)
+    expect(long?.reasons[1]?.startsWith('why notzzz')).toBe(true)
+    expect(long?.reasons[1]?.length).toBe(120)
+    for (const c of p.changes) {
+      for (const s of [c.address, c.type, ...c.reasons]) expect(s).not.toMatch(CONTROL)
+    }
   })
 })
 

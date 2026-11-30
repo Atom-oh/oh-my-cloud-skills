@@ -12,11 +12,11 @@
       "executable": false
     },
     "CLAUDE.md": {
-      "sha256": "db9be56699c7682b1e3935f24efab4cf622f050394f6bd046e9ed49f02bd69d9",
+      "sha256": "d138c862b76cee70e620036fd0ca3777cd4f7c32dbcd8586d66a247f7bfa7037",
       "executable": false
     },
     "README.md": {
-      "sha256": "84843f5003e072feba34a906606b13888a4d634be72db46d559a9085e7b5b3c4",
+      "sha256": "f4c3fd09544526a2e10210f60459dd2fcb1e5f80fad07ac364a29b52cd18f081",
       "executable": false
     },
     "hooks/hooks.json": {
@@ -24,39 +24,43 @@
       "executable": false
     },
     "hooks/lib/adapters/cloudformation.ts": {
-      "sha256": "cc21db5724eb758bc59e2b1b3cb01896c623903b23324775d12413c36d351480",
+      "sha256": "3390147d43cbe68658efd1c4b24bf0d27e920622c0ed9714371969405a595128",
       "executable": false
     },
     "hooks/lib/adapters/terraform.ts": {
-      "sha256": "2fe9a7f3778584ab10fde5535691c49bef3d4672e6134d561fac3e0cd45e9914",
+      "sha256": "16416824e4295faf16582d31c67e75c42756967ccab9e639c922662dbddc87ad",
       "executable": false
     },
     "hooks/lib/model.ts": {
-      "sha256": "be8bde4a20f6c652f0d1d38a8348b0f01a8c9214ba096f3d6fcfc084d2568e2e",
+      "sha256": "dcbac7497956696317d73f90983ccd308741398f1dfa195422a936e0ca9461c0",
       "executable": false
     },
     "hooks/lib/risk.ts": {
-      "sha256": "3286214642e8a1dd14a045192ae4a1e8331cd3e5e29a8b7aabad9a8f17d607ac",
+      "sha256": "a48e830c1cc534b494499d78ea243cb9b7fe7ac9ad997f91f9d9694cf8f69969",
+      "executable": false
+    },
+    "hooks/lib/sanitize.ts": {
+      "sha256": "fd2834ad15723d9ab04ebf6e97b4c0ae731bec21a0d346938937538d0235e26f",
       "executable": false
     },
     "hooks/lib/view.ts": {
-      "sha256": "355a961e7e4d7369b501f4a8583062a328b0a59bbdd82fdaaa9d95891540f373",
+      "sha256": "9d29055fed75afd7294007011a993695ef4820721ef2eb5fabf21d07b2bda1d2",
       "executable": false
     },
     "hooks/register.ts": {
-      "sha256": "17a1ccc0223b2f1b058912375460bf7e20f77de4e6308b652a8b876b0db9b4a7",
+      "sha256": "9f684d7d9d8950263aa52e7fccfbc8044c396dbbf3d9082b28d0518f7b5a0c8d",
       "executable": false
     },
     "skills/iac-diff-status/SKILL.md": {
-      "sha256": "f930dd7a9635dfffde8f1fa84773a6901c45e951c1d3e991680cd6ab727867fe",
+      "sha256": "d49a3003d0bdbf0ff260cec060837b2f3f3bdbc2e1756a8dc9458b3bdff0536a",
       "executable": false
     },
     "skills/iac-diff-status/references/plan-formats.md": {
-      "sha256": "1a0ab9f0e61667e569c08d8065eaa433f1c3c48a2b382f93953ff2ffb7e0f43f",
+      "sha256": "db8c6d7aaf00338f7d2a45292f266bb77bf98e8b930f7ebd6632ef6185c3766a",
       "executable": false
     },
     "tests/cloudformation.test.ts": {
-      "sha256": "6cacfb5ac90f5372b04ee26f66def4e1e9e56969e56db143efd48c83c8a7dd05",
+      "sha256": "e26b89a08510f7245db49e158c76bd9c6414f8e6d2efebe4743a1faf6f116a73",
       "executable": false
     },
     "tests/fixtures/changeset.ts": {
@@ -67,28 +71,36 @@
       "sha256": "6c6311b5fab5fce9ba459d0f30fc5ca0c96366ad1f0742fd4cb1ddf492d3ea40",
       "executable": false
     },
+    "tests/fixtures/terraform-empty.ts": {
+      "sha256": "e4f12e5253ab9c12be0bd16b7dbb7a546450c11af81c75d63b2f6d840a6f65ea",
+      "executable": false
+    },
     "tests/fixtures/terraform-real.ts": {
       "sha256": "ec5f4433d0bd1bf051798f226e529cf5f07ac3feccbaaf7c5560b2c8b54d73be",
       "executable": false
     },
     "tests/model.test.ts": {
-      "sha256": "665f1efbc684761af49f0775e7d619fb5cf4e92db7ed07a84d4ee73de0826332",
+      "sha256": "4833187a97173d31065e16590d7d2a73cd63b42c62d5544d154ff8503c7bb872",
       "executable": false
     },
     "tests/register.test.ts": {
-      "sha256": "99541d1c72798393441abebb4920ea196a2a25744c923c54f1b1ab7a04bba6f5",
+      "sha256": "2fe80be3a412b8eb8675911261e974883e6ea52b2cd3ad75c84d5203b6f74fad",
       "executable": false
     },
     "tests/risk.test.ts": {
-      "sha256": "d456f045f6eead59a9687e0b964f76ea03f0ec946bae7d959e08a49d72440bbd",
+      "sha256": "bd361cac00cd11f6fdc7d87730328eb82f4e9343b4ad4c5bbb0bd3051e5d270a",
+      "executable": false
+    },
+    "tests/sanitize.test.ts": {
+      "sha256": "54c3f7ab4f4939efef9f1007d1ae584dce810ecf184c536f3e74302c6858999c",
       "executable": false
     },
     "tests/terraform.test.ts": {
-      "sha256": "92f1e701c804e18bf5a1144561911c43fcca3024af6cf620641fd2ceae008bfb",
+      "sha256": "0551f83aca51742ac64233173c520b9ce7ea58f5b16fb6ac31fd848146e4e557",
       "executable": false
     },
     "tests/view.test.ts": {
-      "sha256": "f9d294aa582d96b169ebf275548b41709fc5d3aa1f0e8f4dd8bdd1ee001d2fb2",
+      "sha256": "bb8746b8241be277c5448f2d92fece0e87d3ec66cb425df477763a7f1067fd0c",
       "executable": false
     }
   }

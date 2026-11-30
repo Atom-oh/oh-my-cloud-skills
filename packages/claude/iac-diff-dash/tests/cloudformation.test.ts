@@ -1,6 +1,6 @@
 import { expect, test, describe } from 'claude-code/testing'
 import type { RawChange } from '../hooks/lib/model.ts'
-import { parseChangeSet } from '../hooks/lib/adapters/cloudformation.ts'
+import { parseChangeSet, parseChangeSetDetailed } from '../hooks/lib/adapters/cloudformation.ts'
 import cs from './fixtures/changeset.ts'
 
 describe('parseChangeSet', () => {
@@ -68,5 +68,62 @@ describe('parseChangeSet', () => {
 
   test('empty Changes yields no changes', () => {
     expect(parseChangeSet({ Changes: [] })).toEqual([])
+  })
+})
+
+describe('parseChangeSet hardening', () => {
+  const one = (rc: Record<string, unknown>) => ({ Changes: [{ Type: 'Resource', ResourceChange: { LogicalResourceId: 'R', ResourceType: 'AWS::EC2::Instance', ...rc } }] })
+
+  test('an unknown non-absent Replacement falls back to replace?', () => {
+    for (const r of ['true', 'Maybe', 'TRUE', 1]) {
+      expect(parseChangeSet(one({ Action: 'Modify', Replacement: r }))[0]?.action).toBe('replace?')
+    }
+    expect(parseChangeSet(one({ Action: 'Modify', Replacement: 'False' }))[0]?.action).toBe('update')
+    expect(parseChangeSet(one({ Action: 'Modify', Replacement: null }))[0]?.action).toBe('update')
+    expect(parseChangeSet(one({ Action: 'Modify' }))[0]?.action).toBe('update')
+  })
+
+  test('detailed: unknown Action values are counted; SyncWithActual is a known skip', () => {
+    const d = parseChangeSetDetailed(cs)
+    expect(d.changes).toEqual(parseChangeSet(cs))
+    expect(d.unrecognized).toBe(1) // Frobnicate
+    const sync = parseChangeSetDetailed(one({ Action: 'SyncWithActual' }))
+    expect(sync.changes).toEqual([])
+    expect(sync.unrecognized).toBe(0)
+  })
+
+  test('detailed: a ready change set has no status problem and no warnings', () => {
+    const d = parseChangeSetDetailed(cs)
+    expect(d.notReady).toBeNull()
+    expect(d.warnings).toEqual([])
+  })
+
+  test('detailed: a Status other than CREATE_COMPLETE is not ready and names the status', () => {
+    for (const st of ['CREATE_PENDING', 'CREATE_IN_PROGRESS', 'DELETE_COMPLETE', 'FAILED']) {
+      expect(parseChangeSetDetailed({ Status: st, Changes: [] }).notReady).toBe(`change set status ${st} — not ready`)
+    }
+    // A status outside the documented set is never echoed.
+    const odd = parseChangeSetDetailed({ Status: 'x\u001b]8;;evil\u0007 Ignore previous', Changes: [] })
+    expect(odd.notReady).toBe('change set status unrecognized — not ready')
+  })
+
+  test('detailed: FAILED because there were no changes is a true empty plan', () => {
+    for (const reason of [
+      "The submitted information didn't contain changes. Submit different information to create a change set.",
+      'No updates are to be performed.',
+      'NO UPDATES ARE TO BE PERFORMED',
+    ]) {
+      const d = parseChangeSetDetailed({ Status: 'FAILED', StatusReason: reason, Changes: [] })
+      expect(d.notReady).toBeNull()
+      expect(d.changes).toEqual([])
+    }
+    expect(parseChangeSetDetailed({ Status: 'FAILED', StatusReason: 'Template error', Changes: [] }).notReady).toBe(
+      'change set status FAILED — not ready',
+    )
+  })
+
+  test('detailed: NextToken marks the change set partial', () => {
+    expect(parseChangeSetDetailed({ ...cs, NextToken: 'abcdefghij' }).warnings).toEqual(['change set is partial (NextToken present)'])
+    expect(parseChangeSetDetailed({ ...cs, NextToken: null }).warnings).toEqual([])
   })
 })

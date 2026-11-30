@@ -1,7 +1,8 @@
 // The one risk table for iac-diff-dash. Pure: no Claude Code APIs, no Node APIs.
 //
 //   high   delete/replace of a stateful type, IAM delete, CloudFormation `replace`
-//   medium any other delete, `replace?`, Terraform replace of a non-stateful type
+//   medium any other delete, `replace?`, Terraform replace of a non-stateful type,
+//          any change but create to a nested stack (AWS::CloudFormation::Stack)
 //   low    create and in-place update
 import type { Risk, RawChange } from './model.ts'
 
@@ -46,7 +47,18 @@ function isIam(type: string): boolean {
   return type.startsWith('aws_iam_') || type.startsWith('AWS::IAM::')
 }
 
+// A nested stack's own changes live in a separate change set, so any change to one
+// (other than creating it) may hide deletes this file does not show.
+const NESTED_STACK = 'AWS::CloudFormation::Stack'
+const NESTED_REASON = 'nested stack: its changes are not in this file'
+
 export function assessRisk(c: RawChange): { risk: Risk; reasons: string[] } {
+  const base = baseRisk(c)
+  if (c.type !== NESTED_STACK || c.action === 'create') return base
+  return { risk: base.risk === 'high' ? 'high' : 'medium', reasons: [NESTED_REASON, ...base.reasons] }
+}
+
+function baseRisk(c: RawChange): { risk: Risk; reasons: string[] } {
   const stateful = isStateful(c.type)
   switch (c.action) {
     case 'delete':
