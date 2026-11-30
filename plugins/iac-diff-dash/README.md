@@ -86,6 +86,11 @@ file" or "the directory it was planned in".
   goes through `terraform show -json` (20-second timeout per run; output over 4 MiB
   is refused). A JSON file over 4 MiB is cut off by the read, fails to parse and is
   refused as `plan JSON is over 4 MiB`.
+- An absolute plan path, or one with a `..` segment, is shown with `terraform show`
+  run only from the session directory (or the observed `cd`/`-chdir` directory). When
+  the providers live in the plan's own
+  directory, that run fails ("Failed to load plugin schemas"): start the session in
+  the directory the plan was made in, or give `/iac-diff` a relative path below it.
 - A file the observer saw `describe-change-set` write that is not JSON (for example
   `--output table`) is refused: save the change set with `--output json`.
 - A file name that starts with `-` is refused. A name with characters outside the

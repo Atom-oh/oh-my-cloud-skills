@@ -40,7 +40,9 @@ reaches the tool output. Run it from the directory the plan was made in;
 read their schemas. It prints `<action> <type> <address>`, skips data sources and
 `no-op`, `read` and `forget`, and prints a `warning:` line for `errored: true`,
 `complete: false` and changes with unrecognized actions. A plan with no resources
-has no `resource_changes` key; that is an empty plan, not an error.
+has no `resource_changes` key; with a string `format_version` and `planned_values`
+(or `terraform_version` and no `values` key, which marks state output) that is an empty
+plan, not an error. Anything else without a `resource_changes` list is not a plan.
 
 Every printed field is sanitized by the filter: control characters, newlines and
 Unicode line separators become a space, whitespace is collapsed, and a value over 120
@@ -56,7 +58,12 @@ def c(v):
 m = {"create": "create", "update": "update", "delete": "delete",
      "delete,create": "replace", "create,delete": "replace"}
 d = json.load(sys.stdin)
-if not isinstance(d, dict) or ("resource_changes" not in d and not isinstance(d.get("format_version"), str)):
+if not isinstance(d, dict):
+    sys.exit("not a terraform plan")
+empty = ("resource_changes" not in d and isinstance(d.get("format_version"), str)
+         and (isinstance(d.get("planned_values"), dict)
+              or (isinstance(d.get("terraform_version"), str) and "values" not in d)))
+if not (isinstance(d.get("resource_changes"), list) or empty):
     sys.exit("not a terraform plan")
 if d.get("errored") is True:
     print("warning: plan errored")
@@ -92,7 +99,12 @@ def c(v):
 m = {"create": "create", "update": "update", "delete": "delete",
      "delete,create": "replace", "create,delete": "replace"}
 d = json.load(sys.stdin)
-if not isinstance(d, dict) or ("resource_changes" not in d and not isinstance(d.get("format_version"), str)):
+if not isinstance(d, dict):
+    sys.exit("not a terraform plan")
+empty = ("resource_changes" not in d and isinstance(d.get("format_version"), str)
+         and (isinstance(d.get("planned_values"), dict)
+              or (isinstance(d.get("terraform_version"), str) and "values" not in d)))
+if not (isinstance(d.get("resource_changes"), list) or empty):
     sys.exit("not a terraform plan")
 if d.get("errored") is True:
     print("warning: plan errored")

@@ -16,11 +16,11 @@
       "executable": false
     },
     "README.md": {
-      "sha256": "f4c3fd09544526a2e10210f60459dd2fcb1e5f80fad07ac364a29b52cd18f081",
+      "sha256": "1214f9e34b3e759c973621e732aaf5b4d6905b6fa7039b01123d96d560312ebf",
       "executable": false
     },
     "skills/iac-diff-status/SKILL.md": {
-      "sha256": "d49a3003d0bdbf0ff260cec060837b2f3f3bdbc2e1756a8dc9458b3bdff0536a",
+      "sha256": "a622e4cb8c6123cb254db13da56a5e9b5328df689c6ea5a69836faed9bfc2287",
       "executable": false
     },
     "skills/iac-diff-status/references/plan-formats.md": {

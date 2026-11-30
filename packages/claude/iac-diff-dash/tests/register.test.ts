@@ -44,8 +44,6 @@ type ShowAnswer = { exitCode: number; stdout?: string; stderr?: string } | 'time
 type StubOpts = {
   // Answers terraform show per argv and cwd; overrides showStdout/showExit/showStderr.
   showFor?: (argv: string[], cwd: string | undefined) => ShowAnswer
-  // When true, every $.ui.status call throws.
-  statusThrows?: boolean
   files?: Record<string, string>
   showStdout?: string
   showExit?: number
@@ -72,8 +70,6 @@ function stubs(on, opts: StubOpts = {}) {
   const opens: any[] = []
   const closes: any[] = []
   const prompts: string[] = []
-  // How many times the Bash tool itself ran (the stub at the end of the chain).
-  const counts = { bash: 0 }
   const state = { cwd: opts.cwd ?? '/work', showStdout: opts.showStdout ?? AWS_JSON, showExit: opts.showExit ?? 0, showStderr: opts.showStderr ?? '' }
 
   on('fs.read', ($, e) => {
@@ -99,7 +95,6 @@ function stubs(on, opts: StubOpts = {}) {
   on('command.register', () => ({ value: undefined }))
   on('session.surfaces', () => ({ value: opts.surfaces ?? ['terminal'] }))
   on('ui.status', ($, e) => {
-    if (opts.statusThrows) throw new Error('status line unavailable')
     lines.push(e.text)
     return { value: undefined }
   })
@@ -122,7 +117,6 @@ function stubs(on, opts: StubOpts = {}) {
   })
   on('session.start', () => ({ cwd: state.cwd }))
   on('tool.call', () => {
-    counts.bash++
     if (opts.cwdAfterBash) state.cwd = opts.cwdAfterBash
     switch (opts.bash ?? 'ok') {
       case 'error':
@@ -138,7 +132,7 @@ function stubs(on, opts: StubOpts = {}) {
     }
   })
 
-  return { argvs, inits, reads, lines, toasts, opens, closes, prompts, files, state, counts }
+  return { argvs, inits, reads, lines, toasts, opens, closes, prompts, files, state }
 }
 
 const SESSION = { surface: 'terminal', isInteractive: true, cwd: '/work' }
@@ -867,25 +861,65 @@ test('a binary plan over the read limit still goes to terraform show', async ($,
   expect(s.lines[s.lines.length - 1]).toBe(summaryLine(AWS_PLAN))
 })
 
-// M3/M4: a throwing status line never breaks the chain or the command
-test('observer: a throwing status line still returns the Bash result once', async ($, on) => {
-  const s = stubs(on, { statusThrows: true })
-  const clock = mock.clock(on)
+// M3/M4: a throwing status line never breaks the chain or the command. The testing
+// engine swallows a throwing ui.status hook, so these call the module's handlers
+// directly with a hand-built `$` whose ui.status throws.
 
-  await $.session.start(SESSION)
-  const res = await $.tool.call({ tool: 'Bash', command: 'cd -x && terraform plan -out=tfplan' })
-  await clock.settle()
+/** The module's handlers by event name, captured the way the engine registers them. */
+function handlers(): Record<string, (...a: any[]) => Promise<any>> {
+  const hs: Record<string, (...a: any[]) => Promise<any>> = {}
+  const chain = { catch: () => chain }
+  register(((name: string, ...rest: any[]) => {
+    hs[name] = rest[rest.length - 1]
+    return chain
+  }) as any)
+  return hs
+}
 
-  expect(res.result).toEqual({ stdout: 'Plan: 1 to add', stderr: '', interrupted: false })
-  expect(s.counts.bash).toBe(1)
+/** A `$` whose ui.status throws; reads fail, no pane surface. */
+function throwingStatus$() {
+  return {
+    session: { cwd: async () => '/work', surfaces: async () => [] },
+    fs: { read: async () => Promise.reject(new Error('ENOENT: no such file')) },
+    process: { run: async () => ({ exitCode: 0, stdout: '', stderr: '' }) },
+    command: { register: async () => undefined },
+    ui: {
+      status: () => {
+        throw new Error('status line unavailable')
+      },
+      toast: () => undefined,
+      invalidate: () => undefined,
+      open: async () => ({ isPlaced: true }),
+      close: async () => undefined,
+    },
+  }
+}
+
+test('observer: a throwing status line still returns the Bash result, calling next once', async () => {
+  const hs = handlers()
+  const $ = throwingStatus$()
+  let calls = 0
+  const result = { result: { stdout: 'Plan: 1 to add', stderr: '', interrupted: false } }
+
+  // A `cd -x` directory makes the observer call fail() after next().
+  const res = await hs['tool.call']!($, { tool: 'Bash', command: 'cd -x && terraform plan -out=tfplan' }, () => {
+    calls++
+    return result
+  })
+
+  expect(res).toBe(result)
+  expect(calls).toBe(1)
+  await hs['session.start']!($, {}, () => ({}))
 })
 
-test('a throwing status line does not make a failed load reject', async ($, on) => {
-  stubs(on, { statusThrows: true, surfaces: [] })
+test('a throwing status line does not make a failed load reject', async () => {
+  const hs = handlers()
+  const $ = throwingStatus$()
 
-  const r = await $.command.run({ command: 'iac-diff', args: 'missing.json' })
+  const r = await hs['command.run']!($, { command: 'iac-diff', args: 'missing.json' })
 
   expect(String(r.text).startsWith('iac: could not read missing.json')).toBe(true)
+  await hs['session.start']!($, {}, () => ({}))
 })
 
 // M10

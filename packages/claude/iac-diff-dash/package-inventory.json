@@ -16,7 +16,7 @@
       "executable": false
     },
     "README.md": {
-      "sha256": "f4c3fd09544526a2e10210f60459dd2fcb1e5f80fad07ac364a29b52cd18f081",
+      "sha256": "1214f9e34b3e759c973621e732aaf5b4d6905b6fa7039b01123d96d560312ebf",
       "executable": false
     },
     "hooks/hooks.json": {
@@ -52,7 +52,7 @@
       "executable": false
     },
     "skills/iac-diff-status/SKILL.md": {
-      "sha256": "d49a3003d0bdbf0ff260cec060837b2f3f3bdbc2e1756a8dc9458b3bdff0536a",
+      "sha256": "a622e4cb8c6123cb254db13da56a5e9b5328df689c6ea5a69836faed9bfc2287",
       "executable": false
     },
     "skills/iac-diff-status/references/plan-formats.md": {
@@ -84,7 +84,7 @@
       "executable": false
     },
     "tests/register.test.ts": {
-      "sha256": "2fe80be3a412b8eb8675911261e974883e6ea52b2cd3ad75c84d5203b6f74fad",
+      "sha256": "3240ca0cc6c237b007acaf7051be8e450ca44ef96f089d48a6dd07713e1665ad",
       "executable": false
     },
     "tests/risk.test.ts": {
