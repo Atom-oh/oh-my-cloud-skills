@@ -30,7 +30,7 @@ class DocumentCommands(unittest.TestCase):
         page = Path(doc["entry"])
         self.assertEqual(page.read_text(),file.read_text())
         self.assertEqual((page.parent / "icon.svg").read_text(),"<svg/>")
-        self.assertEqual(doc["sourcePath"],str(md))
+        self.assertTrue(Path(doc["sourcePath"]).samefile(md))
         self.assertFalse(doc["editable"])
         self.assertTrue(doc["localHTML"])
         with self.assertRaises(ValueError):
