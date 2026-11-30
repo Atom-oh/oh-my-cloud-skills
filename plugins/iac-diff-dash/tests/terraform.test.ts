@@ -1,7 +1,8 @@
 import { expect, test, describe } from 'claude-code/testing'
-import { parseTerraformPlan } from '../hooks/lib/adapters/terraform.ts'
+import { parseTerraformPlan, parseTerraformPlanDetailed } from '../hooks/lib/adapters/terraform.ts'
 import real from './fixtures/terraform-real.ts'
 import aws from './fixtures/terraform-aws.ts'
+import empty from './fixtures/terraform-empty.ts'
 
 describe('parseTerraformPlan (real terraform_data plan)', () => {
   const out = parseTerraformPlan(real)
@@ -83,5 +84,50 @@ describe('parseTerraformPlan errors', () => {
 
   test('empty resource_changes yields no changes', () => {
     expect(parseTerraformPlan({ resource_changes: [] })).toEqual([])
+  })
+})
+
+describe('parseTerraformPlanDetailed', () => {
+  const one = (actions: unknown, extra: Record<string, unknown> = {}) => ({
+    format_version: '1.2',
+    resource_changes: [{ address: 'x.y', type: 'x', mode: 'managed', change: { actions }, ...extra }],
+  })
+
+  test('the existing signature returns the same changes', () => {
+    expect(parseTerraformPlanDetailed(real).changes).toEqual(parseTerraformPlan(real))
+    expect(parseTerraformPlanDetailed(aws).changes).toEqual(parseTerraformPlan(aws))
+  })
+
+  test('no-op, read, forget and data sources are known: not counted as unrecognized', () => {
+    expect(parseTerraformPlanDetailed(aws).unrecognized).toBe(0)
+    expect(parseTerraformPlanDetailed(real).unrecognized).toBe(0)
+    for (const a of [['no-op'], ['read'], ['forget']]) expect(parseTerraformPlanDetailed(one(a)).unrecognized).toBe(0)
+    expect(parseTerraformPlanDetailed(one(['bogus'], { mode: 'data' })).unrecognized).toBe(0)
+  })
+
+  test('unknown action arrays are counted, not silently dropped', () => {
+    for (const a of [['create', 'forget'], ['bogus'], [], 'delete', undefined]) {
+      const d = parseTerraformPlanDetailed(one(a))
+      expect(d.changes).toEqual([])
+      expect(d.unrecognized).toBe(1)
+    }
+  })
+
+  test('a real empty plan (no resource_changes key) is an empty list', () => {
+    expect(parseTerraformPlanDetailed(empty)).toEqual({ changes: [], unrecognized: 0, warnings: [] })
+    expect(parseTerraformPlan(empty)).toEqual([])
+  })
+
+  test('errored: true and complete: false add warnings; absent or non-boolean keys add none', () => {
+    expect(parseTerraformPlanDetailed({ ...empty, errored: true }).warnings).toEqual(['plan errored'])
+    expect(parseTerraformPlanDetailed({ ...empty, complete: false }).warnings).toEqual(['plan incomplete'])
+    expect(parseTerraformPlanDetailed({ ...empty, errored: true, complete: false }).warnings).toEqual(['plan errored', 'plan incomplete'])
+    expect(parseTerraformPlanDetailed(aws).warnings).toEqual([])
+    expect(parseTerraformPlanDetailed({ ...empty, errored: 'yes', complete: 0 }).warnings).toEqual([])
+  })
+
+  test('still throws for JSON that is not a plan', () => {
+    expect(() => parseTerraformPlanDetailed({})).toThrow('not a terraform plan')
+    expect(() => parseTerraformPlanDetailed({ format_version: '1.2', resource_changes: 'x' })).toThrow('not a terraform plan')
   })
 })

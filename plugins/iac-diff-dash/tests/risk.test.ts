@@ -52,6 +52,19 @@ describe('assessRisk', () => {
     expect(s.reasons[0]).toContain('AWS::S3::Bucket')
   })
 
+  test('a nested stack is at least medium for any action but create', () => {
+    const stack = { source: 'cloudformation' as const, type: 'AWS::CloudFormation::Stack' }
+    const nested = 'nested stack: its changes are not in this file'
+    expect(assessRisk(raw({ ...stack, action: 'update' }))).toEqual({ risk: 'medium', reasons: [nested] })
+    expect(assessRisk(raw({ ...stack, action: 'replace?' }))).toEqual({
+      risk: 'medium',
+      reasons: [nested, 'AWS::CloudFormation::Stack may be replaced (Replacement: Conditional)'],
+    })
+    expect(assessRisk(raw({ ...stack, action: 'delete' }))).toEqual({ risk: 'medium', reasons: [nested, 'AWS::CloudFormation::Stack is deleted'] })
+    expect(assessRisk(raw({ ...stack, action: 'replace' })).risk).toBe('high')
+    expect(assessRisk(raw({ ...stack, action: 'create' }))).toEqual({ risk: 'low', reasons: [] })
+  })
+
   test('create and update are low', () => {
     for (const action of ['create', 'update'] as const) {
       const r = assessRisk(raw({ type: 'aws_db_instance', action }))
