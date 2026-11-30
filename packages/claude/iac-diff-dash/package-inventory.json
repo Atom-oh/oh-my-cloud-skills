@@ -35,6 +35,10 @@
       "sha256": "3286214642e8a1dd14a045192ae4a1e8331cd3e5e29a8b7aabad9a8f17d607ac",
       "executable": false
     },
+    "hooks/lib/view.ts": {
+      "sha256": "355a961e7e4d7369b501f4a8583062a328b0a59bbdd82fdaaa9d95891540f373",
+      "executable": false
+    },
     "hooks/register.ts": {
       "sha256": "cc8e24a9af8257cfc58a1959c0a60a5d77e8cdebf5065dd7abb4ed86d9a30bfc",
       "executable": false
@@ -69,6 +73,10 @@
     },
     "tests/terraform.test.ts": {
       "sha256": "92f1e701c804e18bf5a1144561911c43fcca3024af6cf620641fd2ceae008bfb",
+      "executable": false
+    },
+    "tests/view.test.ts": {
+      "sha256": "f9d294aa582d96b169ebf275548b41709fc5d3aa1f0e8f4dd8bdd1ee001d2fb2",
       "executable": false
     }
   }
