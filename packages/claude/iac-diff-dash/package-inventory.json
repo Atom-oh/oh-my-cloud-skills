@@ -28,7 +28,7 @@
       "executable": false
     },
     "hooks/lib/model.ts": {
-      "sha256": "1a61fe5597aafe8735f48e1323c429baf621b054e6990ee5381f1beab3f6f4fe",
+      "sha256": "be8bde4a20f6c652f0d1d38a8348b0f01a8c9214ba096f3d6fcfc084d2568e2e",
       "executable": false
     },
     "hooks/lib/risk.ts": {
@@ -60,7 +60,7 @@
       "executable": false
     },
     "tests/model.test.ts": {
-      "sha256": "0c5c807253179043557d78b058776d556e4d283c33fa1265fd44fb6afbd90d20",
+      "sha256": "665f1efbc684761af49f0775e7d619fb5cf4e92db7ed07a84d4ee73de0826332",
       "executable": false
     },
     "tests/risk.test.ts": {

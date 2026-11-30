@@ -75,37 +75,149 @@ export function toastText(plan: Plan): string | null {
 }
 
 // A plan command starts a command or follows ; & | ( or a newline, so an echo or grep
-// that mentions it does not count (same boundary as pr-dash's PUSH_AT_RE).
-const TF_PLAN_RE = /(?:^|[;&|(\n])\s*terraform(?:\s+-chdir=(?:'[^']*'|"[^"]*"|\S+))?\s+plan(?=\s|$)/
-const CFN_DESCRIBE_RE = /(?:^|[;&|(\n])\s*aws\s+cloudformation\s+describe-change-set(?=\s|$)/
-const TF_OUT_RE = /(?:^|\s)-out(?:=|\s+)(?:'([^']*)'|"([^"]*)"|([^\s'"]+))/
-const REDIRECT_RE = /(?:^|\s)1?>\s*(?:'([^']*)'|"([^"]*)"|([^\s;&|<>'"]+))/
+// that mentions it does not count (same boundary as pr-dash's PUSH_AT_RE). Matching runs
+// on a masked copy of the command in which every quoted span is replaced by `Q`, so
+// quoted text never reads as syntax (a `>` or `;` inside an argument); values are then
+// read back from the original at the same offsets.
+const TF_PLAN_RE = /(?:^|[;&|(\n])\s*terraform(?:\s+-chdir=(\S+?))?\s+plan(?=[\s;&|()]|$)/
+const CFN_DESCRIBE_RE = /(?:^|[;&|(\n])\s*aws\s+cloudformation\s+describe-change-set(?=[\s;&|()]|$)/
+const CD_RE = /(?:^|[;&|(\n])\s*cd\s+(?:'([^']*)'|"([^"]*)"|([^\s;&|'"]+))(?=\s*(?:&&|;|\n))/g
 
-/** The rest of the command after a match, up to the next `;`, `|`, `&&` or newline. */
-function segment(command: string, from: number): string {
-  const rest = command.slice(from)
-  const end = rest.search(/[;|\n]|&&/)
-  return end === -1 ? rest : rest.slice(0, end)
+export type ObservedPlanFile = { file: string; kind: 'terraform-plan' | 'changeset-json'; dir?: string }
+
+/** Replace each quoted span (quotes included) with `Q`, keeping every offset. */
+function maskQuotes(command: string): string {
+  let out = ''
+  let i = 0
+  while (i < command.length) {
+    const c = command[i]
+    if (c === '\\') {
+      out += command.slice(i, i + 2)
+      i += 2
+    } else if (c === "'" || c === '"') {
+      let j = i + 1
+      while (j < command.length && command[j] !== c) j += c === '"' && command[j] === '\\' ? 2 : 1
+      const end = Math.min(j + 1, command.length)
+      out += 'Q'.repeat(end - i)
+      i = end
+    } else {
+      out += c
+      i++
+    }
+  }
+  return out
 }
 
-/** A path is usable only when the shell would not have expanded it (`~`, `$VAR`, backticks). */
-function literalFile(f: string | undefined): string | null {
-  if (f === undefined || f === '' || f.startsWith('~') || f.includes('$') || f.includes('`')) return null
+type Tok = { text: string; start: number; end: number }
+
+/** Words of the command segment after `from`, up to the next `;`, `|`, `&&` or newline. */
+function segmentTokens(masked: string, from: number): Tok[] {
+  const rest = masked.slice(from)
+  const stop = rest.search(/[;|\n]|&&/)
+  const seg = stop === -1 ? rest : rest.slice(0, stop)
+  return [...seg.matchAll(/[^\s;|()]+/g)].map((m) => ({ text: m[0], start: from + m.index, end: from + m.index + m[0].length }))
+}
+
+/** A path is usable only when the shell would not have expanded or reinterpreted it. */
+function literalFile(raw: string): string | null {
+  if (raw.includes('\\')) return null
+  const f = raw.replace(/'([^']*)'|"([^"]*)"/g, (_m, a: string | undefined, b: string | undefined) => a ?? b ?? '')
+  if (f === '' || /['"]/.test(f)) return null
+  if (f.startsWith('-') || f.startsWith('~') || f.includes('$') || f.includes('`')) return null
+  if (f.startsWith('/dev/')) return null
   return f
 }
 
-export function observedPlanFile(command: string): { file: string; kind: 'terraform-plan' | 'changeset-json' } | null {
-  const tf = TF_PLAN_RE.exec(command)
-  if (tf) {
-    const m = TF_OUT_RE.exec(segment(command, tf.index + tf[0].length))
-    const file = m ? literalFile(m[1] ?? m[2] ?? m[3]) : null
-    return file === null ? null : { file, kind: 'terraform-plan' }
+/** A directory is usable only when the shell would not have expanded it (`~`, `$VAR`, backticks, `cd -`). */
+function literalDir(d: string | undefined): string | undefined {
+  if (d === undefined || d === '' || d === '-' || d.startsWith('~') || d.includes('$') || d.includes('`')) return undefined
+  return d
+}
+
+const joinDir = (base: string, rel: string) => base.replace(/\/+$/, '') + '/' + rel
+
+/**
+ * The directory context of a command: the composed targets of the `cd X &&` segments
+ * before `index` (as pr-dash's pushDir), then the optional `-chdir=` value. `ok: false`
+ * means a directory needs shell expansion, so the result cannot be trusted.
+ */
+function dirContext(command: string, index: number, chdir: string | undefined): { ok: boolean; dir?: string } {
+  const prefix = command.slice(0, index + (/[;&|(\n]/.test(command[index] ?? '') ? 1 : 0))
+  let cd: string | undefined
+  let unknown = false
+  for (const c of prefix.matchAll(CD_RE)) {
+    const dir = literalDir(c[1] ?? c[2] ?? c[3])
+    if (dir === undefined) {
+      cd = undefined
+      unknown = true
+    } else if (dir.startsWith('/')) {
+      cd = dir
+      unknown = false
+    } else if (!unknown) {
+      cd = cd === undefined ? dir : joinDir(cd, dir)
+    }
   }
-  const cf = CFN_DESCRIBE_RE.exec(command)
-  if (cf) {
-    const m = REDIRECT_RE.exec(segment(command, cf.index + cf[0].length))
-    const file = m ? literalFile(m[1] ?? m[2] ?? m[3]) : null
-    return file === null ? null : { file, kind: 'changeset-json' }
+  if (unknown) return { ok: false }
+  if (chdir === undefined) return cd === undefined ? { ok: true } : { ok: true, dir: cd }
+  const raw = literalFile(chdir)
+  const ch = raw === null ? undefined : literalDir(raw)
+  if (ch === undefined) return { ok: false }
+  return { ok: true, dir: cd !== undefined && !ch.startsWith('/') ? joinDir(cd, ch) : ch }
+}
+
+const REDIRECT_TOK_RE = /^\d*[<>]/
+const BARE_OP_RE = /^\d*(?:>>?|<)&?$/
+
+/** The last `-out=X` / `-out X` word that is not a redirect target. */
+function terraformOut(toks: Tok[]): { s: number; e: number } | null {
+  let cand: { s: number; e: number } | null = null
+  for (let i = 0; i < toks.length; i++) {
+    const t = toks[i]
+    if (REDIRECT_TOK_RE.test(t.text)) {
+      if (BARE_OP_RE.test(t.text)) i++
+    } else if (t.text === '-out') {
+      const next = toks[i + 1]
+      cand = next ? { s: next.start, e: next.end } : { s: 0, e: 0 }
+      i++
+    } else if (t.text.startsWith('-out=')) {
+      cand = { s: t.start + 5, e: t.end }
+    }
   }
-  return null
+  return cand
+}
+
+/** The target of the last `>` / `1>` redirect (not `>>`, `2>`, or `>&N`). */
+function stdoutRedirect(toks: Tok[]): { s: number; e: number } | null {
+  let cand: { s: number; e: number } | null = null
+  for (let i = 0; i < toks.length; i++) {
+    const m = /^1?>(?!>)/.exec(toks[i].text)
+    if (!m) continue
+    const s = toks[i].start + m[0].length
+    if (s < toks[i].end) {
+      if (toks[i].text[m[0].length] !== '&') cand = { s, e: toks[i].end }
+    } else if (toks[i + 1] && !toks[i + 1].text.startsWith('&')) {
+      cand = { s: toks[i + 1].start, e: toks[i + 1].end }
+      i++
+    }
+  }
+  return cand
+}
+
+export function observedPlanFile(command: string): ObservedPlanFile | null {
+  const masked = maskQuotes(command)
+  const tf = TF_PLAN_RE.exec(masked)
+  const cf = tf ? null : CFN_DESCRIBE_RE.exec(masked)
+  const m = tf ?? cf
+  if (!m) return null
+  const span = tf
+    ? terraformOut(segmentTokens(masked, m.index + m[0].length))
+    : stdoutRedirect(segmentTokens(masked, m.index + m[0].length))
+  if (!span) return null
+  const file = literalFile(command.slice(span.s, span.e))
+  if (file === null) return null
+  const chdir = tf && tf[1] !== undefined ? command.slice(m.index + m[0].indexOf('-chdir=') + 7, m.index + m[0].indexOf('-chdir=') + 7 + tf[1].length) : undefined
+  const ctx = dirContext(command, m.index, chdir)
+  if (!ctx.ok) return null
+  const kind = tf ? 'terraform-plan' : 'changeset-json'
+  return ctx.dir === undefined ? { file, kind } : { file, kind, dir: ctx.dir }
 }

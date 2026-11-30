@@ -67,14 +67,19 @@ describe('buildPlan', () => {
         { type: 'aws_s3_bucket', actions: ['create'] },
         { type: 'aws_db_instance', actions: ['delete'] },
         { type: 'aws_s3_bucket', actions: ['create'] },
+        { type: 'aws_sqs_queue', actions: ['delete'] },
         { type: 'aws_db_instance', actions: ['delete', 'create'] },
+        { type: 'aws_sqs_queue', actions: ['delete'] },
       ]),
     )
+    const meds = p.changes.filter((c) => c.risk === 'medium').map((c) => c.address)
+    expect(meds).toEqual(['aws_sqs_queue.r3', 'aws_sqs_queue.r5'])
+    expect(p.changes.map((c) => c.risk)).toEqual(['high', 'high', 'medium', 'medium', 'low', 'low'])
     const ranks = p.changes.map((c) => RANK.indexOf(c.risk))
     expect(ranks).toEqual([...ranks].sort((a, b) => a - b))
     expect(p.changes[0].risk).toBe('high')
     const highs = p.changes.filter((c) => c.risk === 'high').map((c) => c.address)
-    expect(highs).toEqual(['aws_db_instance.r1', 'aws_db_instance.r3'])
+    expect(highs).toEqual(['aws_db_instance.r1', 'aws_db_instance.r4'])
     const lows = p.changes.filter((c) => c.risk === 'low').map((c) => c.address)
     expect(lows).toEqual(['aws_s3_bucket.r0', 'aws_s3_bucket.r2'])
   })
@@ -101,6 +106,7 @@ describe('real fixtures through buildPlan', () => {
     const replace = p.changes.find((c) => c.action === 'replace')
     expect(replace).toBeDefined()
     expect(replace!.reasons.some((r) => r.includes('replace_because_cannot_update'))).toBe(true)
+    expect(replace!.reasons).toEqual(['terraform_data is replaced', 'replace_because_cannot_update'])
     // terraform_data is not stateful: no high change, so a medium one (delete) leads.
     expect(p.changes[0].risk).toBe('medium')
     expect(summaryLine(p)).toBe('iac: 1 replace, 1 delete, 1 update, 1 create')
@@ -149,8 +155,8 @@ describe('observedPlanFile', () => {
     expect(observedPlanFile('terraform plan -out=tfplan')).toEqual(tf('tfplan'))
     expect(observedPlanFile('terraform plan -out tfplan')).toEqual(tf('tfplan'))
     expect(observedPlanFile('terraform plan -var x=1 -out=/work/p.bin -lock=false')).toEqual(tf('/work/p.bin'))
-    expect(observedPlanFile('terraform -chdir=infra plan -out=tfplan')).toEqual(tf('tfplan'))
-    expect(observedPlanFile('cd infra && terraform plan -out=tfplan')).toEqual(tf('tfplan'))
+    expect(observedPlanFile('terraform -chdir=infra plan -out=tfplan')).toEqual({ ...tf('tfplan'), dir: 'infra' })
+    expect(observedPlanFile('cd infra && terraform plan -out=tfplan')).toEqual({ ...tf('tfplan'), dir: 'infra' })
     expect(observedPlanFile('terraform plan -out="my plan.bin"')).toEqual(tf('my plan.bin'))
     expect(observedPlanFile("terraform plan -out 'my plan.bin' | tee log")).toEqual(tf('my plan.bin'))
     expect(observedPlanFile('terraform plan -out=tfplan && terraform show -json tfplan')).toEqual(tf('tfplan'))
@@ -161,6 +167,45 @@ describe('observedPlanFile', () => {
     expect(observedPlanFile('aws cloudformation describe-change-set --stack-name s >cs.json')).toEqual(cs('cs.json'))
     expect(observedPlanFile('aws cloudformation describe-change-set --stack-name s > "my cs.json" 2>&1')).toEqual(cs('my cs.json'))
     expect(observedPlanFile("aws cloudformation describe-change-set --stack-name s > '/w/cs.json'")).toEqual(cs('/w/cs.json'))
+  })
+
+  test('dir carries -chdir and cd context; absent otherwise', () => {
+    expect(observedPlanFile('terraform plan -out=p')).toEqual(tf('p'))
+    expect('dir' in observedPlanFile('terraform plan -out=p')!).toBe(false)
+    expect(observedPlanFile('terraform -chdir="my infra" plan -out=p')).toEqual({ ...tf('p'), dir: 'my infra' })
+    expect(observedPlanFile("cd '/w/my infra' && terraform plan -out=p")).toEqual({ ...tf('p'), dir: '/w/my infra' })
+    expect(observedPlanFile('cd /w; terraform -chdir=infra plan -out=p')).toEqual({ ...tf('p'), dir: '/w/infra' })
+    expect(observedPlanFile('cd /w && terraform -chdir=/abs plan -out=p')).toEqual({ ...tf('p'), dir: '/abs' })
+    expect(observedPlanFile('cd out && aws cloudformation describe-change-set --stack-name s > cs.json')).toEqual({
+      ...cs('cs.json'),
+      dir: 'out',
+    })
+    expect(observedPlanFile('terraform plan -out=p && cd later')).toEqual(tf('p'))
+    expect(observedPlanFile('terraform -chdir=$INFRA plan -out=p')).toBeNull()
+    expect(observedPlanFile('terraform -chdir=~/infra plan -out=p')).toBeNull()
+    expect(observedPlanFile('cd $INFRA && terraform plan -out=p')).toBeNull()
+    expect(observedPlanFile('cd ~/infra && terraform plan -out=p')).toBeNull()
+    expect(observedPlanFile('cd $INFRA && aws cloudformation describe-change-set --stack-name s > cs.json')).toBeNull()
+  })
+
+  test('paths that would parse as a flag or a device are null', () => {
+    expect(observedPlanFile('terraform plan -out=-foo')).toBeNull()
+    expect(observedPlanFile('terraform plan -out -foo')).toBeNull()
+    expect(observedPlanFile('aws cloudformation describe-change-set --stack-name s > -x')).toBeNull()
+    expect(observedPlanFile('aws cloudformation describe-change-set --stack-name s > /dev/null')).toBeNull()
+    expect(observedPlanFile('aws cloudformation describe-change-set --stack-name s > /dev/stdout')).toBeNull()
+    expect(observedPlanFile('terraform plan -out=/dev/null')).toBeNull()
+  })
+
+  test('shell syntax around the path never leaks into it', () => {
+    expect(observedPlanFile('terraform plan -out=x\\ y')).toBeNull()
+    expect(observedPlanFile('(terraform plan -out=p)')).toEqual(tf('p'))
+    expect(observedPlanFile('terraform plan -out=p)')).toEqual(tf('p'))
+    expect(observedPlanFile('aws cloudformation describe-change-set --stack-name s --query "a > b"')).toBeNull()
+    expect(observedPlanFile("aws cloudformation describe-change-set --query 'a > b' > cs.json")).toEqual(cs('cs.json'))
+    expect(observedPlanFile('terraform plan > -out=x')).toBeNull()
+    expect(observedPlanFile('terraform plan -out=a -out=b')).toEqual(tf('b'))
+    expect(observedPlanFile('terraform plan -var "x=a; b" -out=p')).toEqual(tf('p'))
   })
 
   test('unexpanded paths and non-matching commands are null', () => {
