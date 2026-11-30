@@ -32,6 +32,14 @@
         "name": "atomoh"
       }
     },
+    "iac-diff-dash": {
+      "name": "iac-diff-dash",
+      "version": "3.0.10",
+      "description": "Claude Code mod that shows Terraform plan and CloudFormation/CDK change-set changes in a pane ranked by destroy risk; actions only hand prompts to Claude.",
+      "author": {
+        "name": "atomoh"
+      }
+    },
     "pr-dash": {
       "name": "pr-dash",
       "version": "3.0.10",

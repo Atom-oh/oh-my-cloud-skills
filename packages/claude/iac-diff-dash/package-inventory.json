@@ -1,0 +1,31 @@
+{
+  "host": "claude",
+  "plugin": "iac-diff-dash",
+  "version": "3.0.10",
+  "files": {
+    ".claude-plugin/plugin.json": {
+      "sha256": "4e2b882e6d1c44f2b3e24247931ecf84294af36b061f04302a34e3f8fb1b8174",
+      "executable": false
+    },
+    ".gitignore": {
+      "sha256": "3a83d802deb0fe3531da196e03f4c98abf1004d18f3de377747100cab9ad68d9",
+      "executable": false
+    },
+    "CLAUDE.md": {
+      "sha256": "16b8c8688d9d4e20ef496ffa4932f21f406d61cec7fa71bd8396ba6562b5d084",
+      "executable": false
+    },
+    "hooks/hooks.json": {
+      "sha256": "85611758e003c35bd02064dd9520252f514697d4deab5a99810d3f159b4002d7",
+      "executable": false
+    },
+    "hooks/register.ts": {
+      "sha256": "cc8e24a9af8257cfc58a1959c0a60a5d77e8cdebf5065dd7abb4ed86d9a30bfc",
+      "executable": false
+    },
+    "skills/iac-diff-status/SKILL.md": {
+      "sha256": "38f9113e37a74e15df77733fd707cd2684d71599fe0f03d9ba403b3130a88dbc",
+      "executable": false
+    }
+  }
+}

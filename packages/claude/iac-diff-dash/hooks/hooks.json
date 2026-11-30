@@ -1,0 +1,4 @@
+{
+  "description": "iac-diff-dash hooks module",
+  "modules": ["./register.ts"]
+}

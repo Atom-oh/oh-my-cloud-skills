@@ -1,0 +1,39 @@
+{
+  "host": "codex",
+  "plugin": "iac-diff-dash",
+  "version": "3.0.10",
+  "files": {
+    ".codex-plugin/plugin.json": {
+      "sha256": "8216c933686ae6dffd446f69d118ce394c13e6ad923981c058656420395622a0",
+      "executable": false
+    },
+    ".gitignore": {
+      "sha256": "3a83d802deb0fe3531da196e03f4c98abf1004d18f3de377747100cab9ad68d9",
+      "executable": false
+    },
+    "CLAUDE.md": {
+      "sha256": "16b8c8688d9d4e20ef496ffa4932f21f406d61cec7fa71bd8396ba6562b5d084",
+      "executable": false
+    },
+    "skills/iac-diff-status/SKILL.md": {
+      "sha256": "38f9113e37a74e15df77733fd707cd2684d71599fe0f03d9ba403b3130a88dbc",
+      "executable": false
+    },
+    ".codex-plugin/skills/iac-diff-status/SKILL.md": {
+      "sha256": "ec8d89a6114d9d7dac1e6e1d4058ece868c47f3b13bfe35666d40cb0d32511a2",
+      "executable": false
+    },
+    ".codex-plugin/inventory.json": {
+      "sha256": "5e1e921c75ff9bd1f8ba1c2da1419ea96edf43fb2c9d094270c5f392fa3efe30",
+      "executable": false
+    },
+    ".codex-plugin/runtime.md": {
+      "sha256": "8c8ac497ba4a5b63dd7b90001b04fc8d8f23edf5f58f048899e2a8142e798818",
+      "executable": false
+    },
+    ".codex-plugin/run.py": {
+      "sha256": "53d259a9e0bc0393586ed5fa709695e4c00d4d46403c3a4dc19454b4cc86faf2",
+      "executable": false
+    }
+  }
+}

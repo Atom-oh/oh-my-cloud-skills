@@ -42,6 +42,12 @@
       "version": "3.0.10",
       "source": "./packages/claude/agent-dash",
       "description": "Live agent tree, waits and opt-in subagent model policy in a Claude Code pane, status line and notices; Claude-only."
+    },
+    {
+      "name": "iac-diff-dash",
+      "version": "3.0.10",
+      "source": "./packages/claude/iac-diff-dash",
+      "description": "Claude Code mod that shows Terraform plan and CloudFormation/CDK change-set changes in a pane ranked by destroy risk; actions only hand prompts to Claude."
     }
   ]
 }

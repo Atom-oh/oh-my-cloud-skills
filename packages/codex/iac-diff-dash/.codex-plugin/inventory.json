@@ -1,0 +1,12 @@
+{
+  "plugin": "iac-diff-dash",
+  "skills": [
+    {
+      "name": "iac-diff-status",
+      "path": ".codex-plugin/skills/iac-diff-status/SKILL.md",
+      "sources": [
+        "skills/iac-diff-status/SKILL.md"
+      ]
+    }
+  ]
+}
