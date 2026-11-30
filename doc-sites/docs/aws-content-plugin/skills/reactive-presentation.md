@@ -75,7 +75,7 @@ A successful compiler run proves that the source can build, not that the teachin
 
 ## Prepare the tools {#prepare-the-tools}
 
-Install [aws-content-plugin](../installation.md) for your host. In Claude Code, request an interactive/web presentation so the presentation dispatcher selects this workflow. In Codex, select the installed reactive-presentation skill or name it in your request; specialist procedures do not require a native Claude subagent.
+Install [aws-content-plugin](../installation.md) for your host. In Claude Code, ask reactive-presentation to build an interactive web deck. In Codex, select the installed reactive-presentation skill or name it in your request; specialist procedures do not require a native Claude subagent.
 
 For manual commands, use Python 3 and the script directory belonging to the skill version you installed. The examples below use a **repository checkout**, not a hardcoded plugin-cache version:
 

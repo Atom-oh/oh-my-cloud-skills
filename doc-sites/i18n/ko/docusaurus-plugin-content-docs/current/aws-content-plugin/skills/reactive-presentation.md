@@ -75,7 +75,7 @@ Remarp Markdown으로 인터랙티브 HTML 발표 자료를 만들고, 브라우
 
 ## 도구 준비 {#prepare-the-tools}
 
-사용하는 호스트에 [aws-content-plugin을 설치](../installation.md)합니다. Claude Code에서는 인터랙티브/웹 발표 자료를 요청하면 발표 형식 선택 절차가 이 작업 흐름으로 연결합니다. Codex에서는 설치된 reactive-presentation 스킬을 선택하거나 요청에 이름을 명시합니다. 전문 절차를 실행하는 데 Claude 전용 네이티브 서브에이전트가 필요한 것은 아닙니다.
+사용하는 호스트에 [aws-content-plugin을 설치](../installation.md)합니다. Claude Code에서는 reactive-presentation에 인터랙티브 웹 발표 자료 제작을 요청하세요. Codex에서는 설치된 reactive-presentation 스킬을 선택하거나 요청에 이름을 명시합니다. 전문 절차를 실행하는 데 Claude 전용 네이티브 서브에이전트가 필요한 것은 아닙니다.
 
 명령을 직접 실행하려면 Python 3와 설치한 스킬 버전의 스크립트 디렉터리를 사용합니다. 아래 예제는 **저장소 체크아웃** 기준이며 플러그인 캐시 버전을 고정하지 않습니다.
 

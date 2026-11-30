@@ -21,8 +21,7 @@ title: "시작하기"
 
 이 마켓플레이스는 Claude Code와 Codex용 플러그인 6개를 제공합니다. 플러그인 정의와 도우미 스크립트가 제품이며, 이 사이트는 해당 워크플로를 안내합니다.
 
-현재 릴리스는 **v2.0.0**입니다. Antigravity를 선택했던 기존 co-agent 설정을
-업데이트하기 전에 [릴리스 노트 및 마이그레이션 가이드](/docs/releases/v2.0.0)를 읽습니다.
+버전별 변경 사항은 [마켓플레이스 변경 기록](https://github.com/Atom-oh/oh-my-cloud-skills/blob/main/CHANGELOG.md)에서 확인하세요. co-agent 설정에 Antigravity가 남아 있다면 [v2.0.0 마이그레이션 가이드](/docs/releases/v2.0.0)를 따르세요.
 
 <span id="plugins" />
 

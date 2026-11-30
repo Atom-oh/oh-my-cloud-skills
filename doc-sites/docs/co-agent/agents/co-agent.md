@@ -36,9 +36,9 @@ Three agents remain because their capabilities are different:
 
 | Agent | Responsibility and boundary |
 | --- | --- |
-| `gate-chair` | Verify findings, write the curated digest and judge verify rounds; no external AI fan-out, commits or configuration writes |
-| `pr-autofix-planner` | Turn prepared feedback and constraints into a structured fix plan using read-only tools; never edit |
-| `pr-autofix-implementer` | Apply approved plan items in an isolated worktree using edit-only tools; no Bash/network, verification and integration remain with the host |
+| [`gate-chair`](/docs/co-agent/agents/gate-chair) | Verify findings, write the curated digest and judge verify rounds; no external AI fan-out, commits or configuration writes |
+| [`pr-autofix-planner`](/docs/co-agent/agents/pr-autofix-planner) | Turn prepared feedback and constraints into a structured fix plan using read-only tools; never edit |
+| [`pr-autofix-implementer`](/docs/co-agent/agents/pr-autofix-implementer) | Apply approved plan items in an isolated worktree using edit-only tools; no Bash/network, verification and integration remain with the host |
 
 The planner and implementer require inputs prepared by PR autofix, not bare user
 requests. On Codex these entries supply procedures, not native roles or permission

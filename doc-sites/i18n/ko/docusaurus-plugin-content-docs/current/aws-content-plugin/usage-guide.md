@@ -63,7 +63,7 @@ python3 plugins/aws-content-plugin/skills/reactive-presentation/scripts/remarp_t
 
 ## 문서와 사이트 {#documents-sites-and-workshops}
 
-문서 에이전트는 보고서와 비교 문서를 작성합니다. GitBook은 여러 페이지의 탐색 구조와 다양한 문서 구성 요소를 제공합니다. Brochure는 제품·솔루션 소개 페이지를, gh-home은 경력, 기술과 대표 작업을 담은 개인 프로필을 만듭니다. 프로필을 갱신할 때는 기존 `index.html`을 덮어쓰기 전에 확인하고, 관련 없는 CNAME, robots.txt와 분석 파일은 보존합니다.
+GitBook은 여러 페이지의 탐색 구조와 다양한 문서 구성 요소를 제공합니다. Brochure는 제품·솔루션 소개 페이지를, gh-home은 경력, 기술과 대표 작업을 담은 개인 프로필을 만듭니다. 프로필을 갱신할 때는 기존 `index.html`을 덮어쓰기 전에 확인하고, 관련 없는 CNAME, robots.txt와 분석 파일은 보존합니다.
 
 ## 수정과 리뷰 {#revision-and-review}
 

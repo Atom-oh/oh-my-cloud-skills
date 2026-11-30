@@ -7,10 +7,10 @@ export default function AnnouncementBarContent(props: ComponentProps<'div'>): Re
   return (
     <div {...props} className={clsx('release-notice', props.className)}>
       <strong>
-        <Translate id="release.notice">v2.0.0 is available.</Translate>
+        <Translate id="release.notice">Using co-agent 1.x?</Translate>
       </strong>{' '}
       <Link to="/docs/releases/v2.0.0">
-        <Translate id="release.guide">Release notes and co-agent migration</Translate>
+        <Translate id="release.guide">Read the v2.0.0 migration guide</Translate>
       </Link>
     </div>
   );

@@ -35,9 +35,9 @@ harness를 해당 절차로 배정합니다. Setup은 별도의 준비 상태 �
 
 | 에이전트 | 책임과 경계 |
 | --- | --- |
-| `gate-chair` | 발견 사항을 검증하고 정리된 요약을 작성하며 검증 라운드를 판정합니다. 외부 AI 병렬 호출, 커밋, 설정 변경은 하지 않습니다. |
-| `pr-autofix-planner` | 준비된 피드백과 제약을 읽기 전용 도구로 구조화된 수정 계획으로 변환합니다. 직접 편집하지 않습니다. |
-| `pr-autofix-implementer` | 격리된 작업 트리에서 승인된 계획 항목을 편집 전용 도구로 적용합니다. Bash/network 권한이 없으며 검증과 통합은 호스트가 담당합니다. |
+| [`gate-chair`](/docs/co-agent/agents/gate-chair) | 발견 사항을 검증하고 정리된 요약을 작성하며 검증 라운드를 판정합니다. 외부 AI 병렬 호출, 커밋, 설정 변경은 하지 않습니다. |
+| [`pr-autofix-planner`](/docs/co-agent/agents/pr-autofix-planner) | 준비된 피드백과 제약을 읽기 전용 도구로 구조화된 수정 계획으로 변환합니다. 직접 편집하지 않습니다. |
+| [`pr-autofix-implementer`](/docs/co-agent/agents/pr-autofix-implementer) | 격리된 작업 트리에서 승인된 계획 항목을 편집 전용 도구로 적용합니다. Bash/network 권한이 없으며 검증과 통합은 호스트가 담당합니다. |
 
 계획자와 구현자에는 일반적인 사용자 요청이 아니라 PR 자동 수정이 준비한 입력이
 필요합니다. Codex에서는 이러한 진입점이 네이티브 역할이나 권한 부여가 아닌 절차를

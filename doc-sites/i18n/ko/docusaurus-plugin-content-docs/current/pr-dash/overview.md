@@ -42,7 +42,6 @@ pr-dash는 `gh pr view`로 GitHub를 읽기만 합니다. 버튼은 Claude에게
 
 ## 시작하기 {#get-started}
 
-`/plugin install pr-dash@oh-my-cloud-skills`로 설치하고 `gh auth login`으로 GitHub
-CLI에 로그인한 뒤 새 세션을 시작합니다. 모드는 Claude Code 2.1.287 이상이
-필요합니다. Codex에서는 스킬 선택기에서 `pr-dash:pr-status`를 고릅니다. 소스는
-`plugins/pr-dash/`에 있습니다.
+[호스트에 맞게 pr-dash를 설치하고 첫 결과를 확인하세요](/docs/pr-dash/installation).
+
+[PR 상태 보고서 읽기](/docs/pr-dash/skills/pr-status)

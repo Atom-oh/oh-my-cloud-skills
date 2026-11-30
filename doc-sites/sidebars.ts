@@ -9,10 +9,14 @@ const sidebars: SidebarsConfig = {
 
   prDash: [
     'pr-dash/overview',
+    'pr-dash/installation',
+    'pr-dash/skills/pr-status',
   ],
 
   agentDash: [
     'agent-dash/overview',
+    'agent-dash/installation',
+    'agent-dash/skills/agent-status',
   ],
 
   awsContent: [
@@ -38,6 +42,8 @@ const sidebars: SidebarsConfig = {
         'aws-content-plugin/skills/reactive-presentation',
         'aws-content-plugin/skills/architecture-diagram',
         'aws-content-plugin/skills/animated-diagram',
+        'aws-content-plugin/skills/sketch-diagram',
+        'aws-content-plugin/skills/line-art-scene',
         'aws-content-plugin/skills/slide-fix',
         'aws-content-plugin/skills/gitbook',
         'aws-content-plugin/skills/brochure',
@@ -120,6 +126,9 @@ const sidebars: SidebarsConfig = {
     'co-agent/installation',
     'co-agent/usage-guide',
     'co-agent/agents/co-agent',
+    'co-agent/agents/gate-chair',
+    'co-agent/agents/pr-autofix-planner',
+    'co-agent/agents/pr-autofix-implementer',
     'co-agent/skills/co-agent',
     'co-agent/skills/pr-autofix',
     'co-agent/skills/decision-reconcile',

@@ -43,7 +43,6 @@ does, and `--safe-mode` turns it off.
 
 ## Get started {#get-started}
 
-Install it with `/plugin install pr-dash@oh-my-cloud-skills`, sign in to the GitHub
-CLI with `gh auth login`, and start a new session. The mod needs Claude Code
-2.1.287 or later. In Codex, select `pr-dash:pr-status` from the skill picker. The
-source lives under `plugins/pr-dash/`.
+[Install pr-dash for your host and check the first result](/docs/pr-dash/installation).
+
+[Read the PR status report](/docs/pr-dash/skills/pr-status)

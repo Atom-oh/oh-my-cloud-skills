@@ -30,7 +30,7 @@ title: "co-agent"
 | `review` | 근거로 검증한 발견 사항과 의견 차이 | 사용 가능한 외부 AI 활용, 안내 후 단독 진행 허용 |
 | `decide` | 대안 비교와 호스트의 권고 | 사용 가능한 외부 AI 활용, 안내 후 단독 진행 허용 |
 | `adr` | 대안, 절충점, ADR 초안 | 사용 가능한 외부 AI 활용, 안내 후 단독 진행 허용 |
-| `sync-context` | 공유 AGENTS.md와 Kiro steering 브리지 | 로컬 컨텍스트 검증 |
+| `sync-context` | 공유 AGENTS.md와 Kiro steering 브리지 | 반대 호스트의 교차 검토와 로컬 후보 파일 검증 |
 | `consensus` | 계획·최종 검토 게이트를 거치는 호스트 구현 | READY 외부 AI 필수 |
 | `harness` | 자격을 갖춘 외부 AI 또는 명시적으로 선택한 호스트 모드의 작업 트리 구현 | 최신 READY 상태의 raw CLI 검토자 필수, 호스트가 검증과 커밋 담당 |
 

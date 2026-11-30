@@ -35,6 +35,14 @@ title: "Use co-agent"
 
 Setup discovers each peer's plugin/CLI access path, performs a real probe, and records READY or the failure reason. A CLI binary existing on PATH is not proof that authentication or a model call works. Ordinary review, decide, and ADR work can continue solo with notice. Consensus and harness stop for setup when no peer is READY.
 
+## Compare options against a constraint {#compare-options}
+
+Give the reviewers a choice they can evaluate. For a queue shared by several job types, supply the acceptable retry delay, failure-isolation requirement and operating budget. Ask how each option behaves if one job type repeatedly fails. Record which assumption would change the recommendation.
+
+## Draft a decision record {#draft-a-decision}
+
+Use `co-agent adr` once the team can name the decision. Supply the constraints, the alternatives still on the table and any evidence from a prototype. Ask for the rejected alternatives, consequences and actual reviewer coverage. Have the decision owner check the draft before recording acceptance.
+
 ## Choose an implementation workflow {#choose-an-implementation-workflow}
 
 ```text
