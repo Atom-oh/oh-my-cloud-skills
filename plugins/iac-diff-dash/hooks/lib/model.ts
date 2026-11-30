@@ -8,6 +8,7 @@ import { parseChangeSetDetailed } from './adapters/cloudformation.ts'
 import { cleanText } from './sanitize.ts'
 
 export type Source = 'terraform' | 'cloudformation'
+export const SOURCE_KIND: Record<Source, string> = { terraform: 'Terraform plan', cloudformation: 'CloudFormation change set' }
 // `replace?` is CloudFormation `Replacement: Conditional`.
 export type Action = 'create' | 'update' | 'delete' | 'replace' | 'replace?'
 export type Risk = 'high' | 'medium' | 'low'

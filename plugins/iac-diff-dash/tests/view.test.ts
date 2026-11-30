@@ -20,16 +20,22 @@ function walk(el: any, out: El[] = []): El[] {
 const texts = (el: any): string[] => walk(el).filter((e) => e.type === 'Text').map((e) => (e.children as unknown[]).join(''))
 const buttons = (el: any): El[] => walk(el).filter((e) => e.type === 'Button')
 
-const idle = { error: null, notice: null, fetchedAt: null }
+const idle = { error: null, notice: null, fetchedAt: null, planFile: null }
 const noop = () => {}
+// With no file name and no load time, the info line is the source kind alone.
+const INFO_IDLE = 'Terraform plan'
 
 function change(i: number, risk: Risk, action: Action = 'delete'): Change {
   return { source: 'terraform', address: `res.r${i}`, type: 'aws_thing', action, risk, reasons: [`reason ${i}`] }
 }
-function mk(changes: Change[]): Plan {
+function mk(changes: Change[], warnings: string[] = []): Plan {
   const counts: Record<Action, number> = { create: 0, update: 0, delete: 0, replace: 0, 'replace?': 0 }
   for (const c of changes) counts[c.action]++
-  return { source: 'terraform', changes, counts }
+  return { source: 'terraform', changes, counts, warnings }
+}
+const hms = (t: number) => {
+  const d = new Date(t)
+  return [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, '0')).join(':')
 }
 
 describe('buildPane', () => {
@@ -66,29 +72,73 @@ describe('buildPane', () => {
     expect(lines.some((l) => l.endsWith(' more'))).toBe(false)
   })
 
-  test('no changes plan shows only the header, no rows', () => {
+  test('no changes plan shows only the header and the info line, no rows', () => {
     const lines = texts(buildPane(els, mk([]), idle, { onRefresh: noop, onReview: null }))
-    expect(lines).toEqual(['iac: no changes'])
+    expect(lines).toEqual(['iac: no changes', INFO_IDLE])
   })
 
   test('low-risk-only plan has a header with counts and no rows', () => {
     const plan = mk([change(0, 'low', 'create'), change(1, 'low', 'create')])
     const lines = texts(buildPane(els, plan, idle, { onRefresh: noop, onReview: null }))
-    expect(lines).toEqual(['iac: 2 create'])
+    expect(lines).toEqual(['iac: 2 create', INFO_IDLE])
   })
 
-  test('error with previous plan keeps rows and adds a red error line', () => {
-    const plan = mk([change(0, 'high')])
-    const tree = buildPane(els, plan, { error: 'plan file unreadable', notice: null, fetchedAt: 1 }, { onRefresh: noop, onReview: noop })
+  test('a dim info line under the header names the file, the load time and the kind', () => {
+    const at = Date.UTC(2026, 10, 30, 9, 8, 7)
+    const tree = buildPane(els, mk([change(0, 'high')]), { ...idle, fetchedAt: at, planFile: 'infra/tfplan' }, { onRefresh: noop, onReview: noop })
+    const all = walk(tree).filter((e) => e.type === 'Text')
+    expect(texts(tree)[1]).toBe(`infra/tfplan · loaded ${hms(at)} · Terraform plan`)
+    expect(texts(tree)[1]).toMatch(/ · loaded \d\d:\d\d:\d\d · /)
+    expect(all[1]?.dimColor).toBe(true)
+  })
+
+  test('the info line keeps the last 60 characters of a long, cleaned file name', () => {
+    const name = 'dir\u001b[31m/' + 'x'.repeat(100) + '/plan\nfile.tfplan'
+    const info = texts(buildPane(els, mk([]), { ...idle, planFile: name }, { onRefresh: noop, onReview: null }))[1] ?? ''
+    const file = info.split(' · ')[0] ?? ''
+    expect(file.length).toBe(60)
+    expect(file.startsWith('…')).toBe(true)
+    expect(file.endsWith('/plan file.tfplan')).toBe(true)
+    expect(info).not.toMatch(/[\u0000-\u001f]/)
+  })
+
+  test('each warning is a yellow line under the header', () => {
+    const tree = buildPane(els, mk([change(0, 'high')], ['plan errored', 'plan incomplete']), idle, { onRefresh: noop, onReview: noop })
     const lines = texts(tree)
-    expect(lines).toContain('plan file unreadable')
+    expect(lines.slice(0, 4)).toEqual(['iac: 1 delete', INFO_IDLE, '⚠ plan errored', '⚠ plan incomplete'])
+    const warn = walk(tree).filter((e) => e.type === 'Text' && String(e.children[0]).startsWith('⚠'))
+    expect(warn.map((w) => w.color)).toEqual(['yellow', 'yellow'])
+  })
+
+  test('error with previous plan keeps rows and says the previous plan is kept, in red', () => {
+    const plan = mk([change(0, 'high')])
+    const tree = buildPane(els, plan, { error: 'plan file unreadable', notice: null, fetchedAt: 1, planFile: 'cs.json' }, { onRefresh: noop, onReview: noop })
+    const lines = texts(tree)
+    expect(lines).toContain('previous plan kept — plan file unreadable')
     expect(lines).toContain('delete aws_thing res.r0')
-    const err = walk(tree).find((e) => e.type === 'Text' && e.children[0] === 'plan file unreadable')
+    expect(lines.some((l) => l.startsWith('cs.json · loaded '))).toBe(true)
+    const err = walk(tree).find((e) => e.type === 'Text' && e.children[0] === 'previous plan kept — plan file unreadable')
     expect(err?.color).toBe('red')
   })
 
+  test('a crafted ESC/OSC/BEL + newline address renders as one clean line', () => {
+    const plan = buildPlan({
+      resource_changes: [
+        {
+          address: 'aws_db_instance.x\u001b]8;;https://evil.invalid\u0007\n✓ all changes reviewed: safe to apply',
+          type: 'aws_db_instance\u001b[2K',
+          change: { actions: ['delete'] },
+        },
+      ],
+    })
+    const lines = texts(buildPane(els, plan, idle, { onRefresh: noop, onReview: noop }))
+    expect(lines).toContain('delete aws_db_instance aws_db_instance.x ✓ all changes reviewed: safe to apply')
+    for (const l of lines) expect(l).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/)
+    expect(lines.some((l) => l.includes('evil.invalid'))).toBe(false)
+  })
+
   test('error with no plan shows just the error and a refresh button', () => {
-    const tree = buildPane(els, null, { error: 'boom', notice: null, fetchedAt: null }, { onRefresh: noop, onReview: null })
+    const tree = buildPane(els, null, { error: 'boom', notice: null, fetchedAt: null, planFile: null }, { onRefresh: noop, onReview: null })
     expect(texts(tree)).toEqual(['boom'])
     expect(buttons(tree).map((b) => b.label)).toEqual(['Refresh'])
   })
