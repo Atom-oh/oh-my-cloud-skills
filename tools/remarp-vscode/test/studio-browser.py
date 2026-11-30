@@ -186,7 +186,7 @@ const file=path.join(p.root,'shell.html');fs.writeFileSync(file,shell);process.s
     def test_authored_renderer_cannot_start_an_ai_job_or_change_settings(self):
         self.renderer().evaluate("""() => {
             parent.postMessage({type:'generateAI',provider:'claude',prompt:'FORGED'}, '*');
-            parent.postMessage({type:'aiSettings',provider:'kiro'}, '*');
+            parent.postMessage({type:'aiSettings',provider:'codex'}, '*');
             parent.postMessage({type:'aiStatus',busy:true,message:'FORGED'}, '*');
         }""")
         self.page.wait_for_timeout(150)

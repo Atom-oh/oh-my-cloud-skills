@@ -144,9 +144,11 @@ For example: “Shorten these two cards while preserving their technical meaning
 
 This subsection applies when your installed build has **Generate with AI**, which the maintained 0.3.0 source adds. Older 0.2.0 packages do not implement that button.
 
-Choose a slide and provider, enter the request, then select **Generate with AI**. The extension runs the selected Claude (default), Kiro, or Codex CLI on the extension host only after that explicit click. Opening Studio does not start generation. The request can use provider quota or incur charges, and the selected source is sent to that provider when you generate.
+Choose a slide and provider, enter the request, then select **Generate with AI**. The extension runs the selected Claude (default) or Codex CLI on the extension host only after that explicit click. Opening Studio does not start generation. The request can use provider quota or incur charges, and the selected source is sent to that provider when you generate.
 
 **AI settings** opens the relevant editor settings. Authentication and the executable must be available on the code-server host under the same user as the extension. The extension does not install the CLI or log you in. Available models and effort levels depend on that provider and CLI; leaving a model blank uses its default.
+
+Codex runs with its user configuration ignored. If your Codex authenticates through a configured model provider such as Amazon Bedrock instead of an OpenAI login, set the machine-scoped `remarp.ai.codex.modelProvider` (for example `amazon-bedrock`), `remarp.ai.codex.awsRegion` (for example `us-east-1`) and `remarp.ai.codex.model`. Leave them empty for Codex's default login. Provider credentials still come from your Codex and AWS setup on the host.
 
 Review the compiled candidate and diff before **Apply proposal**. **Cancel AI** stops an outstanding request; **Reject** leaves the source unchanged. Applying a proposal edits the source buffer, not an automatically saved or published deck. The real-host review used fake provider CLIs to verify this flow; it did not certify live account authentication or model access.
 

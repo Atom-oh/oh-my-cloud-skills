@@ -144,9 +144,11 @@ code-server --list-extensions --show-versions
 
 이 절은 설치본에 **Generate with AI**가 있을 때 적용하며, 현재 저장소 소스 0.3.0에서 추가되었습니다. 이전 0.2.0 패키지에는 이 버튼이 구현되어 있지 않습니다.
 
-장과 제공자를 고르고 요청을 입력한 뒤 **Generate with AI**를 누릅니다. 확장은 이렇게 명시적으로 누를 때만 선택한 Claude(기본값), Kiro, Codex CLI를 확장 호스트에서 실행합니다. Studio를 여는 것만으로 생성이 시작되지는 않습니다. 생성을 실행하면 선택한 원본이 해당 제공자에게 전달되며 사용량이 소모되거나 요금이 발생할 수 있습니다.
+장과 제공자를 고르고 요청을 입력한 뒤 **Generate with AI**를 누릅니다. 확장은 이렇게 명시적으로 누를 때만 선택한 Claude(기본값) 또는 Codex CLI를 확장 호스트에서 실행합니다. Studio를 여는 것만으로 생성이 시작되지는 않습니다. 생성을 실행하면 선택한 원본이 해당 제공자에게 전달되며 사용량이 소모되거나 요금이 발생할 수 있습니다.
 
 **AI settings**는 관련 편집기 설정을 엽니다. CLI 실행 파일과 인증은 code-server 호스트에서 확장과 같은 사용자에게 준비되어 있어야 합니다. 확장이 CLI를 설치하거나 로그인하지는 않습니다. 모델과 effort 지원 범위는 제공자와 CLI에 따라 다르며 모델을 비워 두면 기본값을 사용합니다.
+
+Codex는 사용자 설정을 무시하고 실행됩니다. Codex가 OpenAI 로그인 대신 Amazon Bedrock 같은 설정된 모델 제공자로 인증한다면, 머신 범위 설정 `remarp.ai.codex.modelProvider`(예: `amazon-bedrock`), `remarp.ai.codex.awsRegion`(예: `us-east-1`)과 `remarp.ai.codex.model`을 지정하세요. 기본 로그인을 쓰려면 비워 둡니다. 제공자 자격 증명은 호스트의 Codex와 AWS 설정에서 가져옵니다.
 
 **Apply proposal** 전에 컴파일된 후보와 diff를 확인합니다. **Cancel AI**는 진행 중인 요청을 멈추고 **Reject**는 원본을 유지합니다. 제안 적용은 원본 버퍼 편집이며 덱을 자동 저장하거나 공개하는 동작이 아닙니다. 실제 호스트 리뷰에서는 가짜 제공자 CLI로 이 흐름을 검증했으며, 실제 계정 인증이나 모델 접근까지 검증한 것은 아닙니다.
 

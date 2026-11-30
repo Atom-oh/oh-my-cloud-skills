@@ -186,7 +186,7 @@
         if (!hostChannel || data.studioChannel !== hostChannel) return;
         if (data.type === 'aiSettings') {
             aiProfiles = data.profiles || {};
-            if (['claude','kiro','codex'].includes(data.provider)) $('aiProvider').value = data.provider;
+            if (['claude','codex'].includes(data.provider)) $('aiProvider').value = data.provider;
             aiProfile(); return;
         }
         if (data.type === 'aiStatus') {

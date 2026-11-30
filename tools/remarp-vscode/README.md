@@ -81,7 +81,7 @@ bundled. Use the standalone compiled presentation for those browser-only feature
 
 ### AI improvement: headless generation with explicit Apply
 
-1. Select a slide, enter an improvement request and choose **Claude**, **Kiro** or
+1. Select a slide, enter an improvement request and choose **Claude** or
    **Codex**. Claude is the default. **AI settings** opens VS Code settings filtered
    to `remarp.ai`; the provider selector is a per-panel choice and does not change
    the configured default.
@@ -106,8 +106,7 @@ Install and authenticate the desired CLI **on the code-server host**, using the
 same user as its Extension Host. A browser-side CLI installation is not sufficient.
 The extension does not install CLIs, perform login, or store API keys. Keep keys
 out of VS Code settings and slide source. CLI authentication and approved provider
-environment variables remain under your control. Kiro headless authentication may
-require `KIRO_API_KEY`, depending on CLI version/account; check its authentication
+environment variables remain under your control. Check a CLI's headless authentication
 requirements rather than assuming an interactive session certifies headless access.
 
 Example VS Code user/remote settings:
@@ -119,12 +118,11 @@ Example VS Code user/remote settings:
   "remarp.ai.claude.executable": "claude",
   "remarp.ai.claude.model": "sonnet",
   "remarp.ai.claude.effort": "high",
-  "remarp.ai.kiro.executable": "kiro-cli",
-  "remarp.ai.kiro.model": "",
-  "remarp.ai.kiro.effort": "",
   "remarp.ai.codex.executable": "codex",
   "remarp.ai.codex.model": "",
-  "remarp.ai.codex.effort": ""
+  "remarp.ai.codex.effort": "",
+  "remarp.ai.codex.modelProvider": "",
+  "remarp.ai.codex.awsRegion": ""
 }
 ```
 
@@ -133,8 +131,16 @@ PATH or an absolute executable path, not shell arguments or an alias. Model fiel
 accept provider-specific IDs/aliases; empty Model/Effort uses that invocation's CLI
 default, not a shared model catalog. Codex deliberately ignores `config.toml`: its
 user-selected defaults, custom provider endpoints and profiles are not inherited.
-Use Remarp model/effort settings and standard Codex authentication for this adapter. Available models and supported effort levels depend on
-your account and CLI. Effort choices: Claude/Kiro `low`, `medium`, `high`, `xhigh`,
+Use Remarp model/effort settings and standard Codex authentication for this adapter.
+If Codex authenticates through a configured model provider instead of an OpenAI login
+(otherwise it reports "Not logged in"), set the machine-scoped
+`remarp.ai.codex.modelProvider` to that provider ID, for example `amazon-bedrock`, and
+set `remarp.ai.codex.model` to a model it serves. For `amazon-bedrock`,
+`remarp.ai.codex.awsRegion` (for example `us-east-1`) is passed as the provider's AWS
+region. Both are validated strictly (lowercase provider ID; region such as `us-east-1`)
+and become explicit `-c` overrides; the provider's own definition and credentials still
+come from your Codex/AWS setup. Leave both empty for Codex's default login. Available models and supported effort levels depend on
+your account and CLI. Effort choices: Claude `low`, `medium`, `high`, `xhigh`,
 `max`; Codex `minimal`, `low`, `medium`, `high`, `xhigh`. These are selectable values,
 not a guarantee that every model supports them. Timeout is 10–1,800 seconds.
 
@@ -144,23 +150,19 @@ instead of downgrading permission controls:
 | Provider | Headless adapter |
 |----------|------------------|
 | Claude | `--print`, JSON final result, `--safe-mode`, empty `--tools`, strict empty MCP configuration, no session persistence; request on stdin |
-| Kiro | `chat --agent <generated> --no-interactive --output-format stream-json`; generated zero-tool agent with the request as one private resource, no configured MCP/hooks; no private source in argv |
 | Codex | `exec --sandbox read-only --ephemeral --ignore-user-config --ignore-rules`; shell/unified-exec/hooks disabled, web search disabled, final-message file; request on stdin |
 
 Each run uses a private temporary directory, not the presentation project, with
 bounded input/output and process cancellation. Raw CLI diagnostics, credentials and stderr are not logged or shown; validated
 replacement source is shown as the candidate. Diagnostics explain missing executables,
 authentication errors, incompatible options and timeouts. Claude/Codex session
-persistence is disabled; Kiro can retain provider/session history outside the
-scratch directory according to its own settings. Cleanup is best-effort after a
+persistence is disabled. Cleanup is best-effort after a
 host crash. On POSIX hosts cancellation kills the process group; Windows cancels
 the direct child only. CLI flags and isolated cwd are **not an OS security sandbox
 for the provider process**: it inherits the server user's authentication and
 permissions. Use only trusted CLI executables and inspect the proposed source.
 
-References: [Codex non-interactive mode](https://developers.openai.com/codex/noninteractive/),
-[Kiro headless mode](https://kiro.dev/docs/cli/headless/), and
-[Kiro agent configuration](https://kiro.dev/docs/custom-agents/configuration-reference/).
+Reference: [Codex non-interactive mode](https://developers.openai.com/codex/noninteractive/).
 The adapters also use the locally installed CLI's help contract; provider upgrades
 can change options and authentication behavior.
 
