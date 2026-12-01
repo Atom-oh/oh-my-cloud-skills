@@ -62,6 +62,8 @@ Present (▶, ⌥⌘P) starts from the first slide. With an extended display the
 slides and the Mac shows the presenter window: elapsed time with pause, the current and next
 slide with a divider between them, and the notes under a second divider. Both divider
 positions are remembered.
+With one display (a rehearsal) the presenter window is shown in front, as in PowerPoint, with
+the audience screen behind it; P or 화면 맞바꾸기 switches to the audience screen and back.
 
 - Notes use the deck's own presenter renderer. ↓ marks appear as badges, and as you press ↓
   the notes highlight what to say at the current step and scroll it to the middle. At a
@@ -74,7 +76,8 @@ positions are remembered.
   its colours. Draw on the current-slide preview and the ink appears on the audience slide.
   O, I, U and Y pick the pen, highlighter, eraser and magnifier, and C clears the slide.
 - Keys: → Space PgDn next, ← PgUp previous, ↑ ↓ steps, P presenter view on or off, Esc turns
-  the pen off or ends the session. 발표 방식 ▸ 전체 화면만 presents without the presenter
+  the pen off or ends the session. In the main window the notes follow the slide however it
+  moves, including clicks inside the deck. 발표 방식 ▸ 전체 화면만 presents without the presenter
   window.
 
 ## How it is built

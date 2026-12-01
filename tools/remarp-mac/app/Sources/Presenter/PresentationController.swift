@@ -246,7 +246,7 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
             case (53, _): if self.current.penOn { self.pen("off") } else { self.stop() }
             case (124, _), (49, _), (121, _): self.advance()
             case (123, _), (116, _): self.previous()
-            case (35, _): self.presenterEnabled.toggle(); self.arrange()
+            case (35, _): self.togglePresenterView()                                  // P
             case (125, _): self.navigate("down")
             case (126, _): self.navigate("up")
             default: return false
@@ -264,15 +264,43 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
         let external = screens.first { $0 != home && CGDisplayIsInMirrorSet(displayID($0)) == 0 }
         let target = (swap ? home : external) ?? home
         audience.setFrame(target.frame, display: true)
-        audience.orderFrontRegardless()
-        if let external = external, presenterEnabled {
-            let control = swap ? external : home
+        switch Self.plan(external: external != nil, presenter: presenterEnabled, swap: swap) {
+        case .split:
+            audience.level = .screenSaver
+            audience.orderFrontRegardless()
+            let control = (swap ? external : home) ?? home
             presenter.setFrame(control.visibleFrame.insetBy(dx: 16, dy: 16), display: true)
             presenter.makeKeyAndOrderFront(nil)
-        } else {
+        case .rehearsal:
+            // The audience screen stays on screen behind the presenter window (its edges show),
+            // so it keeps rendering and the current-slide preview stays live.
+            audience.level = .normal
+            audience.orderFrontRegardless()
+            presenter.setFrame(home.visibleFrame.insetBy(dx: 16, dy: 16), display: true)
+            presenter.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        case .audience:
+            audience.level = .screenSaver
             audience.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
         }
+    }
+    enum Plan { case split, rehearsal, audience }
+    /// P: presenter view on or off. On one display it flips between the presenter view and the
+    /// audience screen, so a rehearsal can always come back.
+    func togglePresenterView() {
+        if NSScreen.screens.count > 1 { presenterEnabled.toggle() }
+        else if presenterEnabled { swap.toggle() }
+        else { presenterEnabled = true; swap = false }
+        arrange()
+    }
+    /// Two displays: presenter and audience apart. One display in presenter mode is a rehearsal,
+    /// as in PowerPoint: the presenter view in front. Swapping (or presenter mode off) shows the
+    /// audience screen.
+    nonisolated static func plan(external: Bool, presenter: Bool, swap: Bool) -> Plan {
+        guard presenter else { return .audience }
+        if external { return .split }
+        return swap ? .audience : .rehearsal
     }
     func navigate(_ action: String) {
         presses = max(0, presses + (action == "down" || action == "next" ? 1 : -1))

@@ -202,6 +202,14 @@ MainActor.assumeIsolated {
     }
     let session = PresentationController(entry: URL(fileURLWithPath: "/tmp/a/b/public/index.html"),
                                          address: URL(string: "about:blank")!, slides: []) {}
+    // Where the windows go. One display in presenter mode is a rehearsal, as in PowerPoint: the
+    // presenter view in front, the audience screen behind it (P or 화면 맞바꾸기 shows the audience).
+    typealias P = PresentationController
+    check(P.plan(external: true, presenter: true, swap: false) == .split, "two displays: presenter and audience apart")
+    check(P.plan(external: true, presenter: false, swap: false) == .audience, "two displays, presenter off: audience only")
+    check(P.plan(external: false, presenter: true, swap: false) == .rehearsal, "one display: the presenter view is shown")
+    check(P.plan(external: false, presenter: true, swap: true) == .audience, "one display, swapped: the audience screen")
+    check(P.plan(external: false, presenter: false, swap: false) == .audience, "one display, presenter off: audience only")
     let window = session.presenter
     window.setFrame(NSRect(x: 0, y: 0, width: 1200, height: 800), display: true)
     window.orderBack(nil)
