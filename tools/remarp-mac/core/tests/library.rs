@@ -139,3 +139,63 @@ fn ids_outside_the_library_are_refused() {
     assert!(lib.open("../etc").is_err());
     assert!(lib.delete("..").is_err());
 }
+
+/// A copy of the example deck the test can change, in its own folder.
+fn editable_source(label: &str) -> std::path::PathBuf {
+    let dir = temp_dir(label).join("project");
+    fs::create_dir_all(&dir).unwrap();
+    fs::copy(example(), dir.join("deck.md")).unwrap();
+    dir.join("deck.md")
+}
+
+#[test]
+fn reload_rebuilds_from_the_changed_source_in_the_same_working_copy() {
+    let lib = library("reload");
+    let source = editable_source("reload");
+    let deck = lib.import_path(&source).unwrap();
+    assert_eq!(deck["origin"], source.to_string_lossy().as_ref());
+    assert_eq!(deck["edited"], false);
+    fs::write(&source, read(&source).replace("로컬에서 편집", "원본에서 바꾼 항목")).unwrap();
+    let reloaded = lib.reload(deck["id"].as_str().unwrap()).unwrap();
+    assert_eq!(reloaded["id"], deck["id"]);
+    assert_ne!(reloaded["generation"], deck["generation"]);
+    assert!(read(&entry(&reloaded)).contains("원본에서 바꾼 항목"));
+    assert_eq!(lib.recent().unwrap().as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn a_save_marks_the_copy_edited_and_reload_replaces_the_edit() {
+    let lib = library("reload-edited");
+    let source = editable_source("reload-edited");
+    let deck = lib.import_path(&source).unwrap();
+    let saved = save(&lib, &deck, 0, None, Some("앱에서 고친 노트"), "", false).unwrap();
+    assert_eq!(saved["edited"], true);
+    let reloaded = lib.reload(saved["id"].as_str().unwrap()).unwrap();
+    assert_eq!(reloaded["edited"], false);
+    assert_eq!(reloaded["slides"][0]["notes"], NOTE);
+}
+
+#[test]
+fn reload_without_a_recorded_origin_is_refused_and_keeps_the_copy() {
+    let lib = library("reload-legacy");
+    let deck = lib.import_path(&editable_source("reload-legacy")).unwrap();
+    let folder = lib.folder(deck["id"].as_str().unwrap()).unwrap();
+    let mut meta: Value = serde_json::from_str(&read(&folder.join("head.json"))).unwrap();
+    meta.as_object_mut().unwrap().remove("origin");
+    fs::write(folder.join("head.json"), meta.to_string()).unwrap();
+    let err = lib.reload(deck["id"].as_str().unwrap()).unwrap_err();
+    assert_eq!(err, remarp_core::library::NO_ORIGIN);
+    assert_eq!(lib.open(deck["id"].as_str().unwrap()).unwrap()["generation"], deck["generation"]);
+}
+
+#[test]
+fn a_failed_reload_keeps_the_current_generation() {
+    let lib = library("reload-missing");
+    let source = editable_source("reload-missing");
+    let deck = lib.import_path(&source).unwrap();
+    fs::remove_file(&source).unwrap();
+    assert!(lib.reload(deck["id"].as_str().unwrap()).unwrap_err().contains("찾을 수 없습니다"));
+    let current = lib.open(deck["id"].as_str().unwrap()).unwrap();
+    assert_eq!(current["generation"], deck["generation"]);
+    assert!(entry(&current).is_file());
+}

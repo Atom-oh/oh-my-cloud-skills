@@ -4,6 +4,7 @@ extension NSToolbarItem.Identifier {
     static let importDeck = Self("remarp.import")
     static let recent = Self("remarp.recent")
     static let openURL = Self("remarp.openURL")
+    static let reload = Self("remarp.reload")
     static let editor = Self("remarp.editor")
     static let presenterMode = Self("remarp.presenterMode")
     static let present = Self("remarp.present")
@@ -32,7 +33,7 @@ extension NSToolbarItem.Identifier {
     @objc private func modeChanged() { UserDefaults.standard.set(!presenterEnabled, forKey: "presenterOff") }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.toggleSidebar, .importDeck, .openURL, .recent, .flexibleSpace, .editor, .presenterMode, .present]
+        [.toggleSidebar, .importDeck, .openURL, .recent, .reload, .flexibleSpace, .editor, .presenterMode, .present]
     }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         toolbarDefaultItemIdentifiers(toolbar) + [.space]
@@ -45,6 +46,8 @@ extension NSToolbarItem.Identifier {
             return button(id, "가져오기", "plus", #selector(DeckActions.importDeck(_:)), "원본, 빌드한 HTML 또는 프로젝트 폴더 가져오기 (⌘O)")
         case .openURL:
             return button(id, "URL 열기", "link", #selector(DeckActions.openURL(_:)), "웹에 올린 덱의 주소로 발표 (⇧⌘O)")
+        case .reload:
+            return button(id, "새로고침", "arrow.clockwise", #selector(DeckActions.reloadDeck(_:)), "원본 파일을 다시 읽어 지금 슬라이드에서 다시 열기 (⌘R)")
         case .recent:
             let item = NSMenuToolbarItem(itemIdentifier: id)
             item.label = "최근 작업본"

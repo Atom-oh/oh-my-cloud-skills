@@ -19,6 +19,12 @@ Each import becomes a working copy in `~/Library/Application Support/remarp/` (s
 Recent and the toolbar list recent working copies, and the app reopens the last one at launch.
 Working copies of the earlier app (`Reactive Studio`) are not read; import their sources again.
 
+A working copy does not follow later changes to the original. 원본에서 새로고침 (⌘R, File
+menu or the toolbar) reads the original file or folder again into the same working copy and
+reopens it at the current slide. A URL deck reloads its page. Edits saved or typed in the app
+since the import are replaced by the original, so the app asks first when there are any.
+Working copies imported before this feature have no recorded origin; import them once more.
+
 Remote web-font imports in a deck are dropped and the deck falls back to system fonts; any
 other remote resource is refused, so a deck always plays offline.
 

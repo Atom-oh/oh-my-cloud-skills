@@ -46,6 +46,7 @@ fn dispatch(request: &Value) -> Result<Value, String> {
         "recent" => library::Library::from_env().recent(),
         "import" => library::Library::from_env().import_path(std::path::Path::new(&text("path"))),
         "open" => library::Library::from_env().open(&text("id")),
+        "reload" => library::Library::from_env().reload(&text("id")),
         "save" => library::Library::from_env().save(request),
         "delete" => library::Library::from_env().delete(&text("id")),
         "read_html" => htmldeck::read_html(&text("text")),
