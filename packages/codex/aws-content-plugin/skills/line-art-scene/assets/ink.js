@@ -26,7 +26,16 @@ export function inkDefs(svg, id = 'lac') {
   const f = el('filter', { id: id + '-ink', x: '-3%', y: '-3%', width: '106%', height: '106%' }, defs);
   el('feTurbulence', { type: 'fractalNoise', baseFrequency: 0.03, numOctaves: 2, seed: 4, result: 'n' }, f);
   el('feDisplacementMap', { in: 'SourceGraphic', in2: 'n', scale: 1.8, xChannelSelector: 'R', yChannelSelector: 'G' }, f);
-  return { filter: `url(#${id}-ink)` };
+  return { filter: isWebKit() ? 'none' : `url(#${id}-ink)` };
+}
+
+/**
+ * WebKit (Safari and WKWebView hosts such as the remarp Mac app) rasterizes SVG filter output
+ * at the pre-transform size, so filtered strokes turn soft once the deck's CSS scale enlarges the
+ * slide. Those engines draw the scene without the wobble; Chromium and Firefox keep it.
+ */
+export function isWebKit(ua = typeof navigator !== 'undefined' ? navigator.userAgent : '') {
+  return /AppleWebKit/.test(ua) && !/Chrome|Chromium|CriOS|Edg|OPR/.test(ua);
 }
 
 /** An empty pen stroke; set its `d` attribute yourself. */
