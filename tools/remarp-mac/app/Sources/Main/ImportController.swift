@@ -14,6 +14,7 @@ import AppKit
         main.onImport = { [weak self] in Task { await self?.runImportPanel() } }
         main.onRecent = { [weak self] id in Task { await self?.openRecent(id: id) } }
         main.onOpenURL = { [weak self] in Task { await self?.runURLPanel() } }
+        main.onReload = { [weak self] in Task { await self?.reload() } }
         (main.window as? MainWindow)?.dropHandler = { [weak self] urls in
             guard let self = self, let target = Self.dropTarget(urls) else { return false }
             Task { target.isFileURL ? await self.openFile(target) : await self.openURL(target) }
@@ -69,6 +70,36 @@ import AppKit
         }
     }
 
+    /// Read the deck again from where it came from and reopen it at the current slide: the
+    /// original file or folder for a working copy, the page itself for a URL deck. Edits made in
+    /// the app since the import are replaced, so the presenter confirms that first.
+    func reload() async {
+        guard let deck = main.deck, !isChecking else { return }
+        let slide = main.position
+        if let remote = deck.remote {
+            await openURL(remote, slide: slide)
+            return
+        }
+        guard !deck.origin.isEmpty else {
+            Dialogs.alert("새로고침할 수 없습니다", "이 작업본은 원본 위치를 기록하기 전에 가져왔습니다. 원본 파일을 한 번 다시 가져오면 그 뒤로 새로고침할 수 있습니다.", style: .warning)
+            return
+        }
+        if deck.edited || main.hasUnsavedEdits {
+            let go = Dialogs.alert("앱에서 고친 내용이 사라집니다",
+                                   "원본(\((deck.origin as NSString).lastPathComponent))을 다시 읽으면 이 앱에서 저장하거나 입력한 수정이 원본 내용으로 바뀝니다. 계속할까요?",
+                                   ok: "새로고침", cancel: "취소", style: .warning)
+            guard go else { return }
+        }
+        main.setActivity("원본 다시 읽는 중…")
+        defer { main.setActivity(nil) }
+        do {
+            let fresh = try await main.store.reload(id: deck.id)
+            await display(fresh, slide: slide)
+        } catch {
+            Dialogs.alert("새로고침하지 못했습니다", error.localizedDescription, style: .warning)
+        }
+    }
+
     /// Ask for a deck URL (prefilled from the clipboard when it holds one) and open it.
     func runURLPanel() async {
         let clip = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -80,7 +111,7 @@ import AppKit
     }
 
     /// Check a deck URL, show what the check found, and present it live if it passes.
-    func openURL(_ url: URL) async {
+    func openURL(_ url: URL, slide: Int = 0) async {
         guard !isChecking, await main.saveIfNeeded() else { return }
         isChecking = true
         main.inspector.busy = true
@@ -102,7 +133,7 @@ import AppKit
             guard go else { return }
         }
         Settings.addRecentURL(deck.remote ?? url, title: deck.title)
-        await display(deck)
+        await display(deck, slide: slide)
     }
 
     func openRecent(id: String) async {

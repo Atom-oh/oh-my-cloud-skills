@@ -17,6 +17,7 @@ use crate::python;
 
 pub const STALE: &str = "작업본이 변경되었습니다. 다시 열어 확인하세요.";
 pub const READ_ONLY: &str = "발표 전용 덱입니다. 원본을 가져오면 편집할 수 있습니다.";
+pub const NO_ORIGIN: &str = "원본 위치가 기록되지 않은 작업본입니다. 원본 파일을 다시 가져오세요.";
 
 pub struct Library {
     pub root: PathBuf,
@@ -160,31 +161,63 @@ impl Library {
     }
 
     pub fn import_path(&self, path: &Path) -> Result<Value, String> {
+        self.import_into(path, None)
+    }
+
+    /// Rebuild a working copy from the file or folder it was imported from, as a new generation
+    /// of the same working copy. Edits saved in the app since the import are replaced.
+    pub fn reload(&self, id: &str) -> Result<Value, String> {
+        let folder = self.folder(id)?;
+        if !folder.join("head.json").is_file() {
+            return Err("작업본을 찾을 수 없습니다.".into());
+        }
+        let _lock = Lock::exclusive(&folder.join("lock"))?;
+        let meta = read_json(&folder.join("head.json"))?;
+        let origin = meta["origin"].as_str().filter(|o| !o.is_empty()).ok_or(NO_ORIGIN)?.to_string();
+        self.import_into(Path::new(&origin), Some((folder, meta)))
+    }
+
+    /// Import `path` into a new working copy, or into `existing` (its folder and current
+    /// metadata) as a new generation. A failed new import leaves no folder behind.
+    fn import_into(&self, path: &Path, existing: Option<(PathBuf, Value)>) -> Result<Value, String> {
         let path = path.canonicalize().map_err(|_| format!("파일을 찾을 수 없습니다: {}", path.display()))?;
         let html = path.extension().map_or(false, |e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm"));
         if path.is_file() && html {
-            return self.import_html(&path);
+            return self.import_html(&path, existing);
         }
         let mut private = self.initial_source(&path)?;
         let imported = if path.is_dir() { path.clone() } else { path.parent().unwrap().to_path_buf() };
-        let title = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let folder = self.create_folder()?;
-        let result = self.compile_generation(&folder, json!({"title": title, "version": 0}), &mut private, Some(&imported));
-        if result.is_err() {
+        let (folder, meta, fresh) = self.target(&path, existing)?;
+        let result = self.compile_generation(&folder, meta, &mut private, Some(&imported));
+        if result.is_err() && fresh {
             let _ = fs::remove_dir_all(&folder);
         }
         result
     }
 
+    /// The folder and metadata a (re)import writes: a new working copy, or the existing one with
+    /// its title and origin refreshed and its edited mark cleared.
+    fn target(&self, origin: &Path, existing: Option<(PathBuf, Value)>) -> Result<(PathBuf, Value, bool), String> {
+        let title = origin.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let (folder, mut meta, fresh) = match existing {
+            Some((folder, meta)) => (folder, meta, false),
+            None => (self.create_folder()?, json!({"version": 0}), true),
+        };
+        meta["title"] = json!(title);
+        meta["origin"] = json!(origin.to_string_lossy());
+        meta["edited"] = json!(false);
+        Ok((folder, meta, fresh))
+    }
+
     /// A built deck: edit through its source when found next to it, else present it as built.
-    fn import_html(&self, path: &Path) -> Result<Value, String> {
+    fn import_html(&self, path: &Path, existing: Option<(PathBuf, Value)>) -> Result<Value, String> {
         let text = fs::read_to_string(path).map_err(io)?;
         if !htmldeck::is_remarp_html(&text) {
             return Err(htmldeck::NOT_REMARP.into());
         }
         let name = htmldeck::source_name(&text).unwrap_or_default();
         let notice = match htmldeck::find_source(path, &name).filter(|_| !name.is_empty()) {
-            Some(found) => match self.import_path(&found) {
+            Some(found) => match self.import_into(&found, existing.clone()) {
                 Ok(deck) => return Ok(deck),
                 Err(e) => format!("원본 {name}을(를) 빌드하지 못해 발표 전용으로 열었습니다. {e}"),
             },
@@ -192,15 +225,16 @@ impl Library {
                             if name.is_empty() { "이름 없음" } else { &name }),
         };
         let (files, slides) = htmldeck::static_package(path, &text)?;
-        let title = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let folder = self.create_folder()?;
-        match self.commit_generation(&folder, json!({"title": title, "version": 0}), &files, None, slides) {
+        let (folder, meta, fresh) = self.target(path, existing)?;
+        match self.commit_generation(&folder, meta, &files, None, slides) {
             Ok(mut deck) => {
                 deck["notice"] = json!(notice);
                 Ok(deck)
             }
             Err(e) => {
-                let _ = fs::remove_dir_all(&folder);
+                if fresh {
+                    let _ = fs::remove_dir_all(&folder);
+                }
                 Err(e)
             }
         }
@@ -252,6 +286,7 @@ impl Library {
             "title": meta["title"], "version": meta["version"].as_i64().unwrap_or(0), "generation": generation,
             "entry": folder.join(generation).join("public/index.html").to_string_lossy(),
             "slides": data["slides"], "sizes": private["sizes"].clone(), "editable": !private.is_null(),
+            "origin": meta["origin"].as_str().unwrap_or(""), "edited": meta["edited"].as_bool() == Some(true),
         });
         if deck["sizes"].is_null() {
             deck["sizes"] = json!({});
@@ -296,8 +331,9 @@ impl Library {
             return Err("작업본을 찾을 수 없습니다.".into());
         }
         let _lock = Lock::exclusive(&folder.join("lock"))?;
-        let meta = read_json(&folder.join("head.json"))?;
+        let mut meta = read_json(&folder.join("head.json"))?;
         let generation = meta["gen"].as_str().unwrap_or("").to_string();
+        meta["edited"] = json!(true);
         if request["generation"].as_str() != Some(generation.as_str()) {
             return Err(STALE.into());
         }

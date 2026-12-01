@@ -12,6 +12,7 @@ import AppKit
     func showAgentSettings(_ sender: Any?)
     func saveSlide(_ sender: Any?)
     func openURL(_ sender: Any?)
+    func reloadDeck(_ sender: Any?)
 }
 
 @MainActor enum MainMenu {
@@ -34,6 +35,7 @@ import AppKit
             item("가져오기…", #selector(DeckActions.importDeck(_:)), "o"),
             item("URL 열기…", #selector(DeckActions.openURL(_:)), "O"),
             recentItem,
+            item("원본에서 새로고침", #selector(DeckActions.reloadDeck(_:)), "r"),
             .separator(),
             item("저장", #selector(DeckActions.saveSlide(_:)), "s"),
             item("닫기", #selector(NSWindow.performClose(_:)), "w"),
