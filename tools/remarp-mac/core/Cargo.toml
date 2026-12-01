@@ -1,0 +1,22 @@
+[package]
+name = "remarp_core"
+version = "0.2.0"
+edition = "2021"
+publish = false
+description = "Core of the Remarp Mac app: library, build rules, HTML import, agents and the deck server."
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+serde_json = "1"
+libc = "0.2"
+base64 = "0.22"
+sha2 = "0.10"
+regex = "1"
+uuid = { version = "1", features = ["v4"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "unwind"

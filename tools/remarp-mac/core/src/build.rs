@@ -1,0 +1,360 @@
+//! Audience bundle rules: compile with `app/compile.py`, then collect every local resource
+//! the HTML reaches, refuse remote ones, add the content security policy and text sizes.
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::time::Duration;
+
+use base64::engine::general_purpose::STANDARD as B64;
+use base64::Engine;
+use regex::Regex;
+use serde_json::{json, Map, Value};
+
+use crate::python;
+
+pub const POLICY: &str = "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval'; \
+style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; base-uri 'none'";
+
+pub const PUBLIC_TYPES: &[&str] = &[
+    "html", "css", "js", "mjs", "svg", "png", "gif", "webp", "jpg", "jpeg", "avif", "woff", "woff2", "ttf", "otf",
+    "ico", "mp4", "mov", "webm", "mp3", "wav", "vtt",
+];
+
+pub const COMPILE_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Files of an audience bundle by relative path.
+pub type Files = BTreeMap<String, Vec<u8>>;
+
+macro_rules! regex {
+    ($pattern:expr) => {{
+        static CELL: OnceLock<Regex> = OnceLock::new();
+        CELL.get_or_init(|| Regex::new($pattern).expect("valid pattern"))
+    }};
+}
+
+pub fn with_policy(html: &str) -> String {
+    html.replacen("<head>", &format!(r#"<head><meta http-equiv="Content-Security-Policy" content="{POLICY}">"#), 1)
+}
+
+/// Drop the theme's web-font `@import url('https://…')` lines. The policy blocks them anyway.
+pub fn strip_remote_imports(text: &str) -> String {
+    regex!(r#"(?m)^[ \t]*@import url\(['"]https?://[^\n]+\n"#).replace_all(text, "").into_owned()
+}
+
+pub fn ext_allowed(path: &str) -> bool {
+    path.rsplit_once('.').map(|(_, ext)| PUBLIC_TYPES.contains(&ext.to_ascii_lowercase().as_str())).unwrap_or(false)
+}
+
+/// A relative path made of plain names: no empty, dot-led, drive or backslash parts.
+pub fn safe(path: &str) -> Result<&str, String> {
+    let bad = path.split('/').any(|part| {
+        part.is_empty() || part.starts_with('.') || part.contains(':') || part.contains('\\') || part.chars().any(|c| (c as u32) < 32)
+    });
+    if bad { Err("허용되지 않는 상대 파일 경로".into()) } else { Ok(path) }
+}
+
+/// posixpath.normpath(posixpath.join(dirname(base), rel)) for relative paths.
+fn join_normalized(base: &str, rel: &str) -> String {
+    let dir = base.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+    let mut parts: Vec<&str> = Vec::new();
+    for part in dir.split('/').chain(rel.split('/')) {
+        match part {
+            "" | "." => {}
+            ".." if parts.last().map_or(false, |p| *p != "..") => {
+                parts.pop();
+            }
+            _ => parts.push(part),
+        }
+    }
+    if parts.is_empty() { ".".into() } else { parts.join("/") }
+}
+
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or("");
+            if let Ok(v) = u8::from_str_radix(hex, 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+pub fn unescape_html(value: &str) -> String {
+    regex!(r"&(#[0-9]+|#[xX][0-9a-fA-F]+|amp|lt|gt|quot|apos|#39);")
+        .replace_all(value, |c: &regex::Captures| match &c[1] {
+            "amp" => "&".to_string(),
+            "lt" => "<".to_string(),
+            "gt" => ">".to_string(),
+            "quot" => "\"".to_string(),
+            "apos" | "#39" => "'".to_string(),
+            n if n.starts_with("#x") || n.starts_with("#X") => {
+                u32::from_str_radix(&n[2..], 16).ok().and_then(char::from_u32).map(String::from).unwrap_or_default()
+            }
+            n => n[1..].parse::<u32>().ok().and_then(char::from_u32).map(String::from).unwrap_or_default(),
+        })
+        .into_owned()
+}
+
+/// References an HTML page makes to other files, plus the text of its inline scripts.
+fn html_references(text: &str, allow_notes: bool) -> Result<(Vec<String>, String), String> {
+    let mut links = Vec::new();
+    let mut scripts = Vec::new();
+    let script_re = regex!(r"(?is)<script\b([^>]*)>(.*?)</script\s*>");
+    for c in script_re.captures_iter(text) {
+        scripts.push(c[2].to_string());
+    }
+    // Tags inside scripts and comments are not tags; keep the script start tags for `src`.
+    let without = script_re.replace_all(text, |c: &regex::Captures| format!("<script{}>", &c[1]));
+    let without = regex!(r"(?s)<!--.*?-->").replace_all(&without, "");
+    let tag_re = regex!(r#"(?s)<([a-zA-Z][a-zA-Z0-9:-]*)((?:\s+[^\s=/>]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?)*)\s*/?>"#);
+    let attr_re = regex!(r#"([^\s=/>]+)(?:\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+)))?"#);
+    for tag in tag_re.captures_iter(&without) {
+        let name = tag[1].to_ascii_lowercase();
+        let mut attrs: BTreeMap<String, String> = BTreeMap::new();
+        for a in attr_re.captures_iter(&tag[2]) {
+            let value = a.get(3).or(a.get(4)).or(a.get(5)).map(|m| unescape_html(m.as_str())).unwrap_or_default();
+            attrs.entry(a[1].to_ascii_lowercase()).or_insert(value);
+        }
+        if name == "template" && attrs.get("class").map_or(false, |c| c.split_whitespace().any(|w| w == "notes")) && !allow_notes {
+            return Err("발표자 노트를 Remarp :::notes 블록으로 옮겨 주세요.".into());
+        }
+        if ["img", "video", "audio", "source", "script", "iframe", "track", "embed"].contains(&name.as_str()) {
+            for key in ["src", "poster"] {
+                if let Some(v) = attrs.get(key).filter(|v| !v.is_empty()) {
+                    links.push(v.clone());
+                }
+            }
+        }
+        if name == "link" {
+            if let (Some(rel), Some(href)) = (attrs.get("rel"), attrs.get("href")) {
+                if ["stylesheet", "icon", "preload"].contains(&rel.as_str()) && !href.is_empty() {
+                    links.push(href.clone());
+                }
+            }
+        }
+        if let Some(set) = attrs.get("srcset").filter(|s| !s.is_empty() && !s.contains("data:")) {
+            links.extend(set.split(',').filter_map(|item| item.split_whitespace().next()).map(String::from));
+        }
+    }
+    for c in regex!(r#"\b(?:logoSrc|logoDarkSrc):\s*("(?:[^"\\]|\\.)*")"#).captures_iter(text) {
+        if let Ok(Value::String(s)) = serde_json::from_str(&c[1]) {
+            links.push(s);
+        }
+    }
+    Ok((links, scripts.join("\n")))
+}
+
+fn script_references(script: &str) -> Vec<String> {
+    let script = regex!(r"(?s)/\*.*?\*/").replace_all(script, "");
+    let script = regex!(r"(?m)^\s*//[^\n]*").replace_all(&script, "");
+    let mut links = Vec::new();
+    for re in [
+        regex!(r#"(?:\.src\s*=|\b(?:src|icon|poster)\s*:)\s*['"](\.{1,2}/[^'"]+)['"]"#),
+        regex!(r#"new URL\(\s*['"](\.{1,2}/[^'"]+)['"],\s*import\.meta\.url"#),
+        regex!(r#"(?:\bfrom\s+|\bimport\s*\(?\s*)['"](\.{1,2}/[^'"]+)['"]"#),
+    ] {
+        links.extend(re.captures_iter(&script).map(|c| c[1].to_string()));
+    }
+    links
+}
+
+fn css_urls(text: &str) -> Vec<String> {
+    regex!(r#"url\(\s*['"]?([^'"()]+?)['"]?\s*\)"#).captures_iter(text).map(|c| c[1].to_string()).collect()
+}
+
+fn inside(folder: &Path, path: &Path) -> bool {
+    match (folder.canonicalize(), path.canonicalize()) {
+        (Ok(f), Ok(p)) => p.starts_with(f),
+        _ => false,
+    }
+}
+
+/// Every file the page reaches, looked up in `output` then `source`. `index.html` is the page.
+pub fn resource_files(output: &Path, source: &Path, html: &str, allow_notes: bool) -> Result<Files, String> {
+    let mut files = Files::new();
+    let mut pending: Vec<(String, Vec<u8>)> = vec![("index.html".into(), html.as_bytes().to_vec())];
+    while let Some((name, data)) = pending.pop() {
+        if files.contains_key(&name) {
+            continue;
+        }
+        let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+        let mut links = Vec::new();
+        if ["html", "css", "svg", "js", "mjs"].contains(&ext.as_str()) {
+            let text = std::str::from_utf8(&data).map_err(|_| format!("UTF-8 텍스트가 아닙니다: {name}"))?;
+            if ext == "html" {
+                let (found, scripts) = html_references(text, allow_notes)?;
+                links.extend(found);
+                links.extend(script_references(&scripts));
+            }
+            if ["html", "css", "svg"].contains(&ext.as_str()) {
+                links.extend(css_urls(text));
+            }
+            if ext == "js" || ext == "mjs" {
+                links.extend(script_references(text));
+            }
+        }
+        files.insert(name.clone(), data);
+        for link in links {
+            let link = link.trim();
+            if link.starts_with("data:") {
+                continue;
+            }
+            let has_scheme = regex!(r"^[a-zA-Z][a-zA-Z0-9+.-]*:").is_match(link);
+            let path = link.split(['?', '#']).next().unwrap_or("");
+            if !has_scheme && !link.starts_with("//") && path.is_empty() {
+                continue;
+            }
+            if has_scheme || link.starts_with("//") || path.starts_with('/') {
+                return Err(format!("오프라인 재생을 위해 리소스를 프로젝트 안에 저장하세요: {link}"));
+            }
+            let normalized = join_normalized(&name, &percent_decode(path));
+            let reference = safe(&normalized)?.to_string();
+            if !ext_allowed(&reference) {
+                return Err(format!("지원하지 않는 공개 리소스: {reference}"));
+            }
+            if files.contains_key(&reference) || pending.iter().any(|(n, _)| n == &reference) {
+                continue;
+            }
+            let found = [output, source].into_iter().find_map(|folder| {
+                let path = folder.join(&reference);
+                (path.is_file() && inside(folder, &path)).then(|| fs::read(&path).ok()).flatten()
+            });
+            match found {
+                Some(mut payload) => {
+                    if reference == "common/theme.css" {
+                        payload = strip_remote_imports(&String::from_utf8_lossy(&payload)).into_bytes();
+                    }
+                    pending.push((reference, payload));
+                }
+                None => return Err(format!("리소스를 찾을 수 없습니다: {reference}")),
+            }
+        }
+    }
+    Ok(files)
+}
+
+/// Files a fetched page refers to: local references (relative to the page, or root-relative)
+/// and remote ones (another origin), with the same scanners as the bundle build.
+pub fn page_references(html: &str) -> (Vec<String>, Vec<String>) {
+    let (mut links, scripts) = html_references(html, true).unwrap_or_default();
+    links.extend(script_references(&scripts));
+    links.extend(css_urls(html));
+    let (mut local, mut remote) = (Vec::new(), Vec::new());
+    for link in links {
+        let link = link.trim();
+        let path = link.split(['?', '#']).next().unwrap_or("");
+        if link.starts_with("data:") || link.starts_with("blob:") || (path.is_empty() && !link.starts_with("//")) {
+            continue;
+        }
+        if regex!(r"^[a-zA-Z][a-zA-Z0-9+.-]*:").is_match(link) || link.starts_with("//") {
+            if link.starts_with("http") || link.starts_with("//") { remote.push(link.to_string()); }
+        } else if path.starts_with('/') {
+            local.push(path.to_string());
+        } else {
+            local.push(join_normalized("", path));
+        }
+    }
+    for list in [&mut local, &mut remote] {
+        list.sort();
+        list.dedup();
+    }
+    (local, remote)
+}
+
+pub fn encode(bytes: &[u8]) -> String {
+    B64.encode(bytes)
+}
+
+pub fn decode(text: &str) -> Result<Vec<u8>, String> {
+    B64.decode(text).map_err(|e| format!("잘못된 리소스 인코딩: {e}"))
+}
+
+/// Write base64 files under `folder`, refusing unsafe names.
+pub fn unpack(files: &Map<String, Value>, folder: &Path) -> Result<(), String> {
+    for (name, value) in files {
+        let path = folder.join(safe(name)?);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        fs::write(&path, decode(value.as_str().unwrap_or(""))?).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn size_styles(sizes: &Map<String, Value>) -> Result<String, String> {
+    let mut keys: Vec<&String> = sizes.keys().collect();
+    keys.sort_by_key(|k| (k.as_str() != "all", (*k).clone()));
+    let mut css = String::new();
+    for key in keys {
+        let size = sizes[key].as_i64().filter(|n| (10..=96).contains(n)).ok_or("글자 크기는 10~96px입니다.")?;
+        let selector = if key == "all" {
+            ".slide".to_string()
+        } else {
+            let n: u64 = key.parse().map_err(|_| "글자 크기는 10~96px입니다.".to_string())?;
+            format!(r#"[data-remarp-id="s{n}"]"#)
+        };
+        css.push_str(&format!("{selector} :is(.slide-body,p,li,.card){{font-size:{size}px!important}}"));
+    }
+    Ok(css)
+}
+
+/// Compile `private` (sources, assets, sizes, entry) in `staging` into an audience bundle.
+/// Referenced source assets are carried forward into `private["assets"]`.
+pub fn build(private: &mut Value, staging: &Path, imported: Option<&Path>, compile_py: &Path) -> Result<(Files, Value), String> {
+    let source = staging.join("source");
+    let output = staging.join("output");
+    fs::create_dir_all(&source).map_err(|e| e.to_string())?;
+    fs::create_dir_all(&output).map_err(|e| e.to_string())?;
+    unpack(private["assets"].as_object().unwrap_or(&Map::new()), &source)?;
+    for (name, text) in private["sources"].as_object().ok_or("원본이 없습니다.")? {
+        if name.contains('/') || !name.ends_with(".md") || safe(name).is_err() {
+            return Err("잘못된 Remarp 원본 이름".into());
+        }
+        fs::write(source.join(name), text.as_str().unwrap_or("")).map_err(|e| e.to_string())?;
+    }
+    let entry = private["entry"].as_str().unwrap_or("").to_string();
+    let (src, out) = (source.to_string_lossy().into_owned(), output.to_string_lossy().into_owned());
+    let script = compile_py.to_string_lossy().into_owned();
+    let mut args = vec!["-B", script.as_str(), "build", src.as_str(), out.as_str()];
+    if !entry.is_empty() {
+        args.push(safe(&entry)?);
+    }
+    let reply: Value = serde_json::from_str(&python::run(&args, None, COMPILE_TIMEOUT)?)
+        .map_err(|_| "컴파일 결과를 읽지 못했습니다.".to_string())?;
+    let html_name = reply["html"].as_str().ok_or("컴파일 결과에 HTML이 없습니다.")?;
+    let mut html = fs::read_to_string(output.join(safe(html_name)?)).map_err(|e| e.to_string())?;
+    let styles = size_styles(private["sizes"].as_object().unwrap_or(&Map::new()))?;
+    html = with_policy(&html).replacen("</head>", &format!("<style>{styles}</style></head>"), 1);
+    let theme = "common/pptx-theme/theme-override.css";
+    if private["assets"].get(theme).is_some() && !html.contains(theme) {
+        html = html.replacen("</head>", &format!(r#"<link rel="stylesheet" href="./{theme}"></head>"#), 1);
+    }
+    let files = resource_files(&output, imported.unwrap_or(&source), &html, false)?;
+    // Only referenced source assets are carried forward. Built-in JS/CSS is regenerated.
+    let assets = private["assets"].as_object_mut().ok_or("잘못된 작업본입니다.")?;
+    for (name, data) in &files {
+        if name != "index.html" && !output.join(name).is_file() {
+            assets.insert(name.clone(), json!(encode(data)));
+        }
+    }
+    Ok((files, reply["slides"].clone()))
+}
+
+/// A directory removed when dropped (staging areas inside a working copy).
+pub struct Scratch(pub PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}

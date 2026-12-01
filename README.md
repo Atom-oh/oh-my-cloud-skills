@@ -297,6 +297,7 @@ provider secrets.
 | `doc-sites/` | Public documentation and frozen demo artifacts |
 | `docs/` | Architecture, ADRs, runbooks, and internal references |
 | `tests/` | Repository validation and regression checks |
+| [`tools/remarp-mac/`](tools/remarp-mac/) | Native Mac app and instructions for packaging both Remarp release assets |
 | `tools/remarp-vscode/` | Remarp editor extension |
 
 Internal documentation and this README remain English. Public guides use English

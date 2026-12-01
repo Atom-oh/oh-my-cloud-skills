@@ -49,7 +49,7 @@ test('issue text cannot terminate the annotation', () => {
     assert.equal((p.text.match(/-->/g)||[]).length,1);
 });
 test('staging preserves unsaved text and copies only referenced assets', t => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(),'studio-model-')); t.after(() => fs.rmSync(root,{recursive:true,force:true}));
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'studio-model-'))); t.after(() => fs.rmSync(root,{recursive:true,force:true}));
     fs.mkdirSync(path.join(root,'assets')); fs.writeFileSync(path.join(root,'assets','icon.svg'),'<svg/>');
     fs.writeFileSync(path.join(root,'unrelated.secret'),'not an asset');
     const out = path.join(root,'snapshot'); stageSnapshot(root,out,new Map([['a.md',{text:'Unsaved\r\n![Logo](assets/icon.svg)'}]]));
@@ -57,7 +57,7 @@ test('staging preserves unsaved text and copies only referenced assets', t => {
     assert.ok(fs.existsSync(path.join(out,'assets','icon.svg'))); assert.ok(!fs.existsSync(path.join(out,'unrelated.secret')));
 });
 test('staging copies stylesheets reached by quoted, unquoted-url and quoted-url imports', t => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(),'studio-import-')); t.after(() => fs.rmSync(root,{recursive:true,force:true}));
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'studio-import-'))); t.after(() => fs.rmSync(root,{recursive:true,force:true}));
     fs.mkdirSync(path.join(root,'parts'));
     fs.writeFileSync(path.join(root,'main.css'),'@import "parts/a.css";\n@import url(parts/b.css);\n@import url("parts/c.css");');
     for (const n of ['a','b','c']) fs.writeFileSync(path.join(root,'parts',`${n}.css`),'x{}');
@@ -65,7 +65,7 @@ test('staging copies stylesheets reached by quoted, unquoted-url and quoted-url 
     for (const n of ['a','b','c']) assert.ok(fs.existsSync(path.join(out,'parts',`${n}.css`)),`${n}.css staged`);
 });
 test('staging also copies runtime-loaded assets: Canvas icon paths and logo front matter', t => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(),'studio-assets-')); t.after(() => fs.rmSync(root,{recursive:true,force:true}));
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'studio-assets-'))); t.after(() => fs.rmSync(root,{recursive:true,force:true}));
     for (const file of ['img/service.png','brand/logo.svg','brand/logo-dark.svg','brand/theme-logo.svg']) {
         fs.mkdirSync(path.dirname(path.join(root,file)),{recursive:true}); fs.writeFileSync(path.join(root,file),'x');
     }
@@ -78,7 +78,7 @@ test('staging also copies runtime-loaded assets: Canvas icon paths and logo fron
     assert.ok(!fs.existsSync(path.join(out,'lambda')));
 });
 test('staging skips references outside the project and stages a file-backed archify spec', t => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(),'studio-refs-')); t.after(() => fs.rmSync(root,{recursive:true,force:true}));
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'studio-refs-'))); t.after(() => fs.rmSync(root,{recursive:true,force:true}));
     fs.mkdirSync(path.join(root,'specs')); fs.writeFileSync(path.join(root,'specs','diagram.json'),'{"components":[]}');
     const text = ['## Code sample','```html','<script src="/static/app.js"></script>','<a href="/docs">Docs</a>','<img src="../outside.png">','```',
         ':::archify id=flow',' specs/diagram.json',':::',':::archify id=inline','{"components":[]}',':::'].join('\n');
@@ -86,13 +86,13 @@ test('staging skips references outside the project and stages a file-backed arch
     assert.ok(fs.existsSync(path.join(out,'specs','diagram.json')));
 });
 test('traversal, absolute paths and escaping symlinks are rejected', t => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(),'studio-bound-')); t.after(() => fs.rmSync(root,{recursive:true,force:true}));
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'studio-bound-'))); t.after(() => fs.rmSync(root,{recursive:true,force:true}));
     for (const file of ['../other','/tmp/other','nested\\other']) assert.throws(() => sourcePath(root,file));
     fs.symlinkSync(os.tmpdir(),path.join(root,'escape')); assert.throws(() => sourcePath(root,'escape'));
     assert.throws(() => sourcePath(root,'escape/not-existing-studio-file'));
 });
 test('asset ancestor cycles and in-root symlink components fail closed', t => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(),'studio-cycle-')); t.after(() => fs.rmSync(root,{recursive:true,force:true}));
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'studio-cycle-'))); t.after(() => fs.rmSync(root,{recursive:true,force:true}));
     fs.mkdirSync(path.join(root,'assets')); fs.writeFileSync(path.join(root,'assets','icon.svg'),'<svg/>');
     fs.symlinkSync(root,path.join(root,'assets','cycle'));
     fs.symlinkSync(path.join(root,'assets'),path.join(root,'alias'));

@@ -1,0 +1,143 @@
+# remarp for Mac
+
+A native macOS app for checking, lightly editing and presenting Remarp decks. Presenting is the
+main job, like PowerPoint's normal view and presenter view working together.
+
+The window has a sidebar of slide thumbnails, the slide on a stage at its own aspect ratio,
+speaker notes under it, and an editing inspector on the right that stays collapsed until you
+need it. It uses system fonts and colours and follows light and dark appearance.
+
+## What it opens
+
+- A Remarp Markdown file (`.md`, `.remarp.md`) or a block project folder.
+- A built Remarp HTML file. When the file named in its `remarp-source` tag sits in the same
+  folder or the folder above, the app opens that source for editing. Otherwise it opens the
+  HTML for presenting only, with the speaker notes the HTML carries, and says why.
+
+Each import becomes a working copy in `~/Library/Application Support/remarp/` (set
+`REMARP_LIBRARY` to use another folder). Saving never writes to the original file. File ▸
+Recent and the toolbar list recent working copies, and the app reopens the last one at launch.
+Working copies of the earlier app (`Reactive Studio`) are not read; import their sources again.
+
+A working copy does not follow later changes to the original. 원본에서 새로고침 (⌘R, File
+menu or the toolbar) reads the original file or folder again into the same working copy and
+reopens it at the current slide. A URL deck reloads its page. Edits saved or typed in the app
+since the import are replaced by the original, so the app asks first when there are any.
+Working copies imported before this feature have no recorded origin; import them once more.
+
+Remote web-font imports in a deck are dropped and the deck falls back to system fonts; any
+other remote resource is refused, so a deck always plays offline.
+
+## Present from a URL
+
+URL 열기 (⇧⌘O, the toolbar or the empty window) presents a deck that was built with the
+`reactive-presentation` skill and published on the web, straight from its address; nothing is
+downloaded. Before it opens, the app checks the address:
+
+- It refuses anything but `https` (plain `http` only to this Mac), a page that does not answer
+  200 within 20 s, a page over 20 MB, a page that is not Remarp HTML, and a deck with no slides.
+- It warns about every file the page refers to directly (`common/*.js`, styles, images) that does
+  not load, and lets you open the deck anyway.
+- It reports how many slides have notes. Files on other sites (web fonts) and files that scripts
+  load while the deck runs are not checked ahead; the browser loads them while you present.
+
+A URL deck works like a built HTML deck (notes that follow ↓, thumbnails, stage mode, pen) and
+cannot be edited. The query string, such as `?theme=dark`, is kept; the slide number in the
+fragment is not. The status bar shows that presenting needs the network, and Recent lists the
+URL so it can be reopened, which runs the checks again.
+
+## Editing
+
+Select a slide and open the inspector (Edit, ⌥⌘I) to change its source, its speaker notes
+and the body text size for the slide or the whole deck. ⌘S saves; changing slides, importing
+or quitting saves first. The inspector also asks a Claude, Codex or Kiro CLI for a revision of
+the body or the notes and shows it for review before applying it. Set each CLI's absolute path
+and model under remarp ▸ AI 설정. Decks opened from HTML without a source cannot be edited.
+
+## Presenting
+
+Present (▶, ⌥⌘P) starts from the first slide. With an extended display the audience sees the
+slides and the Mac shows the presenter window: elapsed time with pause, the current and next
+slide with a divider between them, and the notes under a second divider. Both divider
+positions are remembered.
+
+- Notes use the deck's own presenter renderer. ↓ marks appear as badges, and as you press ↓
+  the notes highlight what to say at the current step and scroll it to the middle. At a
+  slide's last step the rest of the script stays highlighted.
+- A step cue under the arrow buttons says whether ↓ still has a step on the slide.
+- A− and A+ (or ⌘− and ⌘+) change the note size; the main window keeps the same size.
+- The audience screen starts without deck chrome (the sidebar tab, the keyboard hint); F or
+  ⌘F toggles it.
+- The pen bar turns on the deck's own pen: laser, pen, highlighter, eraser and magnifier, with
+  its colours. Draw on the current-slide preview and the ink appears on the audience slide.
+  O, I, U and Y pick the pen, highlighter, eraser and magnifier, and C clears the slide.
+- Keys: → Space PgDn next, ← PgUp previous, ↑ ↓ steps, P presenter view on or off, Esc turns
+  the pen off or ends the session. 발표 방식 ▸ 전체 화면만 presents without the presenter
+  window.
+
+## How it is built
+
+- `app/Sources/` — the Swift (AppKit) app: `App` (entry point, menus), `Core` (the bridge to
+  the Rust core, models, the deck store, settings), `Web` (deck and notes views), `Main` (the
+  main window), `Presenter` (presenter mode, pen pad, session clock).
+- `core/` — a Rust library linked into the app. It keeps the working copies, applies the
+  resource rules, imports built HTML, runs the AI CLIs and serves deck files on a loopback port
+  with a random path, so ES modules have a real origin. Swift calls it with one JSON request
+  per call through `core/include/remarp_core.h`.
+- `app/compile.py` — the only Python. It wraps the plugin's Remarp compiler and runs for a
+  moment on each import and save; no Python process stays running.
+- `app/presenter.js` — injected into presentation views: stage mode, rich notes, the step cue
+  and the pen bridge. Deck HTML never gets a way to call native code.
+
+## Build on a Mac
+
+Use macOS 13 or later, Xcode Command Line Tools with Swift 5.8 or later, a Rust toolchain
+(`cargo`), and Python 3.9 or later. The first build fetches a checksum-pinned PyYAML source
+archive and caches it under `build/`. From the repository root:
+
+```bash
+./tools/remarp-mac/scripts/build.sh --run
+```
+
+The script builds the Rust core and the app for the current Mac's architecture, runs the clock
+and window-layout checks, applies an ad hoc signature and prints the bundle size. The app lives
+at `tools/remarp-mac/build/remarp.app`. Outside distribution with Developer ID signing and
+notarization requires separate Apple credentials.
+
+## Checks
+
+```bash
+cd tools/remarp-mac
+python3 -B -m unittest discover -s tests          # compile.py
+cargo test --manifest-path core/Cargo.toml         # the Rust core
+scripts/check.sh                                    # WebKit and core checks, screenshots
+```
+
+`scripts/check.sh` prints PASS, FAIL or SKIP for each check: the core bridge and store,
+presenter mode in WebKit (stage mode, notes, step cue, pen), thumbnails, and screenshots of the
+main window in light and dark appearance under `build/screenshots/`. The screenshot check shows
+the window on screen for a few seconds. Set `REMARP_EXTRA_DECK` to a real deck to run the
+presenter check on it too.
+
+## Package the app and VS Code extension
+
+Install Node.js 22 and npm. From the same checkout:
+
+```bash
+./tools/remarp-mac/scripts/package-release.sh
+```
+
+The script builds the Mac app and the `aws-cloud-skills.remarp-vscode` extension, then writes
+both assets under `tools/remarp-mac/build/release/`. The app ZIP names its CPU architecture and
+keeps the bundle layout. The VSIX names the extension version from its manifest. Use
+**Extensions: Install from VSIX…** in VS Code to install a downloaded extension.
+
+For a CI-built GitHub Release, push a new `remarp-v*` tag on the tested commit. The **Package
+Remarp tools** workflow runs the Python and Rust tests, builds both files and creates a draft
+release. Review the draft and publish it when ready. A manual workflow run builds both
+artifacts for testing. Release archives stay outside the plugin packages and Git history.
+
+## Sharing
+
+The earlier key-based sharing service was removed. Sign-in with publishers and external PDF
+links is designed in `docs/superpowers/specs/2026-12-01-remarp-cloud-sharing-design.md`.

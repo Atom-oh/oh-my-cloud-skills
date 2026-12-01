@@ -1,0 +1,120 @@
+// Checking a deck URL before presenting it. scripts/check.sh serves a site on 127.0.0.1 with
+// serve.py: /deck/ (a compiled deck), /broken/ (the same deck missing one file), /plain.html,
+// /missing.html (404), /file.pdf, and /redirect (to /deck/default.html?theme=dark).
+import AppKit
+
+var failures = 0
+func check(_ ok: Bool, _ what: String) {
+    print(ok ? "ok  " : "FAIL", what)
+    if !ok { failures += 1 }
+}
+
+MainActor.assumeIsolated {
+    NSApplication.shared.setActivationPolicy(.accessory)
+    let base = CommandLine.arguments[1]
+    func url(_ path: String) -> URL { URL(string: base + path)! }
+    Task { @MainActor in
+        let good = await URLInspector.inspect(url("/deck/default.html?theme=dark#3"))
+        check(good.errors.isEmpty && good.warnings.isEmpty, "a published deck passes (\(good.errors + good.warnings))")
+        check(good.deck?.slides.count == 2 && good.deck?.slides[0].notes.isEmpty == false, "its slides and notes are read")
+        check(good.deck?.editable == false && good.deck?.remote?.query == "theme=dark" && good.deck?.remote?.fragment == nil,
+              "the deck keeps its query, drops the fragment, and is presentation-only")
+        check(good.info.contains { $0.contains("노트") }, "the info line counts notes (\(good.info))")
+        let again = await URLInspector.inspect(url("/deck/default.html"))
+        check(again.deck?.generation == good.deck?.generation, "the same page gives the same thumbnail key")
+
+        let broken = await URLInspector.inspect(url("/broken/default.html"))
+        check(broken.errors.isEmpty && broken.warnings.count == 1 && broken.warnings[0].contains("common/deck-pen.css"),
+              "a missing resource is one warning that names it (\(broken.warnings))")
+
+        let plain = await URLInspector.inspect(url("/plain.html"))
+        check(plain.errors.first?.contains("Remarp로 만든 HTML이 아닙니다") == true, "a plain page is refused (\(plain.errors))")
+        let gone = await URLInspector.inspect(url("/missing.html"))
+        check(gone.errors.first?.contains("404") == true, "a missing page is refused with its status (\(gone.errors))")
+        let pdf = await URLInspector.inspect(url("/file.pdf"))
+        check(pdf.errors.first?.contains("HTML") == true, "a PDF is refused (\(pdf.errors))")
+        let started = Date()
+        let insecure = await URLInspector.inspect(URL(string: "http://example.com/deck.html")!)
+        check(insecure.errors.first?.contains("https") == true && Date().timeIntervalSince(started) < 0.5,
+              "plain http to another host is refused before any request")
+
+        let moved = await URLInspector.inspect(url("/redirect"))
+        check(moved.errors.isEmpty && moved.warnings.isEmpty, "a redirect resolves references against the final URL (\(moved.warnings))")
+        check(moved.deck?.remote?.path == "/deck/default.html", "the deck address is the final URL")
+
+        // In the app: open, status, recent, a gone page from recent, and no lease for URL decks.
+        var asked: [String] = []
+        Dialogs.answer = { title in asked.append(title); return true }
+        UserDefaults.standard.removeObject(forKey: "recentURLs")
+        let main = MainWindowController()
+        let opener = ImportController(main: main)
+        await opener.openURL(url("/deck/default.html?theme=dark"))
+        check(main.deck?.remote != nil && !main.isShowingEmptyState, "the URL deck opens in the main window")
+        for _ in 0..<50 where !main.stage.isReady { try? await Task.sleep(nanoseconds: 100_000_000) }
+        check(main.stage.isReady, "the stage loads the page from its URL")
+        check(main.status.pill.stringValue.contains("온라인") && main.status.info.stringValue.contains("인터넷"),
+              "the status bar says it is online and needs the network (\(main.status.pill.stringValue) / \(main.status.info.stringValue))")
+        check(main.toolbar.editorItem?.isEnabled == false, "a URL deck cannot be edited")
+        check(Settings.recentURLs.first?.url == url("/deck/default.html?theme=dark"), "Recent remembers the URL")
+        check(main.recentCount >= 1, "the recent menus list it")
+        Settings.addRecentURL(url("/gone.html"), title: "사라진 덱")
+        asked = []
+        await opener.openRecent(id: "url:" + url("/gone.html").absoluteString)
+        check(asked.contains("URL을 열 수 없습니다"), "reopening a gone page shows the check failure (\(asked))")
+        check(main.deck?.remote?.path == "/deck/default.html", "and keeps the deck that was open")
+        check(PresentationController.leaseFile(for: url("/deck/default.html")) == nil &&
+              PresentationController.leaseFile(for: URL(fileURLWithPath: "/x/gen/public/index.html"))?.lastPathComponent == "data.json",
+              "presenting a URL deck takes no local lease")
+
+        // Review fixes.
+        // (4) The last URL deck is restored at every launch, not every other one.
+        await opener.openURL(url("/deck/default.html?theme=dark"))
+        check(Settings.lastDeckID == "url:" + url("/deck/default.html?theme=dark").absoluteString, "the last deck is stored as its URL (\(Settings.lastDeckID ?? "nil"))")
+        let relaunched = MainWindowController()
+        await ImportController(main: relaunched).restoreLast()
+        check(relaunched.deck?.remote != nil, "the URL deck comes back at launch")
+        check(Settings.lastDeckID?.hasPrefix("url:http") == true, "and stays restorable afterwards (\(Settings.lastDeckID ?? "nil"))")
+
+        // (2) A deck at the root of its host loads, and the guard still keeps other folders out.
+        check(DeckView.isInside(url("/default.html"), root: url("/")) && DeckView.isInside(url("/a/b.js"), root: url("/")),
+              "a root deck's own pages are inside its folder")
+        check(!DeckView.isInside(url("/other/x.html"), root: url("/deck/")) && !DeckView.isInside(URL(string: "https://evil.example/x")!, root: url("/")),
+              "other folders and hosts are outside")
+        let rooted = MainWindowController()
+        await ImportController(main: rooted).openURL(url("/default.html"))
+        for _ in 0..<50 where !rooted.stage.isReady { try? await Task.sleep(nanoseconds: 100_000_000) }
+        check(rooted.stage.isReady, "a deck at the host root loads on the stage")
+
+        // (3) A page that fails to load ends its thumbnail job and tells the stage.
+        let gonePage = Deck(remote: url("/no-such-deck.html"), title: "x", pageHash: String(repeating: "c", count: 64),
+                            slides: [Slide(title: "a", body: "", notes: "")])
+        let renderer = ThumbnailRenderer(cache: FileManager.default.temporaryDirectory.appendingPathComponent("thumbs-\(UUID().uuidString)"))
+        let job = renderer.render(deck: gonePage, address: url("/no-such-deck.html?x=1")) { _, _ in }
+        for _ in 0..<80 where !job.finished { try? await Task.sleep(nanoseconds: 100_000_000) }
+        check(job.finished, "a failed load ends the thumbnail job")
+        let failing = MainWindowController()
+        failing.show(gonePage)
+        failing.loadStage(address: URL(string: "http://127.0.0.1:9/unreachable.html")!, slide: 0)
+        for _ in 0..<80 where failing.stage.failure == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
+        check(failing.stage.failure != nil, "the stage reports a failed load (\(failing.stage.failure ?? "none"))")
+
+        // (1) While a URL is checked, editing is locked, the status says so, and a second open waits its turn.
+        let busy = MainWindowController()
+        let busyOpener = ImportController(main: busy)
+        await busyOpener.openURL(url("/deck/default.html"))
+        let slowOpen = Task { await busyOpener.openURL(url("/slow")) }
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        check(busy.status.info.stringValue.contains("확인 중"), "the status shows the check (\(busy.status.info.stringValue))")
+        check(busyOpener.isChecking, "the opener knows a check is running")
+        let before = Date()
+        await busyOpener.openURL(url("/deck/default.html?second=1"))
+        check(Date().timeIntervalSince(before) < 0.5, "a second open during a check returns at once")
+        await slowOpen.value
+        check(busy.deck?.remote?.path == "/slow" && !busyOpener.isChecking, "the first open finishes and wins")
+
+        print(failures == 0 ? "PASS" : "FAILED \(failures)")
+        exit(failures == 0 ? 0 : 1)
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 60) { print("FAIL timeout"); exit(1) }
+    NSApplication.shared.run()
+}

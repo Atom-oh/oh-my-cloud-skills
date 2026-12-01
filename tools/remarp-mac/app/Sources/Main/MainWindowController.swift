@@ -1,0 +1,512 @@
+import AppKit
+
+/// The main window: slide sidebar | stage and notes | editing inspector (collapsed by default).
+@MainActor final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolbarItemValidation, DeckActions {
+    let split = NSSplitViewController()
+    let sidebar = SidebarViewController()
+    let contentHost = NSViewController()
+    let inspector = InspectorViewController()
+    var store: DeckStore = LocalDeckStore()
+    let sidebarItem: NSSplitViewItem, contentItem: NSSplitViewItem, inspectorItem: NSSplitViewItem
+    let toolbar = MainToolbar()
+    let status = StatusBar()
+    let empty = EmptyStateView()
+    /// Holds the deck UI: the stage over the notes, with a remembered divider.
+    let deckArea = NSView()
+    let stage = StageViewController()
+    let notesPane = NotesPaneController()
+    let stageSplit = NSSplitView()
+    /// Shown while a deck file or link is dragged over the window.
+    let dropHint = NSTextField(labelWithString: "놓으면 엽니다")
+    private(set) var deck: Deck?
+    private(set) var session: PresentationController?
+    private var saving: Task<Bool, Never>?
+    private var startingPresentation = false
+    /// A long core call in progress, shown in the status bar.
+    private var activity: String?
+    var position = 0
+    var hasUnsavedEdits: Bool { inspector.buffer?.isEdited == true }
+
+    var onImport: (() -> Void)?
+    var onRecent: ((String) -> Void)?
+    var onOpenURL: (() -> Void)?
+    var onReload: (() -> Void)?
+    var onNoteSize: ((Int) -> Void)?
+    /// A save produced a new generation (the coordinator refreshes thumbnails and recent).
+    var onSaved: ((Deck) -> Void)?
+    var onAgentSettings: (() -> Void)?
+
+    init() {
+        contentHost.view = NSView()
+        sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)
+        sidebarItem.minimumThickness = 140
+        sidebarItem.maximumThickness = 280
+        sidebarItem.canCollapse = true
+        contentItem = NSSplitViewItem(viewController: contentHost)
+        contentItem.minimumThickness = 420
+        inspectorItem = NSSplitViewItem(viewController: inspector)
+        inspectorItem.minimumThickness = 280
+        inspectorItem.canCollapse = true
+        inspectorItem.holdingPriority = .init(260)
+        let window = MainWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                              backing: .buffered, defer: false)
+        window.title = "remarp"
+        window.minSize = NSSize(width: 900, height: 600)
+        window.toolbarStyle = .unified
+        super.init(window: window)
+        window.delegate = self
+        window.keyHandler = { [weak self] event in self?.handleStageKey(event) ?? false }
+        window.onDragging = { [weak self] on in self?.dropHint.isHidden = !on }
+        split.splitView.isVertical = true
+        split.splitView.dividerStyle = .thin
+        split.splitView.autosaveName = "remarp.main.split"
+        [sidebarItem, contentItem, inspectorItem].forEach(split.addSplitViewItem)
+        inspectorItem.isCollapsed = true
+        sidebarItem.viewController.view.widthAnchor.constraint(greaterThanOrEqualToConstant: 140).isActive = true
+        layoutContent()
+        window.contentViewController = split
+        window.toolbar = toolbar.toolbar
+        placeWindow(window)
+        show(nil)
+    }
+    required init?(coder: NSCoder) { fatalError("MainWindowController is built in code") }
+
+    private func layoutContent() {
+        let host = contentHost.view
+        dropHint.font = .systemFont(ofSize: 22, weight: .semibold)
+        dropHint.alignment = .center
+        dropHint.textColor = .controlAccentColor
+        dropHint.wantsLayer = true
+        dropHint.layer?.cornerRadius = 14
+        dropHint.layer?.borderWidth = 3
+        dropHint.layer?.borderColor = NSColor.controlAccentColor.cgColor
+        dropHint.layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.92).cgColor
+        dropHint.isHidden = true
+        for view in [deckArea, empty, status, dropHint] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            host.addSubview(view)
+        }
+        stageSplit.isVertical = false
+        stageSplit.dividerStyle = .thin
+        stageSplit.addArrangedSubview(stage.view)
+        stageSplit.addArrangedSubview(notesPane.view)
+        stageSplit.setHoldingPriority(.init(250), forSubviewAt: 0)
+        stageSplit.setHoldingPriority(.init(260), forSubviewAt: 1)
+        stageSplit.autosaveName = "remarp.main.stage"
+        firstNotesLayout = UserDefaults.standard.object(forKey: "NSSplitView Subview Frames remarp.main.stage") == nil
+        stageSplit.translatesAutoresizingMaskIntoConstraints = false
+        deckArea.addSubview(stageSplit)
+        notesPane.onSize = { [weak self] size in self?.onNoteSize?(size) }
+        sidebar.onSelect = { [weak self] index in self?.selectSlide(index) }
+        inspector.onChange = { [weak self] in self?.refreshStatus() }
+        inspector.onSave = { [weak self] in Task { _ = await self?.saveIfNeeded() } }
+        inspector.onRevert = { [weak self] in self?.revertEdits() }
+        inspector.onSuggest = { [weak self] name in self?.suggest(with: name) }
+        inspector.onSettings = { [weak self] in self?.showAgentSettings(nil) }
+        NSLayoutConstraint.activate([
+            stageSplit.topAnchor.constraint(equalTo: deckArea.topAnchor),
+            stageSplit.leadingAnchor.constraint(equalTo: deckArea.leadingAnchor),
+            stageSplit.trailingAnchor.constraint(equalTo: deckArea.trailingAnchor),
+            stageSplit.bottomAnchor.constraint(equalTo: deckArea.bottomAnchor),
+            stage.view.heightAnchor.constraint(greaterThanOrEqualToConstant: 220),
+            notesPane.view.heightAnchor.constraint(greaterThanOrEqualToConstant: 90),
+            status.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            status.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+            status.bottomAnchor.constraint(equalTo: host.bottomAnchor),
+            deckArea.topAnchor.constraint(equalTo: host.safeAreaLayoutGuide.topAnchor),
+            deckArea.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            deckArea.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+            deckArea.bottomAnchor.constraint(equalTo: status.topAnchor),
+            empty.topAnchor.constraint(equalTo: host.safeAreaLayoutGuide.topAnchor),
+            empty.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            empty.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+            empty.bottomAnchor.constraint(equalTo: status.topAnchor),
+            dropHint.centerXAnchor.constraint(equalTo: host.centerXAnchor),
+            dropHint.centerYAnchor.constraint(equalTo: host.centerYAnchor),
+            dropHint.widthAnchor.constraint(equalToConstant: 320),
+            dropHint.heightAnchor.constraint(equalToConstant: 110),
+        ])
+    }
+
+    /// First launch fills 85 % of the main screen; later launches restore the remembered frame,
+    /// moved back on screen when its display is gone.
+    private func placeWindow(_ window: NSWindow) {
+        let remembered = UserDefaults.standard.string(forKey: "NSWindow Frame remarp.main") != nil
+        window.setFrameAutosaveName("remarp.main")
+        guard let main = NSScreen.main ?? NSScreen.screens.first else { return }
+        if !remembered {
+            window.setFrame(initialFrame(visible: main.visibleFrame), display: false)
+        } else {
+            window.setFrame(repairedFrame(saved: window.frame, screens: NSScreen.screens.map(\.visibleFrame),
+                                          main: main.visibleFrame), display: false)
+        }
+    }
+
+    var isShowingEmptyState: Bool { !empty.isHidden }
+
+    /// Switch between the empty state and a deck.
+    func show(_ deck: Deck?) {
+        self.deck = deck
+        empty.isHidden = deck != nil
+        deckArea.isHidden = deck == nil
+        if let deck = deck { sidebar.load(deck) }
+        if deck != nil {
+            contentHost.view.layoutSubtreeIfNeeded()
+            placeNotesDividerOnce()
+        }
+        window?.title = deck?.title ?? "remarp"
+        window?.subtitle = deck.map { "\($0.slides.count)장 · " + ($0.editable ? "편집 가능" : $0.remote != nil ? "온라인" : "발표 전용") } ?? ""
+        toolbar.editorItem?.isEnabled = deck?.editable == true
+        toolbar.editorItem?.toolTip = deck?.editable == false
+            ? "발표 전용 덱입니다. 원본(.md)이나 프로젝트 폴더를 가져오면 편집할 수 있습니다."
+            : "편집 패널 보이기/숨기기 (⌥⌘I)"
+        if deck?.editable != true { inspectorItem.isCollapsed = true }
+        refreshStatus()
+    }
+
+    /// Show slide `index` in the sidebar, stage and notes.
+    func showSlide(_ index: Int) {
+        guard let deck = deck, deck.slides.indices.contains(index) else { return }
+        position = index
+        sidebar.select(index)
+        stage.show(slide: index)
+        inspector.load(EditBuffer(deck: deck, index: index), editable: deck.editable)
+        let text = deck.slides[index].notes
+        stage.whenReady { [weak self] in
+            guard let self = self, self.position == index else { return }
+            self.notesPane.show(notes: text, renderWith: self.stage.deckView)
+        }
+        refreshStatus()
+    }
+
+    /// Load the deck's pages into the stage; slide `index` shows once it is ready.
+    func loadStage(address: URL, slide index: Int) {
+        guard let deck = deck else { return }
+        stage.load(deck, address: address)
+        showSlide(min(index, max(0, deck.slides.count - 1)))
+    }
+
+    /// Show a long-running step (a save, a URL check) in the status bar; nil clears it.
+    func setActivity(_ text: String?) {
+        activity = text
+        refreshStatus()
+    }
+
+    func refreshStatus() {
+        status.update(deck: deck, edited: hasUnsavedEdits, position: position)
+        if let activity = activity, deck != nil { status.info.stringValue = activity }
+    }
+
+    private(set) var recentCount = 0
+    private var firstNotesLayout = false
+
+    /// Before the user has moved the stage/notes divider, give the notes about a third.
+    func windowDidResize(_ notification: Notification) { placeNotesDividerOnce() }
+    private func placeNotesDividerOnce() {
+        guard firstNotesLayout, !deckArea.isHidden, stageSplit.frame.height > 400 else { return }
+        firstNotesLayout = false
+        stageSplit.setPosition((stageSplit.frame.height * 0.68).rounded(), ofDividerAt: 0)
+    }
+
+    /// Refill the toolbar and File menus of recent working copies.
+    func setRecent(_ items: [RecentItem]) {
+        recentCount = items.count
+        for menu in [toolbar.recentMenu, MainMenu.recent] {
+            menu.removeAllItems()
+            if items.isEmpty {
+                menu.addItem(NSMenuItem(title: "최근 작업본 없음", action: nil, keyEquivalent: ""))
+            }
+            for item in items.prefix(12) {
+                let entry = NSMenuItem(title: item.title, action: #selector(openRecentItem(_:)), keyEquivalent: "")
+                entry.target = self
+                entry.representedObject = item.id
+                menu.addItem(entry)
+            }
+        }
+    }
+
+    @objc private func openRecentItem(_ sender: NSMenuItem) {
+        if let id = sender.representedObject as? String { onRecent?(id) }
+    }
+
+    // MARK: Stage keys
+
+    /// Arrow keys, Space and Page Up/Down step through the deck on the stage, as in the presenter;
+    /// the sidebar, status and notes follow. Text fields and editors keep their keys.
+    func handleStageKey(_ event: NSEvent) -> Bool {
+        guard deck != nil, session == nil, stage.isReady else { return false }
+        if window?.firstResponder is NSText { return false }
+        if !event.modifierFlags.intersection([.command, .control, .option]).isEmpty { return false }
+        let action: String
+        switch event.keyCode {
+        case 124, 49, 121: action = "next"   // → Space PgDn
+        case 123, 116: action = "prev"       // ← PgUp
+        case 125: action = "down"            // ↓
+        case 126: action = "up"              // ↑
+        default: return false
+        }
+        Task { await step(action) }
+        return true
+    }
+
+    /// Run one deck navigation on the stage and follow it in the sidebar, status and notes.
+    func step(_ action: String) async {
+        // Leaving a slide with unsaved edits saves first; the stage reloads, so the key ends there.
+        if hasUnsavedEdits { _ = await saveIfNeeded(); return }
+        let probe = "deck.handleNavigationAction('\(action)'); " +
+            "[deck.currentSlide, window.__remarpPresenter ? __remarpPresenter.cue() : null]"
+        guard let reply = try? await stage.deckView.evaluateJavaScript(probe) as? [Any],
+              let index = (reply.first as? NSNumber)?.intValue, let deck = deck, deck.slides.indices.contains(index) else { return }
+        if index != position { follow(slide: index) }
+        let cue = reply.count > 1 ? reply[1] as? [String: Any] : nil
+        notesPane.notes.follow((cue?["step"] as? NSNumber)?.intValue, last: (cue?["more"] as? Bool) == false)
+    }
+
+    /// The deck moved to `index` on its own: update everything but the stage.
+    private func follow(slide index: Int) {
+        guard let deck = deck else { return }
+        position = index
+        sidebar.select(index)
+        inspector.load(EditBuffer(deck: deck, index: index), editable: deck.editable)
+        let text = deck.slides[index].notes
+        notesPane.show(notes: text, renderWith: stage.deckView)
+        refreshStatus()
+    }
+
+    // MARK: Editing
+
+    /// Pick a slide; unsaved edits are saved first, or kept on the current slide if saving fails.
+    func selectSlide(_ index: Int) {
+        guard index != position || inspector.buffer == nil else { return }
+        Task {
+            if await saveIfNeeded() { showSlide(index) } else { sidebar.select(position) }
+        }
+    }
+
+    func revertEdits() {
+        guard let deck = deck else { return }
+        inspector.load(EditBuffer(deck: deck, index: position), editable: deck.editable)
+        refreshStatus()
+    }
+
+    /// Save the inspector's edits. True when there was nothing to save, the save worked, or the
+    /// user chose to go on without saving. Callers during a running save wait for that save.
+    func saveIfNeeded() async -> Bool {
+        if let running = saving { return await running.value }
+        guard let deck = deck, let buffer = inspector.buffer, buffer.isEdited else { return true }
+        if let problem = buffer.validationError() {
+            let discard = Dialogs.alert(problem, "편집한 내용을 버리고 계속할까요?", ok: "편집 버리기", cancel: "고치기", style: .warning)
+            if discard { revertEdits() }
+            return discard
+        }
+        let task = Task { @MainActor in await self.performSave(deck, buffer) }
+        saving = task
+        inspector.busy = true
+        activity = "저장 중…"
+        refreshStatus()
+        let ok = await task.value
+        saving = nil
+        inspector.busy = false
+        activity = nil
+        refreshStatus()
+        return ok
+    }
+
+    private func performSave(_ deck: Deck, _ buffer: EditBuffer) async -> Bool {
+        let saved: Deck
+        do {
+            saved = try await store.save(deck, index: buffer.index, body: buffer.body, notes: buffer.notes,
+                                         size: buffer.size, allSlides: buffer.allSlides)
+        } catch {
+            let goOn = Dialogs.alert("저장하지 못했습니다", error.localizedDescription + "\n\n저장하지 않고 계속할까요?",
+                                     ok: "저장하지 않고 계속", cancel: "취소", style: .warning)
+            if goOn { revertEdits() }
+            return goOn
+        }
+        let index = position
+        show(saved)
+        onSaved?(saved)
+        do {
+            loadStage(address: try await store.address(for: saved), slide: index)
+        } catch {
+            showSlide(index)
+            Dialogs.alert("저장했지만 미리보기를 다시 열지 못했습니다", error.localizedDescription, style: .warning)
+        }
+        return true
+    }
+
+    /// Which slide a suggestion was asked for; it applies only there.
+    struct SuggestionTarget { let deckID: String, generation: String, index: Int, toNotes: Bool }
+
+    func suggestionTarget(toNotes: Bool) -> SuggestionTarget {
+        SuggestionTarget(deckID: deck?.id ?? "", generation: deck?.generation ?? "",
+                         index: inspector.buffer?.index ?? -1, toNotes: toNotes)
+    }
+
+    /// Put a reviewed suggestion into the inspector, if the deck and slide are still the ones asked about.
+    @discardableResult
+    func apply(_ target: SuggestionTarget, text: String) -> Bool {
+        guard deck?.id == target.deckID, deck?.generation == target.generation,
+              inspector.buffer?.index == target.index else { return false }
+        inspector.apply(text, toNotes: target.toNotes)
+        return true
+    }
+
+    var suggesting: Bool {
+        get { inspector.suggesting }
+        set { inspector.suggesting = newValue }
+    }
+
+    /// Ask a provider CLI for a revision of the slide body or notes, then review it before applying.
+    func suggest(with provider: String) {
+        guard let buffer = inspector.buffer, !suggesting else { return }
+        let path = Settings.agentPath(provider)
+        if path.isEmpty { showAgentSettings(nil); return }
+        let pick = NSAlert()
+        pick.messageText = "\(provider)에게 수정 제안 받기"
+        pick.informativeText = "무엇을 고칠까요?"
+        pick.addButton(withTitle: "본문"); pick.addButton(withTitle: "노트"); pick.addButton(withTitle: "취소")
+        let choice = pick.runModal()
+        guard choice != .alertThirdButtonReturn else { return }
+        let toNotes = choice == .alertSecondButtonReturn
+        guard let input = Dialogs.fields("수정 요청", "선택한 내용과 함께 \(provider)에 전달합니다.",
+                                         [("지시", "", false)], ok: "제안 받기"), !input[0].isEmpty else { return }
+        let target = suggestionTarget(toNotes: toNotes)
+        suggesting = true
+        activity = "\(provider) 제안 받는 중…"
+        refreshStatus()
+        Task {
+            defer { suggesting = false; activity = nil; refreshStatus() }
+            do {
+                let reply = try await CoreBridge.call("agent", [
+                    "provider": provider, "executable": path, "model": Settings.agentModel(provider),
+                    "instruction": input[0], "text": toNotes ? buffer.notes : buffer.body, "target": toNotes ? "notes" : "body"])
+                guard let text = reply as? String,
+                      let reviewed = Dialogs.review("수정 제안 검토", text, ok: "작업본에 적용") else { return }
+                if apply(target, text: reviewed) {
+                    _ = await saveIfNeeded()
+                } else {
+                    Dialogs.alert("제안을 적용하지 않았습니다", "제안을 요청한 뒤 다른 슬라이드나 덱으로 옮겼습니다. 그 슬라이드에서 다시 요청하세요.")
+                }
+            } catch {
+                Dialogs.alert("수정 제안을 받지 못했습니다", error.localizedDescription, style: .warning)
+            }
+        }
+    }
+
+    // MARK: DeckActions
+
+    func saveSlide(_ sender: Any?) { Task { _ = await saveIfNeeded() } }
+
+    func importDeck(_ sender: Any?) { onImport?() }
+    func openURL(_ sender: Any?) { onOpenURL?() }
+    func reloadDeck(_ sender: Any?) {
+        guard deck != nil, session == nil else { NSSound.beep(); return }
+        onReload?()
+    }
+    func openRecentDeck(_ sender: Any?) {
+        guard let view = sender as? NSView else { return }
+        toolbar.recentMenu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.bounds.height + 4), in: view)
+    }
+    /// Present from the first slide: edits are saved first, the main window hides while the
+    /// session runs, and the note size chosen in the presenter window carries back.
+    func present(_ sender: Any?) {
+        guard deck != nil, session == nil, !startingPresentation else { return }
+        startingPresentation = true
+        Task {
+            defer { startingPresentation = false }
+            guard await saveIfNeeded(), let deck = self.deck else { return }
+            do {
+                let address = try await store.address(for: deck)
+                let session = PresentationController(entry: deck.entry, address: address, slides: deck.slides) { [weak self] in
+                    guard let self = self else { return }
+                    self.session = nil
+                    self.showWindow(nil)
+                    self.notesPane.resize()
+                }
+                session.presenterEnabled = toolbar.presenterEnabled
+                self.session = session
+                window?.orderOut(nil)
+                session.start()
+            } catch {
+                Dialogs.alert("발표를 시작할 수 없습니다", error.localizedDescription, style: .warning)
+            }
+        }
+    }
+    func togglePresenterView(_ sender: Any?) {
+        toolbar.presenterMode.selectItem(at: toolbar.presenterEnabled ? 1 : 0)
+        UserDefaults.standard.set(!toolbar.presenterEnabled, forKey: "presenterOff")
+    }
+    func toggleEditor(_ sender: Any?) {
+        guard deck?.editable == true else { NSSound.beep(); return }
+        inspectorItem.animator().isCollapsed.toggle()
+    }
+    func largerNotes(_ sender: Any?) { onNoteSize?(Settings.steppedNoteSize(Settings.noteSize, by: 1)) }
+    func smallerNotes(_ sender: Any?) { onNoteSize?(Settings.steppedNoteSize(Settings.noteSize, by: -1)) }
+    func showAgentSettings(_ sender: Any?) {
+        let name = inspector.provider.titleOfSelectedItem ?? "Claude"
+        guard let input = Dialogs.fields("\(name) 설정", "수정 제안에 쓸 \(name) CLI를 지정합니다.",
+                                         [("CLI 절대 경로", Settings.agentPath(name), false),
+                                          ("모델 (선택)", Settings.agentModel(name), false)], ok: "저장") else { return }
+        Settings.setAgentPath(input[0], for: name)
+        Settings.setAgentModel(input[1], for: name)
+    }
+
+    /// Toolbar autovalidation asks here; without it AppKit re-enables Edit for read-only decks.
+    func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
+        switch item.itemIdentifier {
+        case .editor: return deck?.editable == true
+        case .present: return deck != nil && session == nil && !startingPresentation
+        case .reload: return deck != nil && session == nil
+        default: return true
+        }
+    }
+
+    @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(present(_:)): return deck != nil
+        case #selector(reloadDeck(_:)): return deck != nil && session == nil
+        case #selector(toggleEditor(_:)): return deck?.editable == true
+        case #selector(saveSlide(_:)): return hasUnsavedEdits
+        case #selector(togglePresenterView(_:)):
+            item.state = toolbar.presenterEnabled ? .on : .off
+            return true
+        default: return true
+        }
+    }
+}
+
+/// The main window hands key presses to the controller before the first responder sees them,
+/// so arrow keys reach the deck even while the sidebar list has focus.
+final class MainWindow: NSWindow {
+    var keyHandler: ((NSEvent) -> Bool)?
+    static let dragTypes: [NSPasteboard.PasteboardType] = [.fileURL, .URL]
+    /// Opens dropped deck files and web links; true when the drop was taken.
+    var dropHandler: (([URL]) -> Bool)?
+    /// Called with true while an openable drag is over the window, false when it leaves.
+    var onDragging: ((Bool) -> Void)?
+
+    override init(contentRect: NSRect, styleMask: NSWindow.StyleMask, backing: NSWindow.BackingStoreType, defer flag: Bool) {
+        super.init(contentRect: contentRect, styleMask: styleMask, backing: backing, defer: flag)
+        registerForDraggedTypes(Self.dragTypes)
+    }
+
+    private func urls(_ info: NSDraggingInfo) -> [URL] {
+        info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: nil) as? [URL] ?? []
+    }
+    func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        let ok = ImportController.dropTarget(urls(sender)) != nil
+        onDragging?(ok)
+        return ok ? .copy : []
+    }
+    func draggingExited(_ sender: NSDraggingInfo?) { onDragging?(false) }
+    func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        onDragging?(false)
+        return dropHandler?(urls(sender)) ?? false
+    }
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, keyHandler?(event) == true { return }
+        super.sendEvent(event)
+    }
+}
