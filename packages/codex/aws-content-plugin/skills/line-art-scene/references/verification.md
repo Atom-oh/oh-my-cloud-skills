@@ -16,7 +16,10 @@ Show nothing before these pass.
    nothing moves afterwards: figures stand at their end position and a `busy` figure shows no
    nod, sweat drop or glyphs.
 6. Leave the slide and come back: the side panel and camera are on step 0 already during the slide transition (the first 350 ms), and figures stand at their start position.
-7. PDF export: the scene slide shows the host's static fallback (the sentence and the numbered
+7. WebKit: open the slide once in WebKit (`p.webkit.launch()` in Playwright, or Safari) with a
+   viewport larger than the deck canvas, so the deck scales up. Strokes must be as sharp as in
+   Chromium, and the scene's stroke groups must carry `filter="none"` there.
+8. PDF export: the scene slide shows the host's static fallback (the sentence and the numbered
    steps), not a blank body. The print view runs no slide scripts, so this is the expected PDF
    content.
 

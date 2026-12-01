@@ -452,7 +452,7 @@
       "executable": false
     },
     "skills/line-art-scene/assets/ink.js": {
-      "sha256": "ae365acb86b09a15612ae402f9e91fb7bdb80870a396e7f07717fb88b263bfb5",
+      "sha256": "381dad6c176ac309779915a7f0d786bb3421f28c12785142f5e6e24a0e9ca7a2",
       "executable": false
     },
     "skills/line-art-scene/assets/motion.js": {
@@ -476,11 +476,11 @@
       "executable": false
     },
     "skills/line-art-scene/references/style.md": {
-      "sha256": "822d3a8a50816f041d7b59d9563f67726c7c8feff01be4869990fec349824f63",
+      "sha256": "a65ad35e8e4c2d8ff5ef3373717fa8b4e8c8a32a9cb125d287218035e5891420",
       "executable": false
     },
     "skills/line-art-scene/references/verification.md": {
-      "sha256": "3f59f9f27752d7dd084ea3e986a2880a115eda9a9d45edaaf222b7b70851de95",
+      "sha256": "8b81aa34a88a57c1d6fa6e50e0bd7aa1d1d7db18c8faf7a39de8f0d7e745b842",
       "executable": false
     },
     "skills/line-art-scene/templates/scene-example.remarp.md": {
