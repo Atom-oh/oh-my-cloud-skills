@@ -1,0 +1,353 @@
+//! Working copies. Each lives in `<root>/<id>/`: `head.json` names the current generation;
+//! a generation `<gen>/` holds `data.json` (private sources, assets, sizes and the editor map)
+//! and `public/` (the audience bundle). Generations are immutable; one previous generation is
+//! kept, and older ones are removed only when no presentation holds a read lease on them.
+use std::fs::{self, File, OpenOptions};
+use std::os::unix::io::AsRawFd;
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+use regex::Regex;
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+
+use crate::build::{self, encode, Files, Scratch, COMPILE_TIMEOUT};
+use crate::htmldeck;
+use crate::python;
+
+pub const STALE: &str = "작업본이 변경되었습니다. 다시 열어 확인하세요.";
+pub const READ_ONLY: &str = "발표 전용 덱입니다. 원본을 가져오면 편집할 수 있습니다.";
+
+pub struct Library {
+    pub root: PathBuf,
+    pub compile_py: PathBuf,
+}
+
+fn io(e: std::io::Error) -> String {
+    e.to_string()
+}
+
+fn read_json(path: &Path) -> Result<Value, String> {
+    serde_json::from_str(&fs::read_to_string(path).map_err(io)?).map_err(|e| e.to_string())
+}
+
+fn write_json(path: &Path, value: &Value) -> Result<(), String> {
+    let tmp = path.with_extension("tmp");
+    fs::write(&tmp, value.to_string()).map_err(io)?;
+    fs::rename(&tmp, path).map_err(io)
+}
+
+fn is_generation(name: &str) -> bool {
+    name.len() == 32 && name.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+fn digest(files: &Files) -> String {
+    let mut hash = Sha256::new();
+    for (name, data) in files {
+        hash.update(name.as_bytes());
+        hash.update([0]);
+        hash.update(Sha256::digest(data));
+    }
+    format!("{:x}", hash.finalize())
+}
+
+/// An advisory lock held until dropped.
+struct Lock(#[allow(dead_code)] File); // released when dropped
+
+impl Lock {
+    fn exclusive(path: &Path) -> Result<Lock, String> {
+        let file = OpenOptions::new().create(true).append(true).open(path).map_err(io)?;
+        // SAFETY: flock on a file descriptor owned by `file`.
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
+            return Err("작업본을 잠그지 못했습니다.".into());
+        }
+        Ok(Lock(file))
+    }
+    fn try_exclusive(path: &Path) -> Option<Lock> {
+        let file = File::open(path).ok()?;
+        // SAFETY: as above, non-blocking.
+        (unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0).then_some(Lock(file))
+    }
+}
+
+impl Library {
+    pub fn new(root: PathBuf, compile_py: PathBuf) -> Library {
+        Library { root, compile_py }
+    }
+
+    /// `REMARP_LIBRARY` or `~/Library/Application Support/remarp`; `compile.py` from
+    /// `REMARP_COMPILE_PY` or the app bundle's `Resources/app`.
+    pub fn from_env() -> Library {
+        let root = std::env::var_os("REMARP_LIBRARY").map(PathBuf::from).unwrap_or_else(|| {
+            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Library/Application Support/remarp")
+        });
+        let compile_py = std::env::var_os("REMARP_COMPILE_PY").map(PathBuf::from).unwrap_or_else(|| {
+            std::env::current_exe()
+                .ok()
+                .and_then(|exe| exe.parent().map(|macos| macos.join("../Resources/app/compile.py")))
+                .unwrap_or_default()
+        });
+        Library::new(root, compile_py)
+    }
+
+    pub fn folder(&self, id: &str) -> Result<PathBuf, String> {
+        if is_generation(id) { Ok(self.root.join(id)) } else { Err("작업본을 선택하세요.".into()) }
+    }
+
+    fn create_folder(&self) -> Result<PathBuf, String> {
+        fs::create_dir_all(&self.root).map_err(io)?;
+        let folder = self.root.join(uuid::Uuid::new_v4().simple().to_string());
+        fs::create_dir(&folder).map_err(io)?;
+        Ok(folder)
+    }
+
+    fn python(&self, args: &[&str], stdin: Option<&str>) -> Result<Value, String> {
+        let script = self.compile_py.to_string_lossy().into_owned();
+        let mut all = vec!["-B", script.as_str()];
+        all.extend_from_slice(args);
+        serde_json::from_str(&python::run(&all, stdin, COMPILE_TIMEOUT)?).map_err(|_| "컴파일 도구의 응답을 읽지 못했습니다.".into())
+    }
+
+    /// The private sources of an `.md` file or a block project folder.
+    fn initial_source(&self, path: &Path) -> Result<Value, String> {
+        let folder = if path.is_dir() { path.to_path_buf() } else { path.parent().ok_or("폴더를 찾을 수 없습니다.")?.to_path_buf() };
+        let mut sources: Vec<PathBuf> = Vec::new();
+        if path.is_dir() {
+            let listed = self.python(&["discover", &folder.to_string_lossy()], None)?;
+            for name in listed["sources"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                sources.push(folder.join(name));
+            }
+            for name in ["_presentation.md", "_presentation.remarp.md"] {
+                if folder.join(name).exists() {
+                    sources.push(folder.join(name));
+                }
+            }
+        } else {
+            sources.push(path.to_path_buf());
+        }
+        if sources.is_empty() {
+            return Err("Remarp 원본이 없습니다.".into());
+        }
+        let base = folder.canonicalize().map_err(io)?;
+        let mut texts = Map::new();
+        for source in &sources {
+            if !source.canonicalize().map_err(io)?.starts_with(&base) {
+                return Err("원본 파일이 프로젝트 밖에 있습니다.".into());
+            }
+            let name = source.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            texts.insert(name, json!(fs::read_to_string(source).map_err(io)?));
+        }
+        let mut assets = Map::new();
+        let theme = folder.join("common/pptx-theme");
+        if theme.is_dir() {
+            let mut stack = vec![theme];
+            while let Some(dir) = stack.pop() {
+                for item in fs::read_dir(&dir).map_err(io)?.flatten() {
+                    let p = item.path();
+                    if p.is_dir() {
+                        stack.push(p);
+                    } else if p.canonicalize().map_or(false, |c| c.starts_with(&base)) {
+                        let rel = p.strip_prefix(&folder).unwrap_or(&p).to_string_lossy().replace('\\', "/");
+                        if build::ext_allowed(&rel) || rel.ends_with("theme-manifest.json") {
+                            assets.insert(rel, json!(encode(&fs::read(&p).map_err(io)?)));
+                        }
+                    }
+                }
+            }
+        }
+        let entry = if path.is_dir() { String::new() } else { path.file_name().unwrap_or_default().to_string_lossy().into_owned() };
+        Ok(json!({"entry": entry, "sources": texts, "assets": assets, "sizes": {}}))
+    }
+
+    pub fn import_path(&self, path: &Path) -> Result<Value, String> {
+        let path = path.canonicalize().map_err(|_| format!("파일을 찾을 수 없습니다: {}", path.display()))?;
+        let html = path.extension().map_or(false, |e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm"));
+        if path.is_file() && html {
+            return self.import_html(&path);
+        }
+        let mut private = self.initial_source(&path)?;
+        let imported = if path.is_dir() { path.clone() } else { path.parent().unwrap().to_path_buf() };
+        let title = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let folder = self.create_folder()?;
+        let result = self.compile_generation(&folder, json!({"title": title, "version": 0}), &mut private, Some(&imported));
+        if result.is_err() {
+            let _ = fs::remove_dir_all(&folder);
+        }
+        result
+    }
+
+    /// A built deck: edit through its source when found next to it, else present it as built.
+    fn import_html(&self, path: &Path) -> Result<Value, String> {
+        let text = fs::read_to_string(path).map_err(io)?;
+        if !htmldeck::is_remarp_html(&text) {
+            return Err(htmldeck::NOT_REMARP.into());
+        }
+        let name = htmldeck::source_name(&text).unwrap_or_default();
+        let notice = match htmldeck::find_source(path, &name).filter(|_| !name.is_empty()) {
+            Some(found) => match self.import_path(&found) {
+                Ok(deck) => return Ok(deck),
+                Err(e) => format!("원본 {name}을(를) 빌드하지 못해 발표 전용으로 열었습니다. {e}"),
+            },
+            None => format!("HTML 옆에서 원본({})을 찾지 못해 발표 전용으로 열었습니다. 편집하려면 원본 파일이나 프로젝트 폴더를 가져오세요.",
+                            if name.is_empty() { "이름 없음" } else { &name }),
+        };
+        let (files, slides) = htmldeck::static_package(path, &text)?;
+        let title = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let folder = self.create_folder()?;
+        match self.commit_generation(&folder, json!({"title": title, "version": 0}), &files, None, slides) {
+            Ok(mut deck) => {
+                deck["notice"] = json!(notice);
+                Ok(deck)
+            }
+            Err(e) => {
+                let _ = fs::remove_dir_all(&folder);
+                Err(e)
+            }
+        }
+    }
+
+    /// Build `private` into a new generation of `folder` and make it current.
+    pub fn compile_generation(&self, folder: &Path, meta: Value, private: &mut Value, imported: Option<&Path>) -> Result<Value, String> {
+        let staging = Scratch(folder.join(format!(".build-{}", uuid::Uuid::new_v4().simple())));
+        let (files, slides) = build::build(private, &staging.0, imported, &self.compile_py)?;
+        self.commit_generation(folder, meta, &files, Some(private.clone()), slides)
+    }
+
+    pub fn commit_generation(&self, folder: &Path, mut meta: Value, files: &Files, private: Option<Value>, slides: Value) -> Result<Value, String> {
+        if !files.contains_key("index.html") {
+            return Err("공개 묶음에 index.html이 없습니다.".into());
+        }
+        let stage = Scratch(folder.join(format!(".stage-{}", uuid::Uuid::new_v4().simple())));
+        for (name, data) in files {
+            let path = stage.0.join("public").join(build::safe(name)?);
+            fs::create_dir_all(path.parent().unwrap()).map_err(io)?;
+            fs::write(&path, data).map_err(io)?;
+        }
+        write_json(&stage.0.join("data.json"), &json!({"private": private, "slides": slides}))?;
+        let generation = uuid::Uuid::new_v4().simple().to_string();
+        fs::rename(&stage.0, folder.join(&generation)).map_err(io)?;
+        let previous = meta["gen"].as_str().map(String::from);
+        meta["gen"] = json!(generation);
+        meta["hash"] = json!(digest(files));
+        write_json(&folder.join("head.json"), &meta)?;
+        // Keep one previous generation so a recently loaded view can finish reading.
+        for item in fs::read_dir(folder).map_err(io)?.flatten() {
+            let name = item.file_name().to_string_lossy().into_owned();
+            if item.path().is_dir() && is_generation(&name) && name != generation && Some(&name) != previous.as_ref() {
+                if let Some(_lease) = Lock::try_exclusive(&item.path().join("data.json")) {
+                    let _ = fs::remove_dir_all(item.path());
+                }
+            }
+        }
+        self.view(folder)
+    }
+
+    pub fn view(&self, folder: &Path) -> Result<Value, String> {
+        let meta = read_json(&folder.join("head.json")).map_err(|_| "작업본을 찾을 수 없습니다.".to_string())?;
+        let generation = meta["gen"].as_str().ok_or("작업본을 찾을 수 없습니다.")?;
+        let data = read_json(&folder.join(generation).join("data.json"))?;
+        let private = &data["private"];
+        let mut deck = json!({
+            "id": folder.file_name().unwrap_or_default().to_string_lossy(),
+            "title": meta["title"], "version": meta["version"].as_i64().unwrap_or(0), "generation": generation,
+            "entry": folder.join(generation).join("public/index.html").to_string_lossy(),
+            "slides": data["slides"], "sizes": private["sizes"].clone(), "editable": !private.is_null(),
+        });
+        if deck["sizes"].is_null() {
+            deck["sizes"] = json!({});
+        }
+        Ok(deck)
+    }
+
+    pub fn open(&self, id: &str) -> Result<Value, String> {
+        self.view(&self.folder(id)?)
+    }
+
+    pub fn recent(&self) -> Result<Value, String> {
+        let mut items = Vec::new();
+        for item in fs::read_dir(&self.root).into_iter().flatten().flatten() {
+            let head = item.path().join("head.json");
+            let name = item.file_name().to_string_lossy().into_owned();
+            if !is_generation(&name) || !head.is_file() {
+                continue;
+            }
+            let touched = fs::metadata(&head).and_then(|m| m.modified()).ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0.0, |d| d.as_secs_f64());
+            let meta = read_json(&head).unwrap_or(Value::Null);
+            items.push(json!({"id": name, "title": meta["title"], "touched": touched}));
+        }
+        items.sort_by(|a, b| b["touched"].as_f64().partial_cmp(&a["touched"].as_f64()).unwrap_or(std::cmp::Ordering::Equal));
+        Ok(Value::Array(items))
+    }
+
+    pub fn delete(&self, id: &str) -> Result<Value, String> {
+        let folder = self.folder(id)?;
+        if !folder.is_dir() {
+            return Err("작업본을 찾을 수 없습니다.".into());
+        }
+        fs::remove_dir_all(&folder).map_err(io)?;
+        Ok(Value::Null)
+    }
+
+    /// Change one slide's body or notes, or a text size, and rebuild.
+    pub fn save(&self, request: &Value) -> Result<Value, String> {
+        let folder = self.folder(request["id"].as_str().unwrap_or(""))?;
+        if !folder.join("head.json").is_file() {
+            return Err("작업본을 찾을 수 없습니다.".into());
+        }
+        let _lock = Lock::exclusive(&folder.join("lock"))?;
+        let meta = read_json(&folder.join("head.json"))?;
+        let generation = meta["gen"].as_str().unwrap_or("").to_string();
+        if request["generation"].as_str() != Some(generation.as_str()) {
+            return Err(STALE.into());
+        }
+        let data = read_json(&folder.join(&generation).join("data.json"))?;
+        let mut private = data["private"].clone();
+        if private.is_null() {
+            return Err(READ_ONLY.into());
+        }
+        let index = request["index"].as_u64().ok_or("슬라이드를 선택하세요.")? as usize;
+        let slide = data["slides"].get(index).ok_or("슬라이드를 찾을 수 없습니다.")?;
+        let (new_body, new_notes) = (request["body"].as_str().unwrap_or(""), request["notes"].as_str().unwrap_or(""));
+        if new_body != slide["body"].as_str().unwrap_or("") || new_notes != slide["notes"].as_str().unwrap_or("") {
+            let notes = new_notes.replace("\r\n", "\n").trim().to_string();
+            if Regex::new(r"(?m)^:::+|^---[ \t]*$").unwrap().is_match(&notes) {
+                return Err("노트에는 Remarp 블록 또는 슬라이드 구분자를 단독 행으로 넣을 수 없습니다.".into());
+            }
+            let file = slide["file"].as_str().ok_or("원본 위치를 찾을 수 없습니다.")?.to_string();
+            let source = private["sources"][&file].as_str().ok_or("원본 위치를 찾을 수 없습니다.")?;
+            let units: Vec<u16> = source.encode_utf16().collect();
+            let (start, end) = (slide["span"]["start"].as_u64().unwrap_or(0) as usize, slide["span"]["end"].as_u64().unwrap_or(0) as usize);
+            if start > end || end > units.len() {
+                return Err("원본 위치가 맞지 않습니다.".into());
+            }
+            let replacement = if new_body == slide["body"].as_str().unwrap_or("") {
+                // Notes only: keep the body byte for byte and swap the notes block.
+                let old = String::from_utf16_lossy(&units[start..end]).replace("\r\n", "\n");
+                let reply = self.python(&["splice-notes"], Some(&json!({"source": old, "notes": notes}).to_string()))?;
+                reply["source"].as_str().unwrap_or("").to_string()
+            } else {
+                let mut body = new_body.replace("\r\n", "\n").trim_end().to_string();
+                if !notes.is_empty() {
+                    body.push_str(&format!("\n\n:::notes\n{notes}\n:::"));
+                }
+                body
+            };
+            let eol = slide["eol"].as_str().unwrap_or("\n");
+            let mut out: Vec<u16> = units[..start].to_vec();
+            out.extend(replacement.replace('\n', eol).encode_utf16());
+            out.extend_from_slice(&units[end..]);
+            private["sources"][&file] = json!(String::from_utf16(&out).map_err(|_| "원본을 저장하지 못했습니다.".to_string())?);
+        }
+        let scope = if request["all"].as_bool() == Some(true) { "all".to_string() } else { index.to_string() };
+        let size = request["size"].as_str().unwrap_or("").trim();
+        let sizes = private["sizes"].as_object_mut().ok_or("잘못된 작업본입니다.")?;
+        if size.is_empty() {
+            sizes.remove(&scope);
+        } else {
+            let n: i64 = size.parse().map_err(|_| "글자 크기는 10~96px 사이의 정수입니다.".to_string())?;
+            sizes.insert(scope, json!(n));
+        }
+        self.compile_generation(&folder, meta, &mut private, None)
+    }
+}

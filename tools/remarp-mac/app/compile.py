@@ -1,0 +1,121 @@
+"""Compile-only helper for the Remarp Mac app; the Rust core runs it per build and exits.
+
+    compile.py build <source-dir> <output-dir> [<entry.md>]
+        Compile staged sources into audience HTML (no speaker notes) and print one JSON line:
+        {"html": <file in output-dir>, "slides": [{title, body, notes, file, span, eol}]}.
+    compile.py discover <folder>
+        Print {"sources": [file names]}: the block sources of a project folder, by the
+        compiler's own rules (Remarp front matter or .remarp.md, no "_" names).
+    compile.py splice-notes        (stdin: {"source": str, "notes": str})
+        Replace, add or remove the :::notes block of one slide's source and print {"source": str}.
+
+Everything the compiler prints goes to stderr; stdout carries only the JSON reply. A failure
+prints {"error": str} and exits 1.
+"""
+import contextlib
+import json
+import posixpath
+import sys
+from pathlib import Path
+
+APP_ROOT = Path(__file__).resolve().parent.parent
+COMPILER = APP_ROOT / "vendor/remarp"
+if not COMPILER.is_dir():
+    COMPILER = APP_ROOT.parents[1] / "plugins/aws-content-plugin/skills/reactive-presentation"
+sys.path[:0] = [str(COMPILER / "scripts"), str(APP_ROOT / "vendor")]
+
+
+def safe(path):
+    if not isinstance(path, str) or any(not part or part.startswith(".") or ":" in part or "\\" in part
+                                       or any(ord(c) < 32 for c in part) for part in path.split("/")):
+        raise ValueError("허용되지 않는 상대 파일 경로")
+    return path
+
+
+def split_notes(compiler, raw):
+    """(body, notes) of one slide's source, using the compiler's own fence and notes rules."""
+    masked, literals = compiler._mask_code_fences(raw.replace("\r\n", "\n"))
+    match = compiler.RemarpParser.NOTES_PATTERN.search(masked) or \
+        compiler.RemarpParser.LEGACY_NOTES_PATTERN.search(masked)
+    if not match:
+        return raw, ""
+    notes = compiler._restore_literals(match[1], literals).strip()
+    body = compiler._restore_literals(masked[:match.start()] + masked[match.end():], literals)
+    return body, notes
+
+
+def build(source, output, entry=""):
+    import remarp_to_slides as compiler
+    import remarp_studio as studio
+    for path in sorted(source.glob("*.md")):
+        config, blocks = compiler.RemarpParser(path.read_text(encoding="utf-8")).parse()
+        theme = config.get("theme", {})
+        for ref in (theme.get("source") if isinstance(theme, dict) else None,
+                    config.get("pptx_theme"), config.get("_theme_dir")):
+            if ref:
+                safe(posixpath.normpath(str(ref)))
+        for group in blocks.values():
+            for slide in group:
+                for block in slide.archify_blocks:
+                    if not block["raw"].lstrip().startswith("{"):
+                        safe(posixpath.normpath(block["raw"]))
+                    if block.get("icons") not in (None, "off"):
+                        safe(posixpath.normpath(block["icons"]))
+    target = source / safe(entry) if entry else source
+    # Notes go only into the editor map; every generated HTML file is audience-safe.
+    original = compiler.RemarpHTMLGenerator.wrap_html
+
+    def public_html(self, title, slides_html, notes, config, **kwargs):
+        return original(self, title, slides_html, {}, config, **kwargs)
+
+    compiler.RemarpHTMLGenerator.wrap_html = public_html
+    try:
+        if studio.export_studio(compiler, target, output):
+            raise ValueError("Remarp 빌드 실패")
+    finally:
+        compiler.RemarpHTMLGenerator.wrap_html = original
+    manifest = json.loads((output / "studio.json").read_text())
+    slides = []
+    for slide in manifest["slides"]:
+        body, notes = split_notes(compiler, slide["source"])
+        slides.append(dict(title=slide["title"], body=body.rstrip(), notes=notes,
+                           file=slide["file"], span=slide["range"], eol=slide["eol"]))
+    if not slides:
+        raise ValueError("발표할 슬라이드가 없습니다.")
+    return {"html": manifest["html"], "slides": slides}
+
+
+def splice_notes(source, notes):
+    import remarp_to_slides as compiler
+    masked, literals = compiler._mask_code_fences(source.replace("\r\n", "\n"))
+    match = compiler.RemarpParser.NOTES_PATTERN.search(masked) or \
+        compiler.RemarpParser.LEGACY_NOTES_PATTERN.search(masked)
+    block = ":::notes\n" + notes + "\n:::" if notes else ""
+    if match:
+        text = (compiler._restore_literals(masked[:match.start()], literals) + block +
+                compiler._restore_literals(masked[match.end():], literals))
+        return text.rstrip() if not notes else text
+    return source.rstrip() + "\n\n" + block if notes else source
+
+
+def main(argv):
+    with contextlib.redirect_stdout(sys.stderr):
+        if argv[:1] == ["build"] and len(argv) in (3, 4):
+            reply = build(Path(argv[1]), Path(argv[2]), argv[3] if len(argv) == 4 else "")
+        elif argv[:1] == ["discover"] and len(argv) == 2:
+            import remarp_to_slides as compiler
+            reply = {"sources": [p.name for p in compiler._discover_sources(Path(argv[1])).values()]}
+        elif argv == ["splice-notes"]:
+            request = json.loads(sys.stdin.read())
+            reply = {"source": splice_notes(request["source"], request["notes"])}
+        else:
+            raise ValueError("사용법: compile.py build <source> <output> [<entry.md>] | discover <folder> | splice-notes")
+    print(json.dumps(reply, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except Exception as exc:  # the caller shows the message; it never sees a traceback
+        print(json.dumps({"error": str(exc)}, ensure_ascii=False))
+        sys.exit(1)
