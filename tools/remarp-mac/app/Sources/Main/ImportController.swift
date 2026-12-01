@@ -8,6 +8,10 @@ import AppKit
     private var thumbnails: ThumbnailJob?
     /// A URL check is running; editing is locked and another open waits for it.
     private(set) var isChecking = false
+    /// A reload is rebuilding the current deck; editing is locked and opening another deck waits.
+    private(set) var isReloading = false
+    /// Neither a URL check nor a reload is running, so another deck may open now.
+    private var isIdle: Bool { !isChecking && !isReloading }
 
     init(main: MainWindowController) {
         self.main = main
@@ -28,7 +32,7 @@ import AppKit
     }
 
     func runImportPanel() async {
-        guard await main.saveIfNeeded() else { return }
+        guard isIdle, await main.saveIfNeeded() else { return }
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
@@ -56,11 +60,12 @@ import AppKit
 
     /// A dropped file or folder: save pending edits first, then import it.
     func openFile(_ url: URL) async {
-        guard await main.saveIfNeeded() else { return }
+        guard isIdle, await main.saveIfNeeded() else { return }
         await open(url)
     }
 
     func open(_ url: URL) async {
+        guard isIdle else { return }
         do {
             let deck = try await main.store.importDeck(at: url)
             await display(deck)
@@ -74,7 +79,7 @@ import AppKit
     /// original file or folder for a working copy, the page itself for a URL deck. Edits made in
     /// the app since the import are replaced, so the presenter confirms that first.
     func reload() async {
-        guard let deck = main.deck, !isChecking else { return }
+        guard let deck = main.deck, isIdle else { return }
         let slide = main.position
         if let remote = deck.remote {
             await openURL(remote, slide: slide)
@@ -90,10 +95,19 @@ import AppKit
                                    ok: "새로고침", cancel: "취소", style: .warning)
             guard go else { return }
         }
+        // Lock editing for the rebuild: text typed now would be replaced by the reloaded deck.
+        isReloading = true
+        main.inspector.busy = true
         main.setActivity("원본 다시 읽는 중…")
-        defer { main.setActivity(nil) }
+        defer {
+            isReloading = false
+            main.inspector.busy = false
+            main.setActivity(nil)
+        }
         do {
             let fresh = try await main.store.reload(id: deck.id)
+            // Show it only if the window still shows the deck that was reloaded.
+            guard main.deck?.id == deck.id else { return }
             await display(fresh, slide: slide)
         } catch {
             Dialogs.alert("새로고침하지 못했습니다", error.localizedDescription, style: .warning)
@@ -113,6 +127,8 @@ import AppKit
     /// Check a deck URL, show what the check found, and present it live if it passes.
     func openURL(_ url: URL, slide: Int = 0) async {
         guard !isChecking, await main.saveIfNeeded() else { return }
+        // A reload of a URL deck comes here itself; any other open waits for a running reload.
+        guard !isReloading || main.deck?.remote == url else { return }
         isChecking = true
         main.inspector.busy = true
         main.setActivity("\(url.host ?? "URL") 확인 중…")
@@ -141,7 +157,7 @@ import AppKit
             await openURL(url)
             return
         }
-        guard await main.saveIfNeeded() else { return }
+        guard isIdle, await main.saveIfNeeded() else { return }
         do {
             await display(try await main.store.open(id: id))
         } catch {
