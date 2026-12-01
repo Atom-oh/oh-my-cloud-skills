@@ -97,6 +97,8 @@ import AppKit
         stageSplit.translatesAutoresizingMaskIntoConstraints = false
         deckArea.addSubview(stageSplit)
         notesPane.onSize = { [weak self] size in self?.onNoteSize?(size) }
+        notesPane.box.onSave = { [weak self] index, text in self?.editNote(index, text) }
+        notesPane.box.onRevert = { [weak self] index in self?.revertNote(index) }
         sidebar.onSelect = { [weak self] index in self?.selectSlide(index) }
         inspector.onChange = { [weak self] in self?.refreshStatus() }
         inspector.onSave = { [weak self] in Task { _ = await self?.saveIfNeeded() } }
@@ -171,10 +173,10 @@ import AppKit
         sidebar.select(index)
         stage.show(slide: index)
         inspector.load(EditBuffer(deck: deck, index: index), editable: deck.editable)
-        let text = deck.slides[index].notes
+        notesPane.box.cancel()
         stage.whenReady { [weak self] in
             guard let self = self, self.position == index else { return }
-            self.notesPane.show(notes: text, renderWith: self.stage.deckView)
+            self.showNotes(index)
         }
         refreshStatus()
     }
@@ -268,16 +270,54 @@ import AppKit
         position = index
         sidebar.select(index)
         inspector.load(EditBuffer(deck: deck, index: index), editable: deck.editable)
-        let text = deck.slides[index].notes
-        notesPane.show(notes: text, renderWith: stage.deckView)
+        notesPane.box.cancel()
+        showNotes(index)
         refreshStatus()
     }
 
     // MARK: Editing
 
+    /// The note of slide `index` as shown and presented, with whether it is an edit on this Mac.
+    private func showNotes(_ index: Int) {
+        guard let deck = deck, deck.slides.indices.contains(index) else { return }
+        notesPane.box.index = index
+        notesPane.box.setEdited(NoteOverrides.isEdited(deck, at: index))
+        notesPane.show(notes: NoteOverrides.text(for: deck, at: index), renderWith: stage.deckView)
+    }
+
+    /// A note edited in the notes pane or the presenter window. A Markdown deck saves it into its
+    /// source; a deck the app cannot write (built HTML, URL) keeps it as an edit on this Mac.
+    func editNote(_ index: Int, _ text: String) {
+        guard let deck = deck, deck.slides.indices.contains(index) else { return }
+        if !deck.editable {
+            NoteOverrides.set(text, for: deck, at: index)
+            if index == position { showNotes(index) }
+            return
+        }
+        Task {
+            while let running = saving { _ = await running.value }
+            guard let current = self.deck, current.slides.indices.contains(index) else { return }
+            if index == position, inspector.buffer?.index == index {
+                inspector.apply(text, toNotes: true)
+                _ = await saveIfNeeded()
+            } else {
+                var buffer = EditBuffer(deck: current, index: index)
+                buffer.notes = text
+                if buffer.isEdited { _ = await save(buffer) }
+            }
+        }
+    }
+
+    func revertNote(_ index: Int) {
+        guard let deck = deck else { return }
+        NoteOverrides.set(nil, for: deck, at: index)
+        if index == position { showNotes(index) }
+    }
+
     /// Pick a slide; unsaved edits are saved first, or kept on the current slide if saving fails.
     func selectSlide(_ index: Int) {
         guard index != position || inspector.buffer == nil else { return }
+        notesPane.box.save()
         Task {
             if await saveIfNeeded() { showSlide(index) } else { sidebar.select(position) }
         }
@@ -293,7 +333,13 @@ import AppKit
     /// user chose to go on without saving. Callers during a running save wait for that save.
     func saveIfNeeded() async -> Bool {
         if let running = saving { return await running.value }
-        guard let deck = deck, let buffer = inspector.buffer, buffer.isEdited else { return true }
+        guard let buffer = inspector.buffer, buffer.isEdited else { return true }
+        return await save(buffer)
+    }
+
+    /// Save `buffer` (validated first). Waits for nothing: callers check `saving` themselves.
+    private func save(_ buffer: EditBuffer) async -> Bool {
+        guard let deck = deck else { return true }
         if let problem = buffer.validationError() {
             let discard = Dialogs.alert(problem, "편집한 내용을 버리고 계속할까요?", ok: "편집 버리기", cancel: "고치기", style: .warning)
             if discard { revertEdits() }
@@ -409,18 +455,20 @@ import AppKit
     func present(_ sender: Any?) {
         guard deck != nil, session == nil, !startingPresentation else { return }
         startingPresentation = true
+        notesPane.box.save()
         Task {
             defer { startingPresentation = false }
             guard await saveIfNeeded(), let deck = self.deck else { return }
             do {
                 let address = try await store.address(for: deck)
-                let session = PresentationController(entry: deck.entry, address: address, slides: deck.slides) { [weak self] in
+                let session = PresentationController(entry: deck.entry, address: address, slides: NoteOverrides.slides(of: deck)) { [weak self] in
                     guard let self = self else { return }
                     self.session = nil
                     self.showWindow(nil)
                     self.notesPane.resize()
                 }
                 session.presenterEnabled = toolbar.presenterEnabled
+                session.onEditNote = { [weak self] index, text in self?.editNote(index, text ?? "") }
                 self.session = session
                 window?.orderOut(nil)
                 session.start()

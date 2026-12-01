@@ -194,7 +194,9 @@ impl Library {
         let (files, slides) = htmldeck::static_package(path, &text)?;
         let title = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let folder = self.create_folder()?;
-        match self.commit_generation(&folder, json!({"title": title, "version": 0}), &files, None, slides) {
+        // `origin` names the HTML, so edits kept on this Mac follow the file across imports.
+        let meta = json!({"title": title, "version": 0, "origin": path.to_string_lossy()});
+        match self.commit_generation(&folder, meta, &files, None, slides) {
             Ok(mut deck) => {
                 deck["notice"] = json!(notice);
                 Ok(deck)
@@ -255,6 +257,9 @@ impl Library {
         });
         if deck["sizes"].is_null() {
             deck["sizes"] = json!({});
+        }
+        if let Some(origin) = meta["origin"].as_str() {
+            deck["origin"] = json!(origin);
         }
         Ok(deck)
     }

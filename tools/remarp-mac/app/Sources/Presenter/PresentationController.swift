@@ -9,9 +9,13 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
     let audience = AudienceWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
     let presenter = makeWindow("발표자", 860, 620)
     let player = DeckView(presenting: true), next = DeckView(presenting: true)
-    let current = PenPad(), notes = NotesView(), time = label("00:00:00", 26), position = label("")
+    let current = PenPad(), box = NotesBox(), time = label("00:00:00", 26), position = label("")
+    var notes: NotesView { box.notes }
     let cue = label("", 15), sizeLabel = label("")
-    let entry: URL, address: URL, slides: [Slide]
+    let entry: URL, address: URL
+    var slides: [Slide]
+    /// A note edited here: the main window saves it (source or an edit on this Mac).
+    var onEditNote: ((Int, String?) -> Void)?
     var clock = SessionClock()
     var timer: Timer?, monitor: Any?
     var presenterEnabled = true
@@ -68,7 +72,13 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
         let split = NSSplitView()
         split.isVertical = false; split.dividerStyle = .thick
         split.addArrangedSubview(slidesPane)
-        split.addArrangedSubview(pane("발표자 노트", notes, least: 60))
+        split.addArrangedSubview(pane("발표자 노트", box, least: 60, accessory: box.controls))
+        box.onSave = { [weak self] index, text in
+            guard let self = self, self.slides.indices.contains(index) else { return }
+            self.slides[index].notes = text
+            if index == self.slideIndex { self.showNotes(index) }
+            self.onEditNote?(index, text)
+        }
         split.autosaveName = "remarp.presenter.split"
         let prev = NSButton(title: "이전", target: self, action: #selector(previous))
         let forward = NSButton(title: "다음", target: self, action: #selector(advance))
@@ -170,8 +180,8 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
         }
     }
     /// A split pane: a caption above content that fills the rest of the pane.
-    func pane(_ caption: String, _ body: NSView, least: CGFloat) -> NSView {
-        let box = NSView(), title = label(caption)
+    func pane(_ caption: String, _ body: NSView, least: CGFloat, accessory: NSView? = nil) -> NSView {
+        let box = NSView(), title: NSView = accessory.map { stack([label(caption), $0]) } ?? label(caption)
         for view in [title, body] {
             view.translatesAutoresizingMaskIntoConstraints = false
             box.addSubview(view)
@@ -214,6 +224,15 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
         arrange()
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self = self else { return event }
+            return self.handlesKey(event) ? nil : event
+        }
+        let t = Timer(timeInterval: 0.4, target: self, selector: #selector(tick), userInfo: nil, repeats: true)
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+    }
+    /// Presenter shortcuts. Keys typed into the note editor stay there.
+    func handlesKey(_ event: NSEvent) -> Bool {
+            if event.windowNumber == presenter.windowNumber, presenter.firstResponder is NSText { return false }
             let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
             switch (event.keyCode, mods) {
             case (3, []), (3, [.command]): self.toggleStage()                       // F, ⌘F
@@ -230,13 +249,9 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
             case (35, _): self.presenterEnabled.toggle(); self.arrange()
             case (125, _): self.navigate("down")
             case (126, _): self.navigate("up")
-            default: return event
+            default: return false
             }
-            return nil
-        }
-        let t = Timer(timeInterval: 0.4, target: self, selector: #selector(tick), userInfo: nil, repeats: true)
-        RunLoop.main.add(t, forMode: .common)
-        timer = t
+            return true
     }
     @objc func arrange() {
         let screens = NSScreen.screens
@@ -276,13 +291,15 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
     func showNoteSize() { sizeLabel.stringValue = "\(noteSize)px" }
     func setNoteSize(_ size: Int) {
         Settings.noteSize = size
-        notes.resize(size); showNoteSize()
+        box.resize(size); showNoteSize()
     }
     @objc func smallerNotes() { setNoteSize(Settings.steppedNoteSize(noteSize, by: -1)) }
     @objc func largerNotes() { setNoteSize(Settings.steppedNoteSize(noteSize, by: 1)) }
     /// Render notes with the deck's presenter renderer (↓ marks, summary and sources below).
     func showNotes(_ index: Int) {
+        if box.isEditing && box.index != index { box.save() }
         let text = slides.indices.contains(index) ? slides[index].notes : ""
+        box.index = index; box.text = text
         guard !text.isEmpty else { notes.show("<p class=\"empty\">이 슬라이드에는 노트가 없습니다.</p>", size: noteSize); return }
         player.callAsyncJavaScript("return window.__remarpPresenter ? __remarpPresenter.notes(text) : null",
                                    arguments: ["text": text], in: nil, in: .page) { [weak self] result in

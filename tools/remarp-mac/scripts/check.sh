@@ -63,9 +63,12 @@ if python3 -B "$compiler" build tests/fixtures/steps.remarp.md -o "$site/deck" >
     server=$!
     for _ in 1 2 3 4 5 6 7 8 9 10; do [[ -s "$work/site.url" ]] && break; sleep 0.2; done
     swift_check RemoteCheck remote-check "${app_sources[@]}" tests/swift/RemoteCheck/main.swift -- "$(head -1 "$work/site.url")"
+    swift_check NotesEditCheck notes-edit-check "${app_sources[@]}" tests/swift/NotesEditCheck/main.swift -- \
+        "$PWD/tests/fixtures/steps.remarp.md" "$site/deck/default.html"
     kill "$server" 2>/dev/null; wait "$server" 2>/dev/null
 else
     result RemoteCheck SKIP "could not compile the fixture site (see $work/site.log)"
+    result NotesEditCheck SKIP "could not compile the fixture site"
 fi
 # Optional: a real deck with scenes and workshop assets (REMARP_EXTRA_DECK=<.md or .html>).
 if [[ -n "${REMARP_EXTRA_DECK:-}" ]]; then

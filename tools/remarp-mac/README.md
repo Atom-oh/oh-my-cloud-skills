@@ -48,6 +48,14 @@ or quitting saves first. The inspector also asks a Claude, Codex or Kiro CLI for
 the body or the notes and shows it for review before applying it. Set each CLI's absolute path
 and model under remarp ▸ AI 설정. Decks opened from HTML without a source cannot be edited.
 
+Speaker notes can also be edited in place: **노트 편집** in the notes pane under the stage and in
+the presenter window (⌘↩ saves, Esc cancels; keys typed there do not move the slides). A deck
+with a Markdown source saves the note into the source. A built HTML deck or a URL keeps the
+edit on this Mac, as the browser presenter keeps it in localStorage: the authored note is not
+changed, the pane marks the note as edited and **원래 노트로** brings the original back. An edit
+applies only while the deck still carries the note it replaced, so a rebuilt deck never shows
+notes meant for other slides. Edits made in a browser stay in that browser.
+
 ## Presenting
 
 Present (▶, ⌥⌘P) starts from the first slide. With an extended display the audience sees the

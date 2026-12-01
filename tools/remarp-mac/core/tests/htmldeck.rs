@@ -68,6 +68,22 @@ fn html_without_its_source_opens_for_presenting_only() {
 }
 
 #[test]
+fn a_presenting_only_deck_names_the_html_it_came_from() {
+    let lib = library("html-origin");
+    let dir = project("html-origin");
+    let html = compile(&dir.join("deck.md"), &dir.join("out"));
+    fs::remove_file(dir.join("deck.md")).unwrap();
+    let first = lib.import_path(&html).unwrap();
+    let again = lib.import_path(&html).unwrap();
+    let origin = html.canonicalize().unwrap().to_string_lossy().into_owned();
+    assert_ne!(first["id"], again["id"], "each import is its own working copy");
+    assert_eq!(first["origin"], json!(origin));
+    assert_eq!(again["origin"], json!(origin));
+    // Reopened from the library (recent decks), it still names its HTML.
+    assert_eq!(lib.open(first["id"].as_str().unwrap()).unwrap()["origin"], json!(origin));
+}
+
+#[test]
 fn a_broken_source_falls_back_to_presenting_with_the_reason() {
     let lib = library("html-broken");
     let dir = project("html-broken");

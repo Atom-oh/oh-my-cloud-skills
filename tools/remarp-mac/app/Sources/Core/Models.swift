@@ -23,6 +23,8 @@ struct Deck: Equatable {
     var notice: String?
     /// For a deck presented from a URL: the page address (query kept, fragment dropped).
     var remote: URL?
+    /// For a presenting-only copy of a built HTML file: that file's path.
+    var origin: String?
 
     /// A deck presented from its published URL: presentation-only, nothing stored locally.
     init(remote url: URL, title: String, pageHash: String, slides: [Slide]) {
@@ -51,6 +53,7 @@ struct Deck: Equatable {
         self.editable = d["editable"] as? Bool == true
         self.version = d["version"] as? Int ?? 0
         self.notice = (d["notice"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        self.origin = d["origin"] as? String
     }
 }
 

@@ -1,8 +1,10 @@
 import AppKit
 
-/// Speaker notes under the stage, rendered by the deck as in presenter mode, with a size control.
+/// Speaker notes under the stage, rendered by the deck as in presenter mode, with a size control
+/// and an edit mode.
 @MainActor final class NotesPaneController: NSViewController {
-    let notes = NotesView()
+    let box = NotesBox()
+    var notes: NotesView { box.notes }
     let sizeLabel = NSTextField(labelWithString: "")
     var onSize: ((Int) -> Void)?
 
@@ -15,9 +17,9 @@ import AppKit
         sizeLabel.textColor = .secondaryLabelColor
         let smaller = sizeButton("textformat.size.smaller", "노트 글자 작게 (⌘−)", -1)
         let larger = sizeButton("textformat.size.larger", "노트 글자 크게 (⌘+)", 1)
-        let header = NSStackView(views: [caption, NSView(), smaller, sizeLabel, larger])
+        let header = NSStackView(views: [caption, box.controls, NSView(), smaller, sizeLabel, larger])
         header.spacing = 6
-        for view in [header, notes] as [NSView] {
+        for view in [header, box] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             pane.addSubview(view)
         }
@@ -25,11 +27,11 @@ import AppKit
             header.topAnchor.constraint(equalTo: pane.topAnchor, constant: 8),
             header.leadingAnchor.constraint(equalTo: pane.leadingAnchor, constant: 16),
             header.trailingAnchor.constraint(equalTo: pane.trailingAnchor, constant: -12),
-            notes.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 2),
-            notes.leadingAnchor.constraint(equalTo: pane.leadingAnchor, constant: 4),
-            notes.trailingAnchor.constraint(equalTo: pane.trailingAnchor, constant: -4),
-            notes.bottomAnchor.constraint(equalTo: pane.bottomAnchor),
-            notes.heightAnchor.constraint(greaterThanOrEqualToConstant: 50),
+            box.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 2),
+            box.leadingAnchor.constraint(equalTo: pane.leadingAnchor, constant: 4),
+            box.trailingAnchor.constraint(equalTo: pane.trailingAnchor, constant: -4),
+            box.bottomAnchor.constraint(equalTo: pane.bottomAnchor),
+            box.heightAnchor.constraint(greaterThanOrEqualToConstant: 50),
         ])
         view = pane
         showSize()
@@ -54,12 +56,13 @@ import AppKit
 
     func resize() {
         showSize()
-        notes.resize(Settings.noteSize)
+        box.resize(Settings.noteSize)
     }
 
     /// Render `text` with the deck's presenter renderer in `deck`, or as plain text before it loads.
     func show(notes text: String, renderWith deck: DeckView) {
         _ = view
+        box.text = text
         guard !text.isEmpty else {
             notes.show("<p class=\"empty\">이 슬라이드에는 노트가 없습니다.</p>", size: Settings.noteSize); return
         }
