@@ -39,6 +39,10 @@ final class DeckView: WKWebView, WKNavigationDelegate {
     }
     required init?(coder: NSCoder) { fatalError("DeckView is built in code") }
 
+    // Drops go to the main window, which opens decks and links; the view must not navigate.
+    override func registerForDraggedTypes(_ newTypes: [NSPasteboard.PasteboardType]) {}
+
+
     func open(_ url: URL) {
         root = url.deletingLastPathComponent()
         load(URLRequest(url: url))

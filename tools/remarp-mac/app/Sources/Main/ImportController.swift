@@ -14,6 +14,11 @@ import AppKit
         main.onImport = { [weak self] in Task { await self?.runImportPanel() } }
         main.onRecent = { [weak self] id in Task { await self?.openRecent(id: id) } }
         main.onOpenURL = { [weak self] in Task { await self?.runURLPanel() } }
+        (main.window as? MainWindow)?.dropHandler = { [weak self] urls in
+            guard let self = self, let target = Self.dropTarget(urls) else { return false }
+            Task { target.isFileURL ? await self.openFile(target) : await self.openURL(target) }
+            return true
+        }
         main.onSaved = { [weak self] deck in Task { await self?.saved(deck) } }
         main.onNoteSize = { [weak main] size in
             Settings.noteSize = size
@@ -32,6 +37,25 @@ import AppKit
         guard let window = main.window else { return }
         let response = await panel.beginSheetModal(for: window)
         guard response == .OK, let url = panel.url else { return }
+        await open(url)
+    }
+
+    /// What a drop opens: the first deck file (.html, .htm, .md) or folder, or an http(s) link.
+    static func dropTarget(_ urls: [URL]) -> URL? {
+        urls.first { url in
+            if url.isFileURL {
+                var folder: ObjCBool = false
+                if FileManager.default.fileExists(atPath: url.path, isDirectory: &folder), folder.boolValue { return true }
+                return ["html", "htm", "md"].contains(url.pathExtension.lowercased())
+                    || (url.hasDirectoryPath && !FileManager.default.fileExists(atPath: url.path))
+            }
+            return ["https", "http"].contains(url.scheme?.lowercased() ?? "")
+        }
+    }
+
+    /// A dropped file or folder: save pending edits first, then import it.
+    func openFile(_ url: URL) async {
+        guard await main.saveIfNeeded() else { return }
         await open(url)
     }
 

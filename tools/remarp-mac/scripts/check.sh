@@ -48,6 +48,7 @@ app_sources=()
 while IFS= read -r file; do app_sources+=("$file"); done < <(find app/Sources -name '*.swift' ! -path '*/App/main.swift' | sort)
 swift_check ScreenshotCheck screenshot-check "${app_sources[@]}" tests/swift/ScreenshotCheck/main.swift -- \
     "$PWD/tests/fixtures/steps.remarp.md" "$PWD/build/screenshots"
+swift_check StageKeysCheck stage-keys-check "${app_sources[@]}" tests/swift/StageKeysCheck/main.swift -- "$PWD/tests/fixtures/steps.remarp.md"
 swift_check EditFlowCheck edit-flow-check "${app_sources[@]}" tests/swift/EditFlowCheck/main.swift -- "$PWD/tests/fixtures/steps.remarp.md"
 # A deck site on 127.0.0.1 for the URL checks.
 site="$work/site"

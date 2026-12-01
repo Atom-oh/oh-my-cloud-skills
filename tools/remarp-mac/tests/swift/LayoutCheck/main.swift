@@ -182,6 +182,20 @@ MainActor.assumeIsolated {
     RunLoop.main.run(until: Date().addingTimeInterval(1.5))
     check(asked.filter { $0.contains("발표") }.count == 1, "a double Present makes one attempt (\(asked))")
 
+    // Drag and drop: what a drop opens, and who receives it.
+    let dir = FileManager.default.temporaryDirectory
+    check(ImportController.dropTarget([dir.appendingPathComponent("deck.html")]) == dir.appendingPathComponent("deck.html"), "a dropped .html opens")
+    check(ImportController.dropTarget([dir.appendingPathComponent("a.txt"), dir.appendingPathComponent("b.remarp.md")])?.lastPathComponent == "b.remarp.md",
+          "the first openable file of a drop is used")
+    check(ImportController.dropTarget([dir]) == dir, "a dropped folder opens as a project")
+    check(ImportController.dropTarget([URL(string: "https://example.com/deck.html")!])?.scheme == "https", "a dropped web link opens as a URL")
+    check(ImportController.dropTarget([dir.appendingPathComponent("photo.png"), URL(string: "ftp://x/y")!]) == nil, "nothing else is accepted")
+    let dropWindow = MainWindowController()
+    check(dropWindow.window is MainWindow && MainWindow.dragTypes.contains(.fileURL) && MainWindow.dragTypes.contains(.URL),
+          "the main window accepts files and links")
+    check(dropWindow.stage.deckView.registeredDraggedTypes.isEmpty && dropWindow.notesPane.notes.registeredDraggedTypes.isEmpty,
+          "the deck and notes views leave drops to the window")
+
     // Presenter window: both dividers, pen strokes on the preview, notes that follow ↓.
     for name in ["remarp.presenter.split", "remarp.presenter.previews"] {
         UserDefaults.standard.removeObject(forKey: "NSSplitView Subview Frames \(name)")

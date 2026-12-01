@@ -15,6 +15,10 @@ final class NotesView: WKWebView, WKNavigationDelegate {
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    // Drops go to the main window, which opens decks and links; the view must not navigate.
+    override func registerForDraggedTypes(_ newTypes: [NSPasteboard.PasteboardType]) {}
+
+
     static func escape(_ text: String) -> String {
         text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\n", with: "<br>")

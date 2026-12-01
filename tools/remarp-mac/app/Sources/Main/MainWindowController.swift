@@ -16,6 +16,8 @@ import AppKit
     let stage = StageViewController()
     let notesPane = NotesPaneController()
     let stageSplit = NSSplitView()
+    /// Shown while a deck file or link is dragged over the window.
+    let dropHint = NSTextField(labelWithString: "놓으면 엽니다")
     private(set) var deck: Deck?
     private(set) var session: PresentationController?
     private var saving: Task<Bool, Never>?
@@ -45,7 +47,7 @@ import AppKit
         inspectorItem.minimumThickness = 280
         inspectorItem.canCollapse = true
         inspectorItem.holdingPriority = .init(260)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800),
+        let window = MainWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
         window.title = "remarp"
@@ -53,6 +55,8 @@ import AppKit
         window.toolbarStyle = .unified
         super.init(window: window)
         window.delegate = self
+        window.keyHandler = { [weak self] event in self?.handleStageKey(event) ?? false }
+        window.onDragging = { [weak self] on in self?.dropHint.isHidden = !on }
         split.splitView.isVertical = true
         split.splitView.dividerStyle = .thin
         split.splitView.autosaveName = "remarp.main.split"
@@ -69,7 +73,16 @@ import AppKit
 
     private func layoutContent() {
         let host = contentHost.view
-        for view in [deckArea, empty, status] {
+        dropHint.font = .systemFont(ofSize: 22, weight: .semibold)
+        dropHint.alignment = .center
+        dropHint.textColor = .controlAccentColor
+        dropHint.wantsLayer = true
+        dropHint.layer?.cornerRadius = 14
+        dropHint.layer?.borderWidth = 3
+        dropHint.layer?.borderColor = NSColor.controlAccentColor.cgColor
+        dropHint.layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.92).cgColor
+        dropHint.isHidden = true
+        for view in [deckArea, empty, status, dropHint] {
             view.translatesAutoresizingMaskIntoConstraints = false
             host.addSubview(view)
         }
@@ -108,6 +121,10 @@ import AppKit
             empty.leadingAnchor.constraint(equalTo: host.leadingAnchor),
             empty.trailingAnchor.constraint(equalTo: host.trailingAnchor),
             empty.bottomAnchor.constraint(equalTo: status.topAnchor),
+            dropHint.centerXAnchor.constraint(equalTo: host.centerXAnchor),
+            dropHint.centerYAnchor.constraint(equalTo: host.centerYAnchor),
+            dropHint.widthAnchor.constraint(equalToConstant: 320),
+            dropHint.heightAnchor.constraint(equalToConstant: 110),
         ])
     }
 
@@ -210,6 +227,50 @@ import AppKit
 
     @objc private func openRecentItem(_ sender: NSMenuItem) {
         if let id = sender.representedObject as? String { onRecent?(id) }
+    }
+
+    // MARK: Stage keys
+
+    /// Arrow keys, Space and Page Up/Down step through the deck on the stage, as in the presenter;
+    /// the sidebar, status and notes follow. Text fields and editors keep their keys.
+    func handleStageKey(_ event: NSEvent) -> Bool {
+        guard deck != nil, session == nil, stage.isReady else { return false }
+        if window?.firstResponder is NSText { return false }
+        if !event.modifierFlags.intersection([.command, .control, .option]).isEmpty { return false }
+        let action: String
+        switch event.keyCode {
+        case 124, 49, 121: action = "next"   // → Space PgDn
+        case 123, 116: action = "prev"       // ← PgUp
+        case 125: action = "down"            // ↓
+        case 126: action = "up"              // ↑
+        default: return false
+        }
+        Task { await step(action) }
+        return true
+    }
+
+    /// Run one deck navigation on the stage and follow it in the sidebar, status and notes.
+    func step(_ action: String) async {
+        // Leaving a slide with unsaved edits saves first; the stage reloads, so the key ends there.
+        if hasUnsavedEdits { _ = await saveIfNeeded(); return }
+        let probe = "deck.handleNavigationAction('\(action)'); " +
+            "[deck.currentSlide, window.__remarpPresenter ? __remarpPresenter.cue() : null]"
+        guard let reply = try? await stage.deckView.evaluateJavaScript(probe) as? [Any],
+              let index = (reply.first as? NSNumber)?.intValue, let deck = deck, deck.slides.indices.contains(index) else { return }
+        if index != position { follow(slide: index) }
+        let cue = reply.count > 1 ? reply[1] as? [String: Any] : nil
+        notesPane.notes.follow((cue?["step"] as? NSNumber)?.intValue, last: (cue?["more"] as? Bool) == false)
+    }
+
+    /// The deck moved to `index` on its own: update everything but the stage.
+    private func follow(slide index: Int) {
+        guard let deck = deck else { return }
+        position = index
+        sidebar.select(index)
+        inspector.load(EditBuffer(deck: deck, index: index), editable: deck.editable)
+        let text = deck.slides[index].notes
+        notesPane.show(notes: text, renderWith: stage.deckView)
+        refreshStatus()
     }
 
     // MARK: Editing
@@ -406,5 +467,39 @@ import AppKit
             return true
         default: return true
         }
+    }
+}
+
+/// The main window hands key presses to the controller before the first responder sees them,
+/// so arrow keys reach the deck even while the sidebar list has focus.
+final class MainWindow: NSWindow {
+    var keyHandler: ((NSEvent) -> Bool)?
+    static let dragTypes: [NSPasteboard.PasteboardType] = [.fileURL, .URL]
+    /// Opens dropped deck files and web links; true when the drop was taken.
+    var dropHandler: (([URL]) -> Bool)?
+    /// Called with true while an openable drag is over the window, false when it leaves.
+    var onDragging: ((Bool) -> Void)?
+
+    override init(contentRect: NSRect, styleMask: NSWindow.StyleMask, backing: NSWindow.BackingStoreType, defer flag: Bool) {
+        super.init(contentRect: contentRect, styleMask: styleMask, backing: backing, defer: flag)
+        registerForDraggedTypes(Self.dragTypes)
+    }
+
+    private func urls(_ info: NSDraggingInfo) -> [URL] {
+        info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: nil) as? [URL] ?? []
+    }
+    func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        let ok = ImportController.dropTarget(urls(sender)) != nil
+        onDragging?(ok)
+        return ok ? .copy : []
+    }
+    func draggingExited(_ sender: NSDraggingInfo?) { onDragging?(false) }
+    func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        onDragging?(false)
+        return dropHandler?(urls(sender)) ?? false
+    }
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, keyHandler?(event) == true { return }
+        super.sendEvent(event)
     }
 }
