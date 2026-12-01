@@ -1,0 +1,148 @@
+import AppKit
+
+/// Opens decks into the main window: the import panel, recent working copies and the last deck
+/// at launch. It also keeps the sidebar thumbnails and the recent menus current.
+@MainActor final class ImportController {
+    let main: MainWindowController
+    let renderer = ThumbnailRenderer()
+    private var thumbnails: ThumbnailJob?
+    /// A URL check is running; editing is locked and another open waits for it.
+    private(set) var isChecking = false
+
+    init(main: MainWindowController) {
+        self.main = main
+        main.onImport = { [weak self] in Task { await self?.runImportPanel() } }
+        main.onRecent = { [weak self] id in Task { await self?.openRecent(id: id) } }
+        main.onOpenURL = { [weak self] in Task { await self?.runURLPanel() } }
+        main.onSaved = { [weak self] deck in Task { await self?.saved(deck) } }
+        main.onNoteSize = { [weak main] size in
+            Settings.noteSize = size
+            main?.notesPane.resize()
+        }
+    }
+
+    func runImportPanel() async {
+        guard await main.saveIfNeeded() else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.message = "Remarp Markdown, 빌드한 Remarp HTML 또는 블록 프로젝트 폴더를 선택하세요."
+        panel.prompt = "가져오기"
+        guard let window = main.window else { return }
+        let response = await panel.beginSheetModal(for: window)
+        guard response == .OK, let url = panel.url else { return }
+        await open(url)
+    }
+
+    func open(_ url: URL) async {
+        do {
+            let deck = try await main.store.importDeck(at: url)
+            await display(deck)
+            if let notice = deck.notice { Dialogs.alert("발표 전용으로 열었습니다", notice) }
+        } catch {
+            Dialogs.alert("가져오지 못했습니다", error.localizedDescription, style: .warning)
+        }
+    }
+
+    /// Ask for a deck URL (prefilled from the clipboard when it holds one) and open it.
+    func runURLPanel() async {
+        let clip = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let prefill = clip.hasPrefix("https://") || clip.hasPrefix("http://") ? clip : ""
+        guard let input = Dialogs.fields("URL 열기", "reactive-presentation으로 만들어 웹에 올린 덱의 주소를 넣으세요. 내려받지 않고 그 주소에서 바로 발표합니다.",
+                                         [("주소", prefill, false)], ok: "확인 후 열기"),
+              let url = URL(string: input[0].trimmingCharacters(in: .whitespacesAndNewlines)), url.scheme != nil else { return }
+        await openURL(url)
+    }
+
+    /// Check a deck URL, show what the check found, and present it live if it passes.
+    func openURL(_ url: URL) async {
+        guard !isChecking, await main.saveIfNeeded() else { return }
+        isChecking = true
+        main.inspector.busy = true
+        main.setActivity("\(url.host ?? "URL") 확인 중…")
+        let found = await URLInspector.inspect(url)
+        isChecking = false
+        main.inspector.busy = false
+        main.setActivity(nil)
+        guard let deck = found.deck, found.errors.isEmpty else {
+            Dialogs.alert("URL을 열 수 없습니다", (found.errors + found.info).joined(separator: "\n"), style: .warning)
+            return
+        }
+        if !found.warnings.isEmpty {
+            var lines: [String] = Array(found.warnings.prefix(8))
+            if found.warnings.count > 8 { lines.append("… 외 \(found.warnings.count - 8)개") }
+            lines += [""] + found.info + ["", "그래도 열까요?"]
+            let go = Dialogs.alert("확인할 점 \(found.warnings.count)개", lines.joined(separator: "\n"),
+                                   ok: "그래도 열기", cancel: "취소", style: .warning)
+            guard go else { return }
+        }
+        Settings.addRecentURL(deck.remote ?? url, title: deck.title)
+        await display(deck)
+    }
+
+    func openRecent(id: String) async {
+        if id.hasPrefix("url:"), let url = URL(string: String(id.dropFirst(4))) {
+            await openURL(url)
+            return
+        }
+        guard await main.saveIfNeeded() else { return }
+        do {
+            await display(try await main.store.open(id: id))
+        } catch {
+            Dialogs.alert("작업본을 열지 못했습니다", error.localizedDescription, style: .warning)
+            await refreshRecent()
+        }
+    }
+
+    /// At launch: reopen the last working copy if it still exists.
+    func restoreLast() async {
+        if let id = Settings.lastDeckID, id.hasPrefix("url:"), let url = URL(string: String(id.dropFirst(4))) {
+            // Reopen a URL deck only if it still passes its checks; say nothing otherwise.
+            let found = await URLInspector.inspect(url)
+            if let deck = found.deck, found.errors.isEmpty { await display(deck) } else { await refreshRecent() }
+            return
+        }
+        if let id = Settings.lastDeckID, let deck = try? await main.store.open(id: id) {
+            await display(deck)
+        } else {
+            await refreshRecent()
+        }
+    }
+
+    func refreshRecent() async {
+        let copies = (try? await main.store.recent()) ?? []
+        let links = Settings.recentURLs.map { RecentItem(id: "url:" + $0.url.absoluteString, title: "🌐 " + $0.title, touched: $0.touched) }
+        main.setRecent((copies + links).sorted { $0.touched > $1.touched })
+    }
+
+    private func display(_ deck: Deck, slide: Int = 0) async {
+        thumbnails?.cancel()
+        main.show(deck)
+        // A URL deck is remembered by its address, so the next launch can check and open it again.
+        Settings.lastDeckID = deck.remote.map { "url:" + $0.absoluteString } ?? deck.id
+        do {
+            let address = try await main.store.address(for: deck)
+            main.loadStage(address: address, slide: slide)
+            startThumbnails(deck, address: address)
+        } catch {
+            Dialogs.alert("미리보기를 열 수 없습니다", error.localizedDescription, style: .warning)
+        }
+        await refreshRecent()
+    }
+
+    /// The window already shows the saved generation; refresh what depends on it.
+    private func saved(_ deck: Deck) async {
+        if let address = try? await main.store.address(for: deck) { startThumbnails(deck, address: address) }
+        await refreshRecent()
+    }
+
+    private func startThumbnails(_ deck: Deck, address: URL) {
+        thumbnails?.cancel()
+        thumbnails = renderer.render(deck: deck, address: address) { [weak main] index, image in
+            // A job for an older generation never paints the current sidebar.
+            guard let main = main, main.deck?.generation == deck.generation else { return }
+            main.sidebar.setImage(image, at: index)
+        }
+    }
+}

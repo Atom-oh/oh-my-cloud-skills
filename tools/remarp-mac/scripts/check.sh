@@ -1,0 +1,77 @@
+#!/bin/bash
+# Local checks that need the core library, a compiled deck or WebKit. Not part of the
+# release gate (scripts/build.sh runs the AppKit-only checks). Each check prints PASS,
+# FAIL or SKIP <reason>; the script exits 1 if any check failed.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+arch="$(uname -m)"
+work="$(mktemp -d)"
+failed=0
+result() { # name status [reason]
+    printf '%-16s %s\n' "$1" "$2${3:+ $3}"
+    [[ "$2" == FAIL ]] && failed=1
+    return 0
+}
+
+if ! MACOSX_DEPLOYMENT_TARGET=13.0 cargo build --release --quiet --manifest-path core/Cargo.toml; then
+    result core FAIL "cargo build"
+    exit 1
+fi
+core=(-import-objc-header core/include/remarp_core.h core/target/release/libremarp_core.a)
+export REMARP_LIBRARY="$work/library" REMARP_COMPILE_PY="$PWD/app/compile.py"
+
+swift_check() { # name output sources... -- args...
+    local name="$1" out="$work/$2"; shift 2
+    local sources=() args=()
+    while [[ $# -gt 0 && "$1" != -- ]]; do sources+=("$1"); shift; done
+    [[ $# -gt 0 ]] && shift
+    args=("$@")
+    if ! xcrun swiftc -swift-version 5 -target "${arch}-apple-macosx13.0" -framework AppKit -framework WebKit \
+            "${core[@]}" "${sources[@]}" -o "$out" >"$work/$name.build.log" 2>&1; then
+        result "$name" FAIL "compile (see $work/$name.build.log)"
+        return
+    fi
+    if "$out" "${args[@]}" >"$work/$name.log" 2>&1; then
+        result "$name" PASS
+    else
+        result "$name" FAIL "$(tail -5 "$work/$name.log" | tr '\n' ' ')"
+    fi
+}
+
+swift_check CoreCheck core-check app/Sources/Core/*.swift tests/swift/CoreCheck/main.swift -- "$PWD/tests/example.remarp.md"
+
+export REMARP_PRESENTER_JS="$PWD/app/presenter.js"
+web=(app/Sources/Core/*.swift app/Sources/Web/*.swift)
+swift_check PresenterCheck presenter-check "${web[@]}" tests/swift/PresenterCheck/main.swift -- "$PWD/tests/fixtures/steps.remarp.md"
+swift_check ThumbCheck thumb-check "${web[@]}" app/Sources/Main/ThumbnailRenderer.swift tests/swift/ThumbCheck/main.swift -- "$PWD/tests/fixtures/steps.remarp.md"
+app_sources=()
+while IFS= read -r file; do app_sources+=("$file"); done < <(find app/Sources -name '*.swift' ! -path '*/App/main.swift' | sort)
+swift_check ScreenshotCheck screenshot-check "${app_sources[@]}" tests/swift/ScreenshotCheck/main.swift -- \
+    "$PWD/tests/fixtures/steps.remarp.md" "$PWD/build/screenshots"
+swift_check EditFlowCheck edit-flow-check "${app_sources[@]}" tests/swift/EditFlowCheck/main.swift -- "$PWD/tests/fixtures/steps.remarp.md"
+# A deck site on 127.0.0.1 for the URL checks.
+site="$work/site"
+mkdir -p "$site"
+compiler="../../plugins/aws-content-plugin/skills/reactive-presentation/scripts/remarp_to_slides.py"
+if python3 -B "$compiler" build tests/fixtures/steps.remarp.md -o "$site/deck" >"$work/site.log" 2>&1; then
+    cp -R "$site/deck" "$site/broken" && rm "$site/broken/common/deck-pen.css"
+    cp -R "$site/deck/." "$site/"   # the same deck at the host root
+    printf '<!doctype html><html><head><title>x</title></head><body>hi</body></html>' > "$site/plain.html"
+    printf '%%PDF-1.4\n' > "$site/file.pdf"
+    python3 -B tests/swift/RemoteCheck/serve.py "$site" </dev/null >"$work/site.url" 2>>"$work/site.log" &
+    server=$!
+    for _ in 1 2 3 4 5 6 7 8 9 10; do [[ -s "$work/site.url" ]] && break; sleep 0.2; done
+    swift_check RemoteCheck remote-check "${app_sources[@]}" tests/swift/RemoteCheck/main.swift -- "$(head -1 "$work/site.url")"
+    kill "$server" 2>/dev/null; wait "$server" 2>/dev/null
+else
+    result RemoteCheck SKIP "could not compile the fixture site (see $work/site.log)"
+fi
+# Optional: a real deck with scenes and workshop assets (REMARP_EXTRA_DECK=<.md or .html>).
+if [[ -n "${REMARP_EXTRA_DECK:-}" ]]; then
+    swift_check PresenterDeck presenter-deck "${web[@]}" tests/swift/PresenterCheck/main.swift -- "$REMARP_EXTRA_DECK"
+else
+    result PresenterDeck SKIP "set REMARP_EXTRA_DECK to check a real deck"
+fi
+
+echo "logs: $work"
+exit "$failed"
