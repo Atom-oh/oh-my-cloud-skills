@@ -55,6 +55,17 @@ MainActor.assumeIsolated {
         let back = await press(left.0, left.1)
         check(back.0 == 0 && main.position == 0, "← goes back to slide 1 (\(back))")
 
+        // A move made inside the deck itself (a click on the slide, the deck's own buttons) is
+        // followed too: the sidebar, position and notes catch up.
+        _ = try? await main.stage.deckView.evaluateJavaScript("deck.showSlide(1, false); 0")
+        for _ in 0..<30 where main.position != 1 { try? await Task.sleep(nanoseconds: 100_000_000) }
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        let noteText = (try? await main.notesPane.notes.evaluateJavaScript("document.body.innerText") as? String) ?? ""
+        check(main.position == 1 && main.sidebar.table.selectedRow == 1, "a move inside the deck is followed (position \(main.position))")
+        check(noteText.contains("노트가 없습니다"), "the notes show that slide's notes (\(noteText.prefix(30)))")
+        _ = try? await main.stage.deckView.evaluateJavaScript("deck.showSlide(0, false); 0")
+        for _ in 0..<30 where main.position != 0 { try? await Task.sleep(nanoseconds: 100_000_000) }
+
         // Typing in the inspector keeps its arrow keys.
         main.inspectorItem.isCollapsed = false
         try? await Task.sleep(nanoseconds: 300_000_000)

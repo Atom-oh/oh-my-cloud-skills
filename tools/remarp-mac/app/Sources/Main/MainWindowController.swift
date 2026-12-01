@@ -56,6 +56,12 @@ import AppKit
         super.init(window: window)
         window.delegate = self
         window.keyHandler = { [weak self] event in self?.handleStageKey(event) ?? false }
+        // Moves made inside the deck (a click on the slide, its own buttons) reach no key handler,
+        // so the window checks the stage's slide, as the presenter window does.
+        let poll = Timer(timeInterval: 0.4, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.followStage() }
+        }
+        RunLoop.main.add(poll, forMode: .common)
         window.onDragging = { [weak self] on in self?.dropHint.isHidden = !on }
         split.splitView.isVertical = true
         split.splitView.dividerStyle = .thin
@@ -249,6 +255,26 @@ import AppKit
         }
         Task { await step(action) }
         return true
+    }
+
+    private var probing = false
+    /// Follow a slide change the deck made by itself. Unsaved inspector edits are never replaced.
+    private func followStage() {
+        guard !probing, deck != nil, session == nil, stage.isReady, saving == nil, !hasUnsavedEdits,
+              window?.isVisible == true else { return }
+        probing = true
+        let probe = "typeof deck === 'undefined' ? null : " +
+            "[deck.currentSlide, window.__remarpPresenter ? __remarpPresenter.cue() : null]"
+        stage.deckView.evaluateJavaScript(probe) { [weak self] value, _ in
+            guard let self = self else { return }
+            self.probing = false
+            guard let reply = value as? [Any], let index = (reply.first as? NSNumber)?.intValue,
+                  let deck = self.deck, deck.slides.indices.contains(index), index != self.position,
+                  !self.hasUnsavedEdits, !self.notesPane.box.isEditing else { return }
+            self.follow(slide: index)
+            let cue = reply.count > 1 ? reply[1] as? [String: Any] : nil
+            self.notesPane.notes.follow((cue?["step"] as? NSNumber)?.intValue, last: (cue?["more"] as? Bool) == false)
+        }
     }
 
     /// Run one deck navigation on the stage and follow it in the sidebar, status and notes.
