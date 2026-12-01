@@ -113,6 +113,21 @@ main window in light and dark appearance under `build/screenshots/`. The screens
 the window on screen for a few seconds. Set `REMARP_EXTRA_DECK` to a real deck to run the
 presenter check on it too.
 
+## Install
+
+On an Apple Silicon Mac:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Atom-oh/oh-my-cloud-skills/main/tools/remarp-mac/scripts/install.sh | bash
+```
+
+The script picks the newest published `remarp-v*` GitHub Release (drafts and pre-releases are
+skipped), checks `remarp-macos-arm64.zip` against the release's `SHA256SUMS`, and replaces
+`remarp.app` in `/Applications` (or `~/Applications` when `/Applications` is not writable).
+Run it again to update. `REMARP_VERSION=0.2.0` installs a specific release and `REMARP_DEST`
+another folder. Opening Markdown decks needs `python3` (Xcode Command Line Tools or Homebrew);
+built HTML decks and URLs open without it.
+
 ## Package the app and VS Code extension
 
 Install Node.js 22 and npm. From the same checkout:
@@ -122,7 +137,7 @@ Install Node.js 22 and npm. From the same checkout:
 ```
 
 The script builds the Mac app and the `aws-cloud-skills.remarp-vscode` extension, then writes
-both assets under `tools/remarp-mac/build/release/`. The app ZIP names its CPU architecture and
+both assets and their `SHA256SUMS` under `tools/remarp-mac/build/release/`. The app ZIP names its CPU architecture and
 keeps the bundle layout. The VSIX names the extension version from its manifest. Use
 **Extensions: Install from VSIX…** in VS Code to install a downloaded extension.
 
