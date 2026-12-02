@@ -220,6 +220,11 @@ MainActor.assumeIsolated {
         print("FAIL missing split views (\(all.count))"); exit(1)
     }
     check(rows.frame.height > 500, "slides/notes split fills the window (\(Int(rows.frame.height)))")
+    // Nothing saved yet: the next slide and the notes start with real room.
+    session.applyDefaultDividers(); relayout()
+    let firstLeft = sides.arrangedSubviews[0].frame.width, firstTop = rows.arrangedSubviews[0].frame.height
+    check(abs(firstLeft / sides.frame.width - 0.62) < 0.03, "current/next start at about 62:38 (\(Int(firstLeft)) of \(Int(sides.frame.width)))")
+    check(abs(firstTop / rows.frame.height - 0.6) < 0.03, "slides/notes start at about 60:40 (\(Int(firstTop)) of \(Int(rows.frame.height)))")
     for target in [CGFloat(150), rows.frame.height - 150] {
         rows.setPosition(target, ofDividerAt: 0); relayout()
         let top = rows.arrangedSubviews[0].frame.height

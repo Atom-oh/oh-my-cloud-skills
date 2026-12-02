@@ -50,6 +50,7 @@ swift_check ScreenshotCheck screenshot-check "${app_sources[@]}" tests/swift/Scr
     "$PWD/tests/fixtures/steps.remarp.md" "$PWD/build/screenshots"
 swift_check StageKeysCheck stage-keys-check "${app_sources[@]}" tests/swift/StageKeysCheck/main.swift -- "$PWD/tests/fixtures/steps.remarp.md"
 swift_check EditFlowCheck edit-flow-check "${app_sources[@]}" tests/swift/EditFlowCheck/main.swift -- "$PWD/tests/fixtures/steps.remarp.md"
+swift_check RehearsalCheck rehearsal-check "${app_sources[@]}" tests/swift/RehearsalCheck/main.swift -- "$PWD/tests/fixtures/steps.remarp.md"
 # A deck site on 127.0.0.1 for the URL checks.
 site="$work/site"
 mkdir -p "$site"

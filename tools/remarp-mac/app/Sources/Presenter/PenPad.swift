@@ -5,6 +5,11 @@ import AppKit
 /// points as 0..1 of the snapshot (the audience viewport). The stroke is drawn here at once,
 /// because the snapshot that carries the deck's own ink arrives later.
 @MainActor final class PenPad: NSView {
+    /// The live audience deck shown in place of snapshots (a rehearsal on one display). It sits
+    /// under a transparent layer that draws the ink and takes the mouse, so a click on the
+    /// preview never drives the deck.
+    private(set) weak var liveView: NSView?
+    private lazy var overlay = InkOverlay(pad: self)
     var image: NSImage? {
         didSet {
             // Keep the local stroke until a snapshot taken after the deck inked it arrives.
@@ -12,7 +17,7 @@ import AppKit
             needsDisplay = true
         }
     }
-    var penOn = false { didSet { window?.invalidateCursorRects(for: self) } }
+    var penOn = false { didSet { window?.invalidateCursorRects(for: self); window?.invalidateCursorRects(for: overlay) } }
     var inkColor = NSColor.systemRed
     var drawsInk = true
     var onPen: ((String, CGFloat, CGFloat) -> Void)?
@@ -23,9 +28,26 @@ import AppKit
     override var acceptsFirstResponder: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    /// Where the snapshot is drawn: aspect fit, centred.
+    func showLive(_ view: NSView?) {
+        if let old = liveView, old !== view, old.superview === self { old.removeFromSuperview() }
+        liveView = view
+        if overlay.superview == nil { addSubview(overlay) }
+        if let view = view { addSubview(view, positioned: .below, relativeTo: overlay) }
+        needsLayout = true
+        needsDisplay = true
+        window?.invalidateCursorRects(for: overlay)
+    }
+
+    override func layout() {
+        super.layout()
+        overlay.frame = bounds
+        liveView?.frame = imageRect
+    }
+
+    /// Where the slide is drawn: aspect fit, centred (16:9 for the live deck).
     var imageRect: NSRect {
-        guard let size = image?.size, size.width > 0, size.height > 0 else { return bounds }
+        let live = liveView != nil ? NSSize(width: 16, height: 9) : nil
+        guard let size = live ?? image?.size, size.width > 0, size.height > 0 else { return bounds }
         let scale = min(bounds.width / size.width, bounds.height / size.height)
         let w = size.width * scale, h = size.height * scale
         return NSRect(x: (bounds.width - w) / 2, y: (bounds.height - h) / 2, width: w, height: h)
@@ -33,7 +55,14 @@ import AppKit
 
     override func draw(_ dirtyRect: NSRect) {
         NSColor.black.setFill(); bounds.fill()
-        image?.draw(in: imageRect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        if liveView == nil {
+            image?.draw(in: imageRect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        }
+        if overlay.superview == nil { drawInk() }
+    }
+
+    /// The pen frame and the stroke in progress (drawn by the overlay when one is in place).
+    fileprivate func drawInk() {
         if penOn {
             NSColor.systemOrange.setStroke()
             let frame = NSBezierPath(rect: imageRect.insetBy(dx: 1, dy: 1)); frame.lineWidth = 2; frame.stroke()
@@ -46,10 +75,13 @@ import AppKit
     }
 
     override func resetCursorRects() {
-        if penOn { addCursorRect(imageRect, cursor: .crosshair) }
+        if penOn && overlay.superview == nil { addCursorRect(imageRect, cursor: .crosshair) }
+    }
+    override var needsDisplay: Bool {
+        didSet { if needsDisplay { overlay.needsDisplay = true } }
     }
 
-    private func send(_ action: String, _ event: NSEvent) {
+    fileprivate func send(_ action: String, _ event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil), r = imageRect
         guard r.width > 0, r.height > 0 else { return }
         let x = min(max((point.x - r.minX) / r.width, 0), 1), y = min(max((point.y - r.minY) / r.height, 0), 1)
@@ -67,6 +99,22 @@ import AppKit
         send("up", event)
         clearAfter = Date().addingTimeInterval(0.6) // later snapshots show the deck's own ink
     }
+}
+
+/// The transparent top layer of a live preview: ink, pen frame, cursor and mouse.
+@MainActor private final class InkOverlay: NSView {
+    weak var pad: PenPad?
+    init(pad: PenPad) { self.pad = pad; super.init(frame: .zero) }
+    required init?(coder: NSCoder) { fatalError() }
+    override var isFlipped: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func draw(_ dirtyRect: NSRect) { pad?.drawInk() }
+    override func resetCursorRects() {
+        if let pad = pad, pad.penOn { addCursorRect(convert(pad.imageRect, from: pad), cursor: .crosshair) }
+    }
+    override func mouseDown(with event: NSEvent) { pad?.mouseDown(with: event) }
+    override func mouseDragged(with event: NSEvent) { pad?.mouseDragged(with: event) }
+    override func mouseUp(with event: NSEvent) { pad?.mouseUp(with: event) }
 }
 
 extension NSColor {

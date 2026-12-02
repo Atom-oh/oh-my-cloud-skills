@@ -12,6 +12,7 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
     let current = PenPad(), box = NotesBox(), time = label("00:00:00", 26), position = label("")
     var notes: NotesView { box.notes }
     let cue = label("", 15), sizeLabel = label("")
+    let previews = NSSplitView(), split = NSSplitView()
     let entry: URL, address: URL
     var slides: [Slide]
     /// A note edited here: the main window saves it (source or an edit on this Mac).
@@ -43,7 +44,6 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
         presenter.delegate = self
         presenter.minSize = NSSize(width: 640, height: 480)
         // Current | next: a second divider sets how wide each preview is; both positions are remembered.
-        let previews = NSSplitView()
         previews.isVertical = true; previews.dividerStyle = .thick
         previews.addArrangedSubview(current); previews.addArrangedSubview(next)
         previews.autosaveName = "remarp.presenter.previews"
@@ -69,7 +69,6 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
             previews.heightAnchor.constraint(greaterThanOrEqualToConstant: 100),
         ])
         // Drag the divider to trade slide previews for note space; the position is remembered.
-        let split = NSSplitView()
         split.isVertical = false; split.dividerStyle = .thick
         split.addArrangedSubview(slidesPane)
         split.addArrangedSubview(pane("발표자 노트", box, least: 60, accessory: box.controls))
@@ -170,7 +169,8 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
     @objc func clearInk() { pen("clear") }
     func capture(after delay: TimeInterval = 0) {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-            guard let self = self, !self.ended, !self.capturing else { return }
+            // The live preview needs no snapshot.
+            guard let self = self, !self.ended, !self.capturing, self.current.liveView == nil else { return }
             self.capturing = true
             let config = WKSnapshotConfiguration()
             config.snapshotWidth = 880
@@ -266,26 +266,46 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
         audience.setFrame(target.frame, display: true)
         switch Self.plan(external: external != nil, presenter: presenterEnabled, swap: swap) {
         case .split:
+            showAudienceSlide()
             audience.level = .screenSaver
             audience.orderFrontRegardless()
             let control = (swap ? external : home) ?? home
             presenter.setFrame(control.visibleFrame.insetBy(dx: 16, dy: 16), display: true)
+            applyDefaultDividers()
             presenter.makeKeyAndOrderFront(nil)
         case .rehearsal:
-            // The audience screen stays on screen behind the presenter window (its edges show),
-            // so it keeps rendering and the current-slide preview stays live.
-            audience.level = .normal
-            audience.orderFrontRegardless()
-            presenter.setFrame(home.visibleFrame.insetBy(dx: 16, dy: 16), display: true)
+            // Only the presenter window is on screen. The live audience deck moves into its
+            // current-slide preview: a hidden window would stop rendering it.
+            audience.orderOut(nil)
+            current.showLive(player)
+            presenter.setFrame(home.visibleFrame, display: true)
+            applyDefaultDividers()
             presenter.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
         case .audience:
+            showAudienceSlide()
             audience.level = .screenSaver
             audience.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
         }
     }
     enum Plan { case split, rehearsal, audience }
+    /// Divider positions before the presenter moved them: current/next 62:38, slides/notes 60:40.
+    func applyDefaultDividers() {
+        presenter.contentView?.layoutSubtreeIfNeeded()
+        func saved(_ split: NSSplitView) -> Bool {
+            UserDefaults.standard.object(forKey: "NSSplitView Subview Frames \(split.autosaveName ?? "")") != nil
+        }
+        if !saved(previews) { previews.setPosition((previews.bounds.width * 0.62).rounded(), ofDividerAt: 0) }
+        if !saved(split) { split.setPosition((split.bounds.height * 0.6).rounded(), ofDividerAt: 0) }
+    }
+    /// Put the deck back on the audience screen after a rehearsal showed it in the preview.
+    private func showAudienceSlide() {
+        guard current.liveView != nil else { return }
+        current.showLive(nil)
+        audience.contentView = player
+        capture()
+    }
     /// P: presenter view on or off. On one display it flips between the presenter view and the
     /// audience screen, so a rehearsal can always come back.
     func togglePresenterView() {
