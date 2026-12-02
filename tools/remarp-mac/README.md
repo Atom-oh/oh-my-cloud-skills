@@ -58,7 +58,8 @@ notes meant for other slides. Edits made in a browser stay in that browser.
 
 ## Presenting
 
-Present (▶, ⌥⌘P) starts from the first slide. With an extended display the audience sees the
+Present (▶, ⌥⌘P) starts from the slide on the stage; 재생 ▸ 처음부터 발표 (⇧⌥⌘P) starts from the
+first slide. With an extended display the audience sees the
 slides and the Mac shows the presenter window: elapsed time with pause, the current and next
 slide with a divider between them, and the notes under a second divider. Both divider
 positions are remembered.

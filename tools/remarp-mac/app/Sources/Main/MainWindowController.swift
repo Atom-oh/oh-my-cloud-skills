@@ -476,9 +476,14 @@ import AppKit
         guard let view = sender as? NSView else { return }
         toolbar.recentMenu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.bounds.height + 4), in: view)
     }
-    /// Present from the first slide: edits are saved first, the main window hides while the
-    /// session runs, and the note size chosen in the presenter window carries back.
-    func present(_ sender: Any?) {
+    /// Present from the slide on the stage (▶, ⌥⌘P), as PowerPoint's "from current slide".
+    func present(_ sender: Any?) { startPresenting(from: position) }
+    /// Present from the first slide (⇧⌥⌘P).
+    func presentFromStart(_ sender: Any?) { startPresenting(from: 0) }
+
+    /// Edits are saved first, the main window hides while the session runs, and the note size
+    /// chosen in the presenter window carries back.
+    private func startPresenting(from slide: Int) {
         guard deck != nil, session == nil, !startingPresentation else { return }
         startingPresentation = true
         notesPane.box.save()
@@ -494,6 +499,7 @@ import AppKit
                     self.notesPane.resize()
                 }
                 session.presenterEnabled = toolbar.presenterEnabled
+                session.startSlide = deck.slides.indices.contains(slide) ? slide : 0
                 session.onEditNote = { [weak self] index, text in self?.editNote(index, text ?? "") }
                 self.session = session
                 window?.orderOut(nil)
@@ -533,7 +539,7 @@ import AppKit
 
     @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
-        case #selector(present(_:)): return deck != nil
+        case #selector(present(_:)), #selector(presentFromStart(_:)): return deck != nil
         case #selector(toggleEditor(_:)): return deck?.editable == true
         case #selector(saveSlide(_:)): return hasUnsavedEdits
         case #selector(togglePresenterView(_:)):

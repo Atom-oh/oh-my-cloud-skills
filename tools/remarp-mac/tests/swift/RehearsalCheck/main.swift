@@ -19,6 +19,8 @@ MainActor.assumeIsolated {
         if NSScreen.screens.count > 1 { print("PASS (skipped: more than one display)"); exit(0) }
         await opener.open(URL(fileURLWithPath: CommandLine.arguments[1]))
         for _ in 0..<80 where !main.stage.isReady { try? await Task.sleep(nanoseconds: 100_000_000) }
+        main.showSlide(1) // ▶ starts from the slide on the stage
+        try? await Task.sleep(nanoseconds: 500_000_000)
         main.present(nil)
         for _ in 0..<50 where main.session == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
         try? await Task.sleep(nanoseconds: 3_000_000_000)
@@ -30,6 +32,9 @@ MainActor.assumeIsolated {
         let frame = s.player.frame
         check(frame.width > 100 && abs(frame.width / frame.height - 16.0 / 9.0) < 0.02,
               "the live slide keeps 16:9 inside the preview (\(frame.size))")
+        let first = try? await s.player.evaluateJavaScript("deck.currentSlide") as? Int
+        check(first == 1, "the presentation starts on the slide shown in the main window (\(first ?? -1))")
+        s.previous(); try? await Task.sleep(nanoseconds: 800_000_000)
         for _ in 0..<3 { s.advance(); try? await Task.sleep(nanoseconds: 600_000_000) } // two steps, then the next slide
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         let slide = try? await s.player.evaluateJavaScript("deck.currentSlide") as? Int

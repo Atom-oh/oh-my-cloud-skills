@@ -5,6 +5,7 @@ import AppKit
     func importDeck(_ sender: Any?)
     func openRecentDeck(_ sender: Any?)
     func present(_ sender: Any?)
+    func presentFromStart(_ sender: Any?)
     func togglePresenterView(_ sender: Any?)
     func toggleEditor(_ sender: Any?)
     func largerNotes(_ sender: Any?)
@@ -55,7 +56,8 @@ import AppKit
             item("노트 글자 작게", #selector(DeckActions.smallerNotes(_:)), "-"),
         ]))
         bar.addItem(submenu(NSMenu(title: "재생"), [
-            item("발표 시작", #selector(DeckActions.present(_:)), "p", [.command, .option]),
+            item("현재 슬라이드부터 발표", #selector(DeckActions.present(_:)), "p", [.command, .option]),
+            item("처음부터 발표", #selector(DeckActions.presentFromStart(_:)), "p", [.command, .option, .shift]),
             item("발표자 화면 사용", #selector(DeckActions.togglePresenterView(_:))),
         ]))
         let window = NSMenu(title: "윈도우")

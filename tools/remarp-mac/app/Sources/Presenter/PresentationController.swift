@@ -20,6 +20,8 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
     var clock = SessionClock()
     var timer: Timer?, monitor: Any?
     var presenterEnabled = true
+    /// The slide the session opens on.
+    var startSlide = 0
     var lease: FileHandle?
     var swap = false, busy = false, capturing = false
     var slideIndex = -1, nextIndex = -2, nextLoaded = false
@@ -207,7 +209,8 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
         clock = SessionClock()
         // The audience screen starts without deck chrome, as the HTML deck does in fullscreen.
         let stage = "deck.hideSidebar(); window.__remarpPresenter && __remarpPresenter.stage(true)"
-        player.onReady = { [weak self] in self?.player.evaluateJavaScript(stage) }
+        let opening = startSlide > 0 ? "; deck.showSlide(\(startSlide), false)" : ""
+        player.onReady = { [weak self] in self?.player.evaluateJavaScript(stage + opening) }
         next.onReady = { [weak self] in
             self?.next.evaluateJavaScript(stage)
             self?.nextLoaded = true; self?.nextIndex = -2
