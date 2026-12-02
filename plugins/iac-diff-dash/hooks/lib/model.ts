@@ -126,7 +126,14 @@ export function toastText(plan: Plan): string | null {
 // read back from the original at the same offsets.
 const TF_PLAN_RE = /(?:^|[;&|(\n])\s*terraform(?:\s+-chdir=(\S+?))?\s+plan(?=[\s;&|()]|$)/
 const CFN_DESCRIBE_RE = /(?:^|[;&|(\n])\s*aws\s+cloudformation\s+describe-change-set(?=[\s;&|()]|$)/
-const CD_RE = /(?:^|[;&|(\n])\s*cd\s+(?:'([^']*)'|"([^"]*)"|([^\s;&|'"]+))(?=\s*(?:&&|;|\n))/g
+// Runs on the masked command too, so a `cd` inside a quoted argument (a quoted `$(...)`)
+// is never read as a directory change; a quoted target is a run of `Q`s here.
+const CD_RE = /(?:^|[;&|(\n])\s*cd\s+([^\s;&|]+)(?=\s*(?:&&|;|\n))/g
+// Shell syntax this parser does not model, outside quotes: a comment (`#` at the start
+// or after whitespace or ; & | ( ), a heredoc or here-string (`<<`), `||`, a backtick,
+// `$(`, process substitution `<(` / `>(`, or a backslash line continuation. A command
+// with any of them is never auto-loaded (a safe miss; `/iac-diff <file>` still works).
+const UNMODELED_RE = /(?:^|[\s;&|(])#|<<|\|\||`|\$\(|[<>]\(|\\(?:\r?\n|$)/
 
 export type ObservedPlanFile = { file: string; kind: 'terraform-plan' | 'changeset-json'; dir?: string }
 
@@ -179,6 +186,13 @@ function literalDir(d: string | undefined): string | undefined {
   return d
 }
 
+/** One shell word with its quote pairs removed; undefined when it has an escape or a stray quote. */
+function unquoteWord(raw: string): string | undefined {
+  if (raw.includes('\\')) return undefined
+  const w = raw.replace(/'([^']*)'|"([^"]*)"/g, (_m, a: string | undefined, b: string | undefined) => a ?? b ?? '')
+  return /['"]/.test(w) ? undefined : w
+}
+
 const joinDir = (base: string, rel: string) => base.replace(/\/+$/, '') + '/' + rel
 
 /**
@@ -186,12 +200,14 @@ const joinDir = (base: string, rel: string) => base.replace(/\/+$/, '') + '/' + 
  * before `index` (as pr-dash's pushDir), then the optional `-chdir=` value. `ok: false`
  * means a directory needs shell expansion, so the result cannot be trusted.
  */
-function dirContext(command: string, index: number, chdir: string | undefined): { ok: boolean; dir?: string } {
-  const prefix = command.slice(0, index + (/[;&|(\n]/.test(command[index] ?? '') ? 1 : 0))
+function dirContext(command: string, masked: string, index: number, chdir: string | undefined): { ok: boolean; dir?: string } {
+  const prefix = masked.slice(0, index + (/[;&|(\n]/.test(masked[index] ?? '') ? 1 : 0))
   let cd: string | undefined
   let unknown = false
   for (const c of prefix.matchAll(CD_RE)) {
-    const dir = literalDir(c[1] ?? c[2] ?? c[3])
+    // The target ends the match; read it back from the original and drop its quotes.
+    const end = c.index + c[0].length
+    const dir = literalDir(unquoteWord(command.slice(end - (c[1] ?? '').length, end)))
     if (dir === undefined) {
       cd = undefined
       unknown = true
@@ -250,6 +266,7 @@ function stdoutRedirect(toks: Tok[]): { s: number; e: number } | null {
 
 export function observedPlanFile(command: string): ObservedPlanFile | null {
   const masked = maskQuotes(command)
+  if (UNMODELED_RE.test(masked)) return null
   const tf = TF_PLAN_RE.exec(masked)
   const cf = tf ? null : CFN_DESCRIBE_RE.exec(masked)
   const m = tf ?? cf
@@ -261,7 +278,7 @@ export function observedPlanFile(command: string): ObservedPlanFile | null {
   const file = literalFile(command.slice(span.s, span.e))
   if (file === null) return null
   const chdir = tf && tf[1] !== undefined ? command.slice(m.index + m[0].indexOf('-chdir=') + 7, m.index + m[0].indexOf('-chdir=') + 7 + tf[1].length) : undefined
-  const ctx = dirContext(command, m.index, chdir)
+  const ctx = dirContext(command, masked, m.index, chdir)
   if (!ctx.ok) return null
   const kind = tf ? 'terraform-plan' : 'changeset-json'
   return ctx.dir === undefined ? { file, kind } : { file, kind, dir: ctx.dir }

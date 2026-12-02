@@ -10,9 +10,14 @@ for hosts that cannot draw a pane. Modelled on `plugins/pr-dash`.
   `['terraform', 'show', '-json', <file>]`, at most twice per load.
 - `terraform show` executes provider plugins found under `.terraform` in its working
   directory, so it may only run in the session directory, an observed `cd`/`-chdir`
-  directory, or a subdirectory of one reached by a relative path with no `..`
-  segment. The check is lexical (no realpath): a symbolic link is not resolved.
-  Users should run `/iac-diff` only on plans from directories they trust.
+  directory lexically under it, or a subdirectory of one reached by a relative path
+  with no `..` segment. `lexicallyUnder` in `register.ts` is the one containment
+  check for all of these (no realpath: a symbolic link is not resolved). Users should
+  run `/iac-diff` only on plans from directories they trust.
+- The Bash observer (`observedPlanFile`) parses command text, so it only accepts a
+  simple command: after quote masking, a comment, `<<`, `||`, a backtick, `$(`,
+  `<(`/`>(` or a line continuation makes it return null. Keep it a safe miss; never
+  widen it to guess what the shell ran. `/iac-diff <file>` covers what it skips.
 - `hooks/lib/*.ts` are pure functions; only `register.ts` touches `$`.
 - The risk table lives only in `hooks/lib/risk.ts`; adapters live in
   `hooks/lib/adapters/`. `skills/iac-diff-status/references/plan-formats.md` is the

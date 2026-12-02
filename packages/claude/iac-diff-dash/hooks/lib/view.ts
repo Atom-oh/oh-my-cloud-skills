@@ -76,6 +76,7 @@ export function buildPane(
   }
   children.push(els.Text({ children: [summaryLine(plan)], bold: true }))
   children.push(els.Text({ children: [infoLine(plan, state.planFile, state.fetchedAt)], dimColor: true, wrap: 'truncate-end' }))
+  if (state.notice) children.push(els.Text({ children: [state.notice], dimColor: true, wrap: 'truncate-end' }))
   for (const w of plan.warnings ?? []) {
     children.push(els.Text({ children: ['⚠ ' + w], color: 'yellow', wrap: 'truncate-end' }))
   }

@@ -102,6 +102,13 @@ describe('buildPane', () => {
     expect(info).not.toMatch(/[\u0000-\u001f]/)
   })
 
+  test('a notice is a dim line under the info line when a plan is shown', () => {
+    const tree = buildPane(els, mk([change(0, 'high')]), { ...idle, notice: 'plan was made elsewhere' }, { onRefresh: noop, onReview: noop })
+    expect(texts(tree).slice(0, 3)).toEqual(['iac: 1 delete', INFO_IDLE, 'plan was made elsewhere'])
+    const n = walk(tree).find((e) => e.type === 'Text' && e.children[0] === 'plan was made elsewhere')
+    expect(n?.dimColor).toBe(true)
+  })
+
   test('each warning is a yellow line under the header', () => {
     const tree = buildPane(els, mk([change(0, 'high')], ['plan errored', 'plan incomplete']), idle, { onRefresh: noop, onReview: noop })
     const lines = texts(tree)

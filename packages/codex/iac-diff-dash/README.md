@@ -15,7 +15,15 @@ Install `iac-diff-dash@oh-my-cloud-skills`
   starts with nothing loaded.
 - After Claude runs `terraform plan -out=X` (also `-out X` and
   `terraform -chdir=D plan`) or `aws cloudformation describe-change-set … > X`
-  successfully, the mod loads `X` by itself.
+  successfully, the mod loads `X` by itself. It does so only for a simple command:
+  commands chained with `&&`, `;` or `|` (such as `cd infra && terraform plan -out=X`)
+  are read, but a command with a comment (`#`), `||`, a heredoc or here-string
+  (`<<`), a backtick, `$(…)`, `<(…)`/`>(…)` or a backslash line continuation outside
+  quotes is ignored. A `cd`/`-chdir` directory must be inside the session directory
+  (a relative path with no `..` segment, or an absolute path under it); for any other
+  directory the mod reads and runs nothing and the pane says
+  `plan was made outside the session directory — run /iac-diff from there`. For
+  anything the observer skips, run `/iac-diff <file>`.
 - A Terraform plan file is not JSON, so the mod runs `terraform show -json <file>`.
   A file that is already JSON (Terraform `show -json` output or a change set) is
   read directly. For a plan in a subdirectory of the session directory (`infra/tfplan`),
@@ -62,10 +70,10 @@ file" or "the directory it was planned in".
   hands a prompt to Claude; Claude's turn and permission prompts still decide.
 - `terraform show` executes provider plugins found under `.terraform` in its working
   directory to read their schemas, so use `/iac-diff` only on plans from directories
-  you trust. The mod runs it only in the session directory, the directory a
-  `cd`/`-chdir` in the observed command named, or a subdirectory of one of them
-  reached by a relative path with no `..` segment. That check is lexical: a symbolic
-  link inside such a path is not resolved.
+  you trust. On its own (the Bash observer) the mod runs it only in the session
+  directory or a directory under it; for `/iac-diff <file>` also in the session
+  directory or, for a relative path with no `..` segment, the plan's directory under
+  it. That check is lexical: a symbolic link inside such a path is not resolved.
 - Before/after values are never kept; only address, type, action and reasons are.
   Those come from the plan file and are cleaned to one line of plain text before any
   surface shows them.
@@ -79,17 +87,19 @@ file" or "the directory it was planned in".
 - `terraform plan -detailed-exitcode` exits 2 when changes are present. The Bash
   observer loads a plan only after a call that did not error, so that command may not
   auto-load; run `/iac-diff <planfile>` instead.
-- The observer trusts the Bash call's success: `terraform plan -out=p || true` loads
-  `p` even when the plan failed. The pane's file and load-time line shows what was
-  loaded.
+- The observer trusts the Bash call's success: `terraform plan -out=p; echo done`
+  loads `p` even when the plan failed. The pane's file and load-time line shows what
+  was loaded.
+- The observer reads the command text, not what the shell ran. It ignores the
+  constructs listed under Use rather than guessing, and a `cd` inside a quoted
+  argument is not read as a directory change.
 - The mod reads at most 4 MiB of a file as text. A Terraform plan is binary, so it
   goes through `terraform show -json` (20-second timeout per run; output over 4 MiB
   is refused). A JSON file over 4 MiB is cut off by the read, fails to parse and is
   refused as `plan JSON is over 4 MiB`.
 - An absolute plan path, or one with a `..` segment, is shown with `terraform show`
-  run only from the session directory (or the observed `cd`/`-chdir` directory). When
-  the providers live in the plan's own
-  directory, that run fails ("Failed to load plugin schemas"): start the session in
+  run only from the session directory (or an observed `cd`/`-chdir` directory inside
+  it). When the providers live in the plan's own directory, that run fails ("Failed to load plugin schemas"): start the session in
   the directory the plan was made in, or give `/iac-diff` a relative path below it.
 - A file the observer saw `describe-change-set` write that is not JSON (for example
   `--output table`) is refused: save the change set with `--output json`.

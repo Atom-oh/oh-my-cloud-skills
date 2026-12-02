@@ -21,6 +21,7 @@ const USAGE = 'usage: /iac-diff <plan file> | /iac-diff stop'
 const DASH_ERROR = 'iac-diff: a file name may not start with "-"'
 const DIR_DASH_ERROR = 'plan directory may not start with "-"'
 const SHOW_HINT = 'run /iac-diff from the directory the plan was made in'
+const OUTSIDE_NOTICE = 'plan was made outside the session directory — run /iac-diff from there'
 
 // Where the plan came from: `file` as given (relative to `cwd`), `readPath` the path
 // `$.fs.read` uses, `cwd` an absolute directory, or undefined for the session's.
@@ -83,6 +84,27 @@ function sourceOf(file: string, base: string | null, dir?: string): Source | nul
 const hasDotDot = (p: string) => p.split('/').includes('..')
 
 /**
+ * True when the absolute `path` is `base` or lies under it, lexically: neither has a
+ * `..` segment and `base` is a prefix ending on a path-segment boundary. Symlinks are
+ * not resolved. The one containment rule for every directory terraform show runs in.
+ */
+function lexicallyUnder(path: string, base: string): boolean {
+  if (!isAbs(path) || !isAbs(base) || hasDotDot(path) || hasDotDot(base)) return false
+  const b = base.replace(/\/+$/, '')
+  return path === b || path === b + '/' || path.startsWith(b + '/')
+}
+
+/**
+ * Whether an observed `cd`/`-chdir` directory may be auto-loaded from: it must resolve,
+ * against the session directory `base`, to a directory lexically under `base`. A
+ * relative directory with a `..` segment, or an absolute one elsewhere, is refused.
+ */
+function observedDirInside(dir: string, base: string | null): boolean {
+  if (base === null) return false
+  return lexicallyUnder(isAbs(dir) ? dir : joinDir(base, dir), base)
+}
+
+/**
  * The terraform show runs for a binary plan. `terraform show` executes the provider
  * plugins under `.terraform` in its working directory, so it only ever runs in the
  * session directory (or the observed `dir`), or in a subdirectory of it. A relative
@@ -96,10 +118,11 @@ function showRuns(src: Source): ShowRun[] {
   const original: ShowRun = src.cwd !== undefined ? { arg: src.file, cwd: src.cwd } : { arg: src.file }
   const slash = src.file.lastIndexOf('/')
   if (slash <= 0 || isAbs(src.file) || src.cwd === undefined) return [original]
-  if (hasDotDot(src.file) || hasDotDot(src.cwd)) return [original]
+  const dir = joinDir(src.cwd, src.file.slice(0, slash))
+  if (!lexicallyUnder(dir, src.cwd)) return [original]
   const name = src.file.slice(slash + 1)
   if (name === '' || name.startsWith('-')) return [original]
-  return [{ arg: name, cwd: joinDir(src.cwd, src.file.slice(0, slash)) }, original]
+  return [{ arg: name, cwd: dir }, original]
 }
 
 /** An error or notice as it may reach the model or a surface: controls removed, one line, capped. */
@@ -413,6 +436,13 @@ export function register(on) {
       if (ok && seen && (seen.dir ?? '').startsWith('-')) {
         // It would parse as a flag: refuse it visibly, read and run nothing.
         fail($, DIR_DASH_ERROR)
+        try {
+          $.ui.invalidate('ui.render')
+        } catch {}
+      } else if (ok && seen && seen.dir !== undefined && !observedDirInside(seen.dir, base)) {
+        // terraform show would load providers from outside the session directory:
+        // read and run nothing, and say why (display only).
+        notice = clean(OUTSIDE_NOTICE)
         try {
           $.ui.invalidate('ui.render')
         } catch {}

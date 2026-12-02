@@ -333,6 +333,46 @@ describe('observedPlanFile', () => {
     expect(observedPlanFile('')).toBeNull()
   })
 
+  test('only a simple command auto-loads: comments, ||, heredocs, substitution and continuations are null', () => {
+    for (const cmd of [
+      'echo x # cd /elsewhere; terraform plan -out=p',
+      'echo x;# terraform plan -out=p',
+      '# terraform plan -out=p',
+      'terraform plan -out=p # trailing comment',
+      'true || terraform plan -out=p',
+      'terraform plan -out=p || true',
+      'cat <<EOF\nterraform plan -out=p\nEOF',
+      'cat <<< x; terraform plan -out=p',
+      'echo `pwd`; terraform plan -out=p',
+      'echo $(pwd); terraform plan -out=p',
+      'terraform plan -out=$(echo p)',
+      'diff <(echo a) x; terraform plan -out=p',
+      'tee >(cat) x; terraform plan -out=p',
+      'terraform plan \\\n  -out=p',
+      'terraform plan -out=p \\',
+    ]) {
+      expect(observedPlanFile(cmd)).toBeNull()
+    }
+  })
+
+  test('legitimate simple forms still load', () => {
+    expect(observedPlanFile('terraform plan -out=p')).toEqual(tf('p'))
+    expect(observedPlanFile('cd infra && terraform plan -out=p')).toEqual({ ...tf('p'), dir: 'infra' })
+    expect(observedPlanFile('terraform -chdir=infra plan -out=p')).toEqual({ ...tf('p'), dir: 'infra' })
+    expect(observedPlanFile('aws cloudformation describe-change-set --stack-name s --change-set-name c > cs.json')).toEqual(cs('cs.json'))
+    expect(observedPlanFile('terraform plan -out=p 2>&1 | tee log')).toEqual(tf('p'))
+    expect(observedPlanFile('terraform plan -var "x=#1" -out=p')).toEqual(tf('p'))
+    expect(observedPlanFile("terraform plan -var 'a=b # c' -out=p")).toEqual(tf('p'))
+    expect(observedPlanFile('terraform plan -var x=a#b -out=p')).toEqual(tf('p'))
+    expect(observedPlanFile('cd infra\nterraform plan -out=p')).toEqual({ ...tf('p'), dir: 'infra' })
+  })
+
+  test('a cd inside quotes or a quoted substitution is not a directory change', () => {
+    // The `cd` runs in a subshell inside a quoted argument: terraform runs in the session directory.
+    expect(observedPlanFile('echo "$(cd /elsewhere && pwd)"; terraform plan -out=p')).toEqual(tf('p'))
+    expect(observedPlanFile("echo 'cd /elsewhere && x'; terraform plan -out=p")).toEqual(tf('p'))
+  })
+
   test('a mention inside another word or argument does not count', () => {
     expect(observedPlanFile('echo terraform plan -out=x')).toBeNull()
     expect(observedPlanFile('echo "terraform plan -out=x"')).toBeNull()
