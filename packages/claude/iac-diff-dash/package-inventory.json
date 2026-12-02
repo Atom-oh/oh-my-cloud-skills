@@ -12,11 +12,11 @@
       "executable": false
     },
     "CLAUDE.md": {
-      "sha256": "244926aaad00e41e3ba7aad86ac247f70fb8e7cc5021cea1cb5d9ec263691130",
+      "sha256": "439fcc6fead80d711d837d17acff3d57053b8b2916813895f30b99164aa5a215",
       "executable": false
     },
     "README.md": {
-      "sha256": "d370b373e57aa743b7091738cab0d9e5bcaae0c764a66f1140d8277205e5e4a1",
+      "sha256": "4172481c28b021dc0305361a3bcb4348b45d69460de6e1193e761f3a8300028f",
       "executable": false
     },
     "hooks/hooks.json": {
@@ -32,7 +32,7 @@
       "executable": false
     },
     "hooks/lib/model.ts": {
-      "sha256": "2696dea682f8cd2894803dffa806f2f1e651de2d191280a6007c5e27885980bc",
+      "sha256": "76a66a5d88eb6798e0a185fa5002d4f1c5d4eca4a48653f285c0ad95dd2ee33f",
       "executable": false
     },
     "hooks/lib/risk.ts": {
@@ -48,7 +48,7 @@
       "executable": false
     },
     "hooks/register.ts": {
-      "sha256": "53569fdab549e713d2d7c7b1b20064353627b4118941bf0c3cb31308c16ac564",
+      "sha256": "931d260ba27b017d0ccbfba34dde9653fbc66a5b80acd146d27d58b3a79610eb",
       "executable": false
     },
     "skills/iac-diff-status/SKILL.md": {
@@ -80,11 +80,11 @@
       "executable": false
     },
     "tests/model.test.ts": {
-      "sha256": "e082fba943b25f11e6aac3353402596dc554851afa14722a93dcc3504b34e550",
+      "sha256": "c6fb768622f78a1fe4bf8839876c0ae03d686d7faa3564abd237979efa3593ec",
       "executable": false
     },
     "tests/register.test.ts": {
-      "sha256": "ded9d84b4521211bab89b738c70c159c0ae51ff54a2bc72a9bde740bd0eda45a",
+      "sha256": "9195494279671520c6c73f0b08178f56179a65c3de532bec2fa9a096a47c890d",
       "executable": false
     },
     "tests/risk.test.ts": {

@@ -15,20 +15,28 @@ Install `iac-diff-dash@oh-my-cloud-skills`
   starts with nothing loaded.
 - After a Bash call that ran `terraform plan -out=X` (also `-out X`) or
   `aws cloudformation describe-change-set … > X` and did not fail, the mod loads `X`
-  by itself, from the session directory only. This Bash observer reads the command
-  text, not what the shell executed. It ignores a command with a comment (`#`), a
-  heredoc or here-string (`<<`), `||`, `$(…)`, a backtick, `${…}`, `$'…'` or `$"…"`,
-  process substitution (`<(…)`/`>(…)`) or a line continuation. A command with a `cd`
-  or `-chdir=` directory is never loaded either: the pane shows
-  `plan was made in <dir> — run /iac-diff <dir>/<file>` (or, when that path is
-  absolute, has `..` or unusual characters,
-  `plan was made in another directory — run /iac-diff from there`). For anything the
-  observer skips, run `/iac-diff <file>`.
+  by itself: `terraform show` runs in the session directory with the file argument
+  exactly as written. This Bash observer reads the command text, not what the shell
+  executed. It ignores a command with a comment (`#`), a heredoc or here-string
+  (`<<`), `||`, `$(…)`, a backtick, `${…}`, `$'…'` or `$"…"`, process substitution
+  (`<(…)`/`>(…)`), a backslash-escaped operator (`\;`, `\|`, `\(`, …), an array
+  assignment (`=(`) or a line continuation.
+- The observer recognises only a plain `cd <dir>` followed by `&&`, `;` or a new
+  line, and `terraform -chdir=<dir>`. For those it loads nothing and the pane shows
+  `a cd/-chdir was seen in the command — run /iac-diff <dir>/<file> if the plan was made there`
+  (or, when that path is absolute, has `..`, unusual characters or would not fit,
+  `plan was made in another directory — run /iac-diff from there`). Other ways of
+  changing directory are not recognised: `pushd`, `{ cd x; }`, `cd x 2>/dev/null &&`,
+  `x=1 cd`, `builtin cd`, `if …; then cd x; fi`, or a bare `cd`. After one of those the
+  observer may load a same-named file from the session directory; the pane shows the
+  file name and load time so you can tell. For anything the observer skips or
+  misreads, run `/iac-diff <file>`.
 - A Terraform plan file is not JSON, so the mod runs `terraform show -json <file>`.
   A file that is already JSON (Terraform `show -json` output or a change set) is
-  read directly. For a plan in a subdirectory of the session directory (`infra/tfplan`),
-  it first runs `terraform show -json tfplan` from `infra`, where `.terraform` usually
-  is, and once more from the session directory with the full path if that fails.
+  read directly. For `/iac-diff infra/tfplan` (a relative path below the session
+  directory), the mod first runs `terraform show -json tfplan` from `infra`, where
+  `.terraform` usually is, and once more from the session directory with the full path
+  if that fails. Loads the observer starts skip that first attempt.
 - The pane shows the summary, a line with the file name, the time it was loaded and
   the plan kind, any warnings, then the high- and medium-risk changes. When a later
   load fails, the old plan stays with a red `previous plan kept — <error>` line.
@@ -70,10 +78,11 @@ file" or "the directory it was planned in".
   hands a prompt to Claude; Claude's turn and permission prompts still decide.
 - `terraform show` executes provider plugins found under `.terraform` in its working
   directory to read their schemas, so use `/iac-diff` only on plans from directories
-  you trust. On its own (the Bash observer) the mod runs it only in the session
-  directory. For `/iac-diff <file>` it runs it in the session directory or, for a
-  relative path with no `..` segment, first in the plan's directory under it. That
-  check is lexical: a symbolic link inside such a path is not resolved.
+  you trust. For loads the Bash observer starts, it runs only in the session
+  directory. The plan-directory first attempt applies only to a manual
+  `/iac-diff <relative/dir/file>` with no `..` segment, in that directory under the
+  session directory. That check is lexical: a symbolic link inside such a path is not
+  resolved.
 - Before/after values are never kept; only address, type, action and reasons are.
   Those come from the plan file and are cleaned to one line of plain text before any
   surface shows them.

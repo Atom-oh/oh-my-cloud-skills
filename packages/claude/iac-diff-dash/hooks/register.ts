@@ -25,8 +25,9 @@ const ELSEWHERE_NOTICE = 'plan was made in another directory — run /iac-diff f
 
 // Where the plan came from: `file` as given (relative to `cwd`), `readPath` the path
 // `$.fs.read` uses, `cwd` an absolute directory, or undefined for the session's.
-// `kind` is what the observer saw the command write; absent for `/iac-diff <file>`.
-type Source = { file: string; readPath: string; cwd?: string; kind?: ObservedPlanFile['kind'] }
+// `kind` is what the observer saw the command write, and `observed` marks a load the
+// Bash observer started; both are absent for `/iac-diff <file>`.
+type Source = { file: string; readPath: string; cwd?: string; kind?: ObservedPlanFile['kind']; observed?: true }
 
 // One `terraform show -json <arg>` run, in `cwd` (absolute) or the session directory.
 type ShowRun = { arg: string; cwd?: string }
@@ -92,23 +93,27 @@ function lexicallyUnder(path: string, base: string): boolean {
  */
 function elsewhereNotice(dir: string, file: string, base: string | null): string {
   const rel = isAbs(dir) || isAbs(file) ? null : promptPath(joinDir(dir, file))
-  const d = promptPath(dir)
-  if (rel === null || d === null || base === null || !lexicallyUnder(joinDir(base, rel), base)) return ELSEWHERE_NOTICE
-  return `plan was made in ${d} — run /iac-diff ${rel}`
+  if (rel === null || promptPath(dir) === null || base === null || !lexicallyUnder(joinDir(base, rel), base)) return ELSEWHERE_NOTICE
+  // The text parse cannot tell where terraform really ran (a `cd` in a subshell, after
+  // `exit`), so the notice only says a cd/-chdir was seen. Never cut it mid-path.
+  const text = `a cd/-chdir was seen in the command — run /iac-diff ${rel} if the plan was made there`
+  return text.length > MAX_TEXT ? ELSEWHERE_NOTICE : text
 }
 
 /**
  * The terraform show runs for a binary plan. `terraform show` executes the provider
- * plugins under `.terraform` in its working directory, so it only ever runs in the
- * session directory, or in a subdirectory of it. A relative
- * file with a directory part and no `..` segment (in the file or the joined run
- * directory) runs first as its base name from its own directory, where `.terraform`
- * usually is, then once in the original form. Anything else (an absolute path, a
- * `..` segment, a base name that would parse as a flag, no session directory) runs
- * once in the original form. Symlinks are not resolved: the check is lexical.
+ * plugins under `.terraform` in its working directory. A load the Bash observer
+ * started runs once in the original form only: the session directory and the file
+ * as observed. For `/iac-diff <file>`, a relative file with a directory part and no
+ * `..` segment (in the file or the joined run directory) runs first as its base name
+ * from its own directory under the session directory, where `.terraform` usually is,
+ * then once in the original form. Anything else (an absolute path, a `..` segment, a
+ * base name that would parse as a flag, no session directory) runs once in the
+ * original form. Symlinks are not resolved: the check is lexical.
  */
 function showRuns(src: Source): ShowRun[] {
   const original: ShowRun = src.cwd !== undefined ? { arg: src.file, cwd: src.cwd } : { arg: src.file }
+  if (src.observed) return [original]
   const slash = src.file.lastIndexOf('/')
   if (slash <= 0 || isAbs(src.file) || src.cwd === undefined) return [original]
   const dir = joinDir(src.cwd, src.file.slice(0, slash))
@@ -425,7 +430,9 @@ export function register(on) {
       // running in the background (its plan file is not written yet).
       const ok = !result?.deny && !result?.isError && !(ran && typeof ran === 'object' && (ran.interrupted || ran.backgroundTaskId))
       if (ok && seen && (seen.dir ?? '').startsWith('-')) {
-        // It would parse as a flag: refuse it visibly, read and run nothing.
+        // It would parse as a flag: refuse it visibly, read and run nothing, and drop
+        // any in-flight load so it cannot replace the refusal.
+        generation += 1
         fail($, DIR_DASH_ERROR)
         try {
           $.ui.invalidate('ui.render')
@@ -448,7 +455,7 @@ export function register(on) {
           $.ui.invalidate('ui.render')
         } catch {}
       } else if (ok && seen && !seen.file.startsWith('-')) {
-        void load($, { ...sourceOf(seen.file, base), kind: seen.kind })
+        void load($, { ...sourceOf(seen.file, base), kind: seen.kind, observed: true })
       }
     } catch {}
     return result

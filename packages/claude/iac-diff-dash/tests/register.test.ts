@@ -245,11 +245,11 @@ async function observe($, on, command: string, files: Record<string, string> = {
 }
 
 for (const [command, notice] of [
-  ['cd infra && terraform plan -out=p', 'plan was made in infra — run /iac-diff infra/p'],
-  ['cd infra && terraform plan -out=tfplan', 'plan was made in infra — run /iac-diff infra/tfplan'],
-  ['terraform -chdir=infra plan -out=p.bin', 'plan was made in infra — run /iac-diff infra/p.bin'],
-  ['terraform -chdir=infra plan -out=out/p', 'plan was made in infra — run /iac-diff infra/out/p'],
-  ['cd infra && aws cloudformation describe-change-set --stack-name s > cs.json', 'plan was made in infra — run /iac-diff infra/cs.json'],
+  ['cd infra && terraform plan -out=p', 'a cd/-chdir was seen in the command — run /iac-diff infra/p if the plan was made there'],
+  ['cd infra && terraform plan -out=tfplan', 'a cd/-chdir was seen in the command — run /iac-diff infra/tfplan if the plan was made there'],
+  ['terraform -chdir=infra plan -out=p.bin', 'a cd/-chdir was seen in the command — run /iac-diff infra/p.bin if the plan was made there'],
+  ['terraform -chdir=infra plan -out=out/p', 'a cd/-chdir was seen in the command — run /iac-diff infra/out/p if the plan was made there'],
+  ['cd infra && aws cloudformation describe-change-set --stack-name s > cs.json', 'a cd/-chdir was seen in the command — run /iac-diff infra/cs.json if the plan was made there'],
 ] as const) {
   test(`observer: ${command} reads and runs nothing and names the /iac-diff to run`, async ($, on) => {
     const { s, res } = await observe($, on, command, { '/work/infra/p': BINARY_PLAN, '/work/infra/tfplan': BINARY_PLAN, '/work/infra/p.bin': BINARY_PLAN, '/work/infra/cs.json': CS_JSON })
@@ -762,8 +762,8 @@ test('a terraform show timeout is not retried', async ($, on) => {
   expect(r.text).toBe('iac: terraform show timed out after 20s')
 })
 
-// terraform show executes providers from .terraform in its cwd: it never runs in a
-// directory outside the session directory (or the observed dir).
+// terraform show executes providers from .terraform in its cwd: for /iac-diff <file> it
+// never runs in a directory outside the session directory.
 for (const [args, readPath] of [
   ['/tmp/x/tfplan', '/tmp/x/tfplan'],
   ['../other/tfplan', '/other/tfplan'],
@@ -842,7 +842,7 @@ test('observer: the notice replaces a stale error and is shown ahead of it', asy
   expect(s.lines[s.lines.length - 1]).toBeUndefined()
   const ui = await $.ui.mount(PANE)
   const all = await ui.findAll({ type: 'Text' })
-  expect(String(all[0]?.text)).toBe('plan was made in infra — run /iac-diff infra/p')
+  expect(String(all[0]?.text)).toBe('a cd/-chdir was seen in the command — run /iac-diff infra/p if the plan was made there')
   expect(await ui.find({ type: 'Text', text: /could not read/ })).toBeUndefined()
   await ui.unmount()
 })
@@ -860,7 +860,7 @@ test('observer: an in-flight load cannot wipe the notice or restore a plan', asy
   expect(s.argvs).toEqual([SHOW('tfplan')])
   expect(s.lines.filter((l) => l !== undefined)).toEqual([])
   const ui = await $.ui.mount(PANE)
-  expect(await ui.find({ type: 'Text', text: 'plan was made in infra — run /iac-diff infra/p' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'a cd/-chdir was seen in the command — run /iac-diff infra/p if the plan was made there' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: summaryLine(AWS_PLAN) })).toBeUndefined()
   await ui.unmount()
 })
@@ -894,6 +894,66 @@ test('manual /iac-diff infra/out/p still runs first from infra/out (dirname-firs
 
   expect(s.argvs).toEqual([SHOW('p')])
   expect(s.inits.map((i) => i?.cwd)).toEqual(['/work/infra/out'])
+})
+
+// Observer loads run terraform show only in the original form: the session directory
+// and the file argument exactly as observed (the plan-directory first run is manual only).
+for (const file of ['sub/p', 'sub/deep/p', '.terraform/p', 'sub//p']) {
+  test(`observer: terraform plan -out=${file} runs once in the session directory with ${file}`, async ($, on) => {
+    const s = stubs(on, {
+      files: { ['/work/' + file]: BINARY_PLAN, ['/work/' + file.replace('//', '/')]: BINARY_PLAN },
+      showFor: () => ({ exitCode: 1, stderr: 'Error: Failed to load plugin schemas' }),
+    })
+    const clock = mock.clock(on)
+
+    await $.session.start(SESSION)
+    await $.tool.call({ tool: 'Bash', command: `terraform plan -out=${file}` })
+    await clock.settle()
+
+    expect(s.argvs).toEqual([SHOW(file)])
+    expect(s.inits.map((i) => i?.cwd)).toEqual(['/work'])
+  })
+}
+
+test('observer: refresh of an observed plan still runs only the original form', async ($, on) => {
+  const s = stubs(on, { files: { '/work/sub/p': BINARY_PLAN } })
+  const clock = mock.clock(on)
+
+  await $.session.start(SESSION)
+  await $.tool.call({ tool: 'Bash', command: 'false && terraform plan -out=sub/p; true' })
+  await clock.settle()
+  const ui = await $.ui.mount(PANE)
+  await ui.press({ key: 'refresh' })
+  await ui.unmount()
+
+  expect(s.argvs).toEqual([SHOW('sub/p'), SHOW('sub/p')])
+  expect(s.inits.map((i) => i?.cwd)).toEqual(['/work', '/work'])
+})
+
+test('observer: a notice longer than the 200-character cap falls back to the generic notice', async ($, on) => {
+  const dir = 'd'.repeat(150)
+  const { s } = await observe($, on, `cd ${dir} && terraform plan -out=p`)
+
+  expect(s.argvs).toEqual([])
+  const ui = await $.ui.mount(PANE)
+  expect(await ui.find({ type: 'Text', text: GENERIC })).toBeDefined()
+  await ui.unmount()
+})
+
+test('observer: a dash directory also drops an in-flight load', async ($, on) => {
+  const clock = mock.clock(on)
+  const s = stubs(on, { files: { '/work/tfplan': BINARY_PLAN }, showDelayMs: 1000, clock })
+
+  const pending = $.command.run({ command: 'iac-diff', args: 'tfplan' })
+  await clock.settle()
+  await $.tool.call({ tool: 'Bash', command: 'cd -x && terraform plan -out=tfplan' })
+  await clock.advance(1000)
+  await pending
+
+  expect(s.lines[s.lines.length - 1]).toBe('iac: plan directory may not start with "-"')
+  const ui = await $.ui.mount(PANE)
+  expect(await ui.find({ type: 'Text', text: summaryLine(AWS_PLAN) })).toBeUndefined()
+  await ui.unmount()
 })
 
 test('a base name starting with - is never passed alone: only the original form runs', async ($, on) => {

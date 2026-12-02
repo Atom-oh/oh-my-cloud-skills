@@ -136,7 +136,9 @@ const CD_RE = /(?:^|[;&|(\n])\s*cd\s+([^\s;&|]+)(?=\s*(?:&&|;|\n))/g
 const UNMODELED_RE = /(?:^|[\s;&|()])#|<<|\|\||`|\$\(|[<>]\(|\\(?:\r?\n|$)/
 // Checked on the raw command as well: quote masking cannot follow nested quoting such
 // as `"$(… "…" …)"`, `"${x:-"…"}"` or `$'…\'…'`, so any of these anywhere is a safe miss.
-const RAW_UNMODELED_RE = /\$\(|`|\$\{|\$'|\$"/
+// So is a backslash-escaped operator (`\;`, `\|`, `\(`, …), which is literal text, not a
+// command boundary, and an array assignment `=(`, whose words are not a command.
+const RAW_UNMODELED_RE = /\$\(|`|\$\{|\$'|\$"|\\[;&|()<>]|=\(/
 
 export type ObservedPlanFile = { file: string; kind: 'terraform-plan' | 'changeset-json'; dir?: string }
 

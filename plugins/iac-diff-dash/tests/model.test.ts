@@ -333,7 +333,29 @@ describe('observedPlanFile', () => {
     expect(observedPlanFile('')).toBeNull()
   })
 
-  test('only a simple command auto-loads: comments, ||, heredocs, substitution and continuations are null', () => {
+  test('escaped operators and array assignments are not command boundaries: null', () => {
+    for (const cmd of [
+      'echo \\;terraform plan -out=p',
+      'echo \\; terraform plan -out=p',
+      'echo \\( terraform plan -out=p \\)',
+      'echo a \\| terraform plan -out=p',
+      'echo a \\& terraform plan -out=p',
+      'echo a \\< terraform plan -out=p',
+      'echo a \\> terraform plan -out=p',
+      'a=(terraform plan -out=p)',
+      'echo \\;aws cloudformation describe-change-set --stack-name s > cs.json',
+      'echo a\\|aws cloudformation describe-change-set --stack-name s > cs.json',
+    ]) {
+      expect(observedPlanFile(cmd)).toBeNull()
+    }
+    // The legitimate forms still match.
+    expect(observedPlanFile('terraform plan -out=p')).toEqual(tf('p'))
+    expect(observedPlanFile('terraform plan -out=p 2>&1 | tee log')).toEqual(tf('p'))
+    expect(observedPlanFile('cd infra && terraform plan -out=p')).toEqual({ ...tf('p'), dir: 'infra' })
+    expect(observedPlanFile('aws cloudformation describe-change-set --stack-name s > cs.json')).toEqual(cs('cs.json'))
+  })
+
+  test('a command with unmodeled syntax is null: comments, ||, heredocs, substitution and continuations', () => {
     for (const cmd of [
       'echo x # cd /elsewhere; terraform plan -out=p',
       'echo x;# terraform plan -out=p',
