@@ -1,9 +1,9 @@
 # oh-my-cloud-skills
 
-Six plugins for [Claude Code](https://docs.anthropic.com/en/docs/claude-code) and
+Seven plugins for [Claude Code](https://docs.anthropic.com/en/docs/claude-code) and
 [Codex](https://developers.openai.com/codex/plugins): cloud content, AWS operations,
 peer review, verified implementation pipelines, project documentation,
-and PR and agent status views.
+and PR, agent and infrastructure-change views.
 
 [Documentation](https://skills.atomai.click/) ·
 [Changelog](CHANGELOG.md) ·
@@ -22,6 +22,7 @@ and PR and agent status views.
 | [project-init](plugins/project-init/) | Initialize and maintain the current host's project instructions, skills, architecture docs, ADRs, runbooks, and reference guides |
 | [pr-dash](plugins/pr-dash/) | A Claude Code pane and status line for a pull request's CI checks and AI review, plus a read-only status skill for Codex |
 | [agent-dash](plugins/agent-dash/) | A Claude Code pane and status line for the session's agents, who delegated to whom and who is waiting, with an opt-in subagent model policy, plus a read-only roster skill for Codex |
+| [iac-diff-dash](plugins/iac-diff-dash/) | A Claude Code pane and status line for a Terraform plan or CloudFormation/CDK change set ranked by destroy risk, plus a read-only status skill for Codex |
 
 Both [Claude](.claude-plugin/marketplace.json) and
 [Codex](.agents/plugins/marketplace.json) marketplaces contain these plugins.

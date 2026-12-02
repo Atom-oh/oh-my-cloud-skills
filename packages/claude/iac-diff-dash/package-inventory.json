@@ -1,0 +1,107 @@
+{
+  "host": "claude",
+  "plugin": "iac-diff-dash",
+  "version": "3.0.10",
+  "files": {
+    ".claude-plugin/plugin.json": {
+      "sha256": "4e2b882e6d1c44f2b3e24247931ecf84294af36b061f04302a34e3f8fb1b8174",
+      "executable": false
+    },
+    ".gitignore": {
+      "sha256": "3a83d802deb0fe3531da196e03f4c98abf1004d18f3de377747100cab9ad68d9",
+      "executable": false
+    },
+    "CLAUDE.md": {
+      "sha256": "439fcc6fead80d711d837d17acff3d57053b8b2916813895f30b99164aa5a215",
+      "executable": false
+    },
+    "README.md": {
+      "sha256": "4172481c28b021dc0305361a3bcb4348b45d69460de6e1193e761f3a8300028f",
+      "executable": false
+    },
+    "hooks/hooks.json": {
+      "sha256": "85611758e003c35bd02064dd9520252f514697d4deab5a99810d3f159b4002d7",
+      "executable": false
+    },
+    "hooks/lib/adapters/cloudformation.ts": {
+      "sha256": "3390147d43cbe68658efd1c4b24bf0d27e920622c0ed9714371969405a595128",
+      "executable": false
+    },
+    "hooks/lib/adapters/terraform.ts": {
+      "sha256": "16416824e4295faf16582d31c67e75c42756967ccab9e639c922662dbddc87ad",
+      "executable": false
+    },
+    "hooks/lib/model.ts": {
+      "sha256": "76a66a5d88eb6798e0a185fa5002d4f1c5d4eca4a48653f285c0ad95dd2ee33f",
+      "executable": false
+    },
+    "hooks/lib/risk.ts": {
+      "sha256": "a48e830c1cc534b494499d78ea243cb9b7fe7ac9ad997f91f9d9694cf8f69969",
+      "executable": false
+    },
+    "hooks/lib/sanitize.ts": {
+      "sha256": "fd2834ad15723d9ab04ebf6e97b4c0ae731bec21a0d346938937538d0235e26f",
+      "executable": false
+    },
+    "hooks/lib/view.ts": {
+      "sha256": "f911881ca5b96b4b7bd6fcfbbf255c20b998a8af3f75d2279cd18b6998bf1074",
+      "executable": false
+    },
+    "hooks/register.ts": {
+      "sha256": "931d260ba27b017d0ccbfba34dde9653fbc66a5b80acd146d27d58b3a79610eb",
+      "executable": false
+    },
+    "skills/iac-diff-status/SKILL.md": {
+      "sha256": "a622e4cb8c6123cb254db13da56a5e9b5328df689c6ea5a69836faed9bfc2287",
+      "executable": false
+    },
+    "skills/iac-diff-status/references/plan-formats.md": {
+      "sha256": "db8c6d7aaf00338f7d2a45292f266bb77bf98e8b930f7ebd6632ef6185c3766a",
+      "executable": false
+    },
+    "tests/cloudformation.test.ts": {
+      "sha256": "e26b89a08510f7245db49e158c76bd9c6414f8e6d2efebe4743a1faf6f116a73",
+      "executable": false
+    },
+    "tests/fixtures/changeset.ts": {
+      "sha256": "8f3141dd80fecb6484f4371f3b1e8b3f2c94eec1ce68043c6c83d6559c456fa4",
+      "executable": false
+    },
+    "tests/fixtures/terraform-aws.ts": {
+      "sha256": "6c6311b5fab5fce9ba459d0f30fc5ca0c96366ad1f0742fd4cb1ddf492d3ea40",
+      "executable": false
+    },
+    "tests/fixtures/terraform-empty.ts": {
+      "sha256": "e4f12e5253ab9c12be0bd16b7dbb7a546450c11af81c75d63b2f6d840a6f65ea",
+      "executable": false
+    },
+    "tests/fixtures/terraform-real.ts": {
+      "sha256": "ec5f4433d0bd1bf051798f226e529cf5f07ac3feccbaaf7c5560b2c8b54d73be",
+      "executable": false
+    },
+    "tests/model.test.ts": {
+      "sha256": "c6fb768622f78a1fe4bf8839876c0ae03d686d7faa3564abd237979efa3593ec",
+      "executable": false
+    },
+    "tests/register.test.ts": {
+      "sha256": "9195494279671520c6c73f0b08178f56179a65c3de532bec2fa9a096a47c890d",
+      "executable": false
+    },
+    "tests/risk.test.ts": {
+      "sha256": "bd361cac00cd11f6fdc7d87730328eb82f4e9343b4ad4c5bbb0bd3051e5d270a",
+      "executable": false
+    },
+    "tests/sanitize.test.ts": {
+      "sha256": "54c3f7ab4f4939efef9f1007d1ae584dce810ecf184c536f3e74302c6858999c",
+      "executable": false
+    },
+    "tests/terraform.test.ts": {
+      "sha256": "0551f83aca51742ac64233173c520b9ce7ea58f5b16fb6ac31fd848146e4e557",
+      "executable": false
+    },
+    "tests/view.test.ts": {
+      "sha256": "8889c2879863541c151651dcfe5591aecb70ff76a0058c31410cbbc219b293d1",
+      "executable": false
+    }
+  }
+}

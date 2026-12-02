@@ -1,0 +1,47 @@
+{
+  "host": "codex",
+  "plugin": "iac-diff-dash",
+  "version": "3.0.10",
+  "files": {
+    ".codex-plugin/plugin.json": {
+      "sha256": "8216c933686ae6dffd446f69d118ce394c13e6ad923981c058656420395622a0",
+      "executable": false
+    },
+    ".gitignore": {
+      "sha256": "3a83d802deb0fe3531da196e03f4c98abf1004d18f3de377747100cab9ad68d9",
+      "executable": false
+    },
+    "CLAUDE.md": {
+      "sha256": "439fcc6fead80d711d837d17acff3d57053b8b2916813895f30b99164aa5a215",
+      "executable": false
+    },
+    "README.md": {
+      "sha256": "4172481c28b021dc0305361a3bcb4348b45d69460de6e1193e761f3a8300028f",
+      "executable": false
+    },
+    "skills/iac-diff-status/SKILL.md": {
+      "sha256": "a622e4cb8c6123cb254db13da56a5e9b5328df689c6ea5a69836faed9bfc2287",
+      "executable": false
+    },
+    "skills/iac-diff-status/references/plan-formats.md": {
+      "sha256": "db8c6d7aaf00338f7d2a45292f266bb77bf98e8b930f7ebd6632ef6185c3766a",
+      "executable": false
+    },
+    ".codex-plugin/skills/iac-diff-status/SKILL.md": {
+      "sha256": "e0566bcc5bb1bc1c8420482ce9f806ddee13a1e652e4a61076fa6fcdd0e3f7df",
+      "executable": false
+    },
+    ".codex-plugin/inventory.json": {
+      "sha256": "5e1e921c75ff9bd1f8ba1c2da1419ea96edf43fb2c9d094270c5f392fa3efe30",
+      "executable": false
+    },
+    ".codex-plugin/runtime.md": {
+      "sha256": "8c8ac497ba4a5b63dd7b90001b04fc8d8f23edf5f58f048899e2a8142e798818",
+      "executable": false
+    },
+    ".codex-plugin/run.py": {
+      "sha256": "53d259a9e0bc0393586ed5fa709695e4c00d4d46403c3a4dc19454b4cc86faf2",
+      "executable": false
+    }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "name": "iac-diff-dash",
+  "version": "3.0.10",
+  "description": "Claude Code mod that shows Terraform plan and CloudFormation/CDK change-set changes in a pane ranked by destroy risk; actions only hand prompts to Claude.",
+  "author": {
+    "name": "atomoh"
+  },
+  "skills": "./.codex-plugin/skills/",
+  "interface": {
+    "displayName": "IaC Diff Dash",
+    "shortDescription": "Terraform and change-set changes by destroy risk.",
+    "longDescription": "Reports Terraform plan and CloudFormation/CDK change-set changes as text, ranked by destroy risk, with the read-only iac-diff-status skill. The Claude Code pane is a Claude-only mod and is not part of the Codex package.",
+    "developerName": "atomoh",
+    "category": "Productivity",
+    "capabilities": [
+      "Skills",
+      "Shell"
+    ],
+    "defaultPrompt": [
+      "Show the infrastructure changes in this Terraform plan or change set."
+    ]
+  }
+}
