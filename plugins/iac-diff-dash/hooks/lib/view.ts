@@ -60,11 +60,11 @@ export function buildPane(
   })
 
   if (plan === null) {
-    const line =
-      state.error !== null
-        ? els.Text({ children: [state.error], color: 'red' })
-        : els.Text({ children: [state.notice ? state.notice : 'no plan loaded — run /iac-diff <file>'], dimColor: true })
-    const children: unknown[] = [line]
+    // A notice is newer than any error still set, so it comes first.
+    const children: unknown[] = []
+    if (state.notice) children.push(els.Text({ children: [state.notice], dimColor: true }))
+    if (state.error !== null) children.push(els.Text({ children: [state.error], color: 'red' }))
+    if (children.length === 0) children.push(els.Text({ children: ['no plan loaded — run /iac-diff <file>'], dimColor: true }))
     if (state.error !== null) children.push(els.Box({ flexDirection: 'row', columnGap: 2, children: [refreshButton] }))
     return els.Box({ flexDirection: 'column', children })
   }

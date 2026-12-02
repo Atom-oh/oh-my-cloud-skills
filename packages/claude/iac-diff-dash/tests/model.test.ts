@@ -367,10 +367,28 @@ describe('observedPlanFile', () => {
     expect(observedPlanFile('cd infra\nterraform plan -out=p')).toEqual({ ...tf('p'), dir: 'infra' })
   })
 
-  test('a cd inside quotes or a quoted substitution is not a directory change', () => {
-    // The `cd` runs in a subshell inside a quoted argument: terraform runs in the session directory.
-    expect(observedPlanFile('echo "$(cd /elsewhere && pwd)"; terraform plan -out=p')).toEqual(tf('p'))
+  test('a cd inside a single-quoted argument is not a directory change', () => {
     expect(observedPlanFile("echo 'cd /elsewhere && x'; terraform plan -out=p")).toEqual(tf('p'))
+  })
+
+  test('the raw command is checked too: $(, backticks, ${, $\'...\' and $"..." anywhere are null', () => {
+    for (const cmd of [
+      // Reviewer probes: quote masking desyncs on these, hiding the substitution.
+      '(true)#; terraform plan -out=p',
+      'echo "${x:-"; terraform plan -out=p "}"',
+      'echo "$(echo "; cd sub && terraform plan -out=p ")"',
+      "echo $'x\\'; terraform plan -out=p ;'",
+      'echo "`echo "; terraform plan -out=p "`"',
+      // Quoted forms that masking alone would hide.
+      'echo "$(cd /elsewhere && pwd)"; terraform plan -out=p',
+      "echo '$(x)'; terraform plan -out=p",
+      'echo "`x`"; terraform plan -out=p',
+      'terraform plan -var "a=${b}" -out=p',
+      "terraform plan -var $'a=b' -out=p",
+      'terraform plan -var $"a" -out=p',
+    ]) {
+      expect(observedPlanFile(cmd)).toBeNull()
+    }
   })
 
   test('a mention inside another word or argument does not count', () => {

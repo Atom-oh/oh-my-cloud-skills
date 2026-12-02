@@ -12,11 +12,11 @@
       "executable": false
     },
     "CLAUDE.md": {
-      "sha256": "715e465a01b26d85289ac5ed00eb9d4da1a37169b7364be50596b817415d6605",
+      "sha256": "244926aaad00e41e3ba7aad86ac247f70fb8e7cc5021cea1cb5d9ec263691130",
       "executable": false
     },
     "README.md": {
-      "sha256": "109776799cb00d37289392446775836c6c13d1c77f3cff86a0a4d9d26aceebf2",
+      "sha256": "d370b373e57aa743b7091738cab0d9e5bcaae0c764a66f1140d8277205e5e4a1",
       "executable": false
     },
     "skills/iac-diff-status/SKILL.md": {

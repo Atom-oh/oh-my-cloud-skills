@@ -12,11 +12,11 @@
       "executable": false
     },
     "CLAUDE.md": {
-      "sha256": "715e465a01b26d85289ac5ed00eb9d4da1a37169b7364be50596b817415d6605",
+      "sha256": "244926aaad00e41e3ba7aad86ac247f70fb8e7cc5021cea1cb5d9ec263691130",
       "executable": false
     },
     "README.md": {
-      "sha256": "109776799cb00d37289392446775836c6c13d1c77f3cff86a0a4d9d26aceebf2",
+      "sha256": "d370b373e57aa743b7091738cab0d9e5bcaae0c764a66f1140d8277205e5e4a1",
       "executable": false
     },
     "hooks/hooks.json": {
@@ -32,7 +32,7 @@
       "executable": false
     },
     "hooks/lib/model.ts": {
-      "sha256": "b990e0c2406328b1173a2a6da61cafac88892acd648222d01829619c7d1f8d94",
+      "sha256": "2696dea682f8cd2894803dffa806f2f1e651de2d191280a6007c5e27885980bc",
       "executable": false
     },
     "hooks/lib/risk.ts": {
@@ -44,11 +44,11 @@
       "executable": false
     },
     "hooks/lib/view.ts": {
-      "sha256": "a0c77e238d48b70c28d6343900e8960b6561e6c49bccbb512994784c2f4128d9",
+      "sha256": "f911881ca5b96b4b7bd6fcfbbf255c20b998a8af3f75d2279cd18b6998bf1074",
       "executable": false
     },
     "hooks/register.ts": {
-      "sha256": "5140ac89ecf816f8ea23cc9d3c68f83ef99c29d77fadf2cff6cdd75623f872dc",
+      "sha256": "53569fdab549e713d2d7c7b1b20064353627b4118941bf0c3cb31308c16ac564",
       "executable": false
     },
     "skills/iac-diff-status/SKILL.md": {
@@ -80,11 +80,11 @@
       "executable": false
     },
     "tests/model.test.ts": {
-      "sha256": "7dc0674691b5e465465ec6595a7576765f40f547160e3e6f2d7e444d1156c3c2",
+      "sha256": "e082fba943b25f11e6aac3353402596dc554851afa14722a93dcc3504b34e550",
       "executable": false
     },
     "tests/register.test.ts": {
-      "sha256": "c610ecee2bedb4f61d7edb403064d7d0b5c9367f0281a0eb64574341b131ba9a",
+      "sha256": "ded9d84b4521211bab89b738c70c159c0ae51ff54a2bc72a9bde740bd0eda45a",
       "executable": false
     },
     "tests/risk.test.ts": {
@@ -100,7 +100,7 @@
       "executable": false
     },
     "tests/view.test.ts": {
-      "sha256": "98b23c66ec24e5452564c21ba3fa191f0bbc83ff4b59ed19b36a0d53769f15de",
+      "sha256": "8889c2879863541c151651dcfe5591aecb70ff76a0058c31410cbbc219b293d1",
       "executable": false
     }
   }

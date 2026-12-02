@@ -27,9 +27,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   risk (stateful deletes and replaces, IAM deletes and CloudFormation replacements first),
   keeps a status line and shows a toast when deletes or replaces are present. It loads a
   plan after a successful `terraform plan -out=X` or
-  `aws cloudformation describe-change-set … > X` when the command is simple (no comment,
-  `||`, heredoc, backtick, `$(…)` or line continuation) and any `cd`/`-chdir` stays inside
-  the session directory; anything else is left to `/iac-diff <file>`. The pane names the
+  `aws cloudformation describe-change-set … > X`, from the session directory only: it reads
+  the command text, not what the shell ran, ignores comments, heredocs, `||`, `$(…)`,
+  backticks, `${…}`, `$'…'`, process substitution and line continuations, and for a command
+  with `cd`/`-chdir` only shows which `/iac-diff <dir>/<file>` to run. It is a convenience,
+  not a record of what ran. The pane names the
   file, its load time and the plan kind, and shows warnings (an errored or incomplete plan, a partial change set,
   unrecognized actions); a change set that is not ready reads as not ready, not as "no
   changes", and a nested-stack change is at least medium risk. It is read-only: the only

@@ -230,32 +230,39 @@ test('observer: a command that only mentions terraform plan loads nothing', asyn
   expect(s.argvs).toEqual([])
 })
 
-test('observer: cd infra && terraform plan runs terraform show with cwd /work/infra on tfplan', async ($, on) => {
-  // A successful `cd` moves the session directory; the module must have read it before.
-  const s = stubs(on, { files: { '/work/infra/tfplan': BINARY_PLAN }, cwdAfterBash: '/work/infra' })
+// The observer auto-loads only from the session directory. A command with a `cd` or
+// `-chdir` directory reads and runs nothing; the pane names the /iac-diff to run.
+const GENERIC = 'plan was made in another directory — run /iac-diff from there'
+
+/** Runs one observed Bash command; returns the stub log and the pane texts it left. */
+async function observe($, on, command: string, files: Record<string, string> = {}) {
+  const s = stubs(on, { files, cwdAfterBash: '/work/infra' })
   const clock = mock.clock(on)
-
   await $.session.start(SESSION)
-  await $.tool.call({ tool: 'Bash', command: 'cd infra && terraform plan -out=tfplan' })
+  const res = await $.tool.call({ tool: 'Bash', command })
   await clock.settle()
+  return { s, res }
+}
 
-  expect(s.reads).toEqual(['/work/infra/tfplan'])
-  expect(s.argvs).toEqual([SHOW('tfplan')])
-  expect(s.inits[0]?.cwd).toBe('/work/infra')
-  expect(s.inits[0]?.timeoutMs).toBe(20_000)
-})
+for (const [command, notice] of [
+  ['cd infra && terraform plan -out=p', 'plan was made in infra — run /iac-diff infra/p'],
+  ['cd infra && terraform plan -out=tfplan', 'plan was made in infra — run /iac-diff infra/tfplan'],
+  ['terraform -chdir=infra plan -out=p.bin', 'plan was made in infra — run /iac-diff infra/p.bin'],
+  ['terraform -chdir=infra plan -out=out/p', 'plan was made in infra — run /iac-diff infra/out/p'],
+  ['cd infra && aws cloudformation describe-change-set --stack-name s > cs.json', 'plan was made in infra — run /iac-diff infra/cs.json'],
+] as const) {
+  test(`observer: ${command} reads and runs nothing and names the /iac-diff to run`, async ($, on) => {
+    const { s, res } = await observe($, on, command, { '/work/infra/p': BINARY_PLAN, '/work/infra/tfplan': BINARY_PLAN, '/work/infra/p.bin': BINARY_PLAN, '/work/infra/cs.json': CS_JSON })
 
-test('observer: terraform -chdir=infra plan resolves the file inside infra', async ($, on) => {
-  const s = stubs(on, { files: { '/work/infra/p.bin': BINARY_PLAN } })
-  const clock = mock.clock(on)
-
-  await $.session.start(SESSION)
-  await $.tool.call({ tool: 'Bash', command: 'terraform -chdir=infra plan -out=p.bin' })
-  await clock.settle()
-
-  expect(s.argvs).toEqual([SHOW('p.bin')])
-  expect(s.inits[0]?.cwd).toBe('/work/infra')
-})
+    expect(res.result).toEqual({ stdout: 'Plan: 1 to add', stderr: '', interrupted: false })
+    expect(s.reads).toEqual([])
+    expect(s.argvs).toEqual([])
+    expect(s.lines).toEqual([])
+    const ui = await $.ui.mount(PANE)
+    expect(await ui.find({ type: 'Text', text: notice })).toBeDefined()
+    await ui.unmount()
+  })
+}
 
 test('observer: aws cloudformation describe-change-set > cs.json reads the JSON and runs nothing', async ($, on) => {
   const s = stubs(on, { files: { '/work/cs.json': CS_JSON } })
@@ -573,20 +580,14 @@ test('a binary plan path inside a directory runs in that directory and is named,
   expect(s.prompts[0]).not.toContain('`terraform show -json infra')
 })
 
-test('a plan directory with a space is not named; the file still is', async ($, on) => {
-  const s = stubs(on, { files: { '/work/my dir/tfplan': BINARY_PLAN } })
-  const clock = mock.clock(on)
+test('observer: a plan directory with a space gets the generic notice and runs nothing', async ($, on) => {
+  const { s } = await observe($, on, 'cd "my dir" && terraform plan -out=tfplan', { '/work/my dir/tfplan': BINARY_PLAN })
 
-  await $.session.start(SESSION)
-  await $.tool.call({ tool: 'Bash', command: 'cd "my dir" && terraform plan -out=tfplan' })
-  await clock.settle()
-  expect(s.inits[0]?.cwd).toBe('/work/my dir')
-  await pressReview($)
-
-  expect(s.prompts).toEqual([
-    reviewPromptFor(AWS_PLAN, 'the plan file tfplan, run from the directory it was planned in'),
-  ])
-  expect(s.prompts[0]).not.toContain('my dir')
+  expect(s.argvs).toEqual([])
+  const ui = await $.ui.mount(PANE)
+  expect(await ui.find({ type: 'Text', text: GENERIC })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /my dir/ })).toBeUndefined()
+  await ui.unmount()
 })
 
 test('a session directory with a $ is not named; the file still is', async ($, on) => {
@@ -782,9 +783,7 @@ for (const [args, readPath] of [
   })
 }
 
-// The observer auto-loads only from a directory lexically under the session directory.
-const OUTSIDE = 'plan was made outside the session directory — run /iac-diff from there'
-
+// A directory that is absolute, has a `..` segment or fails the path allowlist is never named.
 for (const command of [
   'cd ../x && terraform plan -out=infra/p',
   'cd /tmp/evil && terraform plan -out=p',
@@ -792,6 +791,9 @@ for (const command of [
   'terraform -chdir=../x plan -out=p',
   'terraform -chdir=/tmp/evil plan -out=p',
   'cd /work/../tmp && terraform plan -out=p',
+  'cd /work/infra && terraform plan -out=p',
+  'cd infra && terraform plan -out=../p',
+  'cd infra && terraform plan -out=/tmp/evil/p',
 ]) {
   test(`observer: ${command} reads and runs nothing and says so`, async ($, on) => {
     const s = stubs(on, { files: { '/x/infra/p': BINARY_PLAN, '/tmp/evil/p': BINARY_PLAN, '/workspace-evil/p': BINARY_PLAN, '/x/p': BINARY_PLAN, '/tmp/p': BINARY_PLAN } })
@@ -806,7 +808,7 @@ for (const command of [
     expect(s.argvs).toEqual([])
     expect(s.lines).toEqual([])
     const ui = await $.ui.mount(PANE)
-    expect(await ui.find({ type: 'Text', text: OUTSIDE })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: GENERIC })).toBeDefined()
     await ui.unmount()
   })
 }
@@ -823,21 +825,44 @@ test('observer: a refused directory keeps the shown plan and adds the notice und
   expect(s.argvs).toEqual([])
   const ui = await $.ui.mount(PANE)
   expect(await ui.find({ type: 'Text', text: summaryLine(CS_PLAN) })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: OUTSIDE })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: GENERIC })).toBeDefined()
   await ui.unmount()
 })
 
-test('observer: an absolute cd under the session directory is accepted', async ($, on) => {
-  const s = stubs(on, { files: { '/work/infra/p': BINARY_PLAN } })
+test('observer: the notice replaces a stale error and is shown ahead of it', async ($, on) => {
+  const s = stubs(on, { files: {} })
   const clock = mock.clock(on)
 
-  await $.session.start(SESSION)
-  await $.tool.call({ tool: 'Bash', command: 'cd /work/infra && terraform plan -out=p' })
+  await $.command.run({ command: 'iac-diff', args: 'missing.json' })
+  expect(String(s.lines[s.lines.length - 1]).startsWith('iac: could not read missing.json')).toBe(true)
+  await $.tool.call({ tool: 'Bash', command: 'cd infra && terraform plan -out=p' })
   await clock.settle()
 
-  expect(s.reads).toEqual(['/work/infra/p'])
-  expect(s.argvs).toEqual([SHOW('p')])
-  expect(s.inits.map((i) => i?.cwd)).toEqual(['/work/infra'])
+  // The stale error is cleared from the status line too.
+  expect(s.lines[s.lines.length - 1]).toBeUndefined()
+  const ui = await $.ui.mount(PANE)
+  const all = await ui.findAll({ type: 'Text' })
+  expect(String(all[0]?.text)).toBe('plan was made in infra — run /iac-diff infra/p')
+  expect(await ui.find({ type: 'Text', text: /could not read/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('observer: an in-flight load cannot wipe the notice or restore a plan', async ($, on) => {
+  const clock = mock.clock(on)
+  const s = stubs(on, { files: { '/work/tfplan': BINARY_PLAN }, showDelayMs: 1000, clock })
+
+  const pending = $.command.run({ command: 'iac-diff', args: 'tfplan' })
+  await clock.settle()
+  await $.tool.call({ tool: 'Bash', command: 'cd infra && terraform plan -out=p' })
+  await clock.advance(1000)
+  await pending
+
+  expect(s.argvs).toEqual([SHOW('tfplan')])
+  expect(s.lines.filter((l) => l !== undefined)).toEqual([])
+  const ui = await $.ui.mount(PANE)
+  expect(await ui.find({ type: 'Text', text: 'plan was made in infra — run /iac-diff infra/p' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: summaryLine(AWS_PLAN) })).toBeUndefined()
+  await ui.unmount()
 })
 
 test('observer: a command with a comment or || loads nothing (safe miss)', async ($, on) => {
@@ -862,13 +887,10 @@ test('a manual /iac-diff of an absolute path outside the session directory still
   expect(s.lines[s.lines.length - 1]).toBe(summaryLine(AWS_PLAN))
 })
 
-test('observer: -chdir=infra plan -out=out/p runs first from infra/out, inside the plan directory', async ($, on) => {
+test('manual /iac-diff infra/out/p still runs first from infra/out (dirname-first unchanged)', async ($, on) => {
   const s = stubs(on, { files: { '/work/infra/out/p': BINARY_PLAN } })
-  const clock = mock.clock(on)
 
-  await $.session.start(SESSION)
-  await $.tool.call({ tool: 'Bash', command: 'terraform -chdir=infra plan -out=out/p' })
-  await clock.settle()
+  await $.command.run({ command: 'iac-diff', args: 'infra/out/p' })
 
   expect(s.argvs).toEqual([SHOW('p')])
   expect(s.inits.map((i) => i?.cwd)).toEqual(['/work/infra/out'])

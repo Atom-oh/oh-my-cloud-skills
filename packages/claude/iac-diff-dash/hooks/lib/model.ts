@@ -130,10 +130,13 @@ const CFN_DESCRIBE_RE = /(?:^|[;&|(\n])\s*aws\s+cloudformation\s+describe-change
 // is never read as a directory change; a quoted target is a run of `Q`s here.
 const CD_RE = /(?:^|[;&|(\n])\s*cd\s+([^\s;&|]+)(?=\s*(?:&&|;|\n))/g
 // Shell syntax this parser does not model, outside quotes: a comment (`#` at the start
-// or after whitespace or ; & | ( ), a heredoc or here-string (`<<`), `||`, a backtick,
+// or after whitespace or ; & | ( ) ), a heredoc or here-string (`<<`), `||`, a backtick,
 // `$(`, process substitution `<(` / `>(`, or a backslash line continuation. A command
 // with any of them is never auto-loaded (a safe miss; `/iac-diff <file>` still works).
-const UNMODELED_RE = /(?:^|[\s;&|(])#|<<|\|\||`|\$\(|[<>]\(|\\(?:\r?\n|$)/
+const UNMODELED_RE = /(?:^|[\s;&|()])#|<<|\|\||`|\$\(|[<>]\(|\\(?:\r?\n|$)/
+// Checked on the raw command as well: quote masking cannot follow nested quoting such
+// as `"$(… "…" …)"`, `"${x:-"…"}"` or `$'…\'…'`, so any of these anywhere is a safe miss.
+const RAW_UNMODELED_RE = /\$\(|`|\$\{|\$'|\$"/
 
 export type ObservedPlanFile = { file: string; kind: 'terraform-plan' | 'changeset-json'; dir?: string }
 
@@ -265,6 +268,7 @@ function stdoutRedirect(toks: Tok[]): { s: number; e: number } | null {
 }
 
 export function observedPlanFile(command: string): ObservedPlanFile | null {
+  if (RAW_UNMODELED_RE.test(command)) return null
   const masked = maskQuotes(command)
   if (UNMODELED_RE.test(masked)) return null
   const tf = TF_PLAN_RE.exec(masked)

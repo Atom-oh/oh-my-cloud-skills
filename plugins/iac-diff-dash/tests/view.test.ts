@@ -102,6 +102,12 @@ describe('buildPane', () => {
     expect(info).not.toMatch(/[\u0000-\u001f]/)
   })
 
+  test('with no plan, a notice is shown ahead of an older error', () => {
+    const tree = buildPane(els, null, { error: 'boom', notice: 'plan was made elsewhere', fetchedAt: null, planFile: null }, { onRefresh: noop, onReview: null })
+    expect(texts(tree)).toEqual(['plan was made elsewhere', 'boom'])
+    expect(buttons(tree).map((b) => b.label)).toEqual(['Refresh'])
+  })
+
   test('a notice is a dim line under the info line when a plan is shown', () => {
     const tree = buildPane(els, mk([change(0, 'high')]), { ...idle, notice: 'plan was made elsewhere' }, { onRefresh: noop, onReview: noop })
     expect(texts(tree).slice(0, 3)).toEqual(['iac: 1 delete', INFO_IDLE, 'plan was made elsewhere'])

@@ -21,7 +21,7 @@ const USAGE = 'usage: /iac-diff <plan file> | /iac-diff stop'
 const DASH_ERROR = 'iac-diff: a file name may not start with "-"'
 const DIR_DASH_ERROR = 'plan directory may not start with "-"'
 const SHOW_HINT = 'run /iac-diff from the directory the plan was made in'
-const OUTSIDE_NOTICE = 'plan was made outside the session directory — run /iac-diff from there'
+const ELSEWHERE_NOTICE = 'plan was made in another directory — run /iac-diff from there'
 
 // Where the plan came from: `file` as given (relative to `cwd`), `readPath` the path
 // `$.fs.read` uses, `cwd` an absolute directory, or undefined for the session's.
@@ -63,22 +63,12 @@ function errText(err: unknown): string {
   return line.replace(/^(?:[\w-]+: )?\$\.\w+\.\w+: /, '')
 }
 
-/**
- * The source for `file` seen from `base` (the session directory, absolute, or null when
- * it could not be read) and an optional `dir` relative to it. Null when `dir` would
- * parse as a flag or cannot be resolved.
- */
-function sourceOf(file: string, base: string | null, dir?: string): Source | null {
-  if (dir === undefined) {
-    // Pin the run directory to the one the read used, so a later `cd` cannot make
-    // Refresh read one file and show another.
-    if (base === null) return { file, readPath: file }
-    return { file, readPath: isAbs(file) ? file : joinDir(base, file), cwd: base }
-  }
-  if (dir.startsWith('-')) return null
-  const cwd = isAbs(dir) ? dir : base === null ? null : joinDir(base, dir)
-  if (cwd === null) return null
-  return { file, readPath: isAbs(file) ? file : joinDir(cwd, file), cwd }
+/** The source for `file` seen from `base` (the session directory, absolute, or null when it could not be read). */
+function sourceOf(file: string, base: string | null): Source {
+  // Pin the run directory to the one the read used, so a later `cd` cannot make
+  // Refresh read one file and show another.
+  if (base === null) return { file, readPath: file }
+  return { file, readPath: isAbs(file) ? file : joinDir(base, file), cwd: base }
 }
 
 const hasDotDot = (p: string) => p.split('/').includes('..')
@@ -95,19 +85,22 @@ function lexicallyUnder(path: string, base: string): boolean {
 }
 
 /**
- * Whether an observed `cd`/`-chdir` directory may be auto-loaded from: it must resolve,
- * against the session directory `base`, to a directory lexically under `base`. A
- * relative directory with a `..` segment, or an absolute one elsewhere, is refused.
+ * The notice for an observed plan made in another directory, which the observer never
+ * loads. It names `/iac-diff <dir>/<file>` only when that path is relative, passes the
+ * prompt-path allowlist and stays lexically under the session directory `base`;
+ * otherwise it is generic.
  */
-function observedDirInside(dir: string, base: string | null): boolean {
-  if (base === null) return false
-  return lexicallyUnder(isAbs(dir) ? dir : joinDir(base, dir), base)
+function elsewhereNotice(dir: string, file: string, base: string | null): string {
+  const rel = isAbs(dir) || isAbs(file) ? null : promptPath(joinDir(dir, file))
+  const d = promptPath(dir)
+  if (rel === null || d === null || base === null || !lexicallyUnder(joinDir(base, rel), base)) return ELSEWHERE_NOTICE
+  return `plan was made in ${d} — run /iac-diff ${rel}`
 }
 
 /**
  * The terraform show runs for a binary plan. `terraform show` executes the provider
  * plugins under `.terraform` in its working directory, so it only ever runs in the
- * session directory (or the observed `dir`), or in a subdirectory of it. A relative
+ * session directory, or in a subdirectory of it. A relative
  * file with a directory part and no `..` segment (in the file or the joined run
  * directory) runs first as its base name from its own directory, where `.terraform`
  * usually is, then once in the original form. Anything else (an absolute path, a
@@ -408,9 +401,7 @@ export function register(on) {
       try {
         base = await $.session.cwd()
       } catch {}
-      const src = sourceOf(a, base)
-      if (src === null) return say(USAGE)
-      await load($, src)
+      await load($, sourceOf(a, base))
     }
     return show($)
   })
@@ -418,8 +409,8 @@ export function register(on) {
   // Observer only: returns whatever the chain produced, never denies.
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     const seen = typeof e.command === 'string' ? observedPlanFile(e.command) : null
-    // `dir` is relative to the session directory as it was before the command ran
-    // (a successful `cd` may move it), so read it first.
+    // The plan file (and a `dir`, for the notice) is relative to the session directory
+    // as it was before the command ran (a successful `cd` may move it), so read it first.
     let base: string | null = null
     if (seen && !seen.file.startsWith('-') && !(seen.dir ?? '').startsWith('-')) {
       try {
@@ -439,16 +430,25 @@ export function register(on) {
         try {
           $.ui.invalidate('ui.render')
         } catch {}
-      } else if (ok && seen && seen.dir !== undefined && !observedDirInside(seen.dir, base)) {
-        // terraform show would load providers from outside the session directory:
-        // read and run nothing, and say why (display only).
-        notice = clean(OUTSIDE_NOTICE)
+      } else if (ok && seen && seen.dir !== undefined) {
+        // The observer auto-loads only from the session directory: a plan made after a
+        // `cd` or with `-chdir` is never read or run, only named (display only). The
+        // notice wins over a stale error, and a newer generation drops any in-flight
+        // load so it cannot wipe the notice or restore a plan.
+        generation += 1
+        const hadError = error !== null
+        error = null
+        notice = clean(elsewhereNotice(seen.dir, seen.file, base))
+        if (hadError) {
+          try {
+            $.ui.status(statusText())
+          } catch {}
+        }
         try {
           $.ui.invalidate('ui.render')
         } catch {}
-      } else {
-        const src = ok && seen && !seen.file.startsWith('-') ? sourceOf(seen.file, base, seen.dir) : null
-        if (src !== null) void load($, { ...src, kind: seen!.kind })
+      } else if (ok && seen && !seen.file.startsWith('-')) {
+        void load($, { ...sourceOf(seen.file, base), kind: seen.kind })
       }
     } catch {}
     return result

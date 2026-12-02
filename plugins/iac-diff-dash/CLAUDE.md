@@ -9,15 +9,18 @@ for hosts that cannot draw a pane. Modelled on `plugins/pr-dash`.
   The only process the mod runs is `terraform show -json`, with the fixed argv
   `['terraform', 'show', '-json', <file>]`, at most twice per load.
 - `terraform show` executes provider plugins found under `.terraform` in its working
-  directory, so it may only run in the session directory, an observed `cd`/`-chdir`
-  directory lexically under it, or a subdirectory of one reached by a relative path
-  with no `..` segment. `lexicallyUnder` in `register.ts` is the one containment
-  check for all of these (no realpath: a symbolic link is not resolved). Users should
-  run `/iac-diff` only on plans from directories they trust.
-- The Bash observer (`observedPlanFile`) parses command text, so it only accepts a
-  simple command: after quote masking, a comment, `<<`, `||`, a backtick, `$(`,
-  `<(`/`>(` or a line continuation makes it return null. Keep it a safe miss; never
-  widen it to guess what the shell ran. `/iac-diff <file>` covers what it skips.
+  directory, so it may only run in the session directory or, for `/iac-diff` with a
+  relative path with no `..` segment, the plan's directory under it.
+  `lexicallyUnder` in `register.ts` is the one containment check (no realpath: a
+  symbolic link is not resolved). Users should run `/iac-diff` only on plans from
+  directories they trust.
+- The Bash observer (`observedPlanFile`) reads command text, not what the shell
+  executed. It returns null for a comment, `<<`, `||`, `$(…)`, a backtick, `${…}`,
+  `$'…'`/`$"…"`, process substitution or a line continuation, and it auto-loads only
+  from the session directory: a command with a `cd`/`-chdir` directory only shows a
+  notice naming `/iac-diff <dir>/<file>`. It is a convenience, not a record of what
+  ran: shell control flow can skip the plan step and the observer may still load an
+  existing file. Keep it a safe miss; never widen it to guess what the shell ran.
 - `hooks/lib/*.ts` are pure functions; only `register.ts` touches `$`.
 - The risk table lives only in `hooks/lib/risk.ts`; adapters live in
   `hooks/lib/adapters/`. `skills/iac-diff-status/references/plan-formats.md` is the
