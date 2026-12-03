@@ -1,0 +1,164 @@
+/* Injected by the Mac app into the deck views of a presentation (audience and next slide),
+ * never into the editor preview. It adds no bridge to native code.
+ *
+ * Stage mode: the audience window is a native borderless full-screen window, so the deck's
+ * Fullscreen API never engages and its `:root:fullscreen` rules (which hide deck chrome such
+ * as the sidebar tab and hidden-slide badges) never match. Stage mode copies those rules onto
+ * `html.remarp-stage` and toggles that class.
+ *
+ * cue() and notes() reuse the deck's own presenter logic so the Mac presenter window matches
+ * the HTML presenter view: the step cue under the arrows and the rich notes with ↓ marks.
+ */
+(function () {
+  'use strict';
+  if (window.__remarpPresenter) return;
+
+  var FULLSCREEN = /(:root|html)(?::fullscreen|:-webkit-full-screen)/g;
+  var seen = new WeakSet();
+
+  function mirror(owner) {
+    var rules;
+    try { rules = owner.cssRules; } catch (e) { return; } // a sheet the page cannot read
+    if (!rules) return;
+    var added = [];
+    for (var i = 0; i < rules.length; i++) {
+      var rule = rules[i];
+      if (typeof rule.selectorText === 'string') {
+        FULLSCREEN.lastIndex = 0;
+        if (FULLSCREEN.test(rule.selectorText)) added.push(rule.cssText.replace(FULLSCREEN, '$1.remarp-stage'));
+      } else if (rule.cssRules) {
+        mirror(rule); // @media, @supports
+      }
+    }
+    added.forEach(function (text) {
+      try { owner.insertRule(text, owner.cssRules.length); } catch (e) { /* a selector this engine rejects */ }
+    });
+  }
+
+  function scan() {
+    var sheets = document.styleSheets;
+    for (var i = 0; i < sheets.length; i++) {
+      if (!seen.has(sheets[i])) { seen.add(sheets[i]); mirror(sheets[i]); }
+    }
+  }
+
+  function framework() { return typeof deck !== 'undefined' ? deck : null; } // eslint-disable-line no-undef
+
+  // Chrome with no fullscreen rule of its own: the keyboard hint strip.
+  var chrome = document.createElement('style');
+  chrome.textContent = 'html.remarp-stage .nav-hint { display: none !important; }';
+  (document.head || document.documentElement).appendChild(chrome);
+
+  var staged = false;
+  function stage(value) {
+    staged = value === undefined ? !staged : !!value;
+    scan();
+    document.documentElement.classList.toggle('remarp-stage', staged);
+    var fw = framework();
+    if (fw && staged && fw.hideSidebar) fw.hideSidebar();
+    if (fw && fw.updateDeckScale) fw.updateDeckScale();
+    return staged;
+  }
+
+  // Decks may add stylesheets after load (workshop assets inject <link> from script).
+  document.addEventListener('load', function (e) {
+    if (e.target && e.target.sheet) scan();
+  }, true);
+  if (document.head) new MutationObserver(scan).observe(document.head, { childList: true });
+
+  function cue() {
+    var fw = framework();
+    if (!fw) return null;
+    var lang = document.documentElement.lang || '';
+    if (fw.getStepInfo && typeof stepCueText === 'function') { // eslint-disable-line no-undef
+      var info = fw.getStepInfo();
+      return { text: stepCueText(info, lang), more: !!(info && info.more && info.kind !== 'none'), // eslint-disable-line no-undef
+               step: info && Number.isFinite(info.cur) ? info.cur : (info && info.kind === 'none' ? 0 : null) };
+    }
+    // Older framework builds: the same reading as the workshop presenter-notes cueFor().
+    var ko = /^ko/i.test(lang), i = fw.currentSlide;
+    var fr = fw.fragmentState && fw.fragmentState[i];
+    if (fr && fr.fragments && fr.fragments.length && fr.currentIndex < fr.fragments.length - 1) {
+      var at = (fr.currentIndex + 1) + '/' + fr.fragments.length;
+      return { more: true, step: fr.currentIndex + 1, text: ko ? '→ 다음 항목 있음 (' + at + ')' : '→ more items (' + at + ')' };
+    }
+    var act = fw.slideActions && fw.slideActions[i];
+    if (act && typeof act.state === 'function') {
+      var st = null;
+      try { st = act.state(); } catch (e) { st = null; }
+      if (st && st.total >= 1) {
+        if (st.cur < st.total) {
+          return { more: true, step: st.cur, text: ko ? '↓ 다음 단계 있음 (지금 ' + st.cur + '/' + st.total + ')'
+                                        : '↓ more steps (now ' + st.cur + '/' + st.total + ')' };
+        }
+        return { more: false, step: st.total, text: ko ? '✓ 마지막 단계 (' + st.total + '/' + st.total + '), 누르면 다음 슬라이드'
+                                       : '✓ last step (' + st.total + '/' + st.total + '), the next press moves on' };
+      }
+    } else if (act && act.down) {
+      return { more: true, step: null, text: ko ? '↓ 이 장에 단계가 있음' : '↓ this slide has steps' };
+    }
+    var done = fr && fr.fragments && fr.fragments.length ? fr.currentIndex + 1 : 0;
+    return { more: false, step: done, text: ko ? '✓ 단계 없음, 누르면 다음 슬라이드' : '✓ no steps, the next press moves on' };
+  }
+
+  // The deck's renderer escapes the note text first, then adds its own markup.
+  function notes(text) {
+    var PV = window.PresenterView || (typeof PresenterView !== 'undefined' ? PresenterView : null); // eslint-disable-line no-undef
+    if (!text || !PV || !PV.prototype || typeof PV.prototype.renderRichNotes !== 'function') return null;
+    try {
+      var fw = framework();
+      var html = PV.prototype.renderRichNotes.call((fw && fw.presenterView) || { framework: fw }, text);
+      return typeof html === 'string' ? html : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /* Pen: the presenter draws on the slide preview and the deck's own DeckPen controller
+   * inks the audience slide. x and y arrive as 0..1 of this view's viewport (the preview is a
+   * snapshot of it); the pen model wants 0..1 of the slide box. */
+  var PEN_SIZES = { 1: 4, 2: 8, 3: 16 };
+  function penController() { return (window.DeckPen && window.DeckPen.controller) || null; }
+  function penState(c) {
+    return { active: !!c.active, mode: c.model.mode, color: c.model.effectiveColor(),
+             palette: (window.DeckPen.PALETTE || []).slice() };
+  }
+  function announce(c) { c.setLens(c.lens.x, c.lens.y, false); } // notifies listeners and redraws
+  function slidePoint(c, fx, fy) {
+    var deckEl = c.deckElement ? c.deckElement() : null;
+    if (!deckEl) return null;
+    var r = deckEl.getBoundingClientRect();
+    if (!(r.width > 0 && r.height > 0)) return null;
+    return { x: (fx * window.innerWidth - r.left) / r.width, y: (fy * window.innerHeight - r.top) / r.height,
+             aspect: r.width / r.height };
+  }
+  function pen(action, a, b) {
+    var c = penController();
+    if (!c) return null;
+    var m = c.model, slide = c.currentSlide();
+    switch (action) {
+      case 'mode':
+        m.end(); m.setMode(a);
+        if (c.active) announce(c); else c.setActive(true);
+        break;
+      case 'color': m.setColor(a); announce(c); break;
+      case 'clear': m.end(); m.clear(slide); c.redraw(); break;
+      case 'off': c.setActive(false); break;
+      case 'down': case 'move': case 'up': {
+        if (!c.active) break;
+        var p = slidePoint(c, a, b);
+        if (!p) break;
+        if (m.mode === 'magnifier') { c.setLens(p.x, p.y, action !== 'up'); break; }
+        if (action === 'up') m.end();
+        else if (m.mode === 'eraser') m.eraseAt(slide, p.x, p.y, (PEN_SIZES[m.size] || 8) * 2 / 1080, p.aspect);
+        else if (action === 'down') m.begin(slide, p.x, p.y);
+        else m.extend(p.x, p.y);
+        c.redraw(); c.schedule();
+        break;
+      }
+    }
+    return penState(c);
+  }
+
+  window.__remarpPresenter = { stage: stage, cue: cue, notes: notes, pen: pen };
+})();
