@@ -1,0 +1,89 @@
+"""app/compile.py: the only Python left at run time, a thin wrapper around the plugin compiler."""
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+APP = Path(__file__).resolve().parents[1] / "app"
+EXAMPLE = Path(__file__).with_name("example.remarp.md")
+NOTE = "발표자 전용 메모 🕒"
+
+
+def run(*args, stdin=None):
+    return subprocess.run([sys.executable, "-B", str(APP / "compile.py"), *args], input=stdin,
+                          capture_output=True, text=True, timeout=120)
+
+
+class Build(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.source, self.output = self.root / "source", self.root / "output"
+        self.source.mkdir()
+        self.output.mkdir()
+
+    def test_build_strips_notes_from_html(self):
+        shutil.copy(EXAMPLE, self.source / "deck.md")
+        proc = run("build", str(self.source), str(self.output), "deck.md")
+        self.assertEqual(proc.returncode, 0, proc.stderr[-800:])
+        lines = proc.stdout.strip().splitlines()
+        self.assertEqual(len(lines), 1, "stdout carries one JSON line; reports go to stderr")
+        reply = json.loads(lines[0])
+        self.assertEqual(reply["slides"][0]["notes"], NOTE)
+        self.assertEqual([s["title"] for s in reply["slides"]], ["발표 리허설", "공유와 편집"])
+        self.assertEqual(set(reply["slides"][0]), {"title", "body", "notes", "file", "span", "eol"})
+        html = (self.output / reply["html"]).read_text()
+        self.assertNotIn("발표자 전용 메모", html)
+
+    def test_build_failure_is_json_on_exit_1(self):
+        (self.source / "deck.md").write_text(
+            "---\nremarp: true\ntitle: x\ntheme:\n  source: ../x\n---\n\n## a\n")
+        proc = run("build", str(self.source), str(self.output), "deck.md")
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("error", json.loads(proc.stdout.strip().splitlines()[-1]))
+
+
+class Discover(unittest.TestCase):
+    def test_discover_lists_block_sources_with_the_compiler_rules(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            shutil.copy(EXAMPLE, folder / "02-second.md")
+            shutil.copy(EXAMPLE, folder / "01-first.remarp.md")
+            (folder / "_presentation.md").write_text("---\nremarp: true\n---\n")
+            (folder / "notes.md").write_text("# plain markdown, not Remarp\n")
+            proc = run("discover", str(folder))
+            self.assertEqual(proc.returncode, 0, proc.stderr[-800:])
+            names = json.loads(proc.stdout.strip().splitlines()[-1])["sources"]
+            self.assertEqual(names, ["01-first.remarp.md", "02-second.md"])
+
+
+class SpliceNotes(unittest.TestCase):
+    def splice(self, source, notes):
+        proc = run("splice-notes", stdin=json.dumps({"source": source, "notes": notes}))
+        self.assertEqual(proc.returncode, 0, proc.stderr[-800:])
+        return json.loads(proc.stdout.strip().splitlines()[-1])["source"]
+
+    def test_splice_replaces_existing_notes(self):
+        out = self.splice("## T\n\nbody\n\n:::notes\nold\n:::", "new")
+        self.assertIn(":::notes\nnew\n:::", out)
+        self.assertNotIn("old", out)
+        self.assertTrue(out.startswith("## T\n\nbody"))
+
+    def test_splice_ignores_notes_inside_code_fence(self):
+        fenced = "## T\n\n```\n:::notes\nfake\n:::\n```"
+        out = self.splice(fenced, "real")
+        self.assertIn(fenced, out, "a notes block inside a code fence is slide content")
+        self.assertTrue(out.endswith(":::notes\nreal\n:::"))
+
+    def test_splice_with_empty_notes_removes_the_block(self):
+        out = self.splice("## T\n\nbody\n\n:::notes\nold\n:::", "")
+        self.assertNotIn(":::notes", out)
+        self.assertIn("body", out)
+
+
+if __name__ == "__main__":
+    unittest.main()

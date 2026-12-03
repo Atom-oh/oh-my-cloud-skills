@@ -1,0 +1,78 @@
+//! Resource rules of the audience bundle (ported from the Python render tests).
+mod common;
+use std::collections::BTreeSet;
+use std::fs;
+
+use common::temp_dir;
+use remarp_core::build::{resource_files, strip_remote_imports, with_policy, POLICY};
+
+#[test]
+fn dynamically_loaded_scene_resources_are_collected() {
+    let folder = temp_dir("scene");
+    fs::write(folder.join("scene.js"),
+              "/* import('./example-only.js') */\nimport { paint } from './ink.js';\nnew URL('./layout.css', import.meta.url);\n").unwrap();
+    for name in ["ink.js", "layout.css", "icon.svg"] {
+        fs::write(folder.join(name), "").unwrap();
+    }
+    let html = "<script>import('./scene.js'); const item = {icon:'./icon.svg'};</script>";
+    let names: BTreeSet<String> = resource_files(&folder, &folder, html, false).unwrap().into_keys().collect();
+    let want: BTreeSet<String> = ["index.html", "scene.js", "ink.js", "layout.css", "icon.svg"].map(String::from).into();
+    assert_eq!(names, want);
+}
+
+#[test]
+fn embedded_notes_are_refused_unless_allowed() {
+    let folder = temp_dir("notes");
+    let html = r#"<template class="notes">private</template>"#;
+    let err = resource_files(&folder, &folder, html, false).unwrap_err();
+    assert!(err.contains(":::notes"), "{err}");
+    assert!(resource_files(&folder, &folder, html, true).is_ok());
+}
+
+#[test]
+fn remote_and_absolute_references_are_refused() {
+    let folder = temp_dir("remote");
+    for html in [r#"<img src="https://example.com/a.png">"#, r#"<link rel="stylesheet" href="/abs.css">"#] {
+        let err = resource_files(&folder, &folder, html, false).unwrap_err();
+        assert!(err.starts_with("오프라인 재생을 위해 리소스를 프로젝트 안에 저장하세요: "), "{err}");
+    }
+}
+
+#[test]
+fn a_missing_or_escaping_reference_is_refused() {
+    let folder = temp_dir("escape");
+    let err = resource_files(&folder, &folder, r#"<img src="missing.png">"#, false).unwrap_err();
+    assert_eq!(err, "리소스를 찾을 수 없습니다: missing.png");
+    assert!(resource_files(&folder, &folder, r#"<img src="../outside.png">"#, false).is_err());
+}
+
+#[test]
+fn css_urls_and_srcset_are_followed() {
+    let folder = temp_dir("css");
+    fs::create_dir_all(folder.join("img")).unwrap();
+    fs::write(folder.join("deck.css"), "body{background:url('img/bg.png')}").unwrap();
+    fs::write(folder.join("img/bg.png"), "x").unwrap();
+    fs::write(folder.join("small.png"), "x").unwrap();
+    fs::write(folder.join("big.png"), "x").unwrap();
+    let html = r#"<link rel="stylesheet" href="deck.css"><img srcset="small.png 1x, big.png 2x">"#;
+    let names: BTreeSet<String> = resource_files(&folder, &folder, html, false).unwrap().into_keys().collect();
+    assert!(names.contains("img/bg.png") && names.contains("small.png") && names.contains("big.png"), "{names:?}");
+}
+
+#[test]
+fn theme_css_web_font_imports_are_dropped() {
+    let folder = temp_dir("theme");
+    fs::create_dir_all(folder.join("common")).unwrap();
+    fs::write(folder.join("common/theme.css"),
+              "@import url('https://fonts.example/a.css');\n:root{--x:1}\n").unwrap();
+    let files = resource_files(&folder, &folder, r#"<link rel="stylesheet" href="./common/theme.css">"#, false).unwrap();
+    let css = String::from_utf8(files["common/theme.css"].clone()).unwrap();
+    assert!(!css.contains("fonts.example") && css.contains("--x"), "{css}");
+    assert_eq!(strip_remote_imports("<style>\n  @import url(\"http://x/y.css\");\nbody{}\n</style>"), "<style>\nbody{}\n</style>");
+}
+
+#[test]
+fn the_policy_goes_first_in_head() {
+    let html = with_policy("<html><head><title>t</title></head></html>");
+    assert!(html.starts_with(&format!(r#"<html><head><meta http-equiv="Content-Security-Policy" content="{POLICY}">"#)));
+}
