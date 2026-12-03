@@ -1,0 +1,300 @@
+// AppKit-only checks of the app's windows (no network, no compiled deck), run by scripts/build.sh.
+import AppKit
+
+var failures = 0
+
+/// Every split view under `view`, outermost first.
+@MainActor func splitViews(in view: NSView) -> [NSSplitView] {
+    ((view as? NSSplitView).map { [$0] } ?? []) + view.subviews.flatMap { splitViews(in: $0) }
+}
+func check(_ ok: Bool, _ what: String) {
+    print(ok ? "ok  " : "FAIL", what)
+    if !ok { failures += 1 }
+}
+func near(_ a: CGFloat, _ b: CGFloat, _ tolerance: CGFloat = 1) -> Bool { abs(a - b) <= tolerance }
+
+MainActor.assumeIsolated {
+    NSApplication.shared.setActivationPolicy(.accessory)
+    for key in ["NSWindow Frame remarp.main", "NSSplitView Subview Frames remarp.main.split"] {
+        UserDefaults.standard.removeObject(forKey: key)
+    }
+
+    // First launch: 85 % of the visible frame, centred.
+    let visible = NSRect(x: 0, y: 25, width: 2560, height: 1415)
+    let first = initialFrame(visible: visible)
+    check(near(first.width, 2176) && near(first.height, 1202.75), "initial frame is 85 % (\(first.size))")
+    check(near(first.midX, visible.midX) && near(first.midY, visible.midY), "initial frame is centred")
+    let small = initialFrame(visible: NSRect(x: 0, y: 0, width: 1000, height: 700))
+    check(small.width >= 960 - 0.5 && small.height >= 640 - 0.5, "initial frame keeps the 960 × 640 floor")
+
+    // A saved frame on an unplugged display comes back onto the main screen.
+    let main = NSRect(x: 0, y: 0, width: 2560, height: 1440)
+    let lost = repairedFrame(saved: NSRect(x: 3000, y: 200, width: 1600, height: 1000), screens: [main], main: main)
+    check(main.contains(lost), "an off-screen frame moves onto the main screen (\(lost))")
+    let huge = repairedFrame(saved: NSRect(x: 4000, y: 0, width: 5000, height: 3000), screens: [main], main: main)
+    check(main.contains(huge), "an oversized lost frame shrinks to fit")
+    let half = NSRect(x: 2000, y: 300, width: 1200, height: 800)
+    check(repairedFrame(saved: half, screens: [main], main: main) == half, "a frame partly on screen stays")
+
+    // The window: collapsed inspector, sidebar within its limits, empty state first.
+    let controller = MainWindowController()
+    controller.window?.setFrame(NSRect(x: 0, y: 0, width: 1600, height: 1000), display: true)
+    controller.window?.layoutIfNeeded()
+    check(controller.inspectorItem.isCollapsed, "the inspector starts collapsed")
+    let sidebar = controller.sidebarItem.viewController.view.frame.width
+    check((140...280).contains(sidebar), "the sidebar is 140…280 wide (\(sidebar))")
+    check(controller.isShowingEmptyState, "with no deck the empty state shows")
+    check(controller.window?.toolbar?.items.contains { $0.itemIdentifier == .present } == true, "the toolbar has Present")
+    check(controller.window?.frameAutosaveName == "remarp.main", "the window frame is remembered")
+
+    let status = StatusBar()
+    status.update(deck: nil, edited: false, position: 0)
+    check(status.pill.isHidden, "no deck, no state pill")
+
+    // Sidebar: one numbered row per slide, placeholders until images arrive, selection both ways.
+    let sample = try! Deck(["id": String(repeating: "a", count: 32), "title": "t", "generation": String(repeating: "b", count: 32),
+                            "entry": "/tmp/x/index.html", "editable": true, "version": 0,
+                            "slides": (1...3).map { ["title": "장 \($0)", "body": "", "notes": ""] }])
+    let list = SidebarViewController()
+    list.view.frame = NSRect(x: 0, y: 0, width: 200, height: 600)
+    var picked: [Int] = []
+    list.onSelect = { picked.append($0) }
+    list.load(sample)
+    check(list.table.numberOfRows == 3, "one sidebar row per slide")
+    check(list.image(at: 1) == nil, "rows show a placeholder before their thumbnail")
+    list.setImage(NSImage(size: NSSize(width: 320, height: 180)), at: 1)
+    check(list.image(at: 1) != nil, "a thumbnail lands in its row")
+    list.select(2)
+    check(list.table.selectedRow == 2 && picked.isEmpty, "select(_:) moves the selection without calling back")
+    list.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+    check(picked == [0], "choosing a row calls onSelect")
+
+    // Stage: the slide keeps 16:9 inside the stage, centred, with an inset.
+    let wide = fitted(aspect: NSSize(width: 16, height: 9), in: NSRect(x: 0, y: 0, width: 1000, height: 800), inset: 24)
+    check(near(wide.width, 952) && near(wide.height, 535.5) && near(wide.midX, 500) && near(wide.midY, 400),
+          "a tall stage fits the slide to its width (\(wide))")
+    let narrow = fitted(aspect: NSSize(width: 16, height: 9), in: NSRect(x: 0, y: 0, width: 400, height: 800), inset: 24)
+    check(near(narrow.width, 352) && near(narrow.height, 198), "a narrow stage fits too (\(narrow.size))")
+    let flat = fitted(aspect: NSSize(width: 16, height: 9), in: NSRect(x: 0, y: 0, width: 1600, height: 400), inset: 24)
+    check(near(flat.height, 352) && near(flat.width, 625.78), "a flat stage fits the slide to its height (\(flat.size))")
+
+    // Stage | notes: the divider moves and is remembered for the next window.
+    UserDefaults.standard.removeObject(forKey: "NSSplitView Subview Frames remarp.main.stage")
+    let one = MainWindowController()
+    one.window?.setFrame(NSRect(x: 0, y: 0, width: 1600, height: 1000), display: true)
+    one.show(sample)
+    one.window?.contentView?.layoutSubtreeIfNeeded()
+    let rows = one.stageSplit
+    check(rows.frame.height > 600, "stage and notes fill the deck area (\(Int(rows.frame.height)))")
+    rows.setPosition(520, ofDividerAt: 0)
+    one.window?.contentView?.layoutSubtreeIfNeeded()
+    check(near(rows.arrangedSubviews[0].frame.height, 520), "the stage/notes divider moves")
+    RunLoop.main.run(until: Date().addingTimeInterval(0.3)) // NSSplitView saves its autosave frames asynchronously
+    let two = MainWindowController()
+    two.window?.setFrame(NSRect(x: 0, y: 0, width: 1600, height: 1000), display: true)
+    two.show(sample)
+    two.window?.contentView?.layoutSubtreeIfNeeded()
+    check(near(two.stageSplit.arrangedSubviews[0].frame.height, 520, 2), "the divider position is remembered (\(two.stageSplit.arrangedSubviews[0].frame.height))")
+    check(one.notesPane.sizeLabel.stringValue == "\(Settings.noteSize)px", "the notes pane shows the note size")
+
+    // Editing: what counts as an unsaved edit, and what the size field accepts.
+    var sized = sample
+    sized.sizes = ["1": 30, "all": 24]
+    var buffer = EditBuffer(deck: sized, index: 1)
+    check(!buffer.isEdited && buffer.size == "30", "a fresh buffer is not edited and shows the slide's size")
+    buffer.notes = "새 노트"
+    check(buffer.isEdited, "changing notes is an edit")
+    buffer = EditBuffer(deck: sized, index: 1)
+    buffer.allSlides = true
+    check(buffer.size == "24" && !buffer.isEdited, "switching to the whole deck shows the deck size, not an edit")
+    for (value, ok) in [("9", false), ("abc", false), ("97", false), ("", true), ("30", true), ("10", true), ("96", true)] {
+        buffer.size = value
+        check((buffer.validationError() == nil) == ok, "size \"\(value)\" is \(ok ? "accepted" : "refused")")
+    }
+    buffer.size = "9"
+    check(buffer.validationError() == "글자 크기는 10~96px 사이의 정수입니다.", "the size message matches")
+
+    // A presentation-only deck cannot be edited.
+    var readOnly = sample
+    readOnly.editable = false
+    let inspector = InspectorViewController()
+    inspector.load(EditBuffer(deck: readOnly, index: 0), editable: false)
+    check(!inspector.saveButton.isEnabled && !inspector.suggestButton.isEnabled, "Save and Suggest are off for a presentation-only deck")
+    check(!inspector.source.isEditable && !inspector.notes.isEditable, "its text is read-only")
+    let viewer = MainWindowController()
+    viewer.show(readOnly)
+    check(viewer.toolbar.editorItem?.isEnabled == false, "the toolbar Edit item is off")
+    check(viewer.toolbar.editorItem?.toolTip == "발표 전용 덱입니다. 원본(.md)이나 프로젝트 폴더를 가져오면 편집할 수 있습니다.",
+          "its tooltip says how to edit")
+    let writer = MainWindowController()
+    writer.show(sample)
+    writer.showSlide(1)
+    check(writer.inspector.buffer?.index == 1 && !writer.hasUnsavedEdits, "the inspector follows the slide with no edits")
+    writer.inspector.notes.string = "바뀐 노트"
+    writer.inspector.textDidChange(Notification(name: NSText.didChangeNotification, object: writer.inspector.notes))
+    check(writer.hasUnsavedEdits && writer.status.info.stringValue.hasSuffix("편집됨"), "typing marks the deck edited")
+
+    // Final review fixes. Dialogs are answered by the check instead of shown.
+    var asked: [String] = []
+    Dialogs.answer = { title in asked.append(title); return false }
+
+    // (3) Toolbar validation must not switch Edit back on for a presentation-only deck.
+    viewer.window?.toolbar?.validateVisibleItems()
+    RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+    check(viewer.toolbar.editorItem?.isEnabled == false, "Edit stays off after toolbar validation")
+    let idle = MainWindowController()
+    idle.window?.toolbar?.validateVisibleItems()
+    let presentItem = idle.window?.toolbar?.items.first { $0.itemIdentifier == .present }
+    check(presentItem?.isEnabled == false, "Present is off with no deck")
+
+    // (2) A suggestion applies only to the slide it was asked for.
+    writer.showSlide(1)
+    let ask = writer.suggestionTarget(toNotes: true)
+    writer.showSlide(0)
+    let before = writer.inspector.notes.string
+    check(!writer.apply(ask, text: "다른 장의 제안"), "a suggestion for another slide is refused")
+    check(writer.inspector.notes.string == before, "the current slide's notes are untouched")
+    writer.showSlide(1)
+    check(writer.apply(ask, text: "제안된 노트") && writer.inspector.notes.string == "제안된 노트", "it applies to its own slide")
+    writer.revertEdits()
+    writer.suggesting = true
+    writer.showSlide(0)
+    check(!writer.inspector.suggestButton.isEnabled, "Suggest stays off while a suggestion is running")
+    writer.suggesting = false
+
+    // (5) An invalid text size can be discarded, so quitting is never blocked.
+    writer.showSlide(1)
+    writer.inspector.sizeField.stringValue = "9"
+    writer.inspector.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+    Dialogs.answer = { title in asked.append(title); return true } // choose "discard"
+    var discarded: Bool?
+    Task { discarded = await writer.saveIfNeeded() }
+    RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+    check(discarded == true && !writer.hasUnsavedEdits, "an invalid size can be discarded")
+
+    // (4) Present twice in a row starts one attempt, not two.
+    Dialogs.answer = { title in asked.append(title); return false }
+    asked = []
+    let twice = MainWindowController()
+    twice.show(sample)
+    twice.present(nil)
+    twice.present(nil)
+    RunLoop.main.run(until: Date().addingTimeInterval(1.5))
+    check(asked.filter { $0.contains("발표") }.count == 1, "a double Present makes one attempt (\(asked))")
+
+    // Drag and drop: what a drop opens, and who receives it.
+    let dir = FileManager.default.temporaryDirectory
+    check(ImportController.dropTarget([dir.appendingPathComponent("deck.html")]) == dir.appendingPathComponent("deck.html"), "a dropped .html opens")
+    check(ImportController.dropTarget([dir.appendingPathComponent("a.txt"), dir.appendingPathComponent("b.remarp.md")])?.lastPathComponent == "b.remarp.md",
+          "the first openable file of a drop is used")
+    check(ImportController.dropTarget([dir]) == dir, "a dropped folder opens as a project")
+    check(ImportController.dropTarget([URL(string: "https://example.com/deck.html")!])?.scheme == "https", "a dropped web link opens as a URL")
+    check(ImportController.dropTarget([dir.appendingPathComponent("photo.png"), URL(string: "ftp://x/y")!]) == nil, "nothing else is accepted")
+    let dropWindow = MainWindowController()
+    check(dropWindow.window is MainWindow && MainWindow.dragTypes.contains(.fileURL) && MainWindow.dragTypes.contains(.URL),
+          "the main window accepts files and links")
+    check(dropWindow.stage.deckView.registeredDraggedTypes.isEmpty && dropWindow.notesPane.notes.registeredDraggedTypes.isEmpty,
+          "the deck and notes views leave drops to the window")
+
+    // Presenter window: both dividers, pen strokes on the preview, notes that follow ↓.
+    for name in ["remarp.presenter.split", "remarp.presenter.previews"] {
+        UserDefaults.standard.removeObject(forKey: "NSSplitView Subview Frames \(name)")
+    }
+    let session = PresentationController(entry: URL(fileURLWithPath: "/tmp/a/b/public/index.html"),
+                                         address: URL(string: "about:blank")!, slides: []) {}
+    // Where the windows go. One display in presenter mode is a rehearsal, as in PowerPoint: the
+    // presenter view in front, the audience screen behind it (P or 화면 맞바꾸기 shows the audience).
+    typealias P = PresentationController
+    check(P.plan(external: true, presenter: true, swap: false) == .split, "two displays: presenter and audience apart")
+    check(P.plan(external: true, presenter: false, swap: false) == .audience, "two displays, presenter off: audience only")
+    check(P.plan(external: false, presenter: true, swap: false) == .rehearsal, "one display: the presenter view is shown")
+    check(P.plan(external: false, presenter: true, swap: true) == .audience, "one display, swapped: the audience screen")
+    check(P.plan(external: false, presenter: false, swap: false) == .audience, "one display, presenter off: audience only")
+    let window = session.presenter
+    window.setFrame(NSRect(x: 0, y: 0, width: 1200, height: 800), display: true)
+    window.orderBack(nil)
+    func relayout() { window.contentView!.layoutSubtreeIfNeeded() }
+    relayout()
+    let all = splitViews(in: window.contentView!)
+    guard let rows = all.first(where: { !$0.isVertical }), let sides = all.first(where: { $0.isVertical }) else {
+        print("FAIL missing split views (\(all.count))"); exit(1)
+    }
+    check(rows.frame.height > 500, "slides/notes split fills the window (\(Int(rows.frame.height)))")
+    // Nothing saved yet: the next slide and the notes start with real room.
+    session.applyDefaultDividers(); relayout()
+    let firstLeft = sides.arrangedSubviews[0].frame.width, firstTop = rows.arrangedSubviews[0].frame.height
+    check(abs(firstLeft / sides.frame.width - 0.62) < 0.03, "current/next start at about 62:38 (\(Int(firstLeft)) of \(Int(sides.frame.width)))")
+    check(abs(firstTop / rows.frame.height - 0.6) < 0.03, "slides/notes start at about 60:40 (\(Int(firstTop)) of \(Int(rows.frame.height)))")
+    for target in [CGFloat(150), rows.frame.height - 150] {
+        rows.setPosition(target, ofDividerAt: 0); relayout()
+        let top = rows.arrangedSubviews[0].frame.height
+        check(abs(top - target) <= 1, "slides/notes divider at \(Int(target)) -> \(Int(top))")
+    }
+    rows.setPosition(rows.frame.height - 150, ofDividerAt: 0); relayout()
+    for target in [CGFloat(300), sides.frame.width - 300] {
+        sides.setPosition(target, ofDividerAt: 0); relayout()
+        let left = sides.arrangedSubviews[0].frame.width
+        check(abs(left - target) <= 1, "current/next divider at \(Int(target)) -> \(Int(left))")
+    }
+
+    // A stroke on the current-slide preview becomes pen calls in 0..1 of the snapshot.
+    let pad = session.current
+    pad.image = NSImage(size: NSSize(width: 1600, height: 900), flipped: false) { r in NSColor.gray.setFill(); r.fill(); return true }
+    var calls: [(String, CGFloat, CGFloat)] = []
+    pad.onPen = { calls.append(($0, $1, $2)) }
+    @MainActor func mouse(_ type: NSEvent.EventType, _ fx: CGFloat, _ fy: CGFloat) -> NSEvent {
+        let r = pad.imageRect // flipped: fy from the top
+        let inWindow = pad.convert(NSPoint(x: r.minX + fx * r.width, y: r.minY + fy * r.height), to: nil)
+        return NSEvent.mouseEvent(with: type, location: inWindow, modifierFlags: [], timestamp: 0,
+                                  windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+    }
+    pad.mouseDown(with: mouse(.leftMouseDown, 0.25, 0.25))
+    check(calls.isEmpty, "with the pen off, a click sends nothing")
+    pad.penOn = true
+    pad.mouseDown(with: mouse(.leftMouseDown, 0.25, 0.25))
+    pad.mouseDragged(with: mouse(.leftMouseDragged, 0.5, 0.5))
+    pad.mouseUp(with: mouse(.leftMouseUp, 0.75, 0.6))
+    let shape = calls.map { "\($0.0)(\(String(format: "%.2f", $0.1)),\(String(format: "%.2f", $0.2)))" }
+    print("     pen calls:", shape.joined(separator: " "))
+    check(calls.map { $0.0 } == ["down", "move", "up"], "down, move and up reach the pen")
+    check(calls.count == 3 && abs(calls[0].1 - 0.25) < 0.01 && abs(calls[0].2 - 0.25) < 0.01 &&
+          abs(calls[2].1 - 0.75) < 0.01 && abs(calls[2].2 - 0.6) < 0.01, "points are fractions of the snapshot, y from the top")
+    // Notes follow ↓: rendered deck notes (NOTES_HTML, from PresenterCheck) or a fixture in the
+    // deck renderer's shape. Three ↓ marks; the slide has two steps.
+    let mark = "<span class=\"fsi-step-mark\">↓</span>"
+    let fixture = "<div class=\"fsi-notes-lead\">🎬 [2min]</div>세 단계로 일해요.\(mark)<br>먼저 접수.\(mark)<br>" +
+        "다음은 분류.\(mark)<br>마지막은 배송.<div class=\"fsi-notes-meta\">[요약]<br>• 요약</div>"
+    let html = ProcessInfo.processInfo.environment["NOTES_HTML"].flatMap { try? String(contentsOfFile: $0, encoding: .utf8) } ?? fixture
+    let notes = NotesView(); notes.frame = NSRect(x: 0, y: 0, width: 500, height: 120)
+    window.contentView!.addSubview(notes)
+    func lit(_ done: @escaping (String) -> Void) {
+        notes.evaluateJavaScript("Array.from(document.querySelectorAll('mark.rp-now')).map(m => m.textContent).join('|')") { v, _ in done(v as? String ?? "?") }
+    }
+    let cases: [(Int?, Bool, String, String)] = [
+        (0, false, "세 단계", "step 0 lights the intro"),
+        (1, false, "먼저 접수", "step 1 lights the text after the first ↓"),
+        (2, true, "다음은 분류", "the last step lights the rest, including what follows the extra ↓"),
+    ]
+    func run(_ i: Int) {
+        guard i < cases.count else {
+            notes.follow(nil, last: false)
+            lit { v in check(v.isEmpty, "nil clears the highlight"); print(failures == 0 ? "PASS" : "FAILED \(failures)"); exit(failures == 0 ? 0 : 1) }
+            return
+        }
+        let (step, last, want, what) = cases[i]
+        notes.follow(step, last: last)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            lit { v in
+                print("     step \(step.map(String.init) ?? "nil") last=\(last): \(v.prefix(90))")
+                var ok = v.contains(want) && !v.contains("[요약]") && !v.contains("🎬")
+                if i == 2 && html == fixture { ok = ok && v.contains("마지막은 배송") }
+                if i == 0 && html == fixture { ok = ok && !v.contains("먼저") }
+                check(ok, what); run(i + 1)
+            }
+        }
+    }
+    notes.show(html, size: 20)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { run(0) }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 20) { print("FAIL timeout"); exit(1) }
+    NSApplication.shared.run()
+}

@@ -1,0 +1,83 @@
+import AppKit
+
+extension NSToolbarItem.Identifier {
+    static let importDeck = Self("remarp.import")
+    static let recent = Self("remarp.recent")
+    static let openURL = Self("remarp.openURL")
+    static let editor = Self("remarp.editor")
+    static let presenterMode = Self("remarp.presenterMode")
+    static let present = Self("remarp.present")
+}
+
+/// The unified toolbar. Its items send `DeckActions` down the responder chain.
+@MainActor final class MainToolbar: NSObject, NSToolbarDelegate {
+    let toolbar = NSToolbar(identifier: "remarp.main")
+    let recentMenu = NSMenu(title: "최근 작업본")
+    let presenterMode = NSPopUpButton()
+    private(set) var editorItem: NSToolbarItem?
+
+    override init() {
+        super.init()
+        toolbar.delegate = self
+        toolbar.displayMode = .iconAndLabel
+        toolbar.allowsUserCustomization = false
+        presenterMode.addItems(withTitles: ["자동 발표자 모드", "전체 화면만"])
+        presenterMode.selectItem(at: UserDefaults.standard.bool(forKey: "presenterOff") ? 1 : 0)
+        presenterMode.target = self
+        presenterMode.action = #selector(modeChanged)
+    }
+
+    /// Whether Present opens the presenter window on the other display.
+    var presenterEnabled: Bool { presenterMode.indexOfSelectedItem == 0 }
+    @objc private func modeChanged() { UserDefaults.standard.set(!presenterEnabled, forKey: "presenterOff") }
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [.toggleSidebar, .importDeck, .openURL, .recent, .flexibleSpace, .editor, .presenterMode, .present]
+    }
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        toolbarDefaultItemIdentifiers(toolbar) + [.space]
+    }
+
+    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,
+                 willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        switch id {
+        case .importDeck:
+            return button(id, "가져오기", "plus", #selector(DeckActions.importDeck(_:)), "원본, 빌드한 HTML 또는 프로젝트 폴더 가져오기 (⌘O)")
+        case .openURL:
+            return button(id, "URL 열기", "link", #selector(DeckActions.openURL(_:)), "웹에 올린 덱의 주소로 발표 (⇧⌘O)")
+        case .recent:
+            let item = NSMenuToolbarItem(itemIdentifier: id)
+            item.label = "최근 작업본"
+            item.image = NSImage(systemSymbolName: "clock", accessibilityDescription: "최근 작업본")
+            item.menu = recentMenu
+            item.showsIndicator = true
+            return item
+        case .editor:
+            let item = button(id, "편집", "sidebar.right", #selector(DeckActions.toggleEditor(_:)), "편집 패널 보이기/숨기기 (⌥⌘I)")
+            editorItem = item
+            return item
+        case .presenterMode:
+            let item = NSToolbarItem(itemIdentifier: id)
+            item.label = "발표 방식"
+            item.view = presenterMode
+            return item
+        case .present:
+            let item = button(id, "발표 시작", "play.fill", #selector(DeckActions.present(_:)), "현재 슬라이드부터 발표 (⌥⌘P). 처음부터는 ⇧⌥⌘P")
+            return item
+        default:
+            return nil
+        }
+    }
+
+    private func button(_ id: NSToolbarItem.Identifier, _ label: String, _ symbol: String, _ action: Selector,
+                        _ tip: String) -> NSToolbarItem {
+        let item = NSToolbarItem(itemIdentifier: id)
+        item.label = label
+        item.paletteLabel = label
+        item.toolTip = tip
+        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+        item.isBordered = true
+        item.action = action
+        return item
+    }
+}

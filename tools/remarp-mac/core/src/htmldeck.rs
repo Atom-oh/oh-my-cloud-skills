@@ -1,0 +1,76 @@
+//! Built Remarp HTML: find its source, or read titles and notes from the page itself.
+use std::path::Path;
+use std::sync::OnceLock;
+
+use regex::Regex;
+use serde_json::{json, Value};
+
+use crate::build::{page_references, resource_files, strip_remote_imports, unescape_html, with_policy, Files};
+
+macro_rules! regex {
+    ($pattern:expr) => {{
+        static CELL: OnceLock<Regex> = OnceLock::new();
+        CELL.get_or_init(|| Regex::new($pattern).expect("valid pattern"))
+    }};
+}
+
+pub const NOT_REMARP: &str = "Remarp로 만든 HTML이 아닙니다. Remarp 원본(.md)이나 빌드한 Remarp HTML을 선택하세요.";
+
+pub fn is_remarp_html(text: &str) -> bool {
+    regex!(r#"<meta name="generator" content="remarp""#).is_match(text)
+}
+
+/// The `remarp-source` file name the compiler wrote into the page, if any.
+pub fn source_name(text: &str) -> Option<String> {
+    regex!(r#"<meta name="remarp-source" content="([^"/\\]+\.md)""#).captures(text).map(|c| c[1].to_string())
+}
+
+/// A project build writes beside its sources; a single-file build defaults to <source dir>/slides.
+pub fn find_source(html: &Path, name: &str) -> Option<std::path::PathBuf> {
+    let dir = html.parent()?;
+    [Some(dir), dir.parent()].into_iter().flatten().map(|d| d.join(name)).find(|p| p.is_file())
+}
+
+/// Titles and the compiler's 1-based `presenterNotes` of a built deck.
+pub fn html_slides(text: &str) -> Result<Value, String> {
+    let starts: Vec<regex::Match> = regex!(r#"<div class="slide(?:\s[^"]*)?"[^>]*\bdata-remarp-id="s(\d+)""#).find_iter(text).collect();
+    if starts.is_empty() {
+        return Err("발표할 슬라이드가 없습니다.".into());
+    }
+    let mut notes = std::collections::HashMap::new();
+    if let Some(block) = regex!(r"(?s)const presenterNotes = \{(.*?)\n\s*\};").captures(text) {
+        for c in regex!(r#"(?m)^\s*(\d+):\s*("(?:[^"\\]|\\.)*")\s*,?\s*$"#).captures_iter(&block[1]) {
+            if let (Ok(n), Ok(Value::String(note))) = (c[1].parse::<usize>(), serde_json::from_str(&c[2])) {
+                notes.insert(n.saturating_sub(1), note);
+            }
+        }
+    }
+    let mut slides = Vec::new();
+    for (i, start) in starts.iter().enumerate() {
+        let end = starts.get(i + 1).map_or(text.len(), |m| m.start());
+        let title = regex!(r"(?s)<h[1-3]\b[^>]*>(.*?)</h[1-3]>")
+            .captures(&text[start.end()..end])
+            .map(|c| unescape_html(&regex!(r"<[^>]+>").replace_all(&c[1], "")).trim().to_string())
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| format!("슬라이드 {}", i + 1));
+        let note = notes.get(&i).map(|n: &String| n.trim().to_string()).unwrap_or_default();
+        slides.push(json!({"title": title, "body": "", "notes": note, "file": "", "span": null, "eol": "\n"}));
+    }
+    Ok(Value::Array(slides))
+}
+
+/// Package a built deck as it is, for presenting without its source.
+pub fn static_package(path: &Path, text: &str) -> Result<(Files, Value), String> {
+    let folder = path.parent().ok_or("폴더를 찾을 수 없습니다.")?;
+    let page = with_policy(&strip_remote_imports(text));
+    Ok((resource_files(folder, folder, &page, true)?, html_slides(text)?))
+}
+
+/// What the app needs to check and show a fetched page: is it Remarp, its slides and notes,
+/// and the files it refers to.
+pub fn read_html(text: &str) -> Result<Value, String> {
+    let remarp = is_remarp_html(text);
+    let slides = if remarp { html_slides(text).unwrap_or_else(|_| json!([])) } else { json!([]) };
+    let (local, remote) = page_references(text);
+    Ok(json!({"remarp": remarp, "slides": slides, "local": local, "remote": remote}))
+}

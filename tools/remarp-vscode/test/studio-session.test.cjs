@@ -43,7 +43,7 @@ function makeDoc(file,text){const d={fileName:file,uri:uri(file),text,version:1,
 async function waitFor(type,after=0){for(let n=0;n<200;n++){const m=messages.slice(after).find(m=>m.type===type);if(m)return m;await new Promise(r=>setTimeout(r,10));}throw new Error(`No ${type}: ${JSON.stringify(messages.map(({frameHtml,...m})=>m))}`);}
 async function open(){const d=makeDoc(path.join(root,'deck.remarp.md'),source);fs.writeFileSync(d.fileName,'OLD DISK SOURCE');const session=new StudioSession(uri(path.resolve(__dirname,'..')),d,compiler);sessions.push(session);return {session,d,built:await waitFor('compiled')};}
 async function send(session,message){received(message);await session.messages;}
-beforeEach(()=>{configValues={};root=fs.mkdtempSync(path.join(os.tmpdir(),'studio-session-'));docs=new Map();changes=[];messages=[];applies=[];diffs=[];sessions=[];clipboard='';listening=true;attempts=[];revealed=[];panels=[];vscode.workspace.isTrusted=true;});
+beforeEach(()=>{configValues={};root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'studio-session-')));docs=new Map();changes=[];messages=[];applies=[];diffs=[];sessions=[];clipboard='';listening=true;attempts=[];revealed=[];panels=[];vscode.workspace.isTrusted=true;});
 afterEach(async()=>{sessions.forEach(s=>s.dispose());await new Promise(r=>setTimeout(r,20));fs.rmSync(root,{recursive:true,force:true});});
 test('Studio compiles unsaved snapshots without saving or touching published output',async()=>{
     const {d,built}=await open();assert.equal(fs.readFileSync(d.fileName,'utf8'),'OLD DISK SOURCE');
@@ -55,7 +55,7 @@ test('Studio builds when the system temporary directory sits behind a symlink (t
     const real=fs.mkdtempSync(path.join(os.tmpdir(),'studio-realtmp-')),link=real+'-link',saved=process.env.TMPDIR;
     fs.symlinkSync(real,link);process.env.TMPDIR=link;
     try{const {built}=await open();assert.equal(built.manifest.slides[0].title,'Compare options');}
-    finally{if(saved===undefined)delete process.env.TMPDIR;else process.env.TMPDIR=saved;sessions.forEach(s=>s.dispose());await new Promise(r=>setTimeout(r,20));fs.rmSync(link,{force:true});fs.rmSync(real,{recursive:true,force:true});}
+    finally{if(saved===undefined)delete process.env.TMPDIR;else process.env.TMPDIR=saved;sessions.forEach(s=>s.dispose());await new Promise(r=>setTimeout(r,20));fs.unlinkSync(link);fs.rmSync(real,{recursive:true,force:true});}
 });
 test('single field change targets owned source, creates one WorkspaceEdit and leaves disk untouched',async()=>{
     const {session,d,built}=await open(), from=messages.length;

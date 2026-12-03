@@ -1,0 +1,57 @@
+import Foundation
+
+/// Speaker-note edits for decks the app cannot write back (a built HTML deck or a URL), kept in
+/// this Mac like the browser presenter keeps them in localStorage. The authored note is never
+/// changed. Each edit remembers the note it replaced and applies only while the deck still has
+/// that note, so a rebuilt deck never shows notes meant for different slides.
+enum NoteOverrides {
+    static var store: UserDefaults = .standard
+    private static let key = "noteOverrides"
+
+    /// The deck's identity: the page address without query or fragment, the built HTML file it
+    /// was imported from (each import is a new working copy), or else the working copy.
+    static func deckKey(_ deck: Deck) -> String {
+        if let url = deck.remote, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            parts.query = nil; parts.fragment = nil
+            return "url:" + (parts.string ?? url.absoluteString)
+        }
+        if let origin = deck.origin { return "file:" + origin }
+        return "deck:" + deck.id
+    }
+
+    private static var entries: [String: [String: [String]]] {
+        get { store.dictionary(forKey: key) as? [String: [String: [String]]] ?? [:] }
+        set { store.set(newValue, forKey: key) }
+    }
+
+    private static func authored(_ deck: Deck, _ index: Int) -> String? {
+        deck.slides.indices.contains(index) ? deck.slides[index].notes : nil
+    }
+
+    /// The note to show and present: the edit when one applies, else the authored note.
+    static func text(for deck: Deck, at index: Int) -> String {
+        guard let original = authored(deck, index) else { return "" }
+        if let entry = entries[deckKey(deck)]?[String(index)], entry.count == 2, entry[0] == original { return entry[1] }
+        return original
+    }
+
+    static func isEdited(_ deck: Deck, at index: Int) -> Bool {
+        authored(deck, index).map { text(for: deck, at: index) != $0 } ?? false
+    }
+
+    /// Store `text` as the note of slide `index`; nil or the authored text removes the edit.
+    static func set(_ text: String?, for deck: Deck, at index: Int) {
+        guard let original = authored(deck, index) else { return }
+        var decks = entries
+        var slides = decks[deckKey(deck)] ?? [:]
+        if let text = text, text != original { slides[String(index)] = [original, text] }
+        else { slides.removeValue(forKey: String(index)) }
+        decks[deckKey(deck)] = slides.isEmpty ? nil : slides
+        entries = decks
+    }
+
+    /// The deck's slides with the edits applied, for the presenter window.
+    static func slides(of deck: Deck) -> [Slide] {
+        deck.slides.indices.map { var slide = deck.slides[$0]; slide.notes = text(for: deck, at: $0); return slide }
+    }
+}

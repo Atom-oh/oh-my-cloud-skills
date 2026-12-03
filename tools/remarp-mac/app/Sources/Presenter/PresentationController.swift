@@ -1,0 +1,434 @@
+import AppKit
+import WebKit
+import CoreGraphics
+import Darwin
+
+final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } }
+
+@MainActor final class PresentationController: NSObject, NSWindowDelegate {
+    let audience = AudienceWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
+    let presenter = makeWindow("발표자", 860, 620)
+    let player = DeckView(presenting: true), next = DeckView(presenting: true)
+    let current = PenPad(), box = NotesBox(), time = label("00:00:00", 26), position = label("")
+    var notes: NotesView { box.notes }
+    let cue = label("", 15), sizeLabel = label("")
+    let previews = NSSplitView(), split = NSSplitView()
+    let entry: URL, address: URL
+    var slides: [Slide]
+    /// A note edited here: the main window saves it (source or an edit on this Mac).
+    var onEditNote: ((Int, String?) -> Void)?
+    var clock = SessionClock()
+    var timer: Timer?, monitor: Any?
+    var presenterEnabled = true
+    /// The slide the session opens on.
+    var startSlide = 0
+    var lease: FileHandle?
+    var swap = false, busy = false, capturing = false
+    var slideIndex = -1, nextIndex = -2, nextLoaded = false
+    var presses = 0 // ↓/→ presses on this slide, when the deck does not report its step
+    var finish: (() -> Void)?
+    var ended = false
+    var noteSize: Int { Settings.noteSize }
+    let pause = NSButton()
+    // Pen tools, in the deck's DeckPen mode names. Segment 0 turns the pen off.
+    let penModes = [("끄기", ""), ("레이저", "laser"), ("펜", "pen"), ("형광펜", "highlighter"),
+                    ("지우개", "eraser"), ("돋보기", "magnifier")]
+    let penTool = NSSegmentedControl(), penColor = NSSegmentedControl()
+    var penPalette = ["#e53935", "#fdd835", "#43a047", "#1e88e5", "#ffffff", "#000000"]
+    init(entry: URL, address: URL, slides: [Slide], finish: @escaping () -> Void) {
+        self.entry = entry; self.address = address; self.slides = slides; self.finish = finish
+        super.init()
+        audience.isReleasedWhenClosed = false
+        audience.backgroundColor = .black
+        audience.level = .screenSaver
+        audience.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        audience.contentView = player
+        presenter.delegate = self
+        presenter.minSize = NSSize(width: 640, height: 480)
+        // Current | next: a second divider sets how wide each preview is; both positions are remembered.
+        previews.isVertical = true; previews.dividerStyle = .thick
+        previews.addArrangedSubview(current); previews.addArrangedSubview(next)
+        previews.autosaveName = "remarp.presenter.previews"
+        for view in [current, next] as [NSView] {
+            view.widthAnchor.constraint(greaterThanOrEqualToConstant: 120).isActive = true
+        }
+        current.onPen = { [weak self] action, x, y in self?.pen(action, x, y) }
+        let slidesPane = NSView(), caption = label("현재 슬라이드  /  다음 슬라이드"), tools = penToolbar()
+        for view in [caption, tools, previews] as [NSView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            slidesPane.addSubview(view)
+        }
+        NSLayoutConstraint.activate([
+            caption.leadingAnchor.constraint(equalTo: slidesPane.leadingAnchor),
+            caption.centerYAnchor.constraint(equalTo: tools.centerYAnchor),
+            tools.leadingAnchor.constraint(equalTo: caption.trailingAnchor, constant: 16),
+            tools.trailingAnchor.constraint(lessThanOrEqualTo: slidesPane.trailingAnchor),
+            tools.topAnchor.constraint(equalTo: slidesPane.topAnchor, constant: 4),
+            previews.topAnchor.constraint(equalTo: tools.bottomAnchor, constant: 6),
+            previews.leadingAnchor.constraint(equalTo: slidesPane.leadingAnchor),
+            previews.trailingAnchor.constraint(equalTo: slidesPane.trailingAnchor),
+            previews.bottomAnchor.constraint(equalTo: slidesPane.bottomAnchor, constant: -4),
+            previews.heightAnchor.constraint(greaterThanOrEqualToConstant: 100),
+        ])
+        // Drag the divider to trade slide previews for note space; the position is remembered.
+        split.isVertical = false; split.dividerStyle = .thick
+        split.addArrangedSubview(slidesPane)
+        split.addArrangedSubview(pane("발표자 노트", box, least: 60, accessory: box.controls))
+        box.onSave = { [weak self] index, text in
+            guard let self = self, self.slides.indices.contains(index) else { return }
+            self.slides[index].notes = text
+            if index == self.slideIndex { self.showNotes(index) }
+            self.onEditNote?(index, text)
+        }
+        split.autosaveName = "remarp.presenter.split"
+        let prev = NSButton(title: "이전", target: self, action: #selector(previous))
+        let forward = NSButton(title: "다음", target: self, action: #selector(advance))
+        pause.title = "일시정지"; pause.target = self; pause.action = #selector(toggle)
+        let switcher = NSButton(title: "화면 맞바꾸기", target: self, action: #selector(exchange))
+        let chrome = NSButton(title: "덱 메뉴 숨김 (⌘F)", target: self, action: #selector(toggleStage))
+        let close = NSButton(title: "발표 종료", target: self, action: #selector(stop))
+        let smaller = NSButton(title: "A−", target: self, action: #selector(smallerNotes))
+        let larger = NSButton(title: "A+", target: self, action: #selector(largerNotes))
+        smaller.toolTip = "노트 글자 작게 (⌘−)"; larger.toolTip = "노트 글자 크게 (⌘+)"
+        // Explicit constraints: the split view takes all height the rows leave, so its divider can move.
+        let top = stack([time, position, pause, label("   노트 글자"), smaller, sizeLabel, larger])
+        let buttons = stack([prev, forward, switcher, chrome, close])
+        for row in [top, buttons] { row.setHuggingPriority(.required, for: .vertical) }
+        split.setContentHuggingPriority(.init(1), for: .vertical)
+        let content = NSView()
+        presenter.contentView = content
+        for view in [top, split, buttons, cue] as [NSView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            content.addSubview(view)
+            view.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16).isActive = true
+            view.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -16).isActive = true
+        }
+        NSLayoutConstraint.activate([
+            split.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
+            top.topAnchor.constraint(equalTo: content.topAnchor, constant: 16),
+            split.topAnchor.constraint(equalTo: top.bottomAnchor, constant: 10),
+            buttons.topAnchor.constraint(equalTo: split.bottomAnchor, constant: 10),
+            cue.topAnchor.constraint(equalTo: buttons.bottomAnchor, constant: 6),
+            cue.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -14),
+        ])
+        showNoteSize()
+    }
+    func penToolbar() -> NSView {
+        penTool.segmentCount = penModes.count
+        for (i, mode) in penModes.enumerated() { penTool.setLabel(mode.0, forSegment: i) }
+        penTool.selectedSegment = 0
+        penTool.target = self; penTool.action = #selector(choosePenTool)
+        penTool.toolTip = "현재 슬라이드 미리보기에 그리면 청중 화면에 그려집니다 (O 펜, I 형광펜, U 지우개, Y 돋보기, C 지우기, Esc 끄기)"
+        penColor.segmentCount = penPalette.count
+        penColor.trackingMode = .selectOne
+        penColor.target = self; penColor.action = #selector(choosePenColor)
+        paintSwatches()
+        let clear = NSButton(title: "모두 지우기", target: self, action: #selector(clearInk))
+        let row = stack([label("펜"), penTool, penColor, clear])
+        row.setHuggingPriority(.required, for: .vertical)
+        return row
+    }
+    func paintSwatches() {
+        for (i, hex) in penPalette.enumerated() where i < penColor.segmentCount {
+            let color = NSColor(hex: hex) ?? .systemRed
+            penColor.setImage(NSImage(size: NSSize(width: 14, height: 14), flipped: false) { rect in
+                color.setFill(); NSColor.gray.setStroke()
+                let dot = NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1)); dot.fill(); dot.stroke(); return true
+            }, forSegment: i)
+            penColor.setWidth(26, forSegment: i)
+        }
+    }
+    /// Call the deck's pen through app/presenter.js and mirror its state in the toolbar.
+    func pen(_ action: String, _ a: Any = NSNull(), _ b: Any = NSNull()) {
+        player.callAsyncJavaScript("return window.__remarpPresenter ? __remarpPresenter.pen(action, a, b) : null",
+                                   arguments: ["action": action, "a": a, "b": b], in: nil, in: .page) { [weak self] result in
+            guard let self = self, !self.ended else { return }
+            guard let state = (try? result.get()) as? [String: Any] else {
+                if action == "mode" { Dialogs.alert("이 덱에는 펜 기능이 없습니다.", "Remarp 덱의 deck-pen.js가 필요합니다.") }
+                self.showPen(active: false, mode: "", color: 0); return
+            }
+            if let palette = state["palette"] as? [String], !palette.isEmpty, palette != self.penPalette {
+                self.penPalette = palette; self.penColor.segmentCount = palette.count; self.paintSwatches()
+            }
+            self.showPen(active: state["active"] as? Bool == true, mode: state["mode"] as? String ?? "",
+                         color: state["color"] as? Int ?? 0)
+        }
+        if action == "up" { capture(after: 0.15) } // show the deck's ink without waiting for the timer
+    }
+    func showPen(active: Bool, mode: String, color: Int) {
+        penTool.selectedSegment = active ? (penModes.firstIndex { $0.1 == mode } ?? 0) : 0
+        penColor.selectedSegment = color
+        current.penOn = active
+        current.drawsInk = mode != "eraser" && mode != "magnifier"
+        current.inkColor = penPalette.indices.contains(color) ? NSColor(hex: penPalette[color]) ?? .systemRed : .systemRed
+        current.needsDisplay = true
+    }
+    @objc func choosePenTool() {
+        let mode = penModes[max(penTool.selectedSegment, 0)].1
+        if mode.isEmpty { pen("off") } else { pen("mode", mode) }
+    }
+    @objc func choosePenColor() { pen("color", penColor.selectedSegment) }
+    @objc func clearInk() { pen("clear") }
+    func capture(after delay: TimeInterval = 0) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            // The live preview needs no snapshot.
+            guard let self = self, !self.ended, !self.capturing, self.current.liveView == nil else { return }
+            self.capturing = true
+            let config = WKSnapshotConfiguration()
+            config.snapshotWidth = 880
+            self.player.takeSnapshot(with: config) { [weak self] image, _ in
+                self?.current.image = image; self?.capturing = false
+            }
+        }
+    }
+    /// A split pane: a caption above content that fills the rest of the pane.
+    func pane(_ caption: String, _ body: NSView, least: CGFloat, accessory: NSView? = nil) -> NSView {
+        let box = NSView(), title: NSView = accessory.map { stack([label(caption), $0]) } ?? label(caption)
+        for view in [title, body] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            box.addSubview(view)
+        }
+        NSLayoutConstraint.activate([
+            title.topAnchor.constraint(equalTo: box.topAnchor, constant: 6),
+            title.leadingAnchor.constraint(equalTo: box.leadingAnchor),
+            body.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 6),
+            body.leadingAnchor.constraint(equalTo: box.leadingAnchor),
+            body.trailingAnchor.constraint(equalTo: box.trailingAnchor),
+            body.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -4),
+            body.heightAnchor.constraint(greaterThanOrEqualToConstant: least),
+        ])
+        return box
+    }
+    /// The generation's data.json to hold while presenting a working copy; none for a URL deck.
+    static func leaseFile(for entry: URL) -> URL? {
+        guard entry.isFileURL else { return nil }
+        return entry.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("data.json")
+    }
+
+    func start() {
+        clock = SessionClock()
+        // The audience screen starts without deck chrome, as the HTML deck does in fullscreen.
+        let stage = "deck.hideSidebar(); window.__remarpPresenter && __remarpPresenter.stage(true)"
+        let opening = startSlide > 0 ? "; deck.showSlide(\(startSlide), false)" : ""
+        player.onReady = { [weak self] in self?.player.evaluateJavaScript(stage + opening) }
+        next.onReady = { [weak self] in
+            self?.next.evaluateJavaScript(stage)
+            self?.nextLoaded = true; self?.nextIndex = -2
+        }
+        next.open(address)
+        // A shared lease on the generation keeps the core from removing it while we present.
+        if let metadata = Self.leaseFile(for: entry) {
+            lease = try? FileHandle(forReadingFrom: metadata)
+            if let lease = lease { _ = flock(lease.fileDescriptor, LOCK_SH) }
+        }
+        player.open(address)
+        NotificationCenter.default.addObserver(self, selector: #selector(arrange),
+            name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        arrange()
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self = self else { return event }
+            return self.handlesKey(event) ? nil : event
+        }
+        let t = Timer(timeInterval: 0.4, target: self, selector: #selector(tick), userInfo: nil, repeats: true)
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+    }
+    /// Presenter shortcuts. Keys typed into the note editor stay there.
+    func handlesKey(_ event: NSEvent) -> Bool {
+            if event.windowNumber == presenter.windowNumber, presenter.firstResponder is NSText { return false }
+            let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+            switch (event.keyCode, mods) {
+            case (3, []), (3, [.command]): self.toggleStage()                       // F, ⌘F
+            case (24, [.command]), (24, [.command, .shift]): self.largerNotes()     // ⌘= ⌘+
+            case (27, [.command]): self.smallerNotes()                              // ⌘−
+            case (31, []): self.pen("mode", "pen")                                  // O
+            case (34, []): self.pen("mode", "highlighter")                          // I
+            case (32, []): self.pen("mode", "eraser")                               // U
+            case (16, []): self.pen("mode", "magnifier")                            // Y
+            case (8, []): self.pen("clear")                                         // C
+            case (53, _): if self.current.penOn { self.pen("off") } else { self.stop() }
+            case (124, _), (49, _), (121, _): self.advance()
+            case (123, _), (116, _): self.previous()
+            case (35, _): self.togglePresenterView()                                  // P
+            case (125, _): self.navigate("down")
+            case (126, _): self.navigate("up")
+            default: return false
+            }
+            return true
+    }
+    @objc func arrange() {
+        let screens = NSScreen.screens
+        guard let first = screens.first else { presenter.orderOut(nil); return }
+        presenter.orderOut(nil)
+        func displayID(_ screen: NSScreen) -> CGDirectDisplayID {
+            (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
+        }
+        let home = screens.first { CGDisplayIsBuiltin(displayID($0)) != 0 } ?? first
+        let external = screens.first { $0 != home && CGDisplayIsInMirrorSet(displayID($0)) == 0 }
+        let target = (swap ? home : external) ?? home
+        audience.setFrame(target.frame, display: true)
+        switch Self.plan(external: external != nil, presenter: presenterEnabled, swap: swap) {
+        case .split:
+            showAudienceSlide()
+            audience.level = .screenSaver
+            audience.orderFrontRegardless()
+            let control = (swap ? external : home) ?? home
+            presenter.setFrame(control.visibleFrame.insetBy(dx: 16, dy: 16), display: true)
+            applyDefaultDividers()
+            presenter.makeKeyAndOrderFront(nil)
+        case .rehearsal:
+            // Only the presenter window is on screen. The live audience deck moves into its
+            // current-slide preview: a hidden window would stop rendering it.
+            audience.orderOut(nil)
+            current.showLive(player)
+            presenter.setFrame(home.visibleFrame, display: true)
+            applyDefaultDividers()
+            presenter.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        case .audience:
+            showAudienceSlide()
+            audience.level = .screenSaver
+            audience.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        }
+    }
+    enum Plan { case split, rehearsal, audience }
+    /// Divider positions before the presenter moved them: current/next 62:38, slides/notes 60:40.
+    func applyDefaultDividers() {
+        presenter.contentView?.layoutSubtreeIfNeeded()
+        func saved(_ split: NSSplitView) -> Bool {
+            UserDefaults.standard.object(forKey: "NSSplitView Subview Frames \(split.autosaveName ?? "")") != nil
+        }
+        if !saved(previews) { previews.setPosition((previews.bounds.width * 0.62).rounded(), ofDividerAt: 0) }
+        if !saved(split) { split.setPosition((split.bounds.height * 0.6).rounded(), ofDividerAt: 0) }
+    }
+    /// Put the deck back on the audience screen after a rehearsal showed it in the preview.
+    private func showAudienceSlide() {
+        guard current.liveView != nil else { return }
+        current.showLive(nil)
+        audience.contentView = player
+        capture()
+    }
+    /// P: presenter view on or off. On one display it flips between the presenter view and the
+    /// audience screen, so a rehearsal can always come back.
+    func togglePresenterView() {
+        if NSScreen.screens.count > 1 { presenterEnabled.toggle() }
+        else if presenterEnabled { swap.toggle() }
+        else { presenterEnabled = true; swap = false }
+        arrange()
+    }
+    /// Two displays: presenter and audience apart. One display in presenter mode is a rehearsal,
+    /// as in PowerPoint: the presenter view in front. Swapping (or presenter mode off) shows the
+    /// audience screen.
+    nonisolated static func plan(external: Bool, presenter: Bool, swap: Bool) -> Plan {
+        guard presenter else { return .audience }
+        if external { return .split }
+        return swap ? .audience : .rehearsal
+    }
+    func navigate(_ action: String) {
+        presses = max(0, presses + (action == "down" || action == "next" ? 1 : -1))
+        player.evaluateJavaScript("typeof deck !== 'undefined' && deck.handleNavigationAction('\(action)')") { [weak self] _, _ in
+            self?.tick() // show the new step cue without waiting for the timer
+        }
+    }
+    @objc func previous() { navigate("prev") }
+    @objc func advance() { navigate("next") }
+    @objc func exchange() { swap.toggle(); arrange() }
+    @objc func toggle() { clock.toggle(); pause.title = clock.paused ? "계속" : "일시정지" }
+    @objc func toggleStage() {
+        let flip = "window.__remarpPresenter ? __remarpPresenter.stage() : null"
+        player.evaluateJavaScript(flip)
+    }
+    func showNoteSize() { sizeLabel.stringValue = "\(noteSize)px" }
+    func setNoteSize(_ size: Int) {
+        Settings.noteSize = size
+        box.resize(size); showNoteSize()
+    }
+    @objc func smallerNotes() { setNoteSize(Settings.steppedNoteSize(noteSize, by: -1)) }
+    @objc func largerNotes() { setNoteSize(Settings.steppedNoteSize(noteSize, by: 1)) }
+    /// Render notes with the deck's presenter renderer (↓ marks, summary and sources below).
+    func showNotes(_ index: Int) {
+        if box.isEditing && box.index != index { box.save() }
+        let text = slides.indices.contains(index) ? slides[index].notes : ""
+        box.index = index; box.text = text
+        guard !text.isEmpty else { notes.show("<p class=\"empty\">이 슬라이드에는 노트가 없습니다.</p>", size: noteSize); return }
+        player.callAsyncJavaScript("return window.__remarpPresenter ? __remarpPresenter.notes(text) : null",
+                                   arguments: ["text": text], in: nil, in: .page) { [weak self] result in
+            guard let self = self, !self.ended, self.slideIndex == index else { return }
+            let rich = (try? result.get()) as? String
+            self.notes.show(rich ?? NotesView.escape(text), size: self.noteSize)
+        }
+    }
+    func showCue(_ value: Any?) {
+        guard let info = value as? [String: Any], let text = info["text"] as? String else { cue.isHidden = true; return }
+        cue.isHidden = false
+        if cue.stringValue != text { cue.stringValue = text }
+        cue.textColor = info["more"] as? Bool == true ? .systemOrange : .systemGreen
+    }
+    @objc func tick() {
+        let s = Int(clock.elapsed.components.seconds)
+        time.stringValue = String(format: "%02d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
+        guard presenter.isVisible, !busy, !ended else { return }
+        busy = true
+        let probe = "[deck.currentSlide, deck.nextVisibleIndex(deck.currentSlide,1), deck.totalSlides, " +
+                    "window.__remarpPresenter ? __remarpPresenter.cue() : null]"
+        player.evaluateJavaScript(probe) { [weak self] value, _ in
+            guard let self = self else { return }
+            self.busy = false
+            guard !self.ended, let info = value as? [Any], info.count == 4,
+                  let i = info[0] as? Int, let n = info[1] as? Int, let total = info[2] as? Int else { return }
+            if self.slideIndex != i {
+                self.slideIndex = i
+                self.position.stringValue = "\(i + 1) / \(total)"
+                self.presses = 0
+                self.showNotes(i)
+            }
+            self.showCue(info[3])
+            // The notes follow ↓: highlight and scroll to what to say at this step.
+            let cueInfo = info[3] as? [String: Any]
+            self.notes.follow(cueInfo?["step"] as? Int ?? self.presses, last: cueInfo?["more"] as? Bool == false)
+            if n != self.nextIndex && self.nextLoaded {
+                self.nextIndex = n; self.next.isHidden = n < 0
+                if n >= 0 { self.next.evaluateJavaScript("deck.showSlide(\(n),false)") }
+            }
+            self.capture()
+        }
+    }
+    func windowShouldClose(_ sender: NSWindow) -> Bool { stop(); return false }
+    @objc func stop() {
+        guard !ended else { return }
+        ended = true
+        timer?.invalidate()
+        if let monitor = monitor { NSEvent.removeMonitor(monitor) }
+        NotificationCenter.default.removeObserver(self)
+        presenter.orderOut(nil); audience.orderOut(nil)
+        player.stopLoading(); next.stopLoading()
+        try? lease?.close(); lease = nil
+        finish?(); finish = nil
+    }
+}
+
+// Small builders for the presenter window.
+@MainActor private func makeWindow(_ title: String, _ width: CGFloat, _ height: CGFloat) -> NSWindow {
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height),
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+    window.title = title
+    window.isReleasedWhenClosed = false
+    window.center()
+    return window
+}
+
+@MainActor private func label(_ text: String, _ size: CGFloat = 13) -> NSTextField {
+    let field = NSTextField(labelWithString: text)
+    field.font = .systemFont(ofSize: size)
+    field.lineBreakMode = .byTruncatingTail
+    return field
+}
+
+@MainActor private func stack(_ views: [NSView], vertical: Bool = false) -> NSStackView {
+    let s = NSStackView(views: views)
+    s.orientation = vertical ? .vertical : .horizontal
+    s.alignment = vertical ? .leading : .centerY
+    s.spacing = 10
+    return s
+}

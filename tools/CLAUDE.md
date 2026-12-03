@@ -1,13 +1,13 @@
 # tools/
 
-Repository development tools. Use the existing `remarp-vscode/` TypeScript project;
-do not scaffold application directories or unrelated host configuration. Maintain
+Repository development tools. Keep the Mac app and VS Code extension in their owning tool directories. Maintain
 English documentation, preserving literal syntax and example content.
 
 ## Contents
 
 | Directory | Purpose |
 |-----------|---------|
+| `remarp-mac/` | Native macOS editor, presenter and sharing service |
 | `remarp-vscode/` | VSCode extension for Remarp slide preview and visual editing |
 
 ## Remarp VSCode Extension
