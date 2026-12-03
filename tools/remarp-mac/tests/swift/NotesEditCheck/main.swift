@@ -1,0 +1,125 @@
+// Editing speaker notes in the notes pane and the presenter window. A Markdown deck saves the
+// note into its source; a built HTML deck or a URL keeps it as an override in this Mac, as the
+// browser presenter keeps it in localStorage. Run by scripts/check.sh:
+//   notes-edit-check <deck.remarp.md> <built deck.html>
+import AppKit
+
+var failures = 0
+func check(_ ok: Bool, _ what: String) {
+    print(ok ? "ok  " : "FAIL", what)
+    if !ok { failures += 1 }
+}
+
+MainActor.assumeIsolated {
+    NSApplication.shared.setActivationPolicy(.accessory)
+    let suite = "remarp.notes-edit-check.\(UUID().uuidString)"
+    NoteOverrides.store = UserDefaults(suiteName: suite)!
+    var asked: [String] = []
+    // Opening an HTML deck tells the user it is presenting-only; that notice is expected.
+    Dialogs.answer = { title in if !title.contains("발표 전용") { asked.append(title) }; return false }
+    let main = MainWindowController()
+    let opener = ImportController(main: main)
+    let markdown = URL(fileURLWithPath: CommandLine.arguments[1])
+    let html = URL(fileURLWithPath: CommandLine.arguments[2])
+
+    @MainActor func shownNotes() async -> String {
+        for _ in 0..<40 {
+            if let text = try? await main.notesPane.notes.evaluateJavaScript("document.body.innerText") as? String,
+               !text.isEmpty { return text }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        return ""
+    }
+    @MainActor func waitReady() async {
+        for _ in 0..<80 where !main.stage.isReady { try? await Task.sleep(nanoseconds: 100_000_000) }
+        try? await Task.sleep(nanoseconds: 400_000_000)
+    }
+    @MainActor func type(_ text: String) {
+        main.notesPane.box.beginEditing()
+        main.notesPane.box.editor.string = text
+    }
+
+    Task { @MainActor in
+        // (1) A built HTML deck: the edit is an override, shown at once, kept on reopen, revertible.
+        await opener.open(html)
+        await waitReady()
+        guard let deck = main.deck, !deck.editable else { check(false, "the HTML deck opens read-only"); exit(1) }
+        let authored = deck.slides[0].notes
+        check(main.notesPane.box.editButton.isEnabled, "the notes pane offers editing for an HTML deck")
+        main.notesPane.box.beginEditing()
+        check(main.notesPane.box.isEditing && main.notesPane.box.editor.string == authored,
+              "editing starts from the slide's note text")
+        main.notesPane.box.editor.string = "고친 노트입니다.↓\n다음 말."
+        main.notesPane.box.save()
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        check(!main.notesPane.box.isEditing, "saving leaves edit mode")
+        check(NoteOverrides.text(for: deck, at: 0) == "고친 노트입니다.↓\n다음 말.", "the edit is stored for this deck")
+        check((await shownNotes()).contains("고친 노트입니다"), "the notes pane shows the edited note")
+        check(!main.notesPane.box.editedLabel.isHidden && !main.notesPane.box.revertButton.isHidden,
+              "the pane says the note was edited on this Mac and offers the original")
+
+        type("취소할 글")
+        main.notesPane.box.cancel()
+        check(NoteOverrides.text(for: deck, at: 0) == "고친 노트입니다.↓\n다음 말.", "cancel keeps the saved edit")
+
+        await opener.open(markdown)
+        await waitReady()
+        await opener.open(html)
+        await waitReady()
+        check((await shownNotes()).contains("고친 노트입니다"), "the edit is still there after opening the deck again")
+
+        main.notesPane.box.revert()
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        check(NoteOverrides.text(for: deck, at: 0) == authored && !NoteOverrides.isEdited(deck, at: 0),
+              "reverting shows the authored note again")
+        check(main.notesPane.box.revertButton.isHidden, "nothing to revert afterwards")
+
+        // An override whose authored note changed since is ignored, so notes never drift from slides.
+        NoteOverrides.set("오래된 편집", for: deck, at: 0)
+        var changed = deck
+        changed.slides[0].notes = "새로 쓴 원본"
+        check(NoteOverrides.text(for: changed, at: 0) == "새로 쓴 원본", "an edit of an older note is not applied")
+
+        // (2) A Markdown deck: the edit is saved into the source file.
+        await opener.open(markdown)
+        await waitReady()
+        guard let md = main.deck, md.editable else { check(false, "the Markdown deck opens editable"); exit(1) }
+        let before = md.generation
+        type("소스에 저장되는 노트.↓\n둘째.")
+        main.notesPane.box.save()
+        for _ in 0..<100 where main.deck?.generation == before { try? await Task.sleep(nanoseconds: 100_000_000) }
+        await waitReady()
+        check(main.deck?.slides[0].notes == "소스에 저장되는 노트.↓\n둘째.", "the note is saved into the deck")
+        check(!NoteOverrides.isEdited(main.deck!, at: 0), "no override is kept for a Markdown deck")
+        check(asked.isEmpty, "no dialog appears (\(asked))")
+
+        // (3) The presenter window: its edit goes through the same path and keys go to the editor.
+        let current = main.deck!
+        var received: (Int, String?)?
+        let session = PresentationController(entry: current.entry, address: current.entry,
+                                             slides: current.slides) { }
+        session.onEditNote = { index, text in received = (index, text) }
+        session.showNotes(0)
+        session.slideIndex = 0
+        session.box.beginEditing()
+        check(session.box.editor.string == current.slides[0].notes, "the presenter editor starts from the note")
+        session.presenter.makeFirstResponder(session.box.editor)
+        let space = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                     windowNumber: session.presenter.windowNumber, context: nil, characters: " ",
+                                     charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49)!
+        check(!session.handlesKey(space), "space types into the note instead of advancing the slide")
+        session.box.editor.string = "발표 중에 고친 노트"
+        session.box.save()
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        check(received?.0 == 0 && received?.1 == "발표 중에 고친 노트", "the presenter hands the edit to the main window")
+        check(session.slides[0].notes == "발표 중에 고친 노트", "the presenter shows the edit at once")
+        session.presenter.makeFirstResponder(nil)
+        check(session.handlesKey(space), "space advances again after editing")
+
+        UserDefaults.standard.removePersistentDomain(forName: suite)
+        print(failures == 0 ? "PASS" : "FAILED \(failures)")
+        exit(failures == 0 ? 0 : 1)
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 90) { print("FAIL timeout"); exit(1) }
+    NSApplication.shared.run()
+}
