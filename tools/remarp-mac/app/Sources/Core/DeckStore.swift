@@ -10,6 +10,8 @@ protocol DeckStore {
     func recent() async throws -> [RecentItem]
     func importDeck(at url: URL) async throws -> Deck
     func open(id: String) async throws -> Deck
+    /// Rebuild the working copy from the file it was imported from, keeping its id.
+    func reload(id: String) async throws -> Deck
     func save(_ deck: Deck, index: Int, body: String, notes: String, size: String, allSlides: Bool) async throws -> Deck
     func delete(id: String) async throws
     func address(for deck: Deck) async throws -> URL
@@ -31,6 +33,10 @@ final class LocalDeckStore: DeckStore {
 
     func open(id: String) async throws -> Deck {
         try Deck(await CoreBridge.call("open", ["id": id]))
+    }
+
+    func reload(id: String) async throws -> Deck {
+        try Deck(await CoreBridge.call("reload", ["id": id]))
     }
 
     func save(_ deck: Deck, index: Int, body: String, notes: String, size: String, allSlides: Bool) async throws -> Deck {

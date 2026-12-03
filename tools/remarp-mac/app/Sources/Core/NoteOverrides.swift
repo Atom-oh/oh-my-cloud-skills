@@ -15,7 +15,7 @@ enum NoteOverrides {
             parts.query = nil; parts.fragment = nil
             return "url:" + (parts.string ?? url.absoluteString)
         }
-        if let origin = deck.origin { return "file:" + origin }
+        if !deck.origin.isEmpty { return "file:" + deck.origin }
         return "deck:" + deck.id
     }
 

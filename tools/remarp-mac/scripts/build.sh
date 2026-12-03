@@ -54,7 +54,24 @@ tar -xOf "$archive" pyyaml-6.0.3/LICENSE > "$vendor/yaml/LICENSE"
 mkdir -p "$vendor/remarp/scripts" "$vendor/remarp/assets"
 cp "$compiler"/scripts/{remarp_to_slides,remarp_studio,archify_icons}.py "$vendor/remarp/scripts/"
 cp "$compiler"/assets/*.js "$compiler"/assets/*.css "$vendor/remarp/assets/"
+# The compiler finds these by paths relative to its own file: scene modules three levels up
+# (../../line-art-scene/assets) and the icon library beside its skill folder (icons/).
+mkdir -p "$vendor/line-art-scene/assets"
+cp ../../plugins/aws-content-plugin/skills/line-art-scene/assets/*.js \
+   ../../plugins/aws-content-plugin/skills/line-art-scene/assets/*.css "$vendor/line-art-scene/assets/"
+cp -R "$compiler/icons" "$vendor/remarp/icons"
 cp ../../LICENSE "$vendor/remarp/LICENSE"
+# Bundle check: the bundled compile.py, not the checkout's, builds a deck that uses a line-art
+# scene and AWS icons, and both reach the deck's common/ folder.
+smoke="$(mktemp -d)"
+cp ../../plugins/aws-content-plugin/skills/line-art-scene/templates/scene-example.remarp.md "$smoke/deck.md"
+python3 -B "$dest/Contents/Resources/app/compile.py" build "$smoke" "$smoke/out" deck.md > "$smoke/reply.json"
+for need in common/line-art-scene/ink.js common/line-art-scene/flowscene.js \
+            common/aws-icons/services/Arch_AWS-Lambda_48.svg common/aws-icons/groups/AWS-Cloud_32.svg; do
+    [[ -f "$smoke/out/$need" ]] || { echo "bundle check: $need missing from a bundled build" >&2; exit 1; }
+done
+echo "bundle check: scene modules and AWS icons resolve from the bundled compiler"
+rm -rf "$smoke"
 codesign --force --sign - "$dest"
 codesign --verify --strict "$dest"
 echo "Mac executable (bytes)"

@@ -23,6 +23,11 @@ Task {
 
         let saved = try await store.save(deck, index: 1, body: "## 바뀐 제목", notes: "", size: "", allSlides: false)
         check(saved.generation != deck.generation && saved.slides[1].title == "바뀐 제목", "save rebuilds")
+        check(deck.origin.hasSuffix("example.remarp.md") && !deck.edited, "import records the origin, not edited")
+        check(saved.edited, "a save marks the copy edited")
+        let reloaded = try await store.reload(id: deck.id)
+        check(reloaded.id == deck.id && reloaded.generation != saved.generation, "reload keeps the id with a new generation")
+        check(!reloaded.edited && reloaded.slides[1].title == deck.slides[1].title, "reload replaces the app edit with the original")
         do {
             _ = try await store.save(deck, index: 1, body: "## 늦은 편집", notes: "", size: "", allSlides: false)
             check(false, "a stale save is refused")

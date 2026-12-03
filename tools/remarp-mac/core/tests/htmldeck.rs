@@ -122,3 +122,20 @@ fn read_html_lists_slides_and_references() {
     let plain = remarp_core::htmldeck::read_html("<html><head></head><body>x</body></html>").unwrap();
     assert_eq!(plain["remarp"], false);
 }
+
+#[test]
+fn reload_of_a_presenting_only_html_picks_up_the_changed_page() {
+    let lib = library("html-reload");
+    let dir = project("html-reload");
+    let html = compile(&dir.join("deck.md"), &dir.join("out/share"));
+    fs::remove_file(dir.join("deck.md")).unwrap();
+    let deck = lib.import_path(&html).unwrap();
+    assert_eq!(deck["editable"], false);
+    assert_eq!(deck["origin"], html.to_string_lossy().as_ref());
+    fs::write(&html, read(&html).replace("로컬에서 편집", "HTML에서 바꾼 항목")).unwrap();
+    let reloaded = lib.reload(deck["id"].as_str().unwrap()).unwrap();
+    assert_eq!(reloaded["id"], deck["id"]);
+    assert_eq!(reloaded["editable"], false);
+    assert!(read(&entry(&reloaded)).contains("HTML에서 바꾼 항목"));
+    assert!(reloaded["notice"].as_str().unwrap().contains("deck.md"));
+}

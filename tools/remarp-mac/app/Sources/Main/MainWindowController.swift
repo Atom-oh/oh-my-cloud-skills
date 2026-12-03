@@ -30,6 +30,7 @@ import AppKit
     var onImport: (() -> Void)?
     var onRecent: ((String) -> Void)?
     var onOpenURL: (() -> Void)?
+    var onReload: (() -> Void)?
     var onNoteSize: ((Int) -> Void)?
     /// A save produced a new generation (the coordinator refreshes thumbnails and recent).
     var onSaved: ((Deck) -> Void)?
@@ -472,6 +473,10 @@ import AppKit
 
     func importDeck(_ sender: Any?) { onImport?() }
     func openURL(_ sender: Any?) { onOpenURL?() }
+    func reloadDeck(_ sender: Any?) {
+        guard deck != nil, session == nil else { NSSound.beep(); return }
+        onReload?()
+    }
     func openRecentDeck(_ sender: Any?) {
         guard let view = sender as? NSView else { return }
         toolbar.recentMenu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.bounds.height + 4), in: view)
@@ -533,6 +538,7 @@ import AppKit
         switch item.itemIdentifier {
         case .editor: return deck?.editable == true
         case .present: return deck != nil && session == nil && !startingPresentation
+        case .reload: return deck != nil && session == nil
         default: return true
         }
     }
@@ -540,6 +546,7 @@ import AppKit
     @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
         case #selector(present(_:)), #selector(presentFromStart(_:)): return deck != nil
+        case #selector(reloadDeck(_:)): return deck != nil && session == nil
         case #selector(toggleEditor(_:)): return deck?.editable == true
         case #selector(saveSlide(_:)): return hasUnsavedEdits
         case #selector(togglePresenterView(_:)):
