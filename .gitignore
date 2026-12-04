@@ -102,3 +102,6 @@ doc-sites/server/node_modules/
 doc-sites/server/public/
 doc-sites/server/content.generated.json
 doc-sites/infra/artifacts/
+
+# superpowers brainstorming companion and plan workspaces (local only)
+.superpowers/
