@@ -17,11 +17,11 @@ import AppKit
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
-    /// Unsaved edits are saved first; if saving fails the user can cancel quitting.
+    /// Unsaved edits, and a note being typed, are saved first; if saving fails the user can cancel quitting.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let main = main, main.hasUnsavedEdits else { return .terminateNow }
+        guard let main = main, main.hasUnsavedEdits || main.notesPane.box.isEditing else { return .terminateNow }
         Task {
-            let ok = await main.saveIfNeeded()
+            let ok = await main.saveBeforeLeaving()
             NSApp.reply(toApplicationShouldTerminate: ok)
         }
         return .terminateLater

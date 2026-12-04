@@ -4,6 +4,7 @@
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::Once;
 
 use serde_json::{json, Value};
 
@@ -60,9 +61,20 @@ fn dispatch(request: &Value) -> Result<Value, String> {
     }
 }
 
+/// Ignore SIGPIPE in the host process. Rust binaries do this at startup, but this library is
+/// linked into the Swift app, so a write to a child's closed stdin pipe would otherwise kill it.
+fn ignore_sigpipe() {
+    static ONCE: Once = Once::new();
+    // SAFETY: setting a signal disposition to SIG_IGN has no handler code and no shared state.
+    ONCE.call_once(|| unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+    });
+}
+
 /// C entry point. The caller owns the returned string and must pass it to `remarp_free`.
 #[no_mangle]
 pub extern "C" fn remarp_call(request: *const c_char) -> *mut c_char {
+    ignore_sigpipe();
     let text = if request.is_null() {
         String::new()
     } else {

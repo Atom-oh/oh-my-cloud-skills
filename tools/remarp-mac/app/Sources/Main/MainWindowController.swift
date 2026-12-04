@@ -21,6 +21,10 @@ import AppKit
     private(set) var deck: Deck?
     private(set) var session: PresentationController?
     private var saving: Task<Bool, Never>?
+    /// The latest note save from the notes pane or the presenter; each waits for the one before.
+    private var noteSave: Task<Void, Never>?
+    /// A reload rebuilding the current deck. Note saves wait for it and use the reloaded deck.
+    var reloading: Task<Void, Never>?
     private var startingPresentation = false
     /// A long core call in progress, shown in the status bar.
     private var activity: String?
@@ -155,6 +159,8 @@ import AppKit
 
     /// Switch between the empty state and a deck.
     func show(_ deck: Deck?) {
+        // A note being typed belongs to the deck shown; another deck discards it.
+        if deck?.id != self.deck?.id { notesPane.box.cancel() }
         self.deck = deck
         empty.isHidden = deck != nil
         deckArea.isHidden = deck == nil
@@ -180,7 +186,8 @@ import AppKit
         sidebar.select(index)
         stage.show(slide: index)
         inspector.load(EditBuffer(deck: deck, index: index), editable: deck.editable)
-        notesPane.box.cancel()
+        // The same slide shown again (after a save or reload) keeps a note being typed.
+        if !(notesPane.box.isEditing && notesPane.box.editingIndex == index) { notesPane.box.cancel() }
         stage.whenReady { [weak self] in
             guard let self = self, self.position == index else { return }
             self.showNotes(index)
@@ -321,7 +328,11 @@ import AppKit
             if index == position { showNotes(index) }
             return
         }
-        Task {
+        let previous = noteSave
+        noteSave = Task {
+            await previous?.value
+            // Saved against the deck a running reload produces, not the generation it replaces.
+            while let rebuild = reloading { await rebuild.value }
             while let running = saving { _ = await running.value }
             guard let current = self.deck, current.slides.indices.contains(index) else { return }
             if index == position, inspector.buffer?.index == index {
@@ -354,6 +365,33 @@ import AppKit
         guard let deck = deck else { return }
         inspector.load(EditBuffer(deck: deck, index: position), editable: deck.editable)
         refreshStatus()
+    }
+
+    /// Wait until no inspector save and no note save is running, without starting one.
+    func waitForSaves() async {
+        while true {
+            // Yield after a finished save so `save` can clear `saving` before the next look.
+            if let running = saving { _ = await running.value; await Task.yield(); continue }
+            if let note = noteSave {
+                await note.value
+                if noteSave == note { noteSave = nil }
+                continue
+            }
+            return
+        }
+    }
+
+    /// Commit a note being typed in the notes pane, then wait for every save to finish.
+    func finishNoteEdits() async {
+        notesPane.box.save()
+        await waitForSaves()
+    }
+
+    /// Before another deck replaces this one, or the app quits: commit a note being typed, then
+    /// save the inspector. False when the user cancelled after a failed save.
+    func saveBeforeLeaving() async -> Bool {
+        await finishNoteEdits()
+        return await saveIfNeeded()
     }
 
     /// Save the inspector's edits. True when there was nothing to save, the save worked, or the

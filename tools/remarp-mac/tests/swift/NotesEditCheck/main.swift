@@ -91,6 +91,17 @@ MainActor.assumeIsolated {
         await waitReady()
         check(main.deck?.slides[0].notes == "소스에 저장되는 노트.↓\n둘째.", "the note is saved into the deck")
         check(!NoteOverrides.isEdited(main.deck!, at: 0), "no override is kept for a Markdown deck")
+
+        // A note being typed survives an inspector save, which reloads the stage on the same slide.
+        let unsaved = main.deck!.generation
+        main.inspector.apply("## 인스펙터에서 고친 제목", toNotes: false)
+        type("저장하는 동안 입력 중인 노트")
+        _ = await main.saveIfNeeded()
+        await waitReady()
+        check(main.deck?.generation != unsaved, "the inspector edit is saved")
+        check(main.notesPane.box.isEditing && main.notesPane.box.editor.string == "저장하는 동안 입력 중인 노트",
+              "a note being typed is kept through the save")
+        main.notesPane.box.cancel()
         check(asked.isEmpty, "no dialog appears (\(asked))")
 
         // (3) The presenter window: its edit goes through the same path and keys go to the editor.
