@@ -21,8 +21,7 @@ import AppKit
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let main = main, main.hasUnsavedEdits || main.notesPane.box.isEditing else { return .terminateNow }
         Task {
-            await main.finishNoteEdits()
-            let ok = await main.saveIfNeeded()
+            let ok = await main.saveBeforeLeaving()
             NSApp.reply(toApplicationShouldTerminate: ok)
         }
         return .terminateLater

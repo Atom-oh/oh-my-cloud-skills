@@ -83,8 +83,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   decks no longer double-encode percent-escaped references, and `<link>` `rel` values match by
   token (`shortcut icon`). In the app, a reload waits for a running save before it checks for
   edits. A note saved during a reload is applied to the reloaded deck. A note being typed is kept
-  when its slide is shown again after a save, and it is saved before quitting and when a
-  presentation ends. A late notes render no longer replaces the notes of another slide.
+  when its slide is shown again after a save, and it is saved before quitting, before
+  another deck opens and when a presentation ends. A late notes render no longer replaces the notes of another slide.
   `scripts/check.sh` reports a check that did not run (exit 3) as SKIP rather than PASS, and the
   installer tests skip on hardware other than Apple Silicon macOS.
 - Fix Remarp extension 0.2.1 Design Studio remaining blank in code-server: authenticate

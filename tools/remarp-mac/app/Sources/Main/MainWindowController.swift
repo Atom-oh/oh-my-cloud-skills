@@ -387,6 +387,13 @@ import AppKit
         await waitForSaves()
     }
 
+    /// Before another deck replaces this one, or the app quits: commit a note being typed, then
+    /// save the inspector. False when the user cancelled after a failed save.
+    func saveBeforeLeaving() async -> Bool {
+        await finishNoteEdits()
+        return await saveIfNeeded()
+    }
+
     /// Save the inspector's edits. True when there was nothing to save, the save worked, or the
     /// user chose to go on without saving. Callers during a running save wait for that save.
     func saveIfNeeded() async -> Bool {

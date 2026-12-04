@@ -32,7 +32,7 @@ import AppKit
     }
 
     func runImportPanel() async {
-        guard isIdle, await main.saveIfNeeded() else { return }
+        guard isIdle, await main.saveBeforeLeaving() else { return }
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
@@ -60,7 +60,7 @@ import AppKit
 
     /// A dropped file or folder: save pending edits first, then import it.
     func openFile(_ url: URL) async {
-        guard isIdle, await main.saveIfNeeded() else { return }
+        guard isIdle, await main.saveBeforeLeaving() else { return }
         await open(url)
     }
 
@@ -134,7 +134,7 @@ import AppKit
 
     /// Check a deck URL, show what the check found, and present it live if it passes.
     func openURL(_ url: URL, slide: Int = 0) async {
-        guard !isChecking, await main.saveIfNeeded() else { return }
+        guard !isChecking, await main.saveBeforeLeaving() else { return }
         // A reload of a URL deck comes here itself; any other open waits for a running reload.
         guard !isReloading || main.deck?.remote == url else { return }
         isChecking = true
@@ -165,7 +165,7 @@ import AppKit
             await openURL(url)
             return
         }
-        guard isIdle, await main.saveIfNeeded() else { return }
+        guard isIdle, await main.saveBeforeLeaving() else { return }
         do {
             await display(try await main.store.open(id: id))
         } catch {
