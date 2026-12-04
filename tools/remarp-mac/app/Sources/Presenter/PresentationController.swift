@@ -397,6 +397,8 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
     func windowShouldClose(_ sender: NSWindow) -> Bool { stop(); return false }
     @objc func stop() {
         guard !ended else { return }
+        // A note being typed is handed to the main window, as moving to another slide does.
+        box.save()
         ended = true
         timer?.invalidate()
         if let monitor = monitor { NSEvent.removeMonitor(monitor) }

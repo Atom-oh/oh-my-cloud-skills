@@ -199,3 +199,16 @@ fn a_failed_reload_keeps_the_current_generation() {
     assert_eq!(current["generation"], deck["generation"]);
     assert!(entry(&current).is_file());
 }
+
+#[test]
+fn an_archify_spec_file_the_deck_names_is_staged_or_reported() {
+    let lib = library("archify-missing");
+    let source = editable_source("archify-missing");
+    let text = read(&source) + "\n\n---\n\n# 다이어그램\n\n:::archify id=web\nspecs/web.json\n:::\n";
+    fs::write(&source, text).unwrap();
+    // The spec is looked up beside the source before the compiler runs, which would only see
+    // the staged copy.
+    let err = lib.import_path(&source).unwrap_err();
+    assert!(err.contains("specs/web.json"), "{err}");
+    assert!(lib.recent().unwrap().as_array().unwrap().is_empty(), "a failed import leaves no copy");
+}

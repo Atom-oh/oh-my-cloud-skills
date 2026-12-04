@@ -116,6 +116,10 @@ fn html_references(text: &str, allow_notes: bool) -> Result<(Vec<String>, String
     // Tags inside scripts and comments are not tags; keep the script start tags for `src`.
     let without = script_re.replace_all(text, |c: &regex::Captures| format!("<script{}>", &c[1]));
     let without = regex!(r"(?s)<!--.*?-->").replace_all(&without, "");
+    // CSS lives in <style> bodies and style attributes; displayed text (inline code) is not CSS.
+    for c in regex!(r"(?is)<style\b[^>]*>(.*?)</style\s*>").captures_iter(&without) {
+        links.extend(css_urls(&c[1]));
+    }
     let tag_re = regex!(r#"(?s)<([a-zA-Z][a-zA-Z0-9:-]*)((?:\s+[^\s=/>]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?)*)\s*/?>"#);
     let attr_re = regex!(r#"([^\s=/>]+)(?:\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+)))?"#);
     for tag in tag_re.captures_iter(&without) {
@@ -137,10 +141,15 @@ fn html_references(text: &str, allow_notes: bool) -> Result<(Vec<String>, String
         }
         if name == "link" {
             if let (Some(rel), Some(href)) = (attrs.get("rel"), attrs.get("href")) {
-                if ["stylesheet", "icon", "preload"].contains(&rel.as_str()) && !href.is_empty() {
+                // `rel` is a token list: "shortcut icon", "preload stylesheet", "alternate stylesheet".
+                let bundled = rel.split_whitespace().any(|t| ["stylesheet", "icon", "preload"].contains(&t.to_ascii_lowercase().as_str()));
+                if bundled && !href.is_empty() {
                     links.push(href.clone());
                 }
             }
+        }
+        if let Some(style) = attrs.get("style") {
+            links.extend(css_urls(style));
         }
         if let Some(set) = attrs.get("srcset").filter(|s| !s.is_empty() && !s.contains("data:")) {
             links.extend(set.split(',').filter_map(|item| item.split_whitespace().next()).map(String::from));
@@ -196,7 +205,7 @@ pub fn resource_files(output: &Path, source: &Path, html: &str, allow_notes: boo
                 links.extend(found);
                 links.extend(script_references(&scripts));
             }
-            if ["html", "css", "svg"].contains(&ext.as_str()) {
+            if ["css", "svg"].contains(&ext.as_str()) {
                 links.extend(css_urls(text));
             }
             if ext == "js" || ext == "mjs" {
@@ -248,7 +257,6 @@ pub fn resource_files(output: &Path, source: &Path, html: &str, allow_notes: boo
 pub fn page_references(html: &str) -> (Vec<String>, Vec<String>) {
     let (mut links, scripts) = html_references(html, true).unwrap_or_default();
     links.extend(script_references(&scripts));
-    links.extend(css_urls(html));
     let (mut local, mut remote) = (Vec::new(), Vec::new());
     for link in links {
         let link = link.trim();
@@ -259,9 +267,10 @@ pub fn page_references(html: &str) -> (Vec<String>, Vec<String>) {
         if regex!(r"^[a-zA-Z][a-zA-Z0-9+.-]*:").is_match(link) || link.starts_with("//") {
             if link.starts_with("http") || link.starts_with("//") { remote.push(link.to_string()); }
         } else if path.starts_with('/') {
-            local.push(path.to_string());
+            local.push(percent_decode(path));
         } else {
-            local.push(join_normalized("", path));
+            // Decoded, as in the bundle build: the caller encodes each reference once.
+            local.push(join_normalized("", &percent_decode(path)));
         }
     }
     for list in [&mut local, &mut remote] {

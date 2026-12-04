@@ -76,3 +76,35 @@ fn the_policy_goes_first_in_head() {
     let html = with_policy("<html><head><title>t</title></head></html>");
     assert!(html.starts_with(&format!(r#"<html><head><meta http-equiv="Content-Security-Policy" content="{POLICY}">"#)));
 }
+
+#[test]
+fn link_rel_is_matched_by_token() {
+    let folder = temp_dir("rel-tokens");
+    for name in ["favicon.ico", "a.css", "b.css"] {
+        fs::write(folder.join(name), "x").unwrap();
+    }
+    let html = r#"<link rel="shortcut icon" href="favicon.ico"><link rel="preload stylesheet" href="a.css"><link rel="Alternate Stylesheet" href="b.css">"#;
+    let names: BTreeSet<String> = resource_files(&folder, &folder, html, false).unwrap().into_keys().collect();
+    for name in ["favicon.ico", "a.css", "b.css"] {
+        assert!(names.contains(name), "{name} missing from {names:?}");
+    }
+}
+
+#[test]
+fn page_references_are_percent_decoded_once() {
+    let (local, _) = remarp_core::build::page_references(r#"<img src="img/my%20logo.png"><img src="/abs/a%2Bb.png">"#);
+    assert!(local.contains(&"img/my logo.png".to_string()), "{local:?}");
+    assert!(local.contains(&"/abs/a+b.png".to_string()), "{local:?}");
+}
+
+#[test]
+fn css_urls_come_from_styles_not_from_displayed_code() {
+    let folder = temp_dir("css-scope");
+    fs::write(folder.join("bg.png"), "x").unwrap();
+    fs::write(folder.join("inline.png"), "x").unwrap();
+    // Inline code renders with quotes kept, so it reads like CSS but is slide text.
+    let html = r#"<style>.a{background:url('bg.png')}</style><div style="background:url(inline.png)"></div><p><code>background: url('example.png');</code></p>"#;
+    let names: BTreeSet<String> = resource_files(&folder, &folder, html, false).unwrap().into_keys().collect();
+    assert!(names.contains("bg.png") && names.contains("inline.png"), "{names:?}");
+    assert!(!names.contains("example.png"), "{names:?}");
+}

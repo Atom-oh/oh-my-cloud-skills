@@ -71,6 +71,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fix remarp-mac findings from the post-merge review of #334 and #335 (local review and the CI
+  review of #336 to #339). Import now stages the archify spec files and icon maps a deck names,
+  so a deck with a file-backed `:::archify` block builds. Only `<style>` bodies and `style`
+  attributes are scanned for CSS `url()` references, so inline code that shows one no longer
+  fails the build. The core ignores SIGPIPE in the host app, so an agent or compiler child that
+  exits before reading its stdin can no longer terminate the app. It also kills and reaps the
+  child when `try_wait` fails. A reload of a built HTML deck whose source no longer builds now
+  fails and keeps the current generation, instead of committing a presentation-only copy. URL
+  decks no longer double-encode percent-escaped references, and `<link>` `rel` values match by
+  token (`shortcut icon`). In the app, a reload waits for a running save before it checks for
+  edits. A note saved during a reload is applied to the reloaded deck. A note being typed is kept
+  when its slide is shown again after a save, and it is saved before quitting and when a
+  presentation ends. A late notes render no longer replaces the notes of another slide.
+  `scripts/check.sh` reports a check that did not run (exit 3) as SKIP rather than PASS, and the
+  installer tests skip on hardware other than Apple Silicon macOS.
 - Fix Remarp extension 0.2.1 Design Studio remaining blank in code-server: authenticate
   shell-bound host messages independently of `window.parent` and bundle renderer
   resources into an opaque sandbox document, including local CSS imports. Recognize
