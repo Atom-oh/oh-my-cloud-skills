@@ -42,6 +42,14 @@ pub fn strip_remote_imports(text: &str) -> String {
     regex!(r#"(?m)^[ \t]*@import url\(['"]https?://[^\n]+\n"#).replace_all(text, "").into_owned()
 }
 
+/// Drop the web-font `<link>`s (Google Fonts stylesheet and preconnect) an Archify page adds; the
+/// offline bundle keeps no remote files, and the page falls back to a local monospace font.
+pub fn strip_remote_font_links(html: &str) -> String {
+    regex!(r#"(?i)<link\b[^>]*\bhref\s*=\s*["']https://fonts\.(?:googleapis|gstatic)\.com[^"']*["'][^>]*>\s*"#)
+        .replace_all(html, "")
+        .into_owned()
+}
+
 pub fn ext_allowed(path: &str) -> bool {
     path.rsplit_once('.').map(|(_, ext)| PUBLIC_TYPES.contains(&ext.to_ascii_lowercase().as_str())).unwrap_or(false)
 }
@@ -242,6 +250,8 @@ pub fn resource_files(output: &Path, source: &Path, html: &str, allow_notes: boo
                 Some(mut payload) => {
                     if reference == "common/theme.css" {
                         payload = strip_remote_imports(&String::from_utf8_lossy(&payload)).into_bytes();
+                    } else if reference.starts_with("archify/") && reference.ends_with(".html") {
+                        payload = strip_remote_font_links(&String::from_utf8_lossy(&payload)).into_bytes();
                     }
                     pending.push((reference, payload));
                 }

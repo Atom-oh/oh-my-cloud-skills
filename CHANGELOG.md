@@ -73,7 +73,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Fix remarp-mac findings from the post-merge review of #334 and #335 (local review and the CI
   review of #336 to #339). Import now stages the archify spec files and icon maps a deck names,
-  so a deck with a file-backed `:::archify` block builds. Only `<style>` bodies and `style`
+  and the bundle drops the Google Fonts links of rendered Archify pages, so decks with `:::archify`
+  blocks (inline or file-backed) import. Only `<style>` bodies and `style`
   attributes are scanned for CSS `url()` references, so inline code that shows one no longer
   fails the build. The core ignores SIGPIPE in the host app, so an agent or compiler child that
   exits before reading its stdin can no longer terminate the app. It also kills and reaps the

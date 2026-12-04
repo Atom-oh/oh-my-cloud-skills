@@ -108,3 +108,16 @@ fn css_urls_come_from_styles_not_from_displayed_code() {
     assert!(names.contains("bg.png") && names.contains("inline.png"), "{names:?}");
     assert!(!names.contains("example.png"), "{names:?}");
 }
+
+#[test]
+fn archify_pages_lose_their_web_font_links() {
+    let folder = temp_dir("archify-fonts");
+    fs::create_dir_all(folder.join("archify")).unwrap();
+    fs::write(folder.join("archify/web.html"), concat!(
+        "<html><head><link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossorigin>\n",
+        "<link href=\"https://fonts.googleapis.com/css2?family=JetBrains+Mono&display=swap\" rel=\"stylesheet\">\n",
+        "</head><body>diagram</body></html>")).unwrap();
+    let files = resource_files(&folder, &folder, r#"<iframe src="archify/web.html"></iframe>"#, false).unwrap();
+    let page = String::from_utf8(files["archify/web.html"].clone()).unwrap();
+    assert!(!page.contains("fonts.g") && page.contains("diagram"), "{page}");
+}
