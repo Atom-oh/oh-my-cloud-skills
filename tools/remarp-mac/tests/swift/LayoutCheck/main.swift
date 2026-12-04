@@ -294,7 +294,15 @@ MainActor.assumeIsolated {
         }
     }
     notes.show(html, size: 20)
-    DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { run(0) }
+    // Start once the notes page has loaded: a slow runner can take more than a second.
+    func whenLoaded(_ tries: Int) {
+        notes.evaluateJavaScript("document.querySelectorAll('.rp-step-mark, .fsi-step-mark').length") { v, _ in
+            if (v as? Int ?? 0) > 0 || tries == 0 { run(0) } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { whenLoaded(tries - 1) }
+            }
+        }
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { whenLoaded(50) }
     DispatchQueue.main.asyncAfter(deadline: .now() + 20) { print("FAIL timeout"); exit(1) }
     NSApplication.shared.run()
 }
