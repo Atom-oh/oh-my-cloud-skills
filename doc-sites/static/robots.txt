@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://www.atomai.click/oh-my-cloud-skills/sitemap.xml
+Sitemap: https://skills.atomai.click/sitemap.xml
