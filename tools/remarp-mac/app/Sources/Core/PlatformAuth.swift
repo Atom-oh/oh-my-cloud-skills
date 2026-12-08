@@ -8,6 +8,16 @@ enum AuthError: Error, Equatable {
     case insecureBaseURL
 }
 
+extension AuthError: LocalizedError {
+    var errorDescription: String? {
+        switch self {
+        case .denied: return "로그인이 거부되었습니다"
+        case .stateMismatch, .malformed: return "로그인 응답이 올바르지 않습니다"
+        case .insecureBaseURL: return "플랫폼 주소는 https여야 합니다"
+        }
+    }
+}
+
 /// The platform's `/config.json`; `authDomain` is the full Cognito hosted-UI host.
 struct PlatformConfig: Decodable {
     let region: String

@@ -15,4 +15,12 @@ enum AccountMenu {
         if case .signedIn(let claims) = state { return claims.name }
         return nil
     }
+
+    /// Korean text for the sign-in failure alert; never echoes server text or system English.
+    static func failureMessage(_ error: Error) -> String {
+        if let known = error as? LocalizedError, error is AuthError || error is AccountError,
+           let text = known.errorDescription { return text }
+        if error is URLError { return "네트워크에 연결할 수 없습니다" }
+        return "알 수 없는 오류가 발생했습니다"
+    }
 }

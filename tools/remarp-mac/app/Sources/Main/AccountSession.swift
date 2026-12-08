@@ -53,6 +53,15 @@ enum AccountError: Error, Equatable {
     case server(Int)
 }
 
+extension AccountError: LocalizedError {
+    var errorDescription: String? {
+        switch self {
+        case .notSignedIn: return "로그인되어 있지 않습니다"
+        case .server: return "플랫폼 서버가 요청을 처리하지 못했습니다"
+        }
+    }
+}
+
 @MainActor
 final class AccountSession {
     enum State {

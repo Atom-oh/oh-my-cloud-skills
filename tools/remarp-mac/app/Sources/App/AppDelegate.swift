@@ -26,7 +26,7 @@ import AppKit
         controller.onSignIn = {
             Task {
                 do { try await session.signIn() } catch {
-                    Dialogs.alert("로그인하지 못했습니다", error.localizedDescription, style: .warning)
+                    Dialogs.alert("로그인하지 못했습니다", AccountMenu.failureMessage(error), style: .warning)
                 }
             }
         }

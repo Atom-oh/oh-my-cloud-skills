@@ -488,6 +488,18 @@ Task { @MainActor in
     check(!AccountMenu.isEnabled(info, state: .signedIn(claims)), "the signed-in item is never enabled")
     check(AccountMenu.signedInName(.signedIn(claims)) == "Owner" && AccountMenu.signedInName(.signedOut) == nil
           && AccountMenu.signedInName(.signingIn) == nil, "the status name shows only when signed in")
+    func korean(_ text: String?) -> Bool {
+        text?.unicodeScalars.contains { (0xAC00...0xD7A3).contains($0.value) } == true
+    }
+    let authErrors: [AuthError] = [.denied("access_denied"), .stateMismatch, .malformed, .insecureBaseURL]
+    let accountErrors: [AccountError] = [.notSignedIn, .server(500)]
+    check(authErrors.allSatisfy { korean($0.errorDescription) } && accountErrors.allSatisfy { korean($0.errorDescription) },
+          "every AuthError and AccountError case has a Korean description")
+    check(!(AuthError.denied("secret-body").errorDescription ?? "").contains("secret-body"), "a denied error does not echo server text")
+    check(korean(AccountMenu.failureMessage(URLError(.notConnectedToInternet)))
+          && korean(AccountMenu.failureMessage(NSError(domain: "x", code: 7)))
+          && korean(AccountMenu.failureMessage(AuthError.malformed)),
+          "the alert message is Korean for URLError, an arbitrary NSError and an AuthError")
     menuChecksDone = true
 }
 
