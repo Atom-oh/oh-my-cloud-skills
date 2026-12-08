@@ -28,7 +28,7 @@ check(v1 != v2, "two verifiers differ")
 let config = PlatformConfig(region: "ap-northeast-2", userPoolId: "ap-northeast-2_abc", clientId: "client123",
                             authDomain: "pfx.auth.ap-northeast-2.amazoncognito.com", apiVersion: 1)
 let request = AuthRequest(state: "s1", verifier: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk")
-let authorize = request.authorizeURL(config)
+let authorize = try! request.authorizeURL(config)
 let parts = URLComponents(url: authorize, resolvingAgainstBaseURL: false)
 let items = Dictionary(uniqueKeysWithValues: (parts?.queryItems ?? []).map { ($0.name, $0.value ?? "") })
 check(parts?.scheme == "https" && parts?.host == config.authDomain && parts?.path == "/oauth2/authorize",
@@ -40,6 +40,13 @@ check(items == ["response_type": "code", "client_id": "client123", "redirect_uri
 check(authorize.absoluteString.contains("redirect_uri=remarp%3A%2F%2Fauth%2Fcallback")
       && authorize.absoluteString.contains("scope=openid%20email%20profile"),
       "redirect_uri and scope are percent-encoded")
+for bad in ["evil.com/x", "a@b.com", "host#x", "host?x", "", "https://host", "host:8080", "a..b", "-a.com", "a b.com", "é.com"] {
+    let hostile = PlatformConfig(region: "r", userPoolId: "p", clientId: "c", authDomain: bad, apiVersion: 1)
+    check(throwsError(.malformed) { try request.authorizeURL(hostile) } && throwsError(.malformed) { try hostile.endpoint("/oauth2/token") },
+          "authDomain \"\(bad)\" is malformed")
+}
+check((try? config.endpoint("/oauth2/token"))?.absoluteString == "https://pfx.auth.ap-northeast-2.amazoncognito.com/oauth2/token",
+      "endpoint builds a token URL on the validated host")
 check(AuthRequest().state != AuthRequest().state && !AuthRequest().state.isEmpty, "a fresh request has a random state")
 
 // Callback

@@ -15,6 +15,29 @@ struct PlatformConfig: Decodable {
     let clientId: String
     let authDomain: String
     let apiVersion: Int
+
+    /// `authDomain` must be a bare DNS host; anything else could redirect sign-in to another host.
+    var isValidAuthDomain: Bool {
+        let labels = authDomain.split(separator: ".", omittingEmptySubsequences: false)
+        guard !authDomain.isEmpty, authDomain.utf8.count <= 253 else { return false }
+        return labels.allSatisfy { label in
+            let bytes = Array(label.utf8)
+            return (1...63).contains(bytes.count) && bytes.first != UInt8(ascii: "-") && bytes.last != UInt8(ascii: "-")
+                && bytes.allSatisfy { ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x41 && $0 <= 0x5A) || ($0 >= 0x61 && $0 <= 0x7A) || $0 == UInt8(ascii: "-") }
+        }
+    }
+
+    /// `https://<authDomain><path>` for the hosted-UI endpoints; throws `.malformed` for a bad domain.
+    func endpoint(_ path: String, percentEncodedQuery: String? = nil) throws -> URL {
+        guard isValidAuthDomain else { throw AuthError.malformed }
+        var parts = URLComponents()
+        parts.scheme = "https"
+        parts.host = authDomain
+        parts.path = path
+        parts.percentEncodedQuery = percentEncodedQuery
+        guard let url = parts.url, url.host?.lowercased() == authDomain.lowercased() else { throw AuthError.malformed }
+        return url
+    }
 }
 
 enum PlatformAuthURLs {
@@ -55,7 +78,7 @@ struct AuthRequest {
         self.verifier = verifier
     }
 
-    func authorizeURL(_ config: PlatformConfig) -> URL {
+    func authorizeURL(_ config: PlatformConfig) throws -> URL {
         let query: [(String, String)] = [
             ("response_type", "code"), ("client_id", config.clientId), ("redirect_uri", PlatformAuthURLs.callback),
             ("scope", PlatformAuthURLs.scopes), ("state", state),
@@ -66,7 +89,7 @@ struct AuthRequest {
         let text = query.map { name, value in
             "\(name)=\(value.addingPercentEncoding(withAllowedCharacters: allowed) ?? "")"
         }.joined(separator: "&")
-        return URL(string: "https://\(config.authDomain)/oauth2/authorize?\(text)")!
+        return try config.endpoint("/oauth2/authorize", percentEncodedQuery: text)
     }
 }
 
