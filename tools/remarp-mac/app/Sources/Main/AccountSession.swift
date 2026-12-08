@@ -106,7 +106,8 @@ final class AccountSession {
 
     func signIn() async throws {
         if case .signingIn = state { return }
-        if hasStoredSession {
+        // With a refresh already in flight the sheet path below supersedes it, as before.
+        if hasStoredSession && refreshTask == nil {
             let started = generation
             do {
                 _ = try await refresh()
