@@ -16,7 +16,7 @@ func base64url(_ data: Data) -> String {
 }
 
 // PKCE (RFC 7636 appendix B vector)
-check(PKCE.challenge(for: "dBjftJeZ4CVP-mJ92K9n9bL8rk5bDfY2gGVYbCVEBC8") == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+check(PKCE.challenge(for: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk") == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
       "the S256 challenge matches the RFC 7636 vector")
 let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
 let v1 = PKCE.verifier(), v2 = PKCE.verifier()
@@ -27,7 +27,7 @@ check(v1 != v2, "two verifiers differ")
 // Authorize URL
 let config = PlatformConfig(region: "ap-northeast-2", userPoolId: "ap-northeast-2_abc", clientId: "client123",
                             authDomain: "pfx.auth.ap-northeast-2.amazoncognito.com", apiVersion: 1)
-let request = AuthRequest(state: "s1", verifier: "dBjftJeZ4CVP-mJ92K9n9bL8rk5bDfY2gGVYbCVEBC8")
+let request = AuthRequest(state: "s1", verifier: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk")
 let authorize = request.authorizeURL(config)
 let parts = URLComponents(url: authorize, resolvingAgainstBaseURL: false)
 let items = Dictionary(uniqueKeysWithValues: (parts?.queryItems ?? []).map { ($0.name, $0.value ?? "") })
