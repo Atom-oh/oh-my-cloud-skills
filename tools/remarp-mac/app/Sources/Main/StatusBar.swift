@@ -5,6 +5,8 @@ final class StatusBar: NSView {
     let pill = NSTextField(labelWithString: "")
     let info = NSTextField(labelWithString: "")
     let position = NSTextField(labelWithString: "")
+    /// The signed-in platform account, empty when signed out.
+    let account = NSTextField(labelWithString: "")
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -14,12 +16,14 @@ final class StatusBar: NSView {
         pill.wantsLayer = true
         pill.layer?.cornerRadius = 8
         pill.alignment = .center
-        for label in [info, position] {
+        for label in [info, account, position] {
             label.font = .systemFont(ofSize: 11)
             label.textColor = .secondaryLabelColor
         }
+        account.lineBreakMode = .byTruncatingTail
+        account.setContentCompressionResistancePriority(.init(250), for: .horizontal)
         position.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-        let row = NSStackView(views: [pill, info, NSView(), position])
+        let row = NSStackView(views: [pill, info, NSView(), account, position])
         row.orientation = .horizontal
         row.spacing = 10
         for view in [line, row] as [NSView] {

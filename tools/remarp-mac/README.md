@@ -131,6 +131,18 @@ main window in light and dark appearance under `build/screenshots/`. The screens
 the window on screen for a few seconds. Set `REMARP_EXTRA_DECK` to a real deck to run the
 presenter check on it too.
 
+## Platform sign-in
+
+The remarp menu has `플랫폼에 로그인…` and `로그아웃`. Signing in opens the platform's hosted sign-in page in a system browser sheet; the signed-in name then shows at the right of the status bar. The refresh token is kept in the macOS Keychain and the app signs back in on launch. Signed out, nothing else changes: decks open, edit and present as before, and deck pages never receive a token.
+
+The platform address defaults to the production domain. Until the cutover, point the app at the temporary domain:
+
+```bash
+defaults write studio.reactive.presenter platformBaseURL https://<temporary-domain>
+```
+
+Only `https` addresses are accepted; anything else is ignored. Quit and reopen the app after changing it.
+
 ## Install
 
 On an Apple Silicon Mac:

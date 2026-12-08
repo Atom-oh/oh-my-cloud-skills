@@ -1,5 +1,6 @@
 // Sign-in core (PKCE, authorize URL, callback, claims, base URL) and the account session (fakes only).
 // Run by scripts/auth-check.sh (no window, no network, no real Keychain).
+import AppKit
 import AuthenticationServices
 import Foundation
 
@@ -462,6 +463,34 @@ func runSessionChecks() async {
     }
 }
 
+
+// Account menu: titles and order in the remarp menu, enable rules by state
+var menuChecksDone = false
+_ = NSApplication.shared
+Task { @MainActor in
+    let remarpMenu = MainMenu.build().items.first?.submenu
+    let titles = remarpMenu?.items.map(\.title) ?? []
+    let afterSettings = titles.drop { $0 != "AI 설정…" }.prefix(4).map { $0 }
+    check(afterSettings.count == 4 && afterSettings[1] == "플랫폼에 로그인…" && afterSettings[2] == "로그아웃",
+          "the remarp menu has 플랫폼에 로그인… then 로그아웃 right after AI 설정…")
+    let identity = remarpMenu?.items.first { $0.action == #selector(DeckActions.accountInfo(_:)) }
+    check(identity != nil && afterSettings.count == 4 && afterSettings[3] == identity?.title && identity?.isHidden == true,
+          "the signed-in item follows 로그아웃 and starts hidden")
+    let claims = IdClaims(sub: "u", name: "Owner", email: "o@example.com", groups: [], exp: Date())
+    let signIn = #selector(DeckActions.signIn(_:)), signOut = #selector(DeckActions.signOut(_:))
+    let info = #selector(DeckActions.accountInfo(_:))
+    check(AccountMenu.isEnabled(signIn, state: .signedOut) && !AccountMenu.isEnabled(signOut, state: .signedOut),
+          "signed out enables only sign-in")
+    check(!AccountMenu.isEnabled(signIn, state: .signedIn(claims)) && AccountMenu.isEnabled(signOut, state: .signedIn(claims)),
+          "signed in enables only sign-out")
+    check(!AccountMenu.isEnabled(signIn, state: .signingIn) && !AccountMenu.isEnabled(signOut, state: .signingIn),
+          "signing in disables both")
+    check(!AccountMenu.isEnabled(info, state: .signedIn(claims)), "the signed-in item is never enabled")
+    check(AccountMenu.signedInName(.signedIn(claims)) == "Owner" && AccountMenu.signedInName(.signedOut) == nil
+          && AccountMenu.signedInName(.signingIn) == nil, "the status name shows only when signed in")
+    menuChecksDone = true
+}
+
 var sessionChecksDone = false
 Task { @MainActor in
     await runSessionChecks()
@@ -470,6 +499,7 @@ Task { @MainActor in
 let sessionDeadline = Date().addingTimeInterval(60)
 while !sessionChecksDone && Date() < sessionDeadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
 check(sessionChecksDone, "the session checks finish before the timeout")
+check(menuChecksDone, "the menu checks ran")
 
 if let saved { UserDefaults.standard.set(saved, forKey: "platformBaseURL") } else { UserDefaults.standard.removeObject(forKey: "platformBaseURL") }
 print(failures == 0 ? "AuthCheck: all passed" : "AuthCheck: \(failures) failed")
