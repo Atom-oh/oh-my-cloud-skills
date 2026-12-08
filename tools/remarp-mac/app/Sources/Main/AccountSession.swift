@@ -95,6 +95,9 @@ final class AccountSession {
     func signIn() async throws {
         if case .signingIn = state { return }
         let previous = state
+        generation += 1
+        refreshTask = nil
+        let mine = generation
         state = .signingIn
         do {
             let config = try await loadConfig()
@@ -104,7 +107,7 @@ final class AccountSession {
                 callback = try await web.authenticate(url: try request.authorizeURL(config), callbackScheme: "remarp")
             } catch {
                 if Self.isCanceledLogin(error) {
-                    state = previous
+                    if mine == generation { state = previous }
                     return
                 }
                 throw error
@@ -114,6 +117,7 @@ final class AccountSession {
                 ("grant_type", "authorization_code"), ("client_id", config.clientId), ("code", code),
                 ("redirect_uri", PlatformAuthURLs.callback), ("code_verifier", request.verifier),
             ])
+            guard mine == generation else { return }
             guard let refreshToken = tokens.refreshToken else { throw AuthError.malformed }
             let claims = try decodeIdClaims(tokens.idToken)
             try keychain.save(refreshToken, host: host)
@@ -121,20 +125,27 @@ final class AccountSession {
             currentClaims = claims
             state = .signedIn(claims)
         } catch {
-            state = previous
+            if mine == generation { state = previous }
             throw error
         }
     }
 
     func signOut() async {
         generation += 1
+        refreshTask = nil
         let refreshToken = keychain.load(host: host)
         keychain.delete(host: host)
         forgetTokens()
         state = .signedOut
-        guard let refreshToken, let config = try? await loadConfig(),
-              let url = try? config.endpoint("/oauth2/revoke") else { return }
-        _ = try? await transport.send(formRequest(url, [("token", refreshToken), ("client_id", config.clientId)]))
+        guard let config = try? await loadConfig() else { return }
+        if let refreshToken, let url = try? config.endpoint("/oauth2/revoke") {
+            _ = try? await transport.send(formRequest(url, [("token", refreshToken), ("client_id", config.clientId)]))
+        }
+        // Ends the hosted-UI cookie session so the next sign-in asks for credentials again.
+        let query = "client_id=\(Self.formEncode(config.clientId))&logout_uri=\(Self.formEncode(PlatformAuthURLs.signOut))"
+        if let url = try? config.endpoint("/logout", percentEncodedQuery: query) {
+            _ = try? await web.authenticate(url: url, callbackScheme: "remarp")
+        }
     }
 
     /// The current ID token, refreshed first when under five minutes remain.
@@ -183,6 +194,8 @@ final class AccountSession {
 
     private func performRefresh() async throws -> String {
         let started = generation
+        // A refresh must not fight a sign-in in progress.
+        if case .signingIn = state { throw AccountError.notSignedIn }
         guard let stored = keychain.load(host: host) else {
             forgetTokens()
             state = .signedOut
@@ -240,11 +253,13 @@ final class AccountSession {
         return loaded
     }
 
-    private func formRequest(_ url: URL, _ fields: [(String, String)]) -> URLRequest {
+    private static func formEncode(_ value: String) -> String {
         let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
-        let body = fields.map { name, value in
-            "\(name)=\(value.addingPercentEncoding(withAllowedCharacters: unreserved) ?? "")"
-        }.joined(separator: "&")
+        return value.addingPercentEncoding(withAllowedCharacters: unreserved) ?? ""
+    }
+
+    private func formRequest(_ url: URL, _ fields: [(String, String)]) -> URLRequest {
+        let body = fields.map { name, value in "\(name)=\(Self.formEncode(value))" }.joined(separator: "&")
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.timeoutInterval = 15

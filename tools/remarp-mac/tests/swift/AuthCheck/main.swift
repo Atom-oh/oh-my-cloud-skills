@@ -129,8 +129,11 @@ struct Unreachable: Error {}
 final class FakeTransport: HTTPTransport {
     var requests: [URLRequest] = []
     var handler: (URLRequest) throws -> (Int, Data) = { _ in throw Unreachable() }
+    var holdWhen: ((URLRequest) -> Bool)?
+    var pending: CheckedContinuation<Void, Never>?
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         requests.append(request)
+        if holdWhen?(request) == true { await withCheckedContinuation { pending = $0 } }
         let (status, body) = try handler(request)
         return (body, HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
     }
@@ -141,8 +144,14 @@ final class FakeTransport: HTTPTransport {
 final class FakeWeb: WebAuthenticator {
     var calls: [(url: URL, scheme: String)] = []
     var respond: (URL) throws -> URL = { _ in throw Unreachable() }
+    var holdNext = false
+    var pending: CheckedContinuation<Void, Never>?
     func authenticate(url: URL, callbackScheme: String) async throws -> URL {
         calls.append((url, callbackScheme))
+        if holdNext {
+            holdNext = false
+            await withCheckedContinuation { pending = $0 }
+        }
         return try respond(url)
     }
 }
@@ -183,6 +192,11 @@ func approve(_ web: FakeWeb, code: String = "CODE") {
         let state = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "state" }?.value ?? ""
         return URL(string: "remarp://auth/callback?code=\(code)&state=\(state)")!
     }
+}
+
+@MainActor
+func waitUntil(_ condition: () -> Bool) async {
+    for _ in 0..<500 where !condition() { try? await Task.sleep(nanoseconds: 10_000_000) }
 }
 
 @MainActor
@@ -373,6 +387,78 @@ func runSessionChecks() async {
         check(revoke["token"] == "refresh-1" && revoke["client_id"] == "client123" && revoke.count == 2, "signOut revokes the refresh token for the client")
         let afterwards = try? await session.idToken()
         check(afterwards == nil, "idToken() after signOut fails instead of refreshing")
+        let logoutURL = "https://pfx.auth.ap-northeast-2.amazoncognito.com/logout?client_id=client123&logout_uri=remarp%3A%2F%2Fauth%2Fsignout"
+        check(web.calls.count == 2 && web.calls[1].url.absoluteString == logoutURL && web.calls[1].scheme == "remarp",
+              "signOut ends the hosted-UI session through the web authenticator with exactly the logout URL")
+    }
+    do {
+        let transport = FakeTransport(), web = FakeWeb(), keychain = FakeKeychain()
+        approve(web)
+        transport.handler = platform { _ in (200, tokenResponse(exp: later, refresh: "refresh-1")) }
+        let session = makeSession(transport, web, keychain)
+        try? await session.signIn()
+        web.respond = { _ in throw Unreachable() }
+        await session.signOut()
+        var signedOut = false
+        if case .signedOut = session.state { signedOut = true }
+        check(signedOut && keychain.items.isEmpty && web.calls.count == 2, "a failing logout page still leaves signOut signed out with the Keychain item gone")
+    }
+
+    // Sign-in ordering against stale refreshes
+    do {
+        let transport = FakeTransport(), web = FakeWeb(), keychain = FakeKeychain()
+        keychain.items[sessionHost] = "stale"
+        approve(web)
+        transport.holdWhen = { formFields($0)["grant_type"] == "refresh_token" }
+        transport.handler = platform { request in
+            formFields(request)["grant_type"] == "refresh_token"
+                ? (400, Data(#"{"error":"invalid_grant"}"#.utf8)) : (200, tokenResponse(exp: later, refresh: "fresh"))
+        }
+        let session = makeSession(transport, web, keychain)
+        let restoring = Task { @MainActor in await session.restore() }
+        await waitUntil { transport.pending != nil }
+        try? await session.signIn()
+        transport.pending?.resume()
+        await restoring.value
+        var signedIn = false
+        if case .signedIn = session.state { signedIn = true }
+        check(signedIn && keychain.items[sessionHost] == "fresh", "a stale invalid_grant after sign-in keeps the new Keychain item and stays signed in")
+    }
+    do {
+        let transport = FakeTransport(), web = FakeWeb(), keychain = FakeKeychain()
+        approve(web)
+        web.holdNext = true
+        transport.handler = platform { _ in (200, tokenResponse(exp: later, refresh: "fresh")) }
+        let session = makeSession(transport, web, keychain)
+        let signing = Task { @MainActor in try? await session.signIn() }
+        await waitUntil { web.pending != nil }
+        let duringToken = try? await session.idToken()
+        try? await session.signIn()
+        var stillSigningIn = false
+        if case .signingIn = session.state { stillSigningIn = true }
+        check(duringToken == nil && stillSigningIn, "idToken() during sign-in fails without leaving .signingIn")
+        check(web.calls.count == 1, "a second signIn() during sign-in starts no second sheet")
+        web.pending?.resume()
+        await signing.value
+        var signedIn = false
+        if case .signedIn = session.state { signedIn = true }
+        check(signedIn && keychain.items[sessionHost] == "fresh", "the first sign-in still completes")
+    }
+    do {
+        let transport = FakeTransport(), web = FakeWeb(), keychain = FakeKeychain()
+        approve(web)
+        web.holdNext = true
+        transport.handler = platform { _ in (200, tokenResponse(exp: later, refresh: "fresh")) }
+        let session = makeSession(transport, web, keychain)
+        let signing = Task { @MainActor in try? await session.signIn() }
+        await waitUntil { web.pending != nil }
+        await session.signOut()
+        web.pending?.resume()
+        await signing.value
+        var signedOut = false
+        if case .signedOut = session.state { signedOut = true }
+        check(signedOut && keychain.items.isEmpty && transport.requests(to: "/oauth2/token").isEmpty,
+              "signOut during sign-in wins: the finished sign-in is discarded")
     }
 }
 
