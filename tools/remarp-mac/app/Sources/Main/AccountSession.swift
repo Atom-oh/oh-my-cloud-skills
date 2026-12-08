@@ -112,6 +112,7 @@ final class AccountSession {
                 }
                 throw error
             }
+            guard mine == generation else { return }
             let code = try parseCallback(callback, expectedState: request.state)
             let tokens = try await tokenRequest(config, [
                 ("grant_type", "authorization_code"), ("client_id", config.clientId), ("code", code),
