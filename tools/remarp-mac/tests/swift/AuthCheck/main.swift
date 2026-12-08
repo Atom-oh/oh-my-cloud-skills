@@ -1,5 +1,6 @@
-// Sign-in core: PKCE, authorize URL, callback parsing, ID-token claims and the base-URL setting.
-// Run by scripts/auth-check.sh (no window, no network).
+// Sign-in core (PKCE, authorize URL, callback, claims, base URL) and the account session (fakes only).
+// Run by scripts/auth-check.sh (no window, no network, no real Keychain).
+import AuthenticationServices
 import Foundation
 
 var failures = 0
@@ -114,6 +115,275 @@ check((try? Settings.setPlatformBaseURL(URL(string: "http://localhost:8080")!)) 
       && Settings.platformBaseURL.absoluteString == "http://127.0.0.1:9000", "http on localhost and 127.0.0.1 is allowed")
 UserDefaults.standard.set("http://example.com", forKey: "platformBaseURL")
 check(Settings.platformBaseURL.absoluteString == "https://presentation.atomai.click", "a stored non-https value is ignored on read")
+
+// Account session, driven through fake transport / web authenticator / Keychain
+final class FakeKeychain: KeychainStoring {
+    var items: [String: String] = [:]
+    func load(host: String) -> String? { items[host] }
+    func save(_ refreshToken: String, host: String) throws { items[host] = refreshToken }
+    func delete(host: String) { items[host] = nil }
+}
+
+struct Unreachable: Error {}
+
+final class FakeTransport: HTTPTransport {
+    var requests: [URLRequest] = []
+    var handler: (URLRequest) throws -> (Int, Data) = { _ in throw Unreachable() }
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        requests.append(request)
+        let (status, body) = try handler(request)
+        return (body, HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+    }
+    func requests(to path: String) -> [URLRequest] { requests.filter { $0.url?.path == path } }
+}
+
+@MainActor
+final class FakeWeb: WebAuthenticator {
+    var calls: [(url: URL, scheme: String)] = []
+    var respond: (URL) throws -> URL = { _ in throw Unreachable() }
+    func authenticate(url: URL, callbackScheme: String) async throws -> URL {
+        calls.append((url, callbackScheme))
+        return try respond(url)
+    }
+}
+
+func formFields(_ request: URLRequest) -> [String: String] {
+    let text = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
+    var fields: [String: String] = [:]
+    for pair in text.split(separator: "&") {
+        let kv = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+        if kv.count == 2 { fields[String(kv[0])] = String(kv[1]).removingPercentEncoding ?? "" }
+    }
+    return fields
+}
+
+let platformConfigJSON = Data(#"{"region":"ap-northeast-2","userPoolId":"p","clientId":"client123","authDomain":"pfx.auth.ap-northeast-2.amazoncognito.com","apiVersion":1}"#.utf8)
+let sessionBase = URL(string: "https://platform.example.com")!
+let sessionHost = "platform.example.com"
+
+func tokenResponse(name: String = "Owner", exp: TimeInterval, refresh: String? = nil) -> Data {
+    var object: [String: Any] = ["id_token": jwt(["sub": "u-1", "name": name, "email": "owner@example.com", "exp": exp]),
+                                 "access_token": "access", "expires_in": 3600, "token_type": "Bearer"]
+    if let refresh { object["refresh_token"] = refresh }
+    return try! JSONSerialization.data(withJSONObject: object)
+}
+@MainActor
+func makeSession(_ transport: FakeTransport, _ web: FakeWeb, _ keychain: FakeKeychain) -> AccountSession {
+    AccountSession(baseURL: sessionBase, transport: transport, web: web, keychain: keychain)
+}
+
+/// Serves /config.json and delegates the rest.
+func platform(_ rest: @escaping (URLRequest) throws -> (Int, Data)) -> (URLRequest) throws -> (Int, Data) {
+    { request in request.url?.path == "/config.json" ? (200, platformConfigJSON) : try rest(request) }
+}
+
+@MainActor
+func approve(_ web: FakeWeb, code: String = "CODE") {
+    web.respond = { url in
+        let state = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "state" }?.value ?? ""
+        return URL(string: "remarp://auth/callback?code=\(code)&state=\(state)")!
+    }
+}
+
+@MainActor
+func runSessionChecks() async {
+    let soon = Date().timeIntervalSince1970 + 240, later = Date().timeIntervalSince1970 + 600
+
+    // Sign-in happy path
+    do {
+        let transport = FakeTransport(), web = FakeWeb(), keychain = FakeKeychain()
+        approve(web)
+        transport.handler = platform { _ in (200, tokenResponse(exp: later, refresh: "refresh-1")) }
+        let session = makeSession(transport, web, keychain)
+        var seen: [String] = []
+        session.onChange = { state in
+            switch state {
+            case .signedOut: seen.append("out")
+            case .signingIn: seen.append("in-progress")
+            case .signedIn(let claims): seen.append("in:\(claims.name)")
+            }
+        }
+        var threw = false
+        do { try await session.signIn() } catch { threw = true }
+        if case .signedIn(let claims) = session.state { check(claims.name == "Owner" && !threw, "sign-in ends signed in as the fixture user") }
+        else { check(false, "sign-in ends signed in as the fixture user") }
+        check(keychain.items == [sessionHost: "refresh-1"], "sign-in saves the refresh token under the base-URL host")
+        check(seen == ["in-progress", "in:Owner"], "state changes are reported in order (\(seen))")
+        check(web.calls.count == 1 && web.calls[0].scheme == "remarp" && web.calls[0].url.host == "pfx.auth.ap-northeast-2.amazoncognito.com",
+              "the sheet opens the hosted UI with the remarp scheme")
+        let exchange = transport.requests(to: "/oauth2/token")
+        let fields = exchange.first.map(formFields) ?? [:]
+        let authorizeItems = URLComponents(url: web.calls[0].url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let challenge = authorizeItems.first { $0.name == "code_challenge" }?.value
+        check(exchange.count == 1 && exchange[0].httpMethod == "POST" && exchange[0].url?.host == "pfx.auth.ap-northeast-2.amazoncognito.com"
+              && exchange[0].value(forHTTPHeaderField: "Content-Type") == "application/x-www-form-urlencoded"
+              && exchange[0].value(forHTTPHeaderField: "Authorization") == nil, "the code exchange is a public-client form POST to the token endpoint")
+        check(fields["grant_type"] == "authorization_code" && fields["client_id"] == "client123" && fields["code"] == "CODE"
+              && fields["redirect_uri"] == "remarp://auth/callback" && fields.count == 5, "the code exchange carries exactly the five parameters")
+        check(fields["code_verifier"].map { PKCE.challenge(for: $0) } == challenge, "the exchanged verifier matches the authorize challenge")
+        check(transport.requests(to: "/config.json").count == 1, "config.json is fetched once")
+    }
+
+    // Cancelled sheet is silent
+    do {
+        let transport = FakeTransport(), web = FakeWeb(), keychain = FakeKeychain()
+        transport.handler = platform { _ in (500, Data()) }
+        web.respond = { _ in
+            throw NSError(domain: ASWebAuthenticationSessionErrorDomain, code: ASWebAuthenticationSessionError.Code.canceledLogin.rawValue)
+        }
+        let session = makeSession(transport, web, keychain)
+        var threw = false
+        do { try await session.signIn() } catch { threw = true }
+        var signedOut = false
+        if case .signedOut = session.state { signedOut = true }
+        check(!threw && signedOut, "canceledLogin returns normally and stays signed out")
+        check(transport.requests(to: "/oauth2/token").isEmpty && keychain.items.isEmpty, "canceledLogin exchanges nothing and stores nothing")
+    }
+
+    // Denied and forged callbacks never reach the token endpoint
+    do {
+        let transport = FakeTransport(), web = FakeWeb(), keychain = FakeKeychain()
+        transport.handler = platform { _ in (200, tokenResponse(exp: later, refresh: "r")) }
+        let session = makeSession(transport, web, keychain)
+        web.respond = { _ in URL(string: "remarp://auth/callback?error=access_denied")! }
+        var denied = false
+        do { try await session.signIn() } catch AuthError.denied("access_denied") { denied = true } catch {}
+        web.respond = { _ in URL(string: "remarp://auth/callback?code=CODE&state=forged")! }
+        var mismatch = false
+        do { try await session.signIn() } catch AuthError.stateMismatch { mismatch = true } catch {}
+        var signedOut = false
+        if case .signedOut = session.state { signedOut = true }
+        check(denied && mismatch && signedOut, "denied and forged-state callbacks throw and stay signed out")
+        check(transport.requests(to: "/oauth2/token").isEmpty && keychain.items.isEmpty, "rejected callbacks never exchange a code")
+    }
+
+    // Restore
+    do {
+        let transport = FakeTransport(), web = FakeWeb(), keychain = FakeKeychain()
+        keychain.items[sessionHost] = "stale"
+        transport.handler = platform { _ in (400, Data(#"{"error":"invalid_grant"}"#.utf8)) }
+        let session = makeSession(transport, web, keychain)
+        await session.restore()
+        await session.restore()
+        var signedOut = false
+        if case .signedOut = session.state { signedOut = true }
+        check(signedOut && keychain.items.isEmpty, "invalid_grant on restore deletes the Keychain item and signs out")
+        check(transport.requests(to: "/oauth2/token").count == 1, "a rejected token is not retried on the next restore")
+        check(formFields(transport.requests(to: "/oauth2/token")[0])["grant_type"] == "refresh_token"
+              && formFields(transport.requests(to: "/oauth2/token")[0])["refresh_token"] == "stale"
+              && transport.requests(to: "/oauth2/token")[0].value(forHTTPHeaderField: "Authorization") == nil,
+              "restore sends the stored refresh token without credentials")
+    }
+    do {
+        let transport = FakeTransport(), web = FakeWeb(), keychain = FakeKeychain()
+        keychain.items[sessionHost] = "refresh-1"
+        let session = makeSession(transport, web, keychain)
+        await session.restore()
+        var signedOut = false
+        if case .signedOut = session.state { signedOut = true }
+        check(signedOut && keychain.items[sessionHost] == "refresh-1", "restore without a network stays signed out and keeps the Keychain item")
+        transport.handler = platform { _ in (200, tokenResponse(exp: later)) }
+        let token = try? await session.idToken()
+        var signedIn = false
+        if case .signedIn(let claims) = session.state { signedIn = claims.name == "Owner" }
+        check(token != nil && signedIn && keychain.items[sessionHost] == "refresh-1", "the next idToken() retries the refresh and keeps the stored refresh token")
+        let serverError = FakeTransport(), other = makeSession(serverError, web, keychain)
+        serverError.handler = platform { _ in (500, Data()) }
+        await other.restore()
+        check(keychain.items[sessionHost] == "refresh-1", "a server error on restore keeps the Keychain item")
+    }
+
+    // idToken refresh window
+    do {
+        let transport = FakeTransport(), web = FakeWeb(), keychain = FakeKeychain()
+        approve(web)
+        transport.handler = platform { request in
+            formFields(request)["grant_type"] == "authorization_code"
+                ? (200, tokenResponse(exp: soon, refresh: "refresh-1")) : (200, tokenResponse(name: "Again", exp: later))
+        }
+        let session = makeSession(transport, web, keychain)
+        try? await session.signIn()
+        let refreshed = try? await session.idToken()
+        var refreshedName = ""
+        if case .signedIn(let claims) = session.state { refreshedName = claims.name }
+        check(refreshed != nil && refreshedName == "Again", "an ID token 4 minutes from expiry is refreshed")
+        check(transport.requests(to: "/oauth2/token").count == 2, "exactly one refresh request was sent")
+        check(formFields(transport.requests(to: "/oauth2/token")[1])["grant_type"] == "refresh_token"
+              && formFields(transport.requests(to: "/oauth2/token")[1])["refresh_token"] == "refresh-1"
+              && transport.requests(to: "/oauth2/token")[1].value(forHTTPHeaderField: "Authorization") == nil,
+              "the refresh sends the stored refresh token without credentials")
+        check(keychain.items[sessionHost] == "refresh-1", "a refresh response without a refresh token keeps the stored one")
+        _ = try? await session.idToken()
+        check(transport.requests(to: "/oauth2/token").count == 2, "an ID token 10 minutes from expiry is not refreshed")
+    }
+
+    // One refresh for concurrent callers
+    do {
+        let transport = FakeTransport(), web = FakeWeb(), keychain = FakeKeychain()
+        keychain.items[sessionHost] = "refresh-1"
+        transport.handler = platform { _ in (200, tokenResponse(exp: later)) }
+        let session = makeSession(transport, web, keychain)
+        async let first = session.idToken()
+        async let second = session.idToken()
+        let tokens = try? await [first, second]
+        check(tokens?.count == 2 && tokens?[0] == tokens?[1] && transport.requests(to: "/oauth2/token").count == 1,
+              "two concurrent idToken() calls share one refresh")
+    }
+
+    // me()
+    do {
+        let transport = FakeTransport(), web = FakeWeb(), keychain = FakeKeychain()
+        keychain.items[sessionHost] = "refresh-1"
+        var meCalls = 0
+        transport.handler = platform { request in
+            if request.url?.path == "/oauth2/token" { return (200, tokenResponse(exp: later)) }
+            meCalls += 1
+            return meCalls == 1 ? (401, Data())
+                : (200, Data(#"{"sub":"u-1","name":"Owner","isAdmin":false,"owned":[],"editing":[]}"#.utf8))
+        }
+        let session = makeSession(transport, web, keychain)
+        let profile = try? await session.me()
+        let calls = transport.requests(to: "/api/v1/me")
+        check(profile?["name"] as? String == "Owner" && calls.count == 2 && transport.requests(to: "/oauth2/token").count == 2,
+              "me() refreshes once after a 401 and retries")
+        check(calls.allSatisfy { ($0.value(forHTTPHeaderField: "X-Remarp-Token") ?? "").split(separator: ".").count == 3 }
+              && calls.allSatisfy { $0.httpMethod == nil || $0.httpMethod == "GET" }, "me() sends the ID token in X-Remarp-Token")
+        let alwaysDenied = FakeTransport(), denied = makeSession(alwaysDenied, web, keychain)
+        alwaysDenied.handler = platform { request in request.url?.path == "/oauth2/token" ? (200, tokenResponse(exp: later)) : (401, Data()) }
+        var failed = false
+        do { _ = try await denied.me() } catch AccountError.server(401) { failed = true } catch {}
+        check(failed && alwaysDenied.requests(to: "/api/v1/me").count == 2, "a second 401 fails after exactly one retry")
+    }
+
+    // Sign out
+    do {
+        let transport = FakeTransport(), web = FakeWeb(), keychain = FakeKeychain()
+        approve(web)
+        transport.handler = platform { request in
+            if request.url?.path == "/oauth2/revoke" { throw Unreachable() }
+            return (200, tokenResponse(exp: later, refresh: "refresh-1"))
+        }
+        let session = makeSession(transport, web, keychain)
+        try? await session.signIn()
+        await session.signOut()
+        var signedOut = false
+        if case .signedOut = session.state { signedOut = true }
+        let revoke = transport.requests(to: "/oauth2/revoke").first.map(formFields) ?? [:]
+        check(signedOut && keychain.items.isEmpty, "signOut deletes the Keychain item even when revoke fails")
+        check(revoke["token"] == "refresh-1" && revoke["client_id"] == "client123" && revoke.count == 2, "signOut revokes the refresh token for the client")
+        let afterwards = try? await session.idToken()
+        check(afterwards == nil, "idToken() after signOut fails instead of refreshing")
+    }
+}
+
+var sessionChecksDone = false
+Task { @MainActor in
+    await runSessionChecks()
+    sessionChecksDone = true
+}
+let sessionDeadline = Date().addingTimeInterval(60)
+while !sessionChecksDone && Date() < sessionDeadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+check(sessionChecksDone, "the session checks finish before the timeout")
 
 if let saved { UserDefaults.standard.set(saved, forKey: "platformBaseURL") } else { UserDefaults.standard.removeObject(forKey: "platformBaseURL") }
 print(failures == 0 ? "AuthCheck: all passed" : "AuthCheck: \(failures) failed")
