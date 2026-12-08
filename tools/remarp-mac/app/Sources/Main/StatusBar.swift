@@ -20,6 +20,7 @@ final class StatusBar: NSView {
             label.font = .systemFont(ofSize: 11)
             label.textColor = .secondaryLabelColor
         }
+        account.isHidden = true
         account.lineBreakMode = .byTruncatingTail
         account.setContentCompressionResistancePriority(.init(250), for: .horizontal)
         position.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)

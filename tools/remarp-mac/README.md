@@ -141,7 +141,7 @@ The platform address defaults to the production domain. Until the cutover, point
 defaults write studio.reactive.presenter platformBaseURL https://<temporary-domain>
 ```
 
-Only `https` addresses are accepted; anything else is ignored. Quit and reopen the app after changing it.
+Only `https` addresses are accepted, plus `http://localhost` and `http://127.0.0.1` for local testing; anything else is ignored. Quit and reopen the app after changing it.
 
 ## Install
 

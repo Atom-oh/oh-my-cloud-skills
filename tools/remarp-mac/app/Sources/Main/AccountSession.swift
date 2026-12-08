@@ -101,8 +101,21 @@ final class AccountSession {
         _ = try? await refresh()
     }
 
+    /// True while a refresh token is stored, e.g. after a launch without network.
+    var hasStoredSession: Bool { keychain.load(host: host) != nil }
+
     func signIn() async throws {
         if case .signingIn = state { return }
+        if hasStoredSession {
+            let started = generation
+            do {
+                _ = try await refresh()
+                return
+            } catch AccountError.notSignedIn {
+                // Rejected (item deleted) or signed out meanwhile; only the former falls through to the sheet.
+                guard started == generation, case .signedOut = state else { return }
+            }
+        }
         let previous = state
         generation += 1
         refreshTask = nil

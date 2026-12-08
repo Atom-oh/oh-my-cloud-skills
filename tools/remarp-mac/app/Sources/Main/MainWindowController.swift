@@ -40,6 +40,7 @@ import AppKit
     var onSaved: ((Deck) -> Void)?
     var onAgentSettings: (() -> Void)?
     var onSignIn: (() -> Void)?
+    var hasStoredSession: (() -> Bool)?
     var onSignOut: (() -> Void)?
     private var accountState: AccountSession.State = .signedOut
 
@@ -580,7 +581,9 @@ import AppKit
 
     func setAccount(_ state: AccountSession.State) {
         accountState = state
-        status.account.stringValue = AccountMenu.signedInName(state) ?? ""
+        let name = AccountMenu.signedInName(state) ?? ""
+        status.account.stringValue = name
+        status.account.isHidden = name.isEmpty
     }
 
     /// Toolbar autovalidation asks here; without it AppKit re-enables Edit for read-only decks.
@@ -595,11 +598,10 @@ import AppKit
 
     @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
-        case #selector(signIn(_:)), #selector(signOut(_:)): return AccountMenu.isEnabled(item.action!, state: accountState)
+        case #selector(signIn(_:)), #selector(signOut(_:)): return AccountMenu.isEnabled(item.action!, state: accountState, hasStoredSession: hasStoredSession?() ?? false)
         case #selector(accountInfo(_:)):
-            let name = AccountMenu.signedInName(accountState)
-            item.isHidden = name == nil
-            if let name = name { item.title = "\(name)로 로그인됨" }
+            item.isHidden = AccountMenu.signedInName(accountState) == nil
+            if case .signedIn(let claims) = accountState { item.title = AccountMenu.signedInTitle(name: claims.name, email: claims.email) }
             return false
         case #selector(present(_:)), #selector(presentFromStart(_:)): return deck != nil
         case #selector(reloadDeck(_:)): return deck != nil && session == nil

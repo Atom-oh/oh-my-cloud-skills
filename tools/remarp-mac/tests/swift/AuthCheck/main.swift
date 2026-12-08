@@ -308,6 +308,49 @@ func runSessionChecks() async {
         check(keychain.items[sessionHost] == "refresh-1", "a server error on restore keeps the Keychain item")
     }
 
+    // signIn retries the stored session first
+    do {
+        let transport = FakeTransport(), web = FakeWeb(), keychain = FakeKeychain()
+        keychain.items[sessionHost] = "refresh-1"
+        let session = makeSession(transport, web, keychain)
+        check(session.hasStoredSession, "a stored refresh token is reported")
+        await session.restore()
+        transport.handler = platform { _ in (200, tokenResponse(exp: later)) }
+        try? await session.signIn()
+        var signedIn = false
+        if case .signedIn(let claims) = session.state { signedIn = claims.name == "Owner" }
+        check(signedIn && web.calls.isEmpty && keychain.items[sessionHost] == "refresh-1",
+              "signIn after a failed restore refreshes the stored session without a sheet")
+    }
+    do {
+        let transport = FakeTransport(), web = FakeWeb(), keychain = FakeKeychain()
+        keychain.items[sessionHost] = "refresh-1"
+        transport.handler = platform { _ in (503, Data()) }
+        let session = makeSession(transport, web, keychain)
+        var threw = false
+        do { try await session.signIn() } catch { threw = true }
+        var signedOut = false
+        if case .signedOut = session.state { signedOut = true }
+        check(threw && signedOut && web.calls.isEmpty && keychain.items[sessionHost] == "refresh-1" && session.hasStoredSession,
+              "signIn with a 5xx refresh throws, opens no sheet and keeps the Keychain item")
+    }
+    do {
+        let transport = FakeTransport(), web = FakeWeb(), keychain = FakeKeychain()
+        keychain.items[sessionHost] = "stale"
+        approve(web)
+        transport.handler = platform { request in
+            let fields = formFields(request)
+            if fields["grant_type"] == "refresh_token" { return (400, Data(#"{"error":"invalid_grant"}"#.utf8)) }
+            return (200, tokenResponse(exp: later, refresh: "refresh-2"))
+        }
+        let session = makeSession(transport, web, keychain)
+        try? await session.signIn()
+        var signedIn = false
+        if case .signedIn = session.state { signedIn = true }
+        check(signedIn && web.calls.count == 1 && keychain.items[sessionHost] == "refresh-2",
+              "invalid_grant during signIn deletes the stale item and opens the sheet")
+    }
+
     // idToken refresh window
     do {
         let transport = FakeTransport(), web = FakeWeb(), keychain = FakeKeychain()
@@ -483,8 +526,20 @@ Task { @MainActor in
           "signed out enables only sign-in")
     check(!AccountMenu.isEnabled(signIn, state: .signedIn(claims)) && AccountMenu.isEnabled(signOut, state: .signedIn(claims)),
           "signed in enables only sign-out")
-    check(!AccountMenu.isEnabled(signIn, state: .signingIn) && !AccountMenu.isEnabled(signOut, state: .signingIn),
+    check(!AccountMenu.isEnabled(signIn, state: .signingIn) && !AccountMenu.isEnabled(signOut, state: .signingIn)
+          && !AccountMenu.isEnabled(signOut, state: .signingIn, hasStoredSession: true),
           "signing in disables both")
+    check(AccountMenu.isEnabled(signOut, state: .signedOut, hasStoredSession: true)
+          && AccountMenu.isEnabled(signIn, state: .signedOut, hasStoredSession: true)
+          && !AccountMenu.isEnabled(signOut, state: .signedOut, hasStoredSession: false),
+          "sign-out is enabled when signed out only while a stored session can be cleared")
+    check(AccountMenu.signedInTitle(name: "김민수", email: "a@b.c") == "김민수로 로그인됨"
+          && AccountMenu.signedInTitle(name: "홍길동", email: "") == "홍길동으로 로그인됨"
+          && AccountMenu.signedInTitle(name: "서울", email: "") == "서울로 로그인됨"
+          && AccountMenu.signedInTitle(name: "Alex", email: "") == "Alex로 로그인됨"
+          && AccountMenu.signedInTitle(name: "", email: "o@example.com") == "o@example.com로 로그인됨"
+          && AccountMenu.signedInTitle(name: "", email: "") == "로그인됨",
+          "the signed-in item picks 로 or 으로 by the name's last character")
     check(!AccountMenu.isEnabled(info, state: .signedIn(claims)), "the signed-in item is never enabled")
     check(AccountMenu.signedInName(.signedIn(claims)) == "Owner" && AccountMenu.signedInName(.signedOut) == nil
           && AccountMenu.signedInName(.signingIn) == nil, "the status name shows only when signed in")

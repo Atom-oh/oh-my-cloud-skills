@@ -30,6 +30,7 @@ import AppKit
                 }
             }
         }
+        controller.hasStoredSession = { session.hasStoredSession }
         controller.onSignOut = { Task { await session.signOut() } }
         Task { await session.restore() }
     }
