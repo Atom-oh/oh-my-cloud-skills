@@ -1,0 +1,116 @@
+import CryptoKit
+import Foundation
+
+enum AuthError: Error, Equatable {
+    case denied(String)
+    case stateMismatch
+    case malformed
+    case insecureBaseURL
+}
+
+/// The platform's `/config.json`; `authDomain` is the full Cognito hosted-UI host.
+struct PlatformConfig: Decodable {
+    let region: String
+    let userPoolId: String
+    let clientId: String
+    let authDomain: String
+    let apiVersion: Int
+}
+
+enum PlatformAuthURLs {
+    static let callback = "remarp://auth/callback"
+    static let signOut = "remarp://auth/signout"
+    static let scopes = "openid email profile"
+}
+
+enum PKCE {
+    /// 32 random bytes as base64url: 43 characters, inside RFC 7636's 43-128.
+    static func verifier() -> String { randomToken(bytes: 32) }
+
+    static func challenge(for verifier: String) -> String {
+        base64URL(Data(SHA256.hash(data: Data(verifier.utf8))))
+    }
+
+    static func randomToken(bytes count: Int) -> String {
+        var bytes = [UInt8](repeating: 0, count: count)
+        guard SecRandomCopyBytes(kSecRandomDefault, count, &bytes) == errSecSuccess else {
+            // Never fall back to a weak source for a security token.
+            fatalError("SecRandomCopyBytes failed")
+        }
+        return base64URL(Data(bytes))
+    }
+
+    static func base64URL(_ data: Data) -> String {
+        data.base64EncodedString().replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+    }
+}
+
+struct AuthRequest {
+    let state: String
+    let verifier: String
+
+    init(state: String = PKCE.randomToken(bytes: 16), verifier: String = PKCE.verifier()) {
+        self.state = state
+        self.verifier = verifier
+    }
+
+    func authorizeURL(_ config: PlatformConfig) -> URL {
+        let query: [(String, String)] = [
+            ("response_type", "code"), ("client_id", config.clientId), ("redirect_uri", PlatformAuthURLs.callback),
+            ("scope", PlatformAuthURLs.scopes), ("state", state),
+            ("code_challenge", PKCE.challenge(for: verifier)), ("code_challenge_method", "S256"),
+        ]
+        // Unreserved only, so ":" and "/" in the redirect URI are encoded too.
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        let text = query.map { name, value in
+            "\(name)=\(value.addingPercentEncoding(withAllowedCharacters: allowed) ?? "")"
+        }.joined(separator: "&")
+        return URL(string: "https://\(config.authDomain)/oauth2/authorize?\(text)")!
+    }
+}
+
+/// Returns the authorization code; an `error` parameter or a wrong `state` is rejected before any exchange.
+func parseCallback(_ url: URL, expectedState: String) throws -> String {
+    guard url.scheme == "remarp", url.host == "auth", url.path == "/callback",
+          let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { throw AuthError.malformed }
+    func value(_ name: String) -> String? { items.first { $0.name == name }?.value }
+    if let error = value("error") { throw AuthError.denied(error) }
+    guard value("state") == expectedState else { throw AuthError.stateMismatch }
+    guard let code = value("code"), !code.isEmpty else { throw AuthError.malformed }
+    return code
+}
+
+struct TokenSet: Decodable {
+    let idToken: String
+    let accessToken: String
+    let refreshToken: String?
+    let expiresIn: Int
+
+    private enum CodingKeys: String, CodingKey {
+        case idToken = "id_token", accessToken = "access_token", refreshToken = "refresh_token", expiresIn = "expires_in"
+    }
+}
+
+struct IdClaims {
+    let sub: String
+    let name: String
+    let email: String
+    let groups: [String]
+    let exp: Date
+}
+
+/// Reads the payload only; the API verifies the signature.
+func decodeIdClaims(_ jwt: String) throws -> IdClaims {
+    let segments = jwt.split(separator: ".", omittingEmptySubsequences: false)
+    guard segments.count == 3 else { throw AuthError.malformed }
+    var base64 = segments[1].replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+    base64 += String(repeating: "=", count: (4 - base64.count % 4) % 4)
+    guard let data = Data(base64Encoded: base64),
+          let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          let sub = object["sub"] as? String, !sub.isEmpty else { throw AuthError.malformed }
+    let email = object["email"] as? String ?? ""
+    let exp = (object["exp"] as? NSNumber)?.doubleValue ?? 0
+    return IdClaims(sub: sub, name: object["name"] as? String ?? email, email: email,
+                    groups: object["cognito:groups"] as? [String] ?? [], exp: Date(timeIntervalSince1970: exp))
+}
