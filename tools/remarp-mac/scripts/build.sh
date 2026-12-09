@@ -19,13 +19,14 @@ sources=()
 while IFS= read -r file; do sources+=("$file"); done < <(find app/Sources -name '*.swift' | sort)
 xcrun swiftc -swift-version 5 -Osize -whole-module-optimization -target "${arch}-apple-macosx13.0" \
     -framework AppKit -framework WebKit -framework CoreGraphics \
+    -framework AuthenticationServices -framework Security \
     -import-objc-header core/include/remarp_core.h "$core_lib" \
     "${sources[@]}" -o "$dest/Contents/MacOS/remarp"
 strip -x "$dest/Contents/MacOS/remarp"
 # Window layout check: AppKit only, no network. Built from the app sources minus their entry point.
 checked=()
 for file in "${sources[@]}"; do [[ "$file" == app/Sources/App/main.swift ]] || checked+=("$file"); done
-xcrun swiftc -swift-version 5 -target "${arch}-apple-macosx13.0" -framework AppKit -framework WebKit \
+xcrun swiftc -swift-version 5 -target "${arch}-apple-macosx13.0" -framework AppKit -framework WebKit -framework AuthenticationServices -framework Security \
     -import-objc-header core/include/remarp_core.h "$core_lib" \
     "${checked[@]}" tests/swift/LayoutCheck/main.swift -o build/layout-check
 build/layout-check

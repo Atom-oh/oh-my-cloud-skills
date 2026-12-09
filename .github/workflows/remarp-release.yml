@@ -20,6 +20,8 @@ jobs:
       - run: cargo test --manifest-path core/Cargo.toml
         working-directory: tools/remarp-mac
       - run: tools/remarp-mac/scripts/package-release.sh
+      - if: ${{ !cancelled() }}
+        run: tools/remarp-mac/scripts/auth-check.sh
       - uses: actions/upload-artifact@v4
         with:
           name: remarp-release

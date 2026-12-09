@@ -39,6 +39,10 @@ import AppKit
     /// A save produced a new generation (the coordinator refreshes thumbnails and recent).
     var onSaved: ((Deck) -> Void)?
     var onAgentSettings: (() -> Void)?
+    var onSignIn: (() -> Void)?
+    var hasStoredSession: (() -> Bool)?
+    var onSignOut: (() -> Void)?
+    private var accountState: AccountSession.State = .signedOut
 
     init() {
         contentHost.view = NSView()
@@ -571,6 +575,17 @@ import AppKit
         Settings.setAgentModel(input[1], for: name)
     }
 
+    func signIn(_ sender: Any?) { onSignIn?() }
+    func signOut(_ sender: Any?) { onSignOut?() }
+    func accountInfo(_ sender: Any?) {}
+
+    func setAccount(_ state: AccountSession.State) {
+        accountState = state
+        let name = AccountMenu.signedInName(state) ?? ""
+        status.account.stringValue = name
+        status.account.isHidden = name.isEmpty
+    }
+
     /// Toolbar autovalidation asks here; without it AppKit re-enables Edit for read-only decks.
     func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
         switch item.itemIdentifier {
@@ -583,6 +598,11 @@ import AppKit
 
     @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
+        case #selector(signIn(_:)), #selector(signOut(_:)): return AccountMenu.isEnabled(item.action!, state: accountState, hasStoredSession: hasStoredSession?() ?? false)
+        case #selector(accountInfo(_:)):
+            item.isHidden = AccountMenu.signedInName(accountState) == nil
+            if case .signedIn(let claims) = accountState { item.title = AccountMenu.signedInTitle(name: claims.name, email: claims.email) }
+            return false
         case #selector(present(_:)), #selector(presentFromStart(_:)): return deck != nil
         case #selector(reloadDeck(_:)): return deck != nil && session == nil
         case #selector(toggleEditor(_:)): return deck?.editable == true

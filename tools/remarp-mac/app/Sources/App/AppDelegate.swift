@@ -3,6 +3,7 @@ import AppKit
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     private var main: MainWindowController?
     private var opener: ImportController?
+    private var account: AccountSession?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = MainMenu.build()
@@ -13,6 +14,25 @@ import AppKit
         controller.showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
         Task { await opener?.restoreLast() }
+        startAccount(controller)
+    }
+
+    /// One session for the app; restoring never blocks launch or alerts.
+    private func startAccount(_ controller: MainWindowController) {
+        let session = AccountSession(baseURL: Settings.platformBaseURL, transport: URLSession(configuration: .ephemeral),
+                                     web: SystemWebAuthenticator(), keychain: SystemKeychain())
+        account = session
+        session.onChange = { [weak controller] state in controller?.setAccount(state) }
+        controller.onSignIn = {
+            Task {
+                do { try await session.signIn() } catch {
+                    Dialogs.alert("로그인하지 못했습니다", AccountMenu.failureMessage(error), style: .warning)
+                }
+            }
+        }
+        controller.hasStoredSession = { session.hasStoredSession }
+        controller.onSignOut = { Task { await session.signOut() } }
+        Task { await session.restore() }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }

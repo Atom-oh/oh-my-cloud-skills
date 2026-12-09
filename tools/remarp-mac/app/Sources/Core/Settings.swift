@@ -40,6 +40,30 @@ enum Settings {
                                             "touched": $0.touched.timeIntervalSince1970] }, forKey: "recentURLs")
     }
 
+    static let defaultPlatformBaseURL = URL(string: "https://presentation.atomai.click")!
+
+    /// The platform's address; a stored value that is not allowed is ignored.
+    static var platformBaseURL: URL {
+        guard let text = defaults.string(forKey: "platformBaseURL"), let url = URL(string: text),
+              isAllowedPlatformBaseURL(url) else { return defaultPlatformBaseURL }
+        return url
+    }
+
+    /// Setters cannot throw, so this is a function; a refused URL leaves the old value.
+    static func setPlatformBaseURL(_ url: URL) throws {
+        guard isAllowedPlatformBaseURL(url) else { throw AuthError.insecureBaseURL }
+        defaults.set(url.absoluteString, forKey: "platformBaseURL")
+    }
+
+    private static func isAllowedPlatformBaseURL(_ url: URL) -> Bool {
+        guard let host = url.host?.lowercased(), !host.isEmpty else { return false }
+        switch url.scheme?.lowercased() {
+        case "https": return true
+        case "http": return host == "localhost" || host == "127.0.0.1"
+        default: return false
+        }
+    }
+
     static let providers = ["Claude", "Codex", "Kiro"]
 
     static func agentPath(_ provider: String) -> String { defaults.string(forKey: provider + "Path") ?? "" }
