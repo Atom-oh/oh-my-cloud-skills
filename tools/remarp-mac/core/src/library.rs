@@ -156,6 +156,18 @@ impl Library {
                 }
             }
         }
+        // Files the compiler reads from the source folder (archify specs, icon maps) are staged too.
+        let folder_arg = folder.to_string_lossy().into_owned();
+        let mut args = vec!["references", folder_arg.as_str()];
+        args.extend(texts.keys().map(String::as_str));
+        let referenced = self.python(&args, None)?;
+        for rel in referenced["files"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+            let file = folder.join(build::safe(rel)?);
+            if !file.canonicalize().map_or(false, |c| c.starts_with(&base)) {
+                return Err(format!("Archify 파일을 찾을 수 없습니다: {rel}"));
+            }
+            assets.insert(rel.to_string(), json!(encode(&fs::read(&file).map_err(io)?)));
+        }
         let entry = if path.is_dir() { String::new() } else { path.file_name().unwrap_or_default().to_string_lossy().into_owned() };
         Ok(json!({"entry": entry, "sources": texts, "assets": assets, "sizes": {}}))
     }
@@ -219,6 +231,8 @@ impl Library {
         let notice = match htmldeck::find_source(path, &name).filter(|_| !name.is_empty()) {
             Some(found) => match self.import_into(&found, existing.clone()) {
                 Ok(deck) => return Ok(deck),
+                // A reload keeps the current generation rather than committing a built-only copy.
+                Err(e) if existing.is_some() => return Err(format!("원본 {name}을(를) 빌드하지 못했습니다. {e}")),
                 Err(e) => format!("원본 {name}을(를) 빌드하지 못해 발표 전용으로 열었습니다. {e}"),
             },
             None => format!("HTML 옆에서 원본({})을 찾지 못해 발표 전용으로 열었습니다. 편집하려면 원본 파일이나 프로젝트 폴더를 가져오세요.",

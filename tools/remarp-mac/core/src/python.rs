@@ -58,7 +58,11 @@ pub fn run_process(program: &str, args: &[String], stdin: Option<&str>, timeout:
                 return Err(format!("시간 초과: {}초 안에 끝나지 않았습니다.", timeout.as_secs()));
             }
             Ok(None) => thread::sleep(Duration::from_millis(20)),
-            Err(e) => return Err(format!("프로세스 상태를 확인하지 못했습니다: {e}")),
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("프로세스 상태를 확인하지 못했습니다: {e}"));
+            }
         }
     };
     Ok(Finished {

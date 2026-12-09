@@ -263,16 +263,17 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
         func displayID(_ screen: NSScreen) -> CGDirectDisplayID {
             (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
         }
-        let home = screens.first { CGDisplayIsBuiltin(displayID($0)) != 0 } ?? first
-        let external = screens.first { $0 != home && CGDisplayIsInMirrorSet(displayID($0)) == 0 }
-        let target = (swap ? home : external) ?? home
+        // Explicit types: without them the Xcode 16 compiler picks the Optional-returning `??`.
+        let home: NSScreen = screens.first { CGDisplayIsBuiltin(displayID($0)) != 0 } ?? first
+        let external: NSScreen? = screens.first { $0 != home && CGDisplayIsInMirrorSet(displayID($0)) == 0 }
+        let target: NSScreen = (swap ? home : external) ?? home
         audience.setFrame(target.frame, display: true)
         switch Self.plan(external: external != nil, presenter: presenterEnabled, swap: swap) {
         case .split:
             showAudienceSlide()
             audience.level = .screenSaver
             audience.orderFrontRegardless()
-            let control = (swap ? external : home) ?? home
+            let control: NSScreen = (swap ? external : home) ?? home
             presenter.setFrame(control.visibleFrame.insetBy(dx: 16, dy: 16), display: true)
             applyDefaultDividers()
             presenter.makeKeyAndOrderFront(nil)
@@ -397,6 +398,8 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
     func windowShouldClose(_ sender: NSWindow) -> Bool { stop(); return false }
     @objc func stop() {
         guard !ended else { return }
+        // A note being typed is handed to the main window, as moving to another slide does.
+        box.save()
         ended = true
         timer?.invalidate()
         if let monitor = monitor { NSEvent.removeMonitor(monitor) }

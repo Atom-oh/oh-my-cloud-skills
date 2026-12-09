@@ -32,7 +32,7 @@ import AppKit
     }
 
     func runImportPanel() async {
-        guard isIdle, await main.saveIfNeeded() else { return }
+        guard isIdle, await main.saveBeforeLeaving() else { return }
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
@@ -60,7 +60,7 @@ import AppKit
 
     /// A dropped file or folder: save pending edits first, then import it.
     func openFile(_ url: URL) async {
-        guard isIdle, await main.saveIfNeeded() else { return }
+        guard isIdle, await main.saveBeforeLeaving() else { return }
         await open(url)
     }
 
@@ -79,12 +79,18 @@ import AppKit
     /// original file or folder for a working copy, the page itself for a URL deck. Edits made in
     /// the app since the import are replaced, so the presenter confirms that first.
     func reload() async {
-        guard let deck = main.deck, isIdle else { return }
-        let slide = main.position
-        if let remote = deck.remote {
-            await openURL(remote, slide: slide)
+        guard main.deck != nil, isIdle else { return }
+        if let remote = main.deck?.remote {
+            await openURL(remote, slide: main.position)
             return
         }
+        // Held from here on, so a second reload or another open waits while saves finish.
+        isReloading = true
+        defer { isReloading = false }
+        // A save still running decides whether the copy has edits: wait for it, then read the deck.
+        await main.waitForSaves()
+        guard let deck = main.deck else { return }
+        let slide = main.position
         guard !deck.origin.isEmpty else {
             Dialogs.alert("새로고침할 수 없습니다", "이 작업본은 원본 위치를 기록하기 전에 가져왔습니다. 원본 파일을 한 번 다시 가져오면 그 뒤로 새로고침할 수 있습니다.", style: .warning)
             return
@@ -95,23 +101,25 @@ import AppKit
                                    ok: "새로고침", cancel: "취소", style: .warning)
             guard go else { return }
         }
-        // Lock editing for the rebuild: text typed now would be replaced by the reloaded deck.
-        isReloading = true
+        // Lock the inspector for the rebuild; note saves made meanwhile wait for `main.reloading`.
         main.inspector.busy = true
         main.setActivity("원본 다시 읽는 중…")
-        defer {
-            isReloading = false
-            main.inspector.busy = false
-            main.setActivity(nil)
+        let work = Task { @MainActor in
+            // Cleared by the task itself, so a note save waiting on it never sees a finished reload.
+            defer { self.main.reloading = nil }
+            do {
+                let fresh = try await self.main.store.reload(id: deck.id)
+                // Show it only if the window still shows the deck that was reloaded.
+                guard self.main.deck?.id == deck.id else { return }
+                await self.display(fresh, slide: slide)
+            } catch {
+                Dialogs.alert("새로고침하지 못했습니다", error.localizedDescription, style: .warning)
+            }
         }
-        do {
-            let fresh = try await main.store.reload(id: deck.id)
-            // Show it only if the window still shows the deck that was reloaded.
-            guard main.deck?.id == deck.id else { return }
-            await display(fresh, slide: slide)
-        } catch {
-            Dialogs.alert("새로고침하지 못했습니다", error.localizedDescription, style: .warning)
-        }
+        main.reloading = work
+        await work.value
+        main.inspector.busy = false
+        main.setActivity(nil)
     }
 
     /// Ask for a deck URL (prefilled from the clipboard when it holds one) and open it.
@@ -126,7 +134,7 @@ import AppKit
 
     /// Check a deck URL, show what the check found, and present it live if it passes.
     func openURL(_ url: URL, slide: Int = 0) async {
-        guard !isChecking, await main.saveIfNeeded() else { return }
+        guard !isChecking, await main.saveBeforeLeaving() else { return }
         // A reload of a URL deck comes here itself; any other open waits for a running reload.
         guard !isReloading || main.deck?.remote == url else { return }
         isChecking = true
@@ -157,7 +165,7 @@ import AppKit
             await openURL(url)
             return
         }
-        guard isIdle, await main.saveIfNeeded() else { return }
+        guard isIdle, await main.saveBeforeLeaving() else { return }
         do {
             await display(try await main.store.open(id: id))
         } catch {

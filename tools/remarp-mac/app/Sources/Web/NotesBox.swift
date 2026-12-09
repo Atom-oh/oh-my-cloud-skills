@@ -35,7 +35,8 @@ final class NoteTextView: NSTextView {
     var onSave: ((Int, String) -> Void)?
     var onRevert: ((Int) -> Void)?
     private(set) var isEditing = false
-    private var editingIndex = 0
+    /// The slide whose note is being typed, as it was when editing began.
+    private(set) var editingIndex = 0
     private let scroll = NSScrollView()
 
     init() {

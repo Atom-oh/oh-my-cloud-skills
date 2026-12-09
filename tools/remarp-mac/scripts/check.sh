@@ -31,11 +31,14 @@ swift_check() { # name output sources... -- args...
         result "$name" FAIL "compile (see $work/$name.build.log)"
         return
     fi
-    if "$out" "${args[@]}" >"$work/$name.log" 2>&1; then
-        result "$name" PASS
-    else
-        result "$name" FAIL "$(tail -5 "$work/$name.log" | tr '\n' ' ')"
-    fi
+    # Exit 3 means the check decided not to run here; its last line says why.
+    local rc=0
+    "$out" "${args[@]}" >"$work/$name.log" 2>&1 || rc=$?
+    case "$rc" in
+        0) result "$name" PASS ;;
+        3) result "$name" SKIP "$(tail -1 "$work/$name.log")" ;;
+        *) result "$name" FAIL "$(tail -5 "$work/$name.log" | tr '\n' ' ')" ;;
+    esac
 }
 
 swift_check CoreCheck core-check app/Sources/Core/*.swift tests/swift/CoreCheck/main.swift -- "$PWD/tests/example.remarp.md"

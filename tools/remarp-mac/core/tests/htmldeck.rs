@@ -139,3 +139,19 @@ fn reload_of_a_presenting_only_html_picks_up_the_changed_page() {
     assert!(read(&entry(&reloaded)).contains("HTML에서 바꾼 항목"));
     assert!(reloaded["notice"].as_str().unwrap().contains("deck.md"));
 }
+
+#[test]
+fn reload_whose_new_source_fails_to_build_keeps_the_current_generation() {
+    let lib = library("html-reload-broken");
+    let dir = project("html-reload-broken");
+    let html = compile(&dir.join("deck.md"), &dir.join("out/share"));
+    let source = read(&dir.join("deck.md"));
+    fs::remove_file(dir.join("deck.md")).unwrap();
+    let deck = lib.import_path(&html).unwrap();
+    assert_eq!(deck["editable"], false);
+    // A source turns up where the HTML looks for it (its parent folder), but it does not build.
+    fs::write(dir.join("out/deck.md"), format!("{source}\n\n---\n\n## 누락\n\n![img](missing.png)\n")).unwrap();
+    let err = lib.reload(deck["id"].as_str().unwrap()).unwrap_err();
+    assert!(err.contains("빌드하지 못했습니다"), "{err}");
+    assert_eq!(lib.open(deck["id"].as_str().unwrap()).unwrap()["generation"], deck["generation"]);
+}

@@ -61,6 +61,28 @@ class Discover(unittest.TestCase):
             self.assertEqual(names, ["01-first.remarp.md", "02-second.md"])
 
 
+class References(unittest.TestCase):
+    def test_references_list_archify_spec_files_and_icon_maps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "deck.md").write_text(
+                "---\nremarp: true\n---\n\n# 첫 장\n\n:::archify id=web icons=maps/icons.json\n"
+                "specs/web.json\n:::\n\n---\n\n# 둘째 장\n\n:::archify id=inline icons=off\n"
+                '{"components": []}\n:::\n', encoding="utf-8")
+            done = run("references", str(folder), "deck.md")
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertEqual(json.loads(done.stdout.splitlines()[-1]), {"files": ["maps/icons.json", "specs/web.json"]})
+
+    def test_references_refuse_a_path_outside_the_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "deck.md").write_text("---\nremarp: true\n---\n\n# 장\n\n:::archify id=x\n../secret.json\n:::\n",
+                                            encoding="utf-8")
+            done = run("references", str(folder), "deck.md")
+            self.assertEqual(done.returncode, 1)
+            self.assertIn("error", json.loads(done.stdout.splitlines()[-1]))
+
+
 class SpliceNotes(unittest.TestCase):
     def splice(self, source, notes):
         proc = run("splice-notes", stdin=json.dumps({"source": source, "notes": notes}))
