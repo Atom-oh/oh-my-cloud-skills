@@ -44,6 +44,10 @@ fn body_and_size_save_rebuilds_the_deck() {
     let html = read(&entry(&saved));
     assert!(html.contains("수정된 제목"));
     assert!(html.contains("font-size:30px"));
+    // The size targets the edited slide: index 1 is the compiler's data-remarp-id "s1".
+    let rule = html.find("font-size:30px").unwrap();
+    assert!(html[..rule].rfind(r#"[data-remarp-id="s1"]"#).is_some_and(|at| rule - at < 200), "selector of the edited slide");
+    assert!(html.contains(r#"data-remarp-id="s1""#) && html.contains("수정된 제목"));
     assert_eq!(saved["sizes"], json!({"1": 30}));
     assert_eq!(saved["slides"][1]["title"], "수정된 제목");
 }
@@ -211,4 +215,30 @@ fn an_archify_spec_file_the_deck_names_is_staged_or_reported() {
     let err = lib.import_path(&source).unwrap_err();
     assert!(err.contains("specs/web.json"), "{err}");
     assert!(lib.recent().unwrap().as_array().unwrap().is_empty(), "a failed import leaves no copy");
+}
+
+/// Every file under `dir`, as text where it is UTF-8.
+fn all_text(dir: &std::path::Path) -> String {
+    let mut text = String::new();
+    for item in fs::read_dir(dir).unwrap().flatten() {
+        let p = item.path();
+        if p.is_dir() { text += &all_text(&p); } else if let Ok(t) = fs::read_to_string(&p) { text += &t; }
+    }
+    text
+}
+
+#[test]
+fn a_theme_folder_the_front_matter_names_is_staged_and_kept_across_saves() {
+    let lib = library("theme-folder");
+    let source = editable_source("theme-folder");
+    let dir = source.parent().unwrap();
+    fs::create_dir_all(dir.join("brand")).unwrap();
+    fs::write(dir.join("brand/theme-manifest.json"), r##"{"colors": {"accent": "#123456"}}"##).unwrap();
+    fs::write(dir.join("brand/theme-override.css"), "/* brand-marker */\n").unwrap();
+    let text = read(&source).replacen("---\n", "---\ntheme:\n  source: brand\n", 1);
+    fs::write(&source, text).unwrap();
+    let deck = lib.import_path(&source).unwrap();
+    assert!(all_text(entry(&deck).parent().unwrap()).contains("brand-marker"), "the theme reaches the deck");
+    let saved = save(&lib, &deck, 0, None, Some("새 노트"), "", false).unwrap();
+    assert!(all_text(entry(&saved).parent().unwrap()).contains("brand-marker"), "and survives a save");
 }

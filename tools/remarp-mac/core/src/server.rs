@@ -5,6 +5,10 @@ use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::thread;
+use std::time::Duration;
+
+/// How long a connection may take to send its request headers.
+const READ_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub struct Server {
     pub base: String,
@@ -106,6 +110,8 @@ fn resolve(root: &Path, nonce: &str, raw: &str) -> Option<PathBuf> {
 }
 
 fn handle(mut stream: TcpStream, root: &Path, nonce: &str, port: u16) -> std::io::Result<()> {
+    // A client that connects and stalls must not pin this thread for the app's lifetime.
+    stream.set_read_timeout(Some(READ_TIMEOUT))?;
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut request = String::new();
     reader.read_line(&mut request)?;

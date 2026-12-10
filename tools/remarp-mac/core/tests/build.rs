@@ -121,3 +121,19 @@ fn archify_pages_lose_their_web_font_links() {
     let page = String::from_utf8(files["archify/web.html"].clone()).unwrap();
     assert!(!page.contains("fonts.g") && page.contains("diagram"), "{page}");
 }
+
+#[test]
+fn bare_relative_paths_assigned_in_scripts_are_collected() {
+    let folder = temp_dir("bare");
+    fs::create_dir_all(folder.join("images")).unwrap();
+    fs::create_dir_all(folder.join("media")).unwrap();
+    for name in ["images/logo.png", "media/poster.jpg", "layout.css"] {
+        fs::write(folder.join(name), "").unwrap();
+    }
+    // A bare package import and strings that are not file paths stay out.
+    let html = "<script>img.src = 'images/logo.png'; const v = {poster: \"media/poster.jpg\", src: 'none'};\
+                new URL('layout.css', import.meta.url); frame.src = 'about:blank';</script>";
+    let names: BTreeSet<String> = resource_files(&folder, &folder, html, false).unwrap().into_keys().collect();
+    let want: BTreeSet<String> = ["index.html", "images/logo.png", "media/poster.jpg", "layout.css"].map(String::from).into();
+    assert_eq!(names, want);
+}

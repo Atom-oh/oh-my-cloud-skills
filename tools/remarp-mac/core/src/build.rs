@@ -178,6 +178,10 @@ fn script_references(script: &str) -> Vec<String> {
     for re in [
         regex!(r#"(?:\.src\s*=|\b(?:src|icon|poster)\s*:)\s*['"](\.{1,2}/[^'"]+)['"]"#),
         regex!(r#"new URL\(\s*['"](\.{1,2}/[^'"]+)['"],\s*import\.meta\.url"#),
+        // The same assignments with a bare relative file path (images/logo.png): a name with an
+        // extension, no scheme and no leading slash. Bare module imports are packages, not files.
+        regex!(r#"(?:\.src\s*=|\b(?:src|icon|poster)\s*:)\s*['"]([A-Za-z0-9_][A-Za-z0-9_./-]*\.[A-Za-z0-9]{1,8})['"]"#),
+        regex!(r#"new URL\(\s*['"]([A-Za-z0-9_][A-Za-z0-9_./-]*\.[A-Za-z0-9]{1,8})['"],\s*import\.meta\.url"#),
         regex!(r#"(?:\bfrom\s+|\bimport\s*\(?\s*)['"](\.{1,2}/[^'"]+)['"]"#),
     ] {
         links.extend(re.captures_iter(&script).map(|c| c[1].to_string()));

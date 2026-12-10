@@ -155,3 +155,17 @@ fn reload_whose_new_source_fails_to_build_keeps_the_current_generation() {
     assert!(err.contains("빌드하지 못했습니다"), "{err}");
     assert_eq!(lib.open(deck["id"].as_str().unwrap()).unwrap()["generation"], deck["generation"]);
 }
+
+#[test]
+fn a_source_name_that_leads_back_to_the_html_opens_for_presenting_only() {
+    let lib = library("html-cycle");
+    let dir = project("html-cycle");
+    let html = compile(&dir.join("deck.md"), &dir.join("out"));
+    // The `remarp-source` name now resolves to the HTML itself; importing it must not recurse.
+    fs::remove_file(dir.join("deck.md")).unwrap();
+    fs::copy(&html, dir.join("out/page.html")).unwrap();
+    std::os::unix::fs::symlink(dir.join("out/page.html"), dir.join("out/deck.md")).unwrap();
+    let deck = lib.import_path(&dir.join("out/page.html")).unwrap();
+    assert_eq!(deck["editable"], false);
+    assert!(deck["notice"].as_str().is_some_and(|n| !n.is_empty()));
+}

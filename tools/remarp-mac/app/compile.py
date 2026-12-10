@@ -8,7 +8,8 @@
         compiler's own rules (Remarp front matter or .remarp.md, no "_" names).
     compile.py references <folder> <name.md>...
         Print {"files": [paths]}: the files the named sources read from their folder at build
-        time (archify spec files and icon maps), relative to it, so the core can stage them.
+        time (archify spec files, icon maps and the theme folder or file the front matter
+        names), relative to it, so the core can stage them.
     compile.py splice-notes        (stdin: {"source": str, "notes": str})
         Replace, add or remove the :::notes block of one slide's source and print {"source": str}.
 
@@ -60,12 +61,36 @@ def archify_files(blocks):
     return files
 
 
+def theme_refs(config):
+    """The theme folder or file the front matter names (`theme.source`, `pptx_theme`)."""
+    theme = config.get("theme", {})
+    for ref in (theme.get("source") if isinstance(theme, dict) else None, config.get("pptx_theme")):
+        if ref:
+            yield safe(posixpath.normpath(str(ref)))
+
+
+def theme_files(folder, config):
+    """Files of the named theme that exist under `folder`, relative to it; hidden files skipped."""
+    files = []
+    for ref in theme_refs(config):
+        path = folder / ref
+        if path.is_file():
+            files.append(ref)
+        elif path.is_dir():
+            for item in sorted(path.rglob("*")):
+                rel = item.relative_to(folder).as_posix()
+                if item.is_file() and not any(part.startswith(".") for part in rel.split("/")):
+                    files.append(safe(rel))
+    return files
+
+
 def references(folder, names):
     import remarp_to_slides as compiler
     files = []
     for name in names:
-        _, blocks = compiler.RemarpParser((folder / safe(name)).read_text(encoding="utf-8")).parse()
+        config, blocks = compiler.RemarpParser((folder / safe(name)).read_text(encoding="utf-8")).parse()
         files.extend(archify_files(blocks))
+        files.extend(theme_files(folder, config))
     return {"files": sorted(set(files))}
 
 
@@ -74,14 +99,14 @@ def build(source, output, entry=""):
     import remarp_studio as studio
     for path in sorted(source.glob("*.md")):
         config, blocks = compiler.RemarpParser(path.read_text(encoding="utf-8")).parse()
-        theme = config.get("theme", {})
-        for ref in (theme.get("source") if isinstance(theme, dict) else None,
-                    config.get("pptx_theme"), config.get("_theme_dir")):
-            if ref:
-                safe(posixpath.normpath(str(ref)))
+        list(theme_refs(config))  # raises on a theme path outside the staged folder
+        if config.get("_theme_dir"):
+            safe(posixpath.normpath(str(config["_theme_dir"])))
         archify_files(blocks)  # raises on a path outside the staged folder
     target = source / safe(entry) if entry else source
     # Notes go only into the editor map; every generated HTML file is audience-safe.
+    # The patch depends on the compiler passing everything after `config` by keyword
+    # (canvas_scripts, source_file, block_name); a positional call would land in **kwargs wrongly.
     original = compiler.RemarpHTMLGenerator.wrap_html
 
     def public_html(self, title, slides_html, notes, config, **kwargs):

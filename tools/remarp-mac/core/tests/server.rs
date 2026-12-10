@@ -51,3 +51,16 @@ fn serves_a_generation_and_nothing_else() {
     }
     assert_eq!(get(server.port, path, "localhost").0, 403);
 }
+
+#[test]
+fn a_client_that_stalls_is_disconnected() {
+    let lib = library("server-stall");
+    let server = Server::start(lib.root.clone()).unwrap();
+    let mut stream = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(30))).unwrap();
+    write!(stream, "GET / HTTP/1.1\r\n").unwrap(); // and never finish the headers
+    let start = std::time::Instant::now();
+    let mut rest = Vec::new();
+    let _ = stream.read_to_end(&mut rest);
+    assert!(start.elapsed() < std::time::Duration::from_secs(20), "held for {:?}", start.elapsed());
+}

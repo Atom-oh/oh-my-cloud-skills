@@ -1,7 +1,9 @@
 //! Short-lived Python runs (only `app/compile.py` in production). No Python stays resident.
 use std::io::{Read, Write};
+use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -22,13 +24,27 @@ pub struct Finished {
     pub stderr: String,
 }
 
-/// Run `program` with `args` in `cwd`, feed `stdin`, and kill it when `timeout` passes.
+/// Kill the child and everything it started: the child leads its own process group.
+fn kill_group(child: &mut Child) {
+    // SAFETY: kill(2) with a negative pid signals the process group the child leads.
+    unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+fn timed_out(timeout: Duration) -> String {
+    format!("시간 초과: {}초 안에 끝나지 않았습니다.", timeout.as_secs())
+}
+
+/// Run `program` with `args` in `cwd`, feed `stdin`, and kill it when `timeout` passes. The
+/// deadline also covers reading its output, which a process it started may keep open.
 pub fn run_process(program: &str, args: &[String], stdin: Option<&str>, timeout: Duration, cwd: Option<&Path>) -> Result<Finished, String> {
     let mut command = Command::new(program);
     command.args(args)
         .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stderr(Stdio::piped())
+        .process_group(0);
     if let Some(dir) = cwd {
         command.current_dir(dir);
     }
@@ -39,12 +55,14 @@ pub fn run_process(program: &str, args: &[String], stdin: Option<&str>, timeout:
             let _ = pipe.write_all(text.as_bytes());
         });
     }
-    let drain = |mut pipe: Box<dyn Read + Send>| {
+    let drain = |mut pipe: Box<dyn Read + Send>| -> Receiver<String> {
+        let (sender, receiver) = mpsc::channel();
         thread::spawn(move || {
             let mut bytes = Vec::new();
             let _ = pipe.read_to_end(&mut bytes);
-            String::from_utf8_lossy(&bytes).into_owned()
-        })
+            let _ = sender.send(String::from_utf8_lossy(&bytes).into_owned());
+        });
+        receiver
     };
     let out = drain(Box::new(child.stdout.take().expect("piped stdout")));
     let err = drain(Box::new(child.stderr.take().expect("piped stderr")));
@@ -53,23 +71,31 @@ pub fn run_process(program: &str, args: &[String], stdin: Option<&str>, timeout:
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if Instant::now() >= deadline => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!("시간 초과: {}초 안에 끝나지 않았습니다.", timeout.as_secs()));
+                kill_group(&mut child);
+                return Err(timed_out(timeout));
             }
             Ok(None) => thread::sleep(Duration::from_millis(20)),
             Err(e) => {
-                let _ = child.kill();
-                let _ = child.wait();
+                kill_group(&mut child);
                 return Err(format!("프로세스 상태를 확인하지 못했습니다: {e}"));
             }
+        }
+    };
+    let collect = |pipe: &Receiver<String>| pipe.recv_timeout(deadline.saturating_duration_since(Instant::now()));
+    let (stdout, stderr) = match (collect(&out), collect(&err)) {
+        (Ok(stdout), Ok(stderr)) => (stdout, stderr),
+        _ => {
+            // A process the child started still holds its output open.
+            // SAFETY: as in `kill_group`; the group outlives its exited leader while members remain.
+            unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
+            return Err(timed_out(timeout));
         }
     };
     Ok(Finished {
         success: status.success(),
         status: status.code().map_or_else(|| "signal".to_string(), |c| c.to_string()),
-        stdout: out.join().unwrap_or_default(),
-        stderr: err.join().unwrap_or_default(),
+        stdout,
+        stderr,
     })
 }
 
