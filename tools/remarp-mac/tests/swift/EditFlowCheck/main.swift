@@ -37,6 +37,10 @@ MainActor.assumeIsolated {
         try? await Task.sleep(nanoseconds: 20_000_000)
         check(opener.isOpening && !main.inspector.notes.isEditable, "the inspector is read-only while a deck opens")
         check(!main.notesPane.box.editButton.isEnabled, "and the notes pane cannot start editing")
+        // A URL open during the import waits its turn instead of sharing (and later releasing) the lock.
+        await opener.openURL(URL(string: "http://127.0.0.1:9/deck.html")!)
+        check(!opener.isChecking && opener.isOpening && !main.inspector.notes.isEditable,
+              "a URL open during an import returns at once and leaves the lock held")
         await reopen.value
         check(!opener.isOpening && main.inspector.notes.isEditable && main.notesPane.box.editButton.isEnabled,
               "editing resumes once the deck is shown")

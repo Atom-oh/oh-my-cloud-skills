@@ -19,10 +19,11 @@ import AppKit
     /// Hold the open reservation and lock the inspector and the notes pane while `work` runs.
     private func reserving(_ work: () async -> Void) async {
         isOpening = true
+        let wasBusy = main.inspector.busy
         main.inspector.busy = true
         let notes = main.notesPane.box.editButton, couldEdit = notes.isEnabled
         notes.isEnabled = false
-        defer { isOpening = false; main.inspector.busy = false; notes.isEnabled = couldEdit }
+        defer { isOpening = false; main.inspector.busy = wasBusy; notes.isEnabled = couldEdit }
         await work()
     }
 
@@ -151,9 +152,10 @@ import AppKit
 
     /// Check a deck URL, show what the check found, and present it live if it passes.
     func openURL(_ url: URL, slide: Int = 0) async {
-        guard !isChecking, await main.saveBeforeLeaving() else { return }
+        guard !isChecking, !isOpening, await main.saveBeforeLeaving() else { return }
         // A reload of a URL deck comes here itself; any other open waits for a running reload.
-        guard !isReloading || main.deck?.remote == url else { return }
+        // An import or open that began during the save above also wins.
+        guard !isChecking, !isOpening, !isReloading || main.deck?.remote == url else { return }
         isChecking = true
         main.inspector.busy = true
         main.setActivity("\(url.host ?? "URL") 확인 중…")

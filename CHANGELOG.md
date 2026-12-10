@@ -88,8 +88,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `scripts/check.sh` reports a check that did not run (exit 3) as SKIP rather than PASS, and the
   installer tests skip on hardware other than Apple Silicon macOS.
 - Fix the remaining remarp-mac Minor findings of the CI review of #336 to #339. Import stages
-  the theme folder or file a deck's front matter names (`theme.source`, `pptx_theme`), not only
-  `common/pptx-theme`. A `remarp-source` name that resolves back to an HTML file is no longer
+  the theme folder a deck's front matter names (`theme.source`, `pptx_theme`), not only
+  `common/pptx-theme`. A `.pptx` theme source is staged too, but the bundled app does not yet
+  carry the compiler's PPTX theme extractor, so it still builds without that theme. A `remarp-source` name that resolves back to an HTML file is no longer
   followed, so it cannot recurse until the stack overflows. Python runs start in their own
   process group: the timeout covers reading their output and kills anything they started. Bare
   relative file paths assigned in scripts (`img.src = 'images/logo.png'`) are bundled, resolved
