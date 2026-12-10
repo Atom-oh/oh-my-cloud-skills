@@ -72,12 +72,18 @@ final class NotesView: WKWebView, WKNavigationDelegate {
       var end = last ? meta : (marks[k] || meta);
       var skip = '.rp-step-mark, .fsi-step-mark, .fsi-notes-lead, .fsi-notes-meta';
       // The meta layer is not script text, wherever it sits (the schema puts it first): a line
-      // with [요약]/[출처]/[약어] and the bullet lines right under it, as the deck renderer's rule.
+      // with [요약]/[출처]/[약어] and the bullet lines right under it up to a blank line, as the deck
+      // renderer's rule.
       var tag = /\\[(요약|출처|약어)\\]/, bullet = /^\\s*[-*•]/, breaks = { BR: 1, LI: 1, UL: 1, OL: 1, P: 1, DIV: 1 };
       var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT), nodes = [], n;
       var lineStart = true, inMeta = false, metaLine = false;
       while ((n = walker.nextNode())) {
-        if (n.nodeType === 1) { if (breaks[n.tagName]) lineStart = true; continue; }
+        if (n.nodeType === 1) {
+          // A <br> right after another line break is a blank line, which ends the meta layer.
+          if (n.tagName === 'BR' && lineStart) inMeta = false;
+          if (breaks[n.tagName]) lineStart = true;
+          continue;
+        }
         if (!n.textContent.trim()) continue;
         if (lineStart) {
           lineStart = false;

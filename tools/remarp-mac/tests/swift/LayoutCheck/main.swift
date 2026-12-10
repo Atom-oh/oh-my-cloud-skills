@@ -315,7 +315,18 @@ MainActor.assumeIsolated {
                                             lit { final in
                                                 check(final.contains("마지막은 배송") && !final.contains("요약") && !final.contains("핵심"),
                                                       "the last step lights the rest when [요약] comes first (\(final.prefix(60)))")
-                                                print(failures == 0 ? "PASS" : "FAILED \(failures)"); exit(failures == 0 ? 0 : 1)
+                                                // A blank line ends the meta layer, so a spoken bullet after it is script.
+                                                notes.show("[요약]<br>• 요점<br><br>• 말할 것\(badge)<br>다음.", size: 20)
+                                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                                                    notes.follow(0, last: false)
+                                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                                                        lit { v in
+                                                            check(v.contains("말할 것") && !v.contains("요점"),
+                                                                  "a blank line ends the [요약] layer (\(v.prefix(60)))")
+                                                            print(failures == 0 ? "PASS" : "FAILED \(failures)"); exit(failures == 0 ? 0 : 1)
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }

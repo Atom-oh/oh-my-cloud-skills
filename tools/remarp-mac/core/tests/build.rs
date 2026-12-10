@@ -153,3 +153,12 @@ fn bare_paths_assigned_in_a_script_file_resolve_against_the_page() {
     let want: BTreeSet<String> = ["index.html", "scripts/load.js", "scripts/util.js", "images/logo.png"].map(String::from).into();
     assert_eq!(names, want);
 }
+
+#[test]
+fn note_text_in_the_presenter_notes_block_is_not_a_resource() {
+    // A built deck keeps notes as JSON in a script; a note quoting code is text, not a reference.
+    let folder = temp_dir("notes-code");
+    let html = "<script>\n  const presenterNotes = {\n    1: \"img.src = 'images/logo.png' 라고 씁니다\",\n  };\n</script>";
+    let names: BTreeSet<String> = resource_files(&folder, &folder, html, true).unwrap().into_keys().collect();
+    assert_eq!(names, BTreeSet::from(["index.html".to_string()]));
+}
