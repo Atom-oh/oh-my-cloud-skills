@@ -323,7 +323,18 @@ MainActor.assumeIsolated {
                                                         lit { v in
                                                             check(v.contains("말할 것") && !v.contains("요점"),
                                                                   "a blank line ends the [요약] layer (\(v.prefix(60)))")
-                                                            print(failures == 0 ? "PASS" : "FAILED \(failures)"); exit(failures == 0 ? 0 : 1)
+                                                            // A classed meta block first: the line after it is script.
+                                                            notes.show("<div class=\"fsi-notes-meta\">[요약]<br>• 요점</div>첫 줄.\(badge)<br>다음.", size: 20)
+                                                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                                                                notes.follow(0, last: false)
+                                                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                                                                    lit { w in
+                                                                        check(w.contains("첫 줄") && !w.contains("요점"),
+                                                                              "the line after a leading classed meta block is script (\(w.prefix(60)))")
+                                                                        print(failures == 0 ? "PASS" : "FAILED \(failures)"); exit(failures == 0 ? 0 : 1)
+                                                                    }
+                                                                }
+                                                            }
                                                         }
                                                     }
                                                 }

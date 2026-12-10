@@ -120,7 +120,7 @@ fn html_references(text: &str, allow_notes: bool) -> Result<(Vec<String>, String
     let script_re = regex!(r"(?is)<script\b([^>]*)>(.*?)</script\s*>");
     for c in script_re.captures_iter(text) {
         // The compiler's presenterNotes constant is note text as JSON, not code that loads files.
-        scripts.push(regex!(r"(?s)const presenterNotes = \{.*?\n\s*\};").replace_all(&c[2], "").into_owned());
+        scripts.push(regex!(r"(?s)const presenterNotes = (?:\{\s*\};|\{.*?\n\s*\};)").replace_all(&c[2], "").into_owned());
     }
     // Tags inside scripts and comments are not tags; keep the script start tags for `src`.
     let without = script_re.replace_all(text, |c: &regex::Captures| format!("<script{}>", &c[1]));

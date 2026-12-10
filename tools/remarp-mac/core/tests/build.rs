@@ -162,3 +162,13 @@ fn note_text_in_the_presenter_notes_block_is_not_a_resource() {
     let names: BTreeSet<String> = resource_files(&folder, &folder, html, true).unwrap().into_keys().collect();
     assert_eq!(names, BTreeSet::from(["index.html".to_string()]));
 }
+
+#[test]
+fn an_empty_presenter_notes_block_strips_nothing_after_it() {
+    // The compiler writes `{};` on one line when there are no notes; code after it still counts.
+    let folder = temp_dir("notes-empty");
+    fs::write(folder.join("scene.js"), "").unwrap();
+    let html = "<script>\nconst presenterNotes = {};\nimport('./scene.js');\nif (x) {\n  };\n</script>";
+    let names: BTreeSet<String> = resource_files(&folder, &folder, html, true).unwrap().into_keys().collect();
+    assert_eq!(names, BTreeSet::from(["index.html".to_string(), "scene.js".to_string()]));
+}
