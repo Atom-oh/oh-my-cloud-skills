@@ -46,7 +46,7 @@ final class NotesView: WKWebView, WKNavigationDelegate {
     /// Highlight what to say after `step` presses of ↓ on this slide: the text after the
     /// step-th ↓ mark up to the next one, and scroll it to the middle. At the slide's last step
     /// (`last`) everything still unsaid is highlighted, for notes with more ↓ than the slide has
-    /// steps; the summary/source layer at the end is never highlighted. nil clears it.
+    /// steps. The summary/source layer is never highlighted, wherever it sits. nil clears it.
     func follow(_ step: Int?, last: Bool) {
         self.step = step; self.last = last
         if loaded && shown != key { applyFollow() }
@@ -68,18 +68,23 @@ final class NotesView: WKWebView, WKNavigationDelegate {
       if (k === null || !marks.length) return 0;
       k = Math.max(0, Math.min(k, marks.length));
       var start = k > 0 ? marks[k - 1] : null;
-      // The meta layer is not script text: the renderer's .fsi-notes-meta block, or in notes
-      // rendered by the deck itself (no class) the first [요약]/[출처]/[약어] line.
       var meta = document.querySelector('.fsi-notes-meta');
-      if (!meta) {
-        var scan = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), t;
-        while ((t = scan.nextNode())) { if (/\\[(요약|출처|약어)\\]/.test(t.textContent)) { meta = t; break; } }
-      }
       var end = last ? meta : (marks[k] || meta);
       var skip = '.rp-step-mark, .fsi-step-mark, .fsi-notes-lead, .fsi-notes-meta';
-      var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), nodes = [], n;
+      // The meta layer is not script text, wherever it sits (the schema puts it first): a line
+      // with [요약]/[출처]/[약어] and the bullet lines right under it, as the deck renderer's rule.
+      var tag = /\\[(요약|출처|약어)\\]/, bullet = /^\\s*[-*•]/, breaks = { BR: 1, LI: 1, UL: 1, OL: 1, P: 1, DIV: 1 };
+      var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT), nodes = [], n;
+      var lineStart = true, inMeta = false, metaLine = false;
       while ((n = walker.nextNode())) {
-        if (!n.textContent.trim() || n.parentElement.closest(skip)) continue;
+        if (n.nodeType === 1) { if (breaks[n.tagName]) lineStart = true; continue; }
+        if (!n.textContent.trim()) continue;
+        if (lineStart) {
+          lineStart = false;
+          metaLine = tag.test(n.textContent) || (inMeta && (!!n.parentElement.closest('li') || bullet.test(n.textContent)));
+          inMeta = metaLine;
+        } else if (tag.test(n.textContent)) { metaLine = inMeta = true; }
+        if (metaLine || n.parentElement.closest(skip)) continue;
         if (start && !(start.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
         if (end && !(end.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_PRECEDING)) continue;
         nodes.push(n);

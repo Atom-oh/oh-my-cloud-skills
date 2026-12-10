@@ -341,11 +341,12 @@ import AppKit
             guard let current = self.deck, current.slides.indices.contains(index) else { return }
             if index == position, inspector.buffer?.index == index {
                 inspector.apply(text, toNotes: true)
-                _ = await saveIfNeeded()
+                _ = await saveIfNeeded() // a failure keeps the inspector dirty, so leaving asks again
             } else {
                 var buffer = EditBuffer(deck: current, index: index)
                 buffer.notes = text
-                if buffer.isEdited { _ = await save(buffer) }
+                // This buffer is not kept anywhere: remember a cancelled save so leaving stops.
+                if buffer.isEdited, !(await save(buffer)) { noteSaveCancelled = true }
             }
         }
     }
@@ -395,8 +396,12 @@ import AppKit
     /// save the inspector. False when the user cancelled after a failed save.
     func saveBeforeLeaving() async -> Bool {
         await finishNoteEdits()
+        if noteSaveCancelled { noteSaveCancelled = false; return false }
         return await saveIfNeeded()
     }
+
+    /// A note save for another slide (from the presenter) failed and the user chose to stay.
+    private var noteSaveCancelled = false
 
     /// Save the inspector's edits. True when there was nothing to save, the save worked, or the
     /// user chose to go on without saving. Callers during a running save wait for that save.

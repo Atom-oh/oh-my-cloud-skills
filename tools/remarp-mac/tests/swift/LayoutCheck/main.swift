@@ -301,7 +301,26 @@ MainActor.assumeIsolated {
                         lit { v in
                             check(v.contains("마지막은 배송") && !v.contains("[요약]") && !v.contains("접수와 배송"),
                                   "the last step stops before an unclassed [요약] layer (\(v.prefix(60)))")
-                            print(failures == 0 ? "PASS" : "FAILED \(failures)"); exit(failures == 0 ? 0 : 1)
+                            // The schema's order: [요약] and its bullets first, then the script.
+                            notes.show("[요약] <strong>접수</strong>와 배송<br>• 핵심 두 가지<br>세 단계로 일해요.\(badge)<br>" +
+                                       "먼저 접수.\(badge)<br>마지막은 배송.", size: 20)
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                                notes.follow(0, last: false)
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                                    lit { first in
+                                        check(first.contains("세 단계로") && !first.contains("요약") && !first.contains("접수와") &&
+                                              !first.contains("핵심"), "step 0 skips a leading [요약] layer (\(first.prefix(60)))")
+                                        notes.follow(2, last: true)
+                                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                                            lit { final in
+                                                check(final.contains("마지막은 배송") && !final.contains("요약") && !final.contains("핵심"),
+                                                      "the last step lights the rest when [요약] comes first (\(final.prefix(60)))")
+                                                print(failures == 0 ? "PASS" : "FAILED \(failures)"); exit(failures == 0 ? 0 : 1)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
