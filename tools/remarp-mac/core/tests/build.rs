@@ -137,3 +137,19 @@ fn bare_relative_paths_assigned_in_scripts_are_collected() {
     let want: BTreeSet<String> = ["index.html", "images/logo.png", "media/poster.jpg", "layout.css"].map(String::from).into();
     assert_eq!(names, want);
 }
+
+#[test]
+fn bare_paths_assigned_in_a_script_file_resolve_against_the_page() {
+    // A browser resolves img.src = 'images/logo.png' inside scripts/load.js against the document;
+    // the module import beside it stays relative to the script.
+    let folder = temp_dir("bare-page");
+    fs::create_dir_all(folder.join("images")).unwrap();
+    fs::create_dir_all(folder.join("scripts")).unwrap();
+    fs::write(folder.join("images/logo.png"), "").unwrap();
+    fs::write(folder.join("scripts/util.js"), "").unwrap();
+    fs::write(folder.join("scripts/load.js"), "import './util.js';\nimg.src = 'images/logo.png';\n").unwrap();
+    let html = r#"<script type="module" src="scripts/load.js"></script>"#;
+    let names: BTreeSet<String> = resource_files(&folder, &folder, html, false).unwrap().into_keys().collect();
+    let want: BTreeSet<String> = ["index.html", "scripts/load.js", "scripts/util.js", "images/logo.png"].map(String::from).into();
+    assert_eq!(names, want);
+}

@@ -36,8 +36,10 @@ MainActor.assumeIsolated {
         let reopen = Task { await opener.open(URL(fileURLWithPath: CommandLine.arguments[1])) }
         try? await Task.sleep(nanoseconds: 20_000_000)
         check(opener.isOpening && !main.inspector.notes.isEditable, "the inspector is read-only while a deck opens")
+        check(!main.notesPane.box.editButton.isEnabled, "and the notes pane cannot start editing")
         await reopen.value
-        check(!opener.isOpening && main.inspector.notes.isEditable, "editing resumes once the deck is shown")
+        check(!opener.isOpening && main.inspector.notes.isEditable && main.notesPane.box.editButton.isEnabled,
+              "editing resumes once the deck is shown")
 
         // (4) A slow AI call runs beside other core calls instead of in front of them.
         let cli = FileManager.default.temporaryDirectory.appendingPathComponent("slow-cli-\(UUID().uuidString)")

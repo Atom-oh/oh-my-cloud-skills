@@ -92,9 +92,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `common/pptx-theme`. A `remarp-source` name that resolves back to an HTML file is no longer
   followed, so it cannot recurse until the stack overflows. Python runs start in their own
   process group: the timeout covers reading their output and kills anything they started. Bare
-  relative file paths assigned in scripts (`img.src = 'images/logo.png'`) are bundled, and the
+  relative file paths assigned in scripts (`img.src = 'images/logo.png'`) are bundled, resolved
+  against the page as a browser does, and the
   loopback deck server drops a client that stalls before its headers end. In the app, opening a
-  file or recent copy locks editing until the deck is shown. A launch restore no longer replaces
+  file or recent copy locks the inspector and the notes pane until the deck is shown. A launch restore no longer replaces
   a deck the user opened meanwhile. A note being typed in the presenter is saved before quitting.
   A note edit of a built or URL deck also remembers its slide title, so it no longer moves to
   another slide that has the same note. URL decks stop downloading past 20 MB, keep their

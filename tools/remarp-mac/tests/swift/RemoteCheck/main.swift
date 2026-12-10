@@ -29,6 +29,12 @@ MainActor.assumeIsolated {
         let here = URL(string: "https://example.com/decks/a/")!, file = URL(string: "https://example.com/decks/a/index.html")!
         check(DeckView.folder(of: here) == here && DeckView.folder(of: file) == here,
               "a deck address ending in / is its own folder (\(DeckView.folder(of: here)))")
+        // URL.path drops the trailing slash, so the page itself must still count as inside.
+        check(DeckView.isInside(here, root: DeckView.folder(of: here)) && DeckView.isInside(file, root: DeckView.folder(of: here)),
+              "a directory-style deck address may load itself and its files")
+        check(!DeckView.isInside(URL(string: "https://example.com/decks/ab")!, root: DeckView.folder(of: here)) &&
+              !DeckView.isInside(URL(string: "https://example.com/decks/")!, root: DeckView.folder(of: here)),
+              "but not a sibling or its parent folder")
         let again = await URLInspector.inspect(url("/deck/default.html"))
         check(again.deck?.generation == good.deck?.generation, "the same page gives the same generation")
         if var twin = again.deck, let first = good.deck {

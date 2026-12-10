@@ -16,11 +16,13 @@ import AppKit
     /// No URL check, reload or open is running, so another deck may open now.
     private var isIdle: Bool { !isChecking && !isReloading && !isOpening }
 
-    /// Hold the open reservation and lock the inspector while `work` runs.
+    /// Hold the open reservation and lock the inspector and the notes pane while `work` runs.
     private func reserving(_ work: () async -> Void) async {
         isOpening = true
         main.inspector.busy = true
-        defer { isOpening = false; main.inspector.busy = false }
+        let notes = main.notesPane.box.editButton, couldEdit = notes.isEnabled
+        notes.isEnabled = false
+        defer { isOpening = false; main.inspector.busy = false; notes.isEnabled = couldEdit }
         await work()
     }
 
