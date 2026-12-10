@@ -40,7 +40,7 @@ MainActor.assumeIsolated {
         check(main.recentCount > 0, "the deck is listed in recent")
         main.inspectorItem.isCollapsed = false
         try? await Task.sleep(nanoseconds: 1_200_000_000)
-        guard let window = main.window else { exit(1) }
+        guard let window = main.window else { check(false, "the main window exists"); print("FAILED \(failures)"); exit(1) }
         for (name, look) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             window.appearance = NSAppearance(named: look)
             window.display()

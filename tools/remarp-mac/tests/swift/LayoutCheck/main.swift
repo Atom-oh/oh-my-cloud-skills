@@ -259,6 +259,18 @@ MainActor.assumeIsolated {
     check(calls.map { $0.0 } == ["down", "move", "up"], "down, move and up reach the pen")
     check(calls.count == 3 && abs(calls[0].1 - 0.25) < 0.01 && abs(calls[0].2 - 0.25) < 0.01 &&
           abs(calls[2].1 - 0.75) < 0.01 && abs(calls[2].2 - 0.6) < 0.01, "points are fractions of the snapshot, y from the top")
+    // On a live preview (a rehearsal on one display) no snapshot replaces the local stroke, so it
+    // clears itself shortly after the mouse goes up.
+    let live = NSView()
+    pad.showLive(live)
+    pad.mouseDown(with: mouse(.leftMouseDown, 0.3, 0.3))
+    pad.mouseDragged(with: mouse(.leftMouseDragged, 0.4, 0.4))
+    pad.mouseUp(with: mouse(.leftMouseUp, 0.5, 0.5))
+    check(pad.hasLocalStroke, "a stroke on the live preview shows at once")
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+        check(!pad.hasLocalStroke, "and clears itself without a snapshot")
+        pad.showLive(nil); live.removeFromSuperview()
+    }
     // Notes follow ↓: rendered deck notes (NOTES_HTML, from PresenterCheck) or a fixture in the
     // deck renderer's shape. Three ↓ marks; the slide has two steps.
     let mark = "<span class=\"fsi-step-mark\">↓</span>"
@@ -278,7 +290,22 @@ MainActor.assumeIsolated {
     func run(_ i: Int) {
         guard i < cases.count else {
             notes.follow(nil, last: false)
-            lit { v in check(v.isEmpty, "nil clears the highlight"); print(failures == 0 ? "PASS" : "FAILED \(failures)"); exit(failures == 0 ? 0 : 1) }
+            lit { v in
+                check(v.isEmpty, "nil clears the highlight")
+                // Notes the deck renders itself mark ↓ but leave the [요약] layer unclassed.
+                let badge = "<span class=\"rp-step-mark\">↓</span>"
+                notes.show("먼저 접수.\(badge)<br>마지막은 배송.<br>[요약]<br>• 접수와 배송", size: 20)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                    notes.follow(1, last: true)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                        lit { v in
+                            check(v.contains("마지막은 배송") && !v.contains("[요약]") && !v.contains("접수와 배송"),
+                                  "the last step stops before an unclassed [요약] layer (\(v.prefix(60)))")
+                            print(failures == 0 ? "PASS" : "FAILED \(failures)"); exit(failures == 0 ? 0 : 1)
+                        }
+                    }
+                }
+            }
             return
         }
         let (step, last, want, what) = cases[i]

@@ -79,6 +79,13 @@ MainActor.assumeIsolated {
         var changed = deck
         changed.slides[0].notes = "새로 쓴 원본"
         check(NoteOverrides.text(for: changed, at: 0) == "새로 쓴 원본", "an edit of an older note is not applied")
+        // Nor one whose slide moved: same position and authored note, but another slide's title.
+        NoteOverrides.set("제목에 묶인 편집", for: deck, at: 0)
+        var moved = deck
+        moved.slides[0].title = deck.slides[0].title + " (다른 장)"
+        check(NoteOverrides.text(for: moved, at: 0) == deck.slides[0].notes, "an edit does not follow its position to another slide")
+        check(NoteOverrides.text(for: deck, at: 0) == "제목에 묶인 편집", "but applies to its own slide")
+        NoteOverrides.set(nil, for: deck, at: 0)
 
         // (2) A Markdown deck: the edit is saved into the source file.
         await opener.open(markdown)

@@ -49,7 +49,11 @@ enum URLInspector {
         }
         let data: Data, response: URLResponse
         do {
-            (data, response) = try await session(pageTimeout).data(from: url)
+            guard let page = try await download(url) else {
+                result.errors.append("페이지가 너무 큽니다 (최대 20 MB).")
+                return result
+            }
+            (data, response) = page
         } catch {
             result.errors.append("페이지를 불러오지 못했습니다: \(error.localizedDescription)")
             return result
@@ -62,10 +66,6 @@ enum URLInspector {
         let final = withoutFragment(response.url ?? url)
         guard allowed(final) else {
             result.errors.append("허용되지 않는 주소로 이동했습니다: \(final.absoluteString)")
-            return result
-        }
-        guard data.count <= pageLimit else {
-            result.errors.append("페이지가 너무 큽니다 (\(data.count / 1_048_576) MB, 최대 20 MB).")
             return result
         }
         let mime = response.mimeType?.lowercased() ?? ""
@@ -99,6 +99,23 @@ enum URLInspector {
         result.deck = Deck(remote: final, title: title(of: text) ?? final.lastPathComponent,
                            pageHash: sha256Hex(data), slides: slides)
         return result
+    }
+
+    /// The page, or nil once it passes `pageLimit`: the download stops there instead of reading
+    /// the whole body first.
+    static func download(_ url: URL, limit: Int = pageLimit) async throws -> (Data, URLResponse)? {
+        let (bytes, response) = try await session(pageTimeout).bytes(from: url)
+        if response.expectedContentLength > Int64(limit) { bytes.task.cancel(); return nil }
+        var data = Data()
+        data.reserveCapacity(max(0, min(Int(response.expectedContentLength), limit)))
+        var chunk = [UInt8](); chunk.reserveCapacity(65_536)
+        for try await byte in bytes {
+            chunk.append(byte)
+            if chunk.count == 65_536 { data.append(contentsOf: chunk); chunk.removeAll(keepingCapacity: true) }
+            if data.count + chunk.count > limit { bytes.task.cancel(); return nil }
+        }
+        data.append(contentsOf: chunk)
+        return (data, response)
     }
 
     /// Warnings for referenced files that do not answer 2xx.

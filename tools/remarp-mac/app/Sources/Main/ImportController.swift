@@ -10,8 +10,19 @@ import AppKit
     private(set) var isChecking = false
     /// A reload is rebuilding the current deck; editing is locked and opening another deck waits.
     private(set) var isReloading = false
-    /// Neither a URL check nor a reload is running, so another deck may open now.
-    private var isIdle: Bool { !isChecking && !isReloading }
+    /// A file or working copy is being imported or opened; editing is locked meanwhile, so
+    /// nothing typed during the core call is lost when the new deck replaces the old one.
+    private(set) var isOpening = false
+    /// No URL check, reload or open is running, so another deck may open now.
+    private var isIdle: Bool { !isChecking && !isReloading && !isOpening }
+
+    /// Hold the open reservation and lock the inspector while `work` runs.
+    private func reserving(_ work: () async -> Void) async {
+        isOpening = true
+        main.inspector.busy = true
+        defer { isOpening = false; main.inspector.busy = false }
+        await work()
+    }
 
     init(main: MainWindowController) {
         self.main = main
@@ -66,13 +77,17 @@ import AppKit
 
     func open(_ url: URL) async {
         guard isIdle else { return }
-        do {
-            let deck = try await main.store.importDeck(at: url)
-            await display(deck)
-            if let notice = deck.notice { Dialogs.alert("발표 전용으로 열었습니다", notice) }
-        } catch {
-            Dialogs.alert("가져오지 못했습니다", error.localizedDescription, style: .warning)
+        var notice: String?
+        await reserving {
+            do {
+                let deck = try await main.store.importDeck(at: url)
+                await display(deck)
+                notice = deck.notice
+            } catch {
+                Dialogs.alert("가져오지 못했습니다", error.localizedDescription, style: .warning)
+            }
         }
+        if let notice = notice { Dialogs.alert("발표 전용으로 열었습니다", notice) }
     }
 
     /// Read the deck again from where it came from and reopen it at the current slide: the
@@ -165,24 +180,28 @@ import AppKit
             await openURL(url)
             return
         }
-        guard isIdle, await main.saveBeforeLeaving() else { return }
-        do {
-            await display(try await main.store.open(id: id))
-        } catch {
-            Dialogs.alert("작업본을 열지 못했습니다", error.localizedDescription, style: .warning)
-            await refreshRecent()
+        guard isIdle, await main.saveBeforeLeaving(), isIdle else { return }
+        await reserving {
+            do {
+                await display(try await main.store.open(id: id))
+            } catch {
+                Dialogs.alert("작업본을 열지 못했습니다", error.localizedDescription, style: .warning)
+                await refreshRecent()
+            }
         }
     }
 
-    /// At launch: reopen the last working copy if it still exists.
+    /// At launch: reopen the last working copy if it still exists. A deck the user opened while
+    /// this ran (a URL check can take a while) wins: the restore then shows nothing.
     func restoreLast() async {
+        var userOpened: Bool { main.deck != nil || !isIdle }
         if let id = Settings.lastDeckID, id.hasPrefix("url:"), let url = URL(string: String(id.dropFirst(4))) {
             // Reopen a URL deck only if it still passes its checks; say nothing otherwise.
             let found = await URLInspector.inspect(url)
-            if let deck = found.deck, found.errors.isEmpty { await display(deck) } else { await refreshRecent() }
+            if let deck = found.deck, found.errors.isEmpty, !userOpened { await display(deck) } else { await refreshRecent() }
             return
         }
-        if let id = Settings.lastDeckID, let deck = try? await main.store.open(id: id) {
+        if let id = Settings.lastDeckID, let deck = try? await main.store.open(id: id), !userOpened {
             await display(deck)
         } else {
             await refreshRecent()

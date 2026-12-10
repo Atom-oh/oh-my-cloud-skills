@@ -20,8 +20,22 @@ MainActor.assumeIsolated {
         check(good.deck?.editable == false && good.deck?.remote?.query == "theme=dark" && good.deck?.remote?.fragment == nil,
               "the deck keeps its query, drops the fragment, and is presentation-only")
         check(good.info.contains { $0.contains("노트") }, "the info line counts notes (\(good.info))")
+        do {
+            let small = try await URLInspector.download(url("/deck/default.html"), limit: 1024)
+            check(small == nil, "a page over the size limit stops downloading and is refused")
+            let whole = try await URLInspector.download(url("/deck/default.html"))
+            check((whole?.0.count ?? 0) > 1024, "a page under the limit downloads whole")
+        } catch { check(false, "the deck page downloads (\(error))") }
+        let here = URL(string: "https://example.com/decks/a/")!, file = URL(string: "https://example.com/decks/a/index.html")!
+        check(DeckView.folder(of: here) == here && DeckView.folder(of: file) == here,
+              "a deck address ending in / is its own folder (\(DeckView.folder(of: here)))")
         let again = await URLInspector.inspect(url("/deck/default.html"))
-        check(again.deck?.generation == good.deck?.generation, "the same page gives the same thumbnail key")
+        check(again.deck?.generation == good.deck?.generation, "the same page gives the same generation")
+        if var twin = again.deck, let first = good.deck {
+            twin.remote = url("/mirror/default.html")
+            check(ThumbnailRenderer.folderName(twin) != ThumbnailRenderer.folderName(first),
+                  "the same page at another address gets its own thumbnail folder")
+        } else { check(false, "the deck opens twice for the thumbnail key") }
 
         let broken = await URLInspector.inspect(url("/broken/default.html"))
         check(broken.errors.isEmpty && broken.warnings.count == 1 && broken.warnings[0].contains("common/deck-pen.css"),

@@ -46,7 +46,7 @@ final class NotesView: WKWebView, WKNavigationDelegate {
     /// Highlight what to say after `step` presses of ↓ on this slide: the text after the
     /// step-th ↓ mark up to the next one, and scroll it to the middle. At the slide's last step
     /// (`last`) everything still unsaid is highlighted, for notes with more ↓ than the slide has
-    /// steps. nil clears it.
+    /// steps; the summary/source layer at the end is never highlighted. nil clears it.
     func follow(_ step: Int?, last: Bool) {
         self.step = step; self.last = last
         if loaded && shown != key { applyFollow() }
@@ -68,7 +68,13 @@ final class NotesView: WKWebView, WKNavigationDelegate {
       if (k === null || !marks.length) return 0;
       k = Math.max(0, Math.min(k, marks.length));
       var start = k > 0 ? marks[k - 1] : null;
+      // The meta layer is not script text: the renderer's .fsi-notes-meta block, or in notes
+      // rendered by the deck itself (no class) the first [요약]/[출처]/[약어] line.
       var meta = document.querySelector('.fsi-notes-meta');
+      if (!meta) {
+        var scan = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), t;
+        while ((t = scan.nextNode())) { if (/\\[(요약|출처|약어)\\]/.test(t.textContent)) { meta = t; break; } }
+      }
       var end = last ? meta : (marks[k] || meta);
       var skip = '.rp-step-mark, .fsi-step-mark, .fsi-notes-lead, .fsi-notes-meta';
       var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), nodes = [], n;

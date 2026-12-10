@@ -1,5 +1,5 @@
-// Edits against the real core: overlapping saves, typing during a save, and a slow AI call
-// that must not hold up other core calls. Run by scripts/check.sh.
+// Edits against the real core: overlapping saves, typing during a save, opening a deck, and a
+// slow AI call that must not hold up other core calls. Run by scripts/check.sh.
 import AppKit
 
 var failures = 0
@@ -30,6 +30,14 @@ MainActor.assumeIsolated {
         check(asked.isEmpty, "no conflict or failure dialog appears (\(asked))")
         check(main.deck?.slides[0].notes == "첫 편집" && main.deck?.generation != first.generation, "the edit is saved")
         check(main.inspector.notes.isEditable && !main.hasUnsavedEdits, "editing resumes with nothing pending")
+
+        // (2) Opening a deck locks editing until the new deck is shown, so nothing typed during
+        // the import is lost, and a second open waits instead of racing it.
+        let reopen = Task { await opener.open(URL(fileURLWithPath: CommandLine.arguments[1])) }
+        try? await Task.sleep(nanoseconds: 20_000_000)
+        check(opener.isOpening && !main.inspector.notes.isEditable, "the inspector is read-only while a deck opens")
+        await reopen.value
+        check(!opener.isOpening && main.inspector.notes.isEditable, "editing resumes once the deck is shown")
 
         // (4) A slow AI call runs beside other core calls instead of in front of them.
         let cli = FileManager.default.temporaryDirectory.appendingPathComponent("slow-cli-\(UUID().uuidString)")

@@ -61,6 +61,9 @@ mkdir -p "$vendor/line-art-scene/assets"
 cp ../../plugins/aws-content-plugin/skills/line-art-scene/assets/*.js \
    ../../plugins/aws-content-plugin/skills/line-art-scene/assets/*.css "$vendor/line-art-scene/assets/"
 cp -R "$compiler/icons" "$vendor/remarp/icons"
+# archify_icons.py reads the shared AWS icon vocabulary from its sibling skill by relative path.
+mkdir -p "$vendor/architecture-diagram/scripts"
+cp ../../plugins/aws-content-plugin/skills/architecture-diagram/scripts/layout_aws.py "$vendor/architecture-diagram/scripts/"
 cp ../../LICENSE "$vendor/remarp/LICENSE"
 # Bundle check: the bundled compile.py, not the checkout's, builds a deck that uses a line-art
 # scene and AWS icons, and both reach the deck's common/ folder.
@@ -71,7 +74,9 @@ for need in common/line-art-scene/ink.js common/line-art-scene/flowscene.js \
             common/aws-icons/services/Arch_AWS-Lambda_48.svg common/aws-icons/groups/AWS-Cloud_32.svg; do
     [[ -f "$smoke/out/$need" ]] || { echo "bundle check: $need missing from a bundled build" >&2; exit 1; }
 done
-echo "bundle check: scene modules and AWS icons resolve from the bundled compiler"
+python3 -B -c 'import sys; sys.path[:0] = sys.argv[1:]; import archify_icons; assert archify_icons._load_arch_stems()' \
+    "$vendor/remarp/scripts" "$vendor" || { echo "bundle check: archify icon stems do not load" >&2; exit 1; }
+echo "bundle check: scene modules, AWS icons and archify icon stems resolve from the bundled compiler"
 rm -rf "$smoke"
 codesign --force --sign - "$dest"
 codesign --verify --strict "$dest"

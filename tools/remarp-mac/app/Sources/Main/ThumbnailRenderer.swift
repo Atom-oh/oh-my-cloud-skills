@@ -10,7 +10,7 @@ import WebKit
 }
 
 /// Snapshots of each slide at its first step, made in a hidden window so Canvas and scenes
-/// render, one slide at a time, and cached per generation under `cache/<generation>/<n>.png`.
+/// render, one slide at a time, and cached per generation under `cache/<folderName>/<n>.png`.
 @MainActor final class ThumbnailRenderer {
     static let width: CGFloat = 320
     let cache: URL
@@ -22,9 +22,16 @@ import WebKit
         self.cache = cache
     }
 
+    /// The cache folder of a deck generation. A URL deck's generation hashes only the page, so the
+    /// same HTML served from two addresses (with different relative images) needs the address too.
+    static func folderName(_ deck: Deck) -> String {
+        guard let remote = deck.remote else { return deck.generation }
+        return deck.generation + "-" + String(sha256Hex(remote.absoluteString).prefix(16))
+    }
+
     func render(deck: Deck, address: URL, onImage: @escaping @MainActor (Int, NSImage) -> Void) -> ThumbnailJob {
         let job = ThumbnailJob()
-        let folder = cache.appendingPathComponent(deck.generation)
+        let folder = cache.appendingPathComponent(Self.folderName(deck))
         var missing: [Int] = []
         for index in deck.slides.indices {
             if let image = NSImage(contentsOf: folder.appendingPathComponent("\(index).png")) {

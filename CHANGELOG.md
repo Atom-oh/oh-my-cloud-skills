@@ -87,6 +87,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   another deck opens and when a presentation ends. A late notes render no longer replaces the notes of another slide.
   `scripts/check.sh` reports a check that did not run (exit 3) as SKIP rather than PASS, and the
   installer tests skip on hardware other than Apple Silicon macOS.
+- Fix the remaining remarp-mac Minor findings of the CI review of #336 to #339. Import stages
+  the theme folder or file a deck's front matter names (`theme.source`, `pptx_theme`), not only
+  `common/pptx-theme`. A `remarp-source` name that resolves back to an HTML file is no longer
+  followed, so it cannot recurse until the stack overflows. Python runs start in their own
+  process group: the timeout covers reading their output and kills anything they started. Bare
+  relative file paths assigned in scripts (`img.src = 'images/logo.png'`) are bundled, and the
+  loopback deck server drops a client that stalls before its headers end. In the app, opening a
+  file or recent copy locks editing until the deck is shown. A launch restore no longer replaces
+  a deck the user opened meanwhile. A note being typed in the presenter is saved before quitting.
+  A note edit of a built or URL deck also remembers its slide title, so it no longer moves to
+  another slide that has the same note. URL decks stop downloading past 20 MB, keep their
+  thumbnails per address, and an address ending in `/` is its own navigation folder. The
+  rehearsal preview clears the local pen stroke, and the notes highlight at the last step stops
+  before an unclassed `[요약]` layer. The bundled compiler includes `layout_aws.py` for Archify
+  icon stems.
 - Fix Remarp extension 0.2.1 Design Studio remaining blank in code-server: authenticate
   shell-bound host messages independently of `window.parent` and bundle renderer
   resources into an opaque sandbox document, including local CSS imports. Recognize

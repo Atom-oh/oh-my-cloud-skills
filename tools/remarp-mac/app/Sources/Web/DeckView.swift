@@ -43,8 +43,14 @@ final class DeckView: WKWebView, WKNavigationDelegate {
     override func registerForDraggedTypes(_ newTypes: [NSPasteboard.PasteboardType]) {}
 
 
+    /// The folder in-deck navigation stays inside. A page address ending in "/" is its own
+    /// folder; dropping its last component would widen navigation to the parent folder.
+    static func folder(of url: URL) -> URL {
+        url.hasDirectoryPath ? url : url.deletingLastPathComponent()
+    }
+
     func open(_ url: URL) {
-        root = url.deletingLastPathComponent()
+        root = Self.folder(of: url)
         load(URLRequest(url: url))
     }
 
