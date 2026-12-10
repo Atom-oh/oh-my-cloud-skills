@@ -73,6 +73,23 @@ class References(unittest.TestCase):
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
             self.assertEqual(json.loads(done.stdout.splitlines()[-1]), {"files": ["maps/icons.json", "specs/web.json"]})
 
+    def test_references_list_the_theme_folder_or_file_the_front_matter_names(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "brand/img").mkdir(parents=True)
+            (folder / "brand/theme-manifest.json").write_text("{}", encoding="utf-8")
+            (folder / "brand/img/logo.png").write_bytes(b"png")
+            (folder / "brand/.DS_Store").write_bytes(b"x")
+            (folder / "corp.pptx").write_bytes(b"pptx")
+            (folder / "deck.md").write_text("---\nremarp: true\ntheme:\n  source: brand\n---\n\n# 장\n",
+                                            encoding="utf-8")
+            (folder / "other.md").write_text("---\nremarp: true\ntheme:\n  source: corp.pptx\n"
+                                             "pptx_theme: missing\n---\n\n# 장\n", encoding="utf-8")
+            done = run("references", str(folder), "deck.md", "other.md")
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertEqual(json.loads(done.stdout.splitlines()[-1]),
+                             {"files": ["brand/img/logo.png", "brand/theme-manifest.json", "corp.pptx"]})
+
     def test_references_refuse_a_path_outside_the_folder(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)

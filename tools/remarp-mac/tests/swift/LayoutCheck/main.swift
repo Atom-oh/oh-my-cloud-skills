@@ -259,6 +259,18 @@ MainActor.assumeIsolated {
     check(calls.map { $0.0 } == ["down", "move", "up"], "down, move and up reach the pen")
     check(calls.count == 3 && abs(calls[0].1 - 0.25) < 0.01 && abs(calls[0].2 - 0.25) < 0.01 &&
           abs(calls[2].1 - 0.75) < 0.01 && abs(calls[2].2 - 0.6) < 0.01, "points are fractions of the snapshot, y from the top")
+    // On a live preview (a rehearsal on one display) no snapshot replaces the local stroke, so it
+    // clears itself shortly after the mouse goes up.
+    let live = NSView()
+    pad.showLive(live)
+    pad.mouseDown(with: mouse(.leftMouseDown, 0.3, 0.3))
+    pad.mouseDragged(with: mouse(.leftMouseDragged, 0.4, 0.4))
+    pad.mouseUp(with: mouse(.leftMouseUp, 0.5, 0.5))
+    check(pad.hasLocalStroke, "a stroke on the live preview shows at once")
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+        check(!pad.hasLocalStroke, "and clears itself without a snapshot")
+        pad.showLive(nil); live.removeFromSuperview()
+    }
     // Notes follow ↓: rendered deck notes (NOTES_HTML, from PresenterCheck) or a fixture in the
     // deck renderer's shape. Three ↓ marks; the slide has two steps.
     let mark = "<span class=\"fsi-step-mark\">↓</span>"
@@ -278,7 +290,63 @@ MainActor.assumeIsolated {
     func run(_ i: Int) {
         guard i < cases.count else {
             notes.follow(nil, last: false)
-            lit { v in check(v.isEmpty, "nil clears the highlight"); print(failures == 0 ? "PASS" : "FAILED \(failures)"); exit(failures == 0 ? 0 : 1) }
+            lit { v in
+                check(v.isEmpty, "nil clears the highlight")
+                // Notes the deck renders itself mark ↓ but leave the [요약] layer unclassed.
+                let badge = "<span class=\"rp-step-mark\">↓</span>"
+                notes.show("먼저 접수.\(badge)<br>마지막은 배송.<br>[요약]<br>• 접수와 배송", size: 20)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                    notes.follow(1, last: true)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                        lit { v in
+                            check(v.contains("마지막은 배송") && !v.contains("[요약]") && !v.contains("접수와 배송"),
+                                  "the last step stops before an unclassed [요약] layer (\(v.prefix(60)))")
+                            // The schema's order: [요약] and its bullets first, then the script.
+                            notes.show("[요약] <strong>접수</strong>와 배송<br>• 핵심 두 가지<br>세 단계로 일해요.\(badge)<br>" +
+                                       "먼저 접수.\(badge)<br>마지막은 배송.", size: 20)
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                                notes.follow(0, last: false)
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                                    lit { first in
+                                        check(first.contains("세 단계로") && !first.contains("요약") && !first.contains("접수와") &&
+                                              !first.contains("핵심"), "step 0 skips a leading [요약] layer (\(first.prefix(60)))")
+                                        notes.follow(2, last: true)
+                                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                                            lit { final in
+                                                check(final.contains("마지막은 배송") && !final.contains("요약") && !final.contains("핵심"),
+                                                      "the last step lights the rest when [요약] comes first (\(final.prefix(60)))")
+                                                // A blank line ends the meta layer, so a spoken bullet after it is script.
+                                                notes.show("[요약]<br>• 요점<br><br>• 말할 것\(badge)<br>다음.", size: 20)
+                                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                                                    notes.follow(0, last: false)
+                                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                                                        lit { v in
+                                                            check(v.contains("말할 것") && !v.contains("요점"),
+                                                                  "a blank line ends the [요약] layer (\(v.prefix(60)))")
+                                                            // A classed meta block first: the line after it is script.
+                                                            notes.show("<div class=\"fsi-notes-meta\">[요약]<br>• 요점</div>첫 줄.\(badge)<br>다음.", size: 20)
+                                                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                                                                notes.follow(0, last: false)
+                                                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                                                                    lit { w in
+                                                                        check(w.contains("첫 줄") && !w.contains("요점"),
+                                                                              "the line after a leading classed meta block is script (\(w.prefix(60)))")
+                                                                        print(failures == 0 ? "PASS" : "FAILED \(failures)"); exit(failures == 0 ? 0 : 1)
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             return
         }
         let (step, last, want, what) = cases[i]

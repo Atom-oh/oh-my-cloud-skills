@@ -28,7 +28,10 @@ pub fn source_name(text: &str) -> Option<String> {
 /// A project build writes beside its sources; a single-file build defaults to <source dir>/slides.
 pub fn find_source(html: &Path, name: &str) -> Option<std::path::PathBuf> {
     let dir = html.parent()?;
-    [Some(dir), dir.parent()].into_iter().flatten().map(|d| d.join(name)).find(|p| p.is_file())
+    // A name that resolves to an HTML file would import that page again, possibly forever.
+    let is_page = |p: &Path| p.canonicalize().ok().and_then(|c| c.extension().map(|e| e.to_ascii_lowercase()))
+        .map_or(false, |e| e == "html" || e == "htm");
+    [Some(dir), dir.parent()].into_iter().flatten().map(|d| d.join(name)).find(|p| p.is_file() && !is_page(p))
 }
 
 /// Titles and the compiler's 1-based `presenterNotes` of a built deck.

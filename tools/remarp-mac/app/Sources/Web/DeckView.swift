@@ -18,11 +18,14 @@ final class DeckView: WKWebView, WKNavigationDelegate {
     var onFail: ((String) -> Void)?
 
     /// Whether `url` lies in `root`'s folder on the same scheme, host and port. A deck at the host
-    /// root has the folder "/".
+    /// root has the folder "/". `URL.path` drops a trailing slash, so a directory address
+    /// (https://host/decks/a/) is compared with its slash restored and counts as its own folder.
     static func isInside(_ url: URL, root: URL) -> Bool {
         let folder = root.standardized.path.hasSuffix("/") ? root.standardized.path : root.standardized.path + "/"
+        let path = url.standardized.path
+        let compared = url.hasDirectoryPath && !path.hasSuffix("/") ? path + "/" : path
         return url.scheme == root.scheme && url.host == root.host && url.port == root.port &&
-            url.standardized.path.hasPrefix(folder)
+            compared.hasPrefix(folder)
     }
 
     init(presenting: Bool = false) {
@@ -43,8 +46,14 @@ final class DeckView: WKWebView, WKNavigationDelegate {
     override func registerForDraggedTypes(_ newTypes: [NSPasteboard.PasteboardType]) {}
 
 
+    /// The folder in-deck navigation stays inside. A page address ending in "/" is its own
+    /// folder; dropping its last component would widen navigation to the parent folder.
+    static func folder(of url: URL) -> URL {
+        url.hasDirectoryPath ? url : url.deletingLastPathComponent()
+    }
+
     func open(_ url: URL) {
-        root = url.deletingLastPathComponent()
+        root = Self.folder(of: url)
         load(URLRequest(url: url))
     }
 

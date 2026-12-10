@@ -23,6 +23,10 @@ import AppKit
     var onPen: ((String, CGFloat, CGFloat) -> Void)?
     private var stroke: [NSPoint] = []
     private var clearAfter: Date?
+    /// Counts strokes, so a timer started for one stroke never clears the next.
+    private var strokeNumber = 0
+    /// Whether a locally drawn stroke is still shown over the preview.
+    var hasLocalStroke: Bool { !stroke.isEmpty }
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { false }
@@ -90,7 +94,7 @@ import AppKit
     }
     override func mouseDown(with event: NSEvent) {
         guard penOn else { return }
-        stroke = []; clearAfter = nil
+        stroke = []; clearAfter = nil; strokeNumber += 1
         send("down", event)
     }
     override func mouseDragged(with event: NSEvent) { if penOn { send("move", event) } }
@@ -98,6 +102,17 @@ import AppKit
         guard penOn else { return }
         send("up", event)
         clearAfter = Date().addingTimeInterval(0.6) // later snapshots show the deck's own ink
+        // A live preview gets no snapshots, so the local stroke is cleared on a timer instead;
+        // by then the deck draws its own ink (or has cleared it) under the overlay.
+        if liveView != nil {
+            let drawn = strokeNumber
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self = self, self.liveView != nil, self.strokeNumber == drawn else { return }
+                    self.stroke = []; self.clearAfter = nil; self.needsDisplay = true
+                }
+            }
+        }
     }
 }
 

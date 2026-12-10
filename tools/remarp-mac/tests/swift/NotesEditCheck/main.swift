@@ -16,7 +16,8 @@ MainActor.assumeIsolated {
     NoteOverrides.store = UserDefaults(suiteName: suite)!
     var asked: [String] = []
     // Opening an HTML deck tells the user it is presenting-only; that notice is expected.
-    Dialogs.answer = { title in if !title.contains("발표 전용") { asked.append(title) }; return false }
+    var answerYes = false
+    Dialogs.answer = { title in if !title.contains("발표 전용") { asked.append(title) }; return answerYes }
     let main = MainWindowController()
     let opener = ImportController(main: main)
     let markdown = URL(fileURLWithPath: CommandLine.arguments[1])
@@ -79,6 +80,13 @@ MainActor.assumeIsolated {
         var changed = deck
         changed.slides[0].notes = "새로 쓴 원본"
         check(NoteOverrides.text(for: changed, at: 0) == "새로 쓴 원본", "an edit of an older note is not applied")
+        // Nor one whose slide moved: same position and authored note, but another slide's title.
+        NoteOverrides.set("제목에 묶인 편집", for: deck, at: 0)
+        var moved = deck
+        moved.slides[0].title = deck.slides[0].title + " (다른 장)"
+        check(NoteOverrides.text(for: moved, at: 0) == deck.slides[0].notes, "an edit does not follow its position to another slide")
+        check(NoteOverrides.text(for: deck, at: 0) == "제목에 묶인 편집", "but applies to its own slide")
+        NoteOverrides.set(nil, for: deck, at: 0)
 
         // (2) A Markdown deck: the edit is saved into the source file.
         await opener.open(markdown)
@@ -103,6 +111,25 @@ MainActor.assumeIsolated {
               "a note being typed is kept through the save")
         main.notesPane.box.cancel()
         check(asked.isEmpty, "no dialog appears (\(asked))")
+
+        // A presenter note for another slide whose save fails and is cancelled stays pending: the
+        // window has unsaved edits, leaving retries the save, and only a discard drops it.
+        main.editNote(1, "구분선이 든 노트\n---\n둘째")
+        await main.waitForSaves()
+        check(!asked.isEmpty && main.hasUnsavedEdits, "a cancelled note save keeps the note as an unsaved edit")
+        asked.removeAll()
+        let stay = await main.saveBeforeLeaving()
+        check(!stay && !asked.isEmpty && main.hasUnsavedEdits, "leaving asks again and stays when cancelled")
+        // An inspector edit made while the note is pending is saved first, never replaced by the retry.
+        main.inspector.notes.string = "인스펙터에서 고친 노트"
+        main.inspector.textDidChange(Notification(name: NSText.didChangeNotification, object: main.inspector.notes))
+        answerYes = true
+        let leave = await main.saveBeforeLeaving()
+        answerYes = false
+        check(leave && !main.hasUnsavedEdits, "choosing to discard drops the pending note")
+        check(main.deck?.slides[main.position].notes == "인스펙터에서 고친 노트",
+              "and an inspector edit made meanwhile is saved, not dropped")
+        asked.removeAll()
 
         // (3) The presenter window: its edit goes through the same path and keys go to the editor.
         let current = main.deck!

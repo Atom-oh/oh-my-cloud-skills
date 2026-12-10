@@ -121,3 +121,54 @@ fn archify_pages_lose_their_web_font_links() {
     let page = String::from_utf8(files["archify/web.html"].clone()).unwrap();
     assert!(!page.contains("fonts.g") && page.contains("diagram"), "{page}");
 }
+
+#[test]
+fn bare_relative_paths_assigned_in_scripts_are_collected() {
+    let folder = temp_dir("bare");
+    fs::create_dir_all(folder.join("images")).unwrap();
+    fs::create_dir_all(folder.join("media")).unwrap();
+    for name in ["images/logo.png", "media/poster.jpg", "layout.css"] {
+        fs::write(folder.join(name), "").unwrap();
+    }
+    // A bare package import and strings that are not file paths stay out.
+    let html = "<script>img.src = 'images/logo.png'; const v = {poster: \"media/poster.jpg\", src: 'none'};\
+                new URL('layout.css', import.meta.url); frame.src = 'about:blank';</script>";
+    let names: BTreeSet<String> = resource_files(&folder, &folder, html, false).unwrap().into_keys().collect();
+    let want: BTreeSet<String> = ["index.html", "images/logo.png", "media/poster.jpg", "layout.css"].map(String::from).into();
+    assert_eq!(names, want);
+}
+
+#[test]
+fn bare_paths_assigned_in_a_script_file_resolve_against_the_page() {
+    // A browser resolves img.src = 'images/logo.png' inside scripts/load.js against the document;
+    // the module import beside it stays relative to the script.
+    let folder = temp_dir("bare-page");
+    fs::create_dir_all(folder.join("images")).unwrap();
+    fs::create_dir_all(folder.join("scripts")).unwrap();
+    fs::write(folder.join("images/logo.png"), "").unwrap();
+    fs::write(folder.join("scripts/util.js"), "").unwrap();
+    fs::write(folder.join("scripts/load.js"), "import './util.js';\nimg.src = 'images/logo.png';\n").unwrap();
+    let html = r#"<script type="module" src="scripts/load.js"></script>"#;
+    let names: BTreeSet<String> = resource_files(&folder, &folder, html, false).unwrap().into_keys().collect();
+    let want: BTreeSet<String> = ["index.html", "scripts/load.js", "scripts/util.js", "images/logo.png"].map(String::from).into();
+    assert_eq!(names, want);
+}
+
+#[test]
+fn note_text_in_the_presenter_notes_block_is_not_a_resource() {
+    // A built deck keeps notes as JSON in a script; a note quoting code is text, not a reference.
+    let folder = temp_dir("notes-code");
+    let html = "<script>\n  const presenterNotes = {\n    1: \"img.src = 'images/logo.png' 라고 씁니다\",\n  };\n</script>";
+    let names: BTreeSet<String> = resource_files(&folder, &folder, html, true).unwrap().into_keys().collect();
+    assert_eq!(names, BTreeSet::from(["index.html".to_string()]));
+}
+
+#[test]
+fn an_empty_presenter_notes_block_strips_nothing_after_it() {
+    // The compiler writes `{};` on one line when there are no notes; code after it still counts.
+    let folder = temp_dir("notes-empty");
+    fs::write(folder.join("scene.js"), "").unwrap();
+    let html = "<script>\nconst presenterNotes = {};\nimport('./scene.js');\nif (x) {\n  };\n</script>";
+    let names: BTreeSet<String> = resource_files(&folder, &folder, html, true).unwrap().into_keys().collect();
+    assert_eq!(names, BTreeSet::from(["index.html".to_string(), "scene.js".to_string()]));
+}

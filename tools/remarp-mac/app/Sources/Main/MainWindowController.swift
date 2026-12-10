@@ -29,7 +29,10 @@ import AppKit
     /// A long core call in progress, shown in the status bar.
     private var activity: String?
     var position = 0
-    var hasUnsavedEdits: Bool { inspector.buffer?.isEdited == true }
+    var hasUnsavedEdits: Bool { inspector.buffer?.isEdited == true || pendingNote != nil }
+    /// A note for a slide other than the one shown (from the presenter) whose save failed and the
+    /// user chose to keep: saved again before leaving, dropped only by a discard or a deck change.
+    private var pendingNote: (index: Int, text: String)?
 
     var onImport: (() -> Void)?
     var onRecent: ((String) -> Void)?
@@ -164,7 +167,7 @@ import AppKit
     /// Switch between the empty state and a deck.
     func show(_ deck: Deck?) {
         // A note being typed belongs to the deck shown; another deck discards it.
-        if deck?.id != self.deck?.id { notesPane.box.cancel() }
+        if deck?.id != self.deck?.id { notesPane.box.cancel(); pendingNote = nil }
         self.deck = deck
         empty.isHidden = deck != nil
         deckArea.isHidden = deck == nil
@@ -341,11 +344,13 @@ import AppKit
             guard let current = self.deck, current.slides.indices.contains(index) else { return }
             if index == position, inspector.buffer?.index == index {
                 inspector.apply(text, toNotes: true)
-                _ = await saveIfNeeded()
+                _ = await saveIfNeeded() // a failure keeps the inspector dirty, so leaving asks again
             } else {
                 var buffer = EditBuffer(deck: current, index: index)
                 buffer.notes = text
-                if buffer.isEdited { _ = await save(buffer) }
+                // This buffer is not kept anywhere else: a cancelled save keeps the note pending.
+                if buffer.isEdited, !(await save(buffer)) { pendingNote = (index, text) }
+                else if pendingNote?.index == index { pendingNote = nil }
             }
         }
     }
@@ -402,9 +407,31 @@ import AppKit
     /// user chose to go on without saving. Callers during a running save wait for that save.
     func saveIfNeeded() async -> Bool {
         if let running = saving { return await running.value }
-        guard let buffer = inspector.buffer, buffer.isEdited else { return true }
-        return await save(buffer)
+        // The inspector first: saving the pending note afterwards reloads the inspector, which
+        // must not replace an edit that is still unsaved.
+        if let buffer = inspector.buffer, buffer.isEdited {
+            let ok = await save(buffer)
+            if !ok { return false }
+        }
+        if let pending = pendingNote {
+            guard let current = deck, current.slides.indices.contains(pending.index) else {
+                pendingNote = nil // its slide is gone (a reload or rebuild); nothing to save it into
+                return true
+            }
+            var buffer = EditBuffer(deck: current, index: pending.index)
+            buffer.notes = pending.text
+            // Saved, or the user chose to go on without it: either way it is no longer pending.
+            if buffer.isEdited {
+                let ok = await save(buffer)
+                if !ok { return false }
+            }
+            pendingNote = nil
+        }
+        return true
     }
+
+    /// Drop a pending presenter note: the user chose to replace the deck's edits (a reload).
+    func dropPendingNote() { pendingNote = nil }
 
     /// Save `buffer` (validated first). Waits for nothing: callers check `saving` themselves.
     private func save(_ buffer: EditBuffer) async -> Bool {

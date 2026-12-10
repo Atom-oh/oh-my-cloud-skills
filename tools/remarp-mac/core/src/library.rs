@@ -164,7 +164,7 @@ impl Library {
         for rel in referenced["files"].as_array().into_iter().flatten().filter_map(Value::as_str) {
             let file = folder.join(build::safe(rel)?);
             if !file.canonicalize().map_or(false, |c| c.starts_with(&base)) {
-                return Err(format!("Archify 파일을 찾을 수 없습니다: {rel}"));
+                return Err(format!("빌드에 쓰는 파일을 찾을 수 없습니다: {rel}"));
             }
             assets.insert(rel.to_string(), json!(encode(&fs::read(&file).map_err(io)?)));
         }

@@ -119,7 +119,8 @@ fn html_references(text: &str, allow_notes: bool) -> Result<(Vec<String>, String
     let mut scripts = Vec::new();
     let script_re = regex!(r"(?is)<script\b([^>]*)>(.*?)</script\s*>");
     for c in script_re.captures_iter(text) {
-        scripts.push(c[2].to_string());
+        // The compiler's presenterNotes constant is note text as JSON, not code that loads files.
+        scripts.push(regex!(r"(?s)const presenterNotes = (?:\{\s*\};|\{.*?\n\s*\};)").replace_all(&c[2], "").into_owned());
     }
     // Tags inside scripts and comments are not tags; keep the script start tags for `src`.
     let without = script_re.replace_all(text, |c: &regex::Captures| format!("<script{}>", &c[1]));
@@ -171,16 +172,23 @@ fn html_references(text: &str, allow_notes: bool) -> Result<(Vec<String>, String
     Ok((links, scripts.join("\n")))
 }
 
-fn script_references(script: &str) -> Vec<String> {
+/// Files a script reaches, each with whether it resolves against the page (true) or the script.
+fn script_references(script: &str) -> Vec<(String, bool)> {
     let script = regex!(r"(?s)/\*.*?\*/").replace_all(script, "");
     let script = regex!(r"(?m)^\s*//[^\n]*").replace_all(&script, "");
     let mut links = Vec::new();
-    for re in [
-        regex!(r#"(?:\.src\s*=|\b(?:src|icon|poster)\s*:)\s*['"](\.{1,2}/[^'"]+)['"]"#),
-        regex!(r#"new URL\(\s*['"](\.{1,2}/[^'"]+)['"],\s*import\.meta\.url"#),
-        regex!(r#"(?:\bfrom\s+|\bimport\s*\(?\s*)['"](\.{1,2}/[^'"]+)['"]"#),
+    for (re, page) in [
+        (regex!(r#"(?:\.src\s*=|\b(?:src|icon|poster)\s*:)\s*['"](\.{1,2}/[^'"]+)['"]"#), false),
+        (regex!(r#"new URL\(\s*['"](\.{1,2}/[^'"]+)['"],\s*import\.meta\.url"#), false),
+        // The same assignments with a bare relative file path (images/logo.png): a name with an
+        // extension, no scheme and no leading slash. A browser resolves an assigned src against
+        // the document; `import.meta.url` keeps it relative to the script. Bare module imports
+        // are packages, not files.
+        (regex!(r#"(?:\.src\s*=|\b(?:src|icon|poster)\s*:)\s*['"]([A-Za-z0-9_][A-Za-z0-9_./-]*\.[A-Za-z0-9]{1,8})['"]"#), true),
+        (regex!(r#"new URL\(\s*['"]([A-Za-z0-9_][A-Za-z0-9_./-]*\.[A-Za-z0-9]{1,8})['"],\s*import\.meta\.url"#), false),
+        (regex!(r#"(?:\bfrom\s+|\bimport\s*\(?\s*)['"](\.{1,2}/[^'"]+)['"]"#), false),
     ] {
-        links.extend(re.captures_iter(&script).map(|c| c[1].to_string()));
+        links.extend(re.captures_iter(&script).map(|c| (c[1].to_string(), page)));
     }
     links
 }
@@ -199,29 +207,31 @@ fn inside(folder: &Path, path: &Path) -> bool {
 /// Every file the page reaches, looked up in `output` then `source`. `index.html` is the page.
 pub fn resource_files(output: &Path, source: &Path, html: &str, allow_notes: bool) -> Result<Files, String> {
     let mut files = Files::new();
-    let mut pending: Vec<(String, Vec<u8>)> = vec![("index.html".into(), html.as_bytes().to_vec())];
-    while let Some((name, data)) = pending.pop() {
+    // Each pending file carries the HTML page that loads it, for page-relative script paths.
+    let mut pending: Vec<(String, Vec<u8>, String)> = vec![("index.html".into(), html.as_bytes().to_vec(), "index.html".into())];
+    while let Some((name, data, loader)) = pending.pop() {
         if files.contains_key(&name) {
             continue;
         }
         let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
-        let mut links = Vec::new();
+        let page = if ext == "html" { name.clone() } else { loader };
+        let mut links: Vec<(String, bool)> = Vec::new();
         if ["html", "css", "svg", "js", "mjs"].contains(&ext.as_str()) {
             let text = std::str::from_utf8(&data).map_err(|_| format!("UTF-8 텍스트가 아닙니다: {name}"))?;
             if ext == "html" {
                 let (found, scripts) = html_references(text, allow_notes)?;
-                links.extend(found);
+                links.extend(found.into_iter().map(|l| (l, false)));
                 links.extend(script_references(&scripts));
             }
             if ["css", "svg"].contains(&ext.as_str()) {
-                links.extend(css_urls(text));
+                links.extend(css_urls(text).into_iter().map(|l| (l, false)));
             }
             if ext == "js" || ext == "mjs" {
                 links.extend(script_references(text));
             }
         }
         files.insert(name.clone(), data);
-        for link in links {
+        for (link, page_relative) in links {
             let link = link.trim();
             if link.starts_with("data:") {
                 continue;
@@ -234,12 +244,12 @@ pub fn resource_files(output: &Path, source: &Path, html: &str, allow_notes: boo
             if has_scheme || link.starts_with("//") || path.starts_with('/') {
                 return Err(format!("오프라인 재생을 위해 리소스를 프로젝트 안에 저장하세요: {link}"));
             }
-            let normalized = join_normalized(&name, &percent_decode(path));
+            let normalized = join_normalized(if page_relative { &page } else { &name }, &percent_decode(path));
             let reference = safe(&normalized)?.to_string();
             if !ext_allowed(&reference) {
                 return Err(format!("지원하지 않는 공개 리소스: {reference}"));
             }
-            if files.contains_key(&reference) || pending.iter().any(|(n, _)| n == &reference) {
+            if files.contains_key(&reference) || pending.iter().any(|(n, _, _)| n == &reference) {
                 continue;
             }
             let found = [output, source].into_iter().find_map(|folder| {
@@ -253,7 +263,7 @@ pub fn resource_files(output: &Path, source: &Path, html: &str, allow_notes: boo
                     } else if reference.starts_with("archify/") && reference.ends_with(".html") {
                         payload = strip_remote_font_links(&String::from_utf8_lossy(&payload)).into_bytes();
                     }
-                    pending.push((reference, payload));
+                    pending.push((reference, payload, page.clone()));
                 }
                 None => return Err(format!("리소스를 찾을 수 없습니다: {reference}")),
             }
@@ -266,7 +276,7 @@ pub fn resource_files(output: &Path, source: &Path, html: &str, allow_notes: boo
 /// and remote ones (another origin), with the same scanners as the bundle build.
 pub fn page_references(html: &str) -> (Vec<String>, Vec<String>) {
     let (mut links, scripts) = html_references(html, true).unwrap_or_default();
-    links.extend(script_references(&scripts));
+    links.extend(script_references(&scripts).into_iter().map(|(l, _)| l));
     let (mut local, mut remote) = (Vec::new(), Vec::new());
     for link in links {
         let link = link.trim();
