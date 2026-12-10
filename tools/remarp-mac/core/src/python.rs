@@ -32,6 +32,9 @@ fn kill_group(child: &mut Child) {
     let _ = child.wait();
 }
 
+/// How long output may still take to arrive after a child that exited near its deadline.
+const OUTPUT_GRACE: Duration = Duration::from_millis(500);
+
 fn timed_out(timeout: Duration) -> String {
     format!("시간 초과: {}초 안에 끝나지 않았습니다.", timeout.as_secs())
 }
@@ -81,7 +84,10 @@ pub fn run_process(program: &str, args: &[String], stdin: Option<&str>, timeout:
             }
         }
     };
-    let collect = |pipe: &Receiver<String>| pipe.recv_timeout(deadline.saturating_duration_since(Instant::now()));
+    // A child that exited right at the deadline still gets a moment to have its output read.
+    let collect = |pipe: &Receiver<String>| {
+        pipe.recv_timeout(deadline.saturating_duration_since(Instant::now()).max(OUTPUT_GRACE))
+    };
     let (stdout, stderr) = match (collect(&out), collect(&err)) {
         (Ok(stdout), Ok(stderr)) => (stdout, stderr),
         _ => {

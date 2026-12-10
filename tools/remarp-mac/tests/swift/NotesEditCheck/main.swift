@@ -16,7 +16,8 @@ MainActor.assumeIsolated {
     NoteOverrides.store = UserDefaults(suiteName: suite)!
     var asked: [String] = []
     // Opening an HTML deck tells the user it is presenting-only; that notice is expected.
-    Dialogs.answer = { title in if !title.contains("발표 전용") { asked.append(title) }; return false }
+    var answerYes = false
+    Dialogs.answer = { title in if !title.contains("발표 전용") { asked.append(title) }; return answerYes }
     let main = MainWindowController()
     let opener = ImportController(main: main)
     let markdown = URL(fileURLWithPath: CommandLine.arguments[1])
@@ -110,6 +111,20 @@ MainActor.assumeIsolated {
               "a note being typed is kept through the save")
         main.notesPane.box.cancel()
         check(asked.isEmpty, "no dialog appears (\(asked))")
+
+        // A presenter note for another slide whose save fails and is cancelled stays pending: the
+        // window has unsaved edits, leaving retries the save, and only a discard drops it.
+        main.editNote(1, "구분선이 든 노트\n---\n둘째")
+        await main.waitForSaves()
+        check(!asked.isEmpty && main.hasUnsavedEdits, "a cancelled note save keeps the note as an unsaved edit")
+        asked.removeAll()
+        let stay = await main.saveBeforeLeaving()
+        check(!stay && !asked.isEmpty && main.hasUnsavedEdits, "leaving asks again and stays when cancelled")
+        answerYes = true
+        let leave = await main.saveBeforeLeaving()
+        answerYes = false
+        check(leave && !main.hasUnsavedEdits, "choosing to discard drops the pending note")
+        asked.removeAll()
 
         // (3) The presenter window: its edit goes through the same path and keys go to the editor.
         let current = main.deck!

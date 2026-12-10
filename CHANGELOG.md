@@ -103,7 +103,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   thumbnails per address, and an address ending in `/` is its own navigation folder. The
   rehearsal preview clears the local pen stroke, and the notes highlight never covers the
   `[요약]`/`[출처]`/`[약어]` layer, whether it comes first (as the schema puts it) or last. A
-  cancelled save of a presenter note for another slide now stops quitting. The bundled compiler includes `layout_aws.py` for Archify
+  presenter note for another slide whose save fails and is cancelled stays an unsaved edit,
+  saved again before quitting or opening another deck. The bundled compiler includes `layout_aws.py` for Archify
   icon stems.
 - Fix Remarp extension 0.2.1 Design Studio remaining blank in code-server: authenticate
   shell-bound host messages independently of `window.parent` and bundle renderer
