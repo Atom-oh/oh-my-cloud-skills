@@ -120,10 +120,15 @@ MainActor.assumeIsolated {
         asked.removeAll()
         let stay = await main.saveBeforeLeaving()
         check(!stay && !asked.isEmpty && main.hasUnsavedEdits, "leaving asks again and stays when cancelled")
+        // An inspector edit made while the note is pending is saved first, never replaced by the retry.
+        main.inspector.notes.string = "인스펙터에서 고친 노트"
+        main.inspector.textDidChange(Notification(name: NSText.didChangeNotification, object: main.inspector.notes))
         answerYes = true
         let leave = await main.saveBeforeLeaving()
         answerYes = false
         check(leave && !main.hasUnsavedEdits, "choosing to discard drops the pending note")
+        check(main.deck?.slides[main.position].notes == "인스펙터에서 고친 노트",
+              "and an inspector edit made meanwhile is saved, not dropped")
         asked.removeAll()
 
         // (3) The presenter window: its edit goes through the same path and keys go to the editor.

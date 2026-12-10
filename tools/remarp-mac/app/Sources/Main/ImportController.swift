@@ -119,6 +119,8 @@ import AppKit
                                    ok: "새로고침", cancel: "취소", style: .warning)
             guard go else { return }
         }
+        // The user chose to replace the app's edits, so a pending presenter note goes too.
+        main.dropPendingNote()
         // Lock the inspector for the rebuild; note saves made meanwhile wait for `main.reloading`.
         main.inspector.busy = true
         main.setActivity("원본 다시 읽는 중…")
