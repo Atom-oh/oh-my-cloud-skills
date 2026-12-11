@@ -191,3 +191,12 @@ fn an_empty_presenter_notes_block_strips_nothing_after_it() {
     let names: BTreeSet<String> = resource_files(&folder, &folder, html, true).unwrap().into_keys().collect();
     assert_eq!(names, BTreeSet::from(["index.html".to_string(), "scene.js".to_string()]));
 }
+
+#[test]
+fn policy_goes_into_any_head_tag() {
+    for page in ["<html><head lang=\"ko\"><title>t</title></head></html>", "<html><body>x</body></html>", "<p>bare</p>"] {
+        let out = with_policy(page);
+        assert_eq!(out.matches("Content-Security-Policy").count(), 1, "{out}");
+        assert!(out.find("Content-Security-Policy").unwrap() < out.find("</head>").unwrap_or(usize::MAX).min(out.len()), "{out}");
+    }
+}

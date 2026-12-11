@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 use regex::Regex;
 use serde_json::{json, Value};
 
-use crate::build::{page_references, resource_files, strip_remote_imports, unescape_html, with_policy, Files};
+use crate::build::{page_references, resource_files, strip_remote_font_links, strip_remote_imports, unescape_html, with_policy, Files};
 
 macro_rules! regex {
     ($pattern:expr) => {{
@@ -67,6 +67,14 @@ pub fn static_package(path: &Path, text: &str) -> Result<(Files, Value), String>
     let folder = path.parent().ok_or("폴더를 찾을 수 없습니다.")?;
     let page = with_policy(&strip_remote_imports(text));
     Ok((resource_files(folder, folder, &page, true)?, html_slides(text)?))
+}
+
+/// Package a page Remarp did not build, as it is: remote font links dropped (the copy stays
+/// offline), the security policy added, and the local files it references.
+pub fn foreign_package(path: &Path, text: &str) -> Result<Files, String> {
+    let folder = path.parent().ok_or("폴더를 찾을 수 없습니다.")?;
+    let page = with_policy(&strip_remote_font_links(text));
+    resource_files(folder, folder, &page, false)
 }
 
 /// What the app needs to check and show a fetched page: is it Remarp, its slides and notes,

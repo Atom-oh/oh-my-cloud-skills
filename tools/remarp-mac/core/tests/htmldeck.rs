@@ -97,13 +97,97 @@ fn a_broken_source_falls_back_to_presenting_with_the_reason() {
     assert_eq!(deck["slides"].as_array().unwrap().len(), 2);
 }
 
+/// A page not made by Remarp: two slides, a local image, notes in an aside.
+fn foreign_page(label: &str, extra_head: &str) -> PathBuf {
+    let dir = temp_dir(label).join("deck");
+    fs::create_dir_all(dir.join("img")).unwrap();
+    fs::write(dir.join("img/a.png"), b"png").unwrap();
+    let page = dir.join("page.html");
+    fs::write(&page, format!("<!doctype html><html><head><title>x</title>{extra_head}</head><body>\
+        <div class=\"slide on\"><h1>One</h1><img src=\"img/a.png\"><aside class=\"notes\">n1</aside></div>\
+        <div class=\"slide\"><h1>Two</h1></div></body></html>")).unwrap();
+    page
+}
+
+fn slides() -> serde_json::Value {
+    json!([{"title": "One", "notes": "n1"}, {"title": "Two", "notes": ""}])
+}
+
 #[test]
-fn html_not_made_by_remarp_is_refused() {
-    let lib = library("html-plain");
-    let page = temp_dir("html-plain").join("page.html");
-    fs::write(&page, "<!doctype html><html><head><title>x</title></head><body>hi</body></html>").unwrap();
-    let err = lib.import_path(&page).unwrap_err();
-    assert!(err.contains("Remarp로 만든 HTML"), "{err}");
+fn foreign_html_stages_a_probe_and_leaves_the_original() {
+    let lib = library("foreign-stage");
+    let page = foreign_page("foreign-stage", "");
+    let before = fs::read(&page).unwrap();
+    let staged = lib.import_path(&page).unwrap();
+    let probe = &staged["probe"];
+    let entry = PathBuf::from(probe["entry"].as_str().unwrap());
+    assert!(entry.is_file() && entry.ends_with("public/index.html"), "{staged}");
+    assert!(entry.parent().unwrap().join("img/a.png").is_file());
+    let folder = lib.folder(probe["id"].as_str().unwrap()).unwrap();
+    assert!(!folder.join("head.json").exists(), "a probe is not yet a working copy");
+    assert!(probe["generation"].as_str().is_some());
+    assert_eq!(fs::read(&page).unwrap(), before, "the original is only read");
+}
+
+#[test]
+fn commit_probe_makes_a_presenting_only_deck() {
+    let lib = library("foreign-commit");
+    let staged = lib.import_path(&foreign_page("foreign-commit", "")).unwrap();
+    let (id, generation) = (staged["probe"]["id"].as_str().unwrap(), staged["probe"]["generation"].as_str().unwrap());
+    let deck = lib.commit_probe(id, generation, &slides()).unwrap();
+    assert_eq!(deck["editable"], false);
+    assert_eq!(deck["slides"][0]["title"], "One");
+    assert_eq!(deck["slides"][0]["notes"], "n1");
+    assert_eq!(deck["notice"], "Remarp로 만든 HTML이 아니라 발표 전용으로 열었습니다. 슬라이드 2장을 찾았습니다.");
+    assert!(!lib.folder(id).unwrap().join(generation).join("pending.json").exists());
+    assert_eq!(lib.open(id).unwrap()["generation"], generation);
+}
+
+#[test]
+fn discard_probe_of_a_fresh_import_leaves_nothing() {
+    let lib = library("foreign-discard");
+    let before = lib.recent().unwrap();
+    let staged = lib.import_path(&foreign_page("foreign-discard", "")).unwrap();
+    let id = staged["probe"]["id"].as_str().unwrap();
+    let folder = lib.folder(id).unwrap();
+    lib.discard_probe(id, staged["probe"]["generation"].as_str().unwrap()).unwrap();
+    assert!(!folder.exists());
+    assert_eq!(lib.recent().unwrap(), before);
+}
+
+#[test]
+fn reload_of_a_foreign_copy_keeps_the_current_generation_until_commit() {
+    let lib = library("foreign-reload");
+    let staged = lib.import_path(&foreign_page("foreign-reload", "")).unwrap();
+    let id = staged["probe"]["id"].as_str().unwrap().to_string();
+    let first = lib.commit_probe(&id, staged["probe"]["generation"].as_str().unwrap(), &slides()).unwrap();
+    let again = lib.reload(&id).unwrap();
+    assert_eq!(again["probe"]["id"], id.as_str());
+    assert_ne!(again["probe"]["generation"], first["generation"]);
+    assert_eq!(lib.open(&id).unwrap()["generation"], first["generation"]);
+    lib.discard_probe(&id, again["probe"]["generation"].as_str().unwrap()).unwrap();
+    assert_eq!(lib.open(&id).unwrap()["generation"], first["generation"], "discarding a reload keeps the copy");
+}
+
+#[test]
+fn foreign_copy_strips_remote_fonts_and_refuses_remote_scripts() {
+    let lib = library("foreign-remote");
+    let fonts = r#"<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR&display=swap" rel="stylesheet">"#;
+    let staged = lib.import_path(&foreign_page("foreign-fonts", fonts)).unwrap();
+    let page = fs::read_to_string(staged["probe"]["entry"].as_str().unwrap()).unwrap();
+    assert!(!page.contains("fonts.googleapis.com"), "{page}");
+    assert!(page.contains("Content-Security-Policy"));
+    let err = lib.import_path(&foreign_page("foreign-script", r#"<script src="https://cdn.example/x.js"></script>"#)).unwrap_err();
+    assert!(err.contains("https://cdn.example/x.js"), "{err}");
+}
+
+#[test]
+fn foreign_copy_keeps_inline_data_images() {
+    let lib = library("foreign-data");
+    let page = foreign_page("foreign-data", "");
+    let text = fs::read_to_string(&page).unwrap().replace("img/a.png", "data:image/png;base64,iVBORw0KGgo=");
+    fs::write(&page, text).unwrap();
+    assert!(lib.import_path(&page).unwrap()["probe"]["entry"].is_string());
 }
 
 #[test]
