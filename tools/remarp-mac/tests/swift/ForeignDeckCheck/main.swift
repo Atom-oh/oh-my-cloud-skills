@@ -99,6 +99,17 @@ MainActor.assumeIsolated {
         view = await load("/foreign/id-deck.html")
         check(await js(view, "return typeof __remarpApi().describe") as? String == "function",
               "a page with <div id=\"deck\"> still gets the adapter")
+        check(await js(view, "return JSON.stringify(__remarpPresenter.cue())") as? String == "null",
+              "the presenter takes no Remarp step cue from a page <div id=\"deck\">")
+
+        // Slides with a class of their own (s1, s2) shown by inline display; notes in a template.
+        view = await load("/foreign/own-class-inline.html")
+        check((await js(view, "var r = await __remarpProbe(); return r ? r.slides.length : -1") as? NSNumber)?.intValue == 3,
+              "slides with their own class and inline display pass the probe")
+        _ = await js(view, "__remarpApi().handleNavigationAction('next'); return 0")
+        check(await current(view) == 1, "next moves past a slide whose own class looked like a marker")
+        check(await js(view, "return __remarpApi().describe()[0].notes") as? String == "표지 노트",
+              "a <template class=\"notes\"> is read as notes")
 
         // Pages that only look like decks are refused.
         view = await load("/foreign/widgets-only.html")

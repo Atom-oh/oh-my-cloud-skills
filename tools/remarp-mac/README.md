@@ -42,7 +42,8 @@ this Mac, as for a built Remarp deck.
 
 Before it opens, the app loads the deck offscreen and presses next once. A page whose slides it
 cannot find, or that does not move, is refused: "이 HTML에서 슬라이드를 찾지 못해 발표할 수 없습니다."
-A local copy drops remote web-font links and refuses other remote files. Files the page loads
+A local copy drops remote web-font links (Google Fonts, Typekit, Bunny Fonts, and font stylesheets such as
+Pretendard on a CDN) and refuses other remote files. Files the page loads
 only from script are not copied; present such a deck from its web address. The pen and magnifier
 are not available. The deck's own buttons and counter stay visible on the audience screen.
 

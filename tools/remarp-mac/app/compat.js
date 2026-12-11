@@ -32,6 +32,11 @@
     var cs = getComputedStyle(el);
     return cs.display !== 'none' && cs.visibility !== 'hidden' && parseFloat(cs.opacity) > 0;
   }
+  // Laid out at all (not display:none, not zero-size): unlike opacity, a transition never pauses it.
+  function present(el) {
+    var r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && getComputedStyle(el).display !== 'none';
+  }
   function area(el) { var r = el.getBoundingClientRect(); return r.width * r.height; }
 
   /* The slide group: siblings sharing a class token (or `section` elements), exactly one of them
@@ -93,6 +98,8 @@
     var on = [], i;
     if (marker.length) {
       for (i = 0; i < g.length; i++) {
+        // A class only one slide carries (s1, cover) is no marker once another slide shows.
+        if (!present(g[i])) continue;
         for (var k = 0; k < marker.length; k++) if (g[i].classList.contains(marker[k])) { on.push(i); break; }
       }
       if (on.length === 1) return (settled = on[0]);
@@ -142,7 +149,7 @@
   function notesOf(slide) {
     var aside = slide.querySelector('aside.notes');
     if (aside) return tidy(aside.textContent);
-    var tpl = slide.querySelector('template.notes-src');
+    var tpl = slide.querySelector('template.notes-src, template.notes');
     if (tpl) return tidy(text(tpl));
     var data = slide.getAttribute('data-notes') || (slide.querySelector('[data-notes]') || {}).dataset;
     if (typeof data === 'string') return tidy(data);

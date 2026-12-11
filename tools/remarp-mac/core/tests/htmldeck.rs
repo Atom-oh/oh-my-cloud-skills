@@ -182,6 +182,33 @@ fn foreign_copy_strips_remote_fonts_and_refuses_remote_scripts() {
 }
 
 #[test]
+fn foreign_copy_strips_other_font_stylesheets() {
+    let lib = library("foreign-font-cdns");
+    let fonts = concat!(
+        r#"<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css">"#,
+        r#"<link rel="stylesheet" href="https://use.typekit.net/abc1234.css">"#,
+        r#"<link href="//fonts.googleapis.com/css2?family=Inter" rel="stylesheet">"#,
+        r#"<link rel="preconnect" href="http://fonts.gstatic.com">"#,
+    );
+    let staged = lib.import_path(&foreign_page("foreign-font-cdns", fonts)).unwrap();
+    let page = fs::read_to_string(staged["probe"]["entry"].as_str().unwrap()).unwrap();
+    for gone in ["pretendard", "typekit", "fonts.googleapis.com", "fonts.gstatic.com"] {
+        assert!(!page.contains(gone), "{gone} left in {page}");
+    }
+    let err = lib.import_path(&foreign_page("foreign-css", r#"<link rel="stylesheet" href="https://cdn.example/theme.css">"#)).unwrap_err();
+    assert!(err.contains("https://cdn.example/theme.css"), "{err}");
+}
+
+#[test]
+fn foreign_copy_keeps_template_notes() {
+    let lib = library("foreign-template-notes");
+    let notes = r#"<template class="notes"><p>표지 노트</p></template>"#;
+    let staged = lib.import_path(&foreign_page("foreign-template-notes", notes)).unwrap();
+    let page = fs::read_to_string(staged["probe"]["entry"].as_str().unwrap()).unwrap();
+    assert!(page.contains("표지 노트"), "{page}");
+}
+
+#[test]
 fn foreign_copy_keeps_inline_data_images() {
     let lib = library("foreign-data");
     let page = foreign_page("foreign-data", "");
