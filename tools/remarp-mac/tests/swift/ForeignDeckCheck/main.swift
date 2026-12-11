@@ -40,6 +40,21 @@ MainActor.assumeIsolated {
         (await js(view, "return __remarpApi().currentSlide") as? NSNumber)?.intValue ?? -99
     }
     @MainActor func wait(_ ms: UInt64) async { try? await Task.sleep(nanoseconds: ms * 1_000_000) }
+    /// Load through the app's own readiness: onReady (the deck is usable) or onFail.
+    @MainActor func ready(_ path: String) async -> (DeckView, Bool) {
+        let view = DeckView(presenting: true)
+        view.frame = frame
+        window.contentView = view
+        let ok = await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
+            var resumed = false
+            let finish = { (ok: Bool) in if !resumed { resumed = true; done.resume(returning: ok) } }
+            view.onReady = { finish(true) }
+            view.onFail = { _ in finish(false) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 15) { finish(false) }
+            view.open(URL(string: base + path)!)
+        }
+        return (view, ok)
+    }
 
     Task { @MainActor in
         // A page in the shape of a deck that keeps notes in <aside class="notes">.
@@ -101,6 +116,15 @@ MainActor.assumeIsolated {
         check(midway == 0 || midway == 1, "mid-fade the index is the old or the new slide (\(midway))")
         await wait(400)
         check(await current(view) == 1, "after the fade the index is the new slide")
+
+        // The app's readiness check and its slide calls reach the adapter.
+        for page in ["/foreign/on-aside.html", "/foreign/id-deck.html"] {
+            let (shown, ok) = await ready(page)
+            check(ok, "\(page) counts as a ready deck")
+            shown.show(slide: 1)
+            await wait(300)
+            check(await current(shown) == 1, "\(page): the stage's show(slide:) moves the deck")
+        }
 
         // A Remarp deck keeps its own runtime.
         view = await load("/deck/default.html")

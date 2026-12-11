@@ -71,13 +71,13 @@ final class DeckView: WKWebView, WKNavigationDelegate {
 
     /// Show a slide without animation and without the deck's own sidebar.
     func show(slide index: Int) {
-        evaluateJavaScript("typeof deck !== 'undefined' && (deck.hideSidebar(), deck.showSlide(\(index), false))")
+        evaluateJavaScript("\(DeckJS.ready) && (\(DeckJS.api).hideSidebar(), \(DeckJS.api).showSlide(\(index), false))")
     }
 
     /// WebKit reports some failures (a refused connection, a blocked port) as a finished load of an
     /// empty page, so a load only counts as ready when the deck's framework is there.
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        evaluateJavaScript("typeof deck !== 'undefined' && typeof deck.showSlide === 'function'") { [weak self] value, _ in
+        evaluateJavaScript(DeckJS.ready) { [weak self] value, _ in
             guard let self = self else { return }
             if value as? Bool == true { self.onReady?() } else { self.onFail?("Remarp 덱을 불러오지 못했습니다. 주소와 네트워크를 확인하세요.") }
         }

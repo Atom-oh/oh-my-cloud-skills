@@ -283,8 +283,8 @@ import AppKit
         guard !probing, deck != nil, session == nil, stage.isReady, saving == nil, !hasUnsavedEdits,
               window?.isVisible == true else { return }
         probing = true
-        let probe = "typeof deck === 'undefined' ? null : " +
-            "[deck.currentSlide, window.__remarpPresenter ? __remarpPresenter.cue() : null]"
+        let probe = "!\(DeckJS.ready) ? null : " +
+            "[\(DeckJS.api).currentSlide, window.__remarpPresenter ? __remarpPresenter.cue() : null]"
         stage.deckView.evaluateJavaScript(probe) { [weak self] value, _ in
             guard let self = self else { return }
             self.probing = false
@@ -301,8 +301,8 @@ import AppKit
     func step(_ action: String) async {
         // Leaving a slide with unsaved edits saves first; the stage reloads, so the key ends there.
         if hasUnsavedEdits { _ = await saveIfNeeded(); return }
-        let probe = "deck.handleNavigationAction('\(action)'); " +
-            "[deck.currentSlide, window.__remarpPresenter ? __remarpPresenter.cue() : null]"
+        let probe = "\(DeckJS.api).handleNavigationAction('\(action)'); " +
+            "[\(DeckJS.api).currentSlide, window.__remarpPresenter ? __remarpPresenter.cue() : null]"
         guard let reply = try? await stage.deckView.evaluateJavaScript(probe) as? [Any],
               let index = (reply.first as? NSNumber)?.intValue, let deck = deck, deck.slides.indices.contains(index) else { return }
         if index != position { follow(slide: index) }
