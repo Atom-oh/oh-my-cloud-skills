@@ -4,6 +4,7 @@
 
 Accepted (2026-10-21). Partially supersedes ADR-024's saved-source-only preview
 and unsupported visual-writeback clauses; its source-first contract remains.
+Superseded by [ADR-030](ADR-030-remarp-html-source.md) (2026-12-11).
 
 ## Context
 
