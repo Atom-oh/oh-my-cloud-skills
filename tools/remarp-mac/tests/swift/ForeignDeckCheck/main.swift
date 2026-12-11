@@ -1,6 +1,6 @@
 // HTML decks not built by Remarp: the adapter (app/compat.js) finds their slides and drives
 // their own keys and #n address. scripts/check.sh serves tests/fixtures/foreign at /foreign/ and
-// a compiled Remarp deck at /deck/. Usage: foreign-deck-check <site base URL>
+// a compiled Remarp deck at /deck/. Usage: foreign-deck-check <site base URL> <tests/fixtures/foreign>
 import AppKit
 import WebKit
 
@@ -12,6 +12,7 @@ func check(_ ok: Bool, _ what: String) {
 
 MainActor.assumeIsolated {
     NSApplication.shared.setActivationPolicy(.accessory)
+    ForeignSlides.probe = { await ForeignProbe.slides(at: $0) }
     let base = CommandLine.arguments[1]
     let frame = NSRect(x: 0, y: 0, width: 1280, height: 720)
     let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
@@ -129,6 +130,40 @@ MainActor.assumeIsolated {
         // A Remarp deck keeps its own runtime.
         view = await load("/deck/default.html")
         check(await js(view, "return __remarpApi() === deck") as? Bool == true, "a Remarp deck is reached as itself")
+
+        // Opening: a local file imports presenting-only and the original is only read.
+        var asked: [String] = []
+        Dialogs.answer = { title in asked.append(title); return true }
+        let main = MainWindowController()
+        let opener = ImportController(main: main)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("foreign-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let fixtures = URL(fileURLWithPath: CommandLine.arguments[2])
+        for name in ["on-aside.html", "widgets-only.html"] {
+            try? FileManager.default.copyItem(at: fixtures.appendingPathComponent(name), to: folder.appendingPathComponent(name))
+        }
+        let original = folder.appendingPathComponent("on-aside.html")
+        let bytes = try? Data(contentsOf: original)
+        let before = (try? await main.store.recent().count) ?? -1
+        await opener.open(original)
+        check(main.deck?.slides.count == 3 && main.deck?.editable == false, "a foreign file opens presenting-only with its slides (\(main.deck?.slides.count ?? -1))")
+        check(asked.contains("발표 전용으로 열었습니다"), "the notice says it opened presenting-only (\(asked))")
+        check((try? Data(contentsOf: original)) == bytes, "the original file is unchanged")
+        let opened = main.deck?.id
+        asked.removeAll()
+        await opener.open(folder.appendingPathComponent("widgets-only.html"))
+        check(asked.contains("가져오지 못했습니다") && main.deck?.id == opened, "a page without slides is refused (\(asked))")
+        check((try? await main.store.recent().count) == before + 1, "and leaves no working copy behind")
+        asked.removeAll()
+        await opener.reload()
+        check(asked.filter { $0 != "앱에서 고친 내용이 사라집니다" }.isEmpty && main.deck?.slides.count == 3,
+              "reloading the foreign copy keeps its slides (\(asked))")
+
+        // A URL: the page is checked, then probed at its address.
+        let steps = await URLInspector.inspect(URL(string: base + "/foreign/active-steps.html")!)
+        check(steps.errors.isEmpty && steps.deck?.slides.count == 3, "a foreign deck URL passes with its slides (\(steps.errors))")
+        let plain = await URLInspector.inspect(URL(string: base + "/plain.html")!)
+        check(plain.errors.contains("이 HTML에서 슬라이드를 찾지 못해 발표할 수 없습니다."), "a page without slides is refused (\(plain.errors))")
 
         window.orderOut(nil)
         print(failures == 0 ? "PASS" : "FAILED \(failures)")

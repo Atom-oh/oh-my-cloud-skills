@@ -73,7 +73,7 @@ if python3 -B "$compiler" build tests/fixtures/steps.remarp.md -o "$site/deck" >
     swift_check RemoteCheck remote-check "${app_sources[@]}" tests/swift/RemoteCheck/main.swift -- "$(head -1 "$work/site.url")"
     swift_check NotesEditCheck notes-edit-check "${app_sources[@]}" tests/swift/NotesEditCheck/main.swift -- \
         "$PWD/tests/fixtures/steps.remarp.md" "$site/deck/default.html"
-    swift_check ForeignDeckCheck foreign-deck-check "${app_sources[@]}" tests/swift/ForeignDeckCheck/main.swift -- "$(head -1 "$work/site.url")"
+    swift_check ForeignDeckCheck foreign-deck-check "${app_sources[@]}" tests/swift/ForeignDeckCheck/main.swift -- "$(head -1 "$work/site.url")" "$PWD/tests/fixtures/foreign"
     kill "$server" 2>/dev/null; wait "$server" 2>/dev/null
 else
     result RemoteCheck SKIP "could not compile the fixture site (see $work/site.log)"
