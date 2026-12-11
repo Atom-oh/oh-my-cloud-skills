@@ -12,6 +12,7 @@
   var PREFERRED = ['slide', 'sl', 'section'];
   var KEYS = { ArrowRight: 39, ArrowLeft: 37, Home: 36 };
   var group = null;        // the slide elements, in order
+  var marker = [];         // class tokens only the shown slide had when found (on, active)
   var settled = 0;         // the last index with exactly one slide shown
   var lastMiss = 0;        // when detection last found nothing (it is not cheap)
   var adapter = null;
@@ -75,16 +76,29 @@
     var now = Date.now();
     if (now - lastMiss < 1000) return null;
     group = detect();
-    if (!group) lastMiss = now;
-    else settled = Math.max(0, group.filter(shown).map(function (el) { return group.indexOf(el); })[0] || 0);
+    if (!group) { lastMiss = now; return null; }
+    var on = group.filter(shown)[0];
+    settled = Math.max(0, group.indexOf(on));
+    // The page marks its current slide with a class; reading that class is immune to fades and
+    // to transitions WebKit pauses in a window nobody sees.
+    marker = [].slice.call(on.classList).filter(function (name) {
+      return group.every(function (el) { return el === on || !el.classList.contains(name); });
+    });
     return group;
   }
 
   function current() {
     var g = slides();
     if (!g) return -1;
-    var on = [];
-    for (var i = 0; i < g.length; i++) if (shown(g[i])) on.push(i);
+    var on = [], i;
+    if (marker.length) {
+      for (i = 0; i < g.length; i++) {
+        for (var k = 0; k < marker.length; k++) if (g[i].classList.contains(marker[k])) { on.push(i); break; }
+      }
+      if (on.length === 1) return (settled = on[0]);
+      on = [];
+    }
+    for (i = 0; i < g.length; i++) if (shown(g[i])) on.push(i);
     if (on.length === 1) settled = on[0]; // mid-transition (two shown) keeps the settled slide
     return settled;
   }
