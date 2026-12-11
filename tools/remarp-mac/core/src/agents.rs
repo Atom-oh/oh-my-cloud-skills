@@ -59,3 +59,25 @@ pub fn suggest(provider: &str, executable: &str, model: &str, instruction: &str,
     }
     Ok(reply.to_string())
 }
+
+/// A request for Claude Code: the app's edits stay in its working copy, so the text names the
+/// imported file and carries a one-line `<!-- issue: -->` comment for `/slide-fix` to apply there.
+pub fn handoff(origin: &str, file: &str, index: usize, title: &str, label: &str, instruction: &str) -> Result<serde_json::Value, String> {
+    if origin.is_empty() {
+        return Err(crate::library::NO_ORIGIN.into());
+    }
+    // The compiler reads an issue comment on one line and ends it at the first `-->`.
+    let request = instruction.split_whitespace().collect::<Vec<_>>().join(" ").replace("-->", "→");
+    if request.is_empty() {
+        return Err("요청을 입력하세요.".into());
+    }
+    let path = if Path::new(origin).is_dir() { Path::new(origin).join(file) } else { Path::new(origin).to_path_buf() };
+    let title = if title.trim().is_empty() { "(제목 없음)" } else { title };
+    let issue = format!("<!-- issue: 애니메이션({label}): {request} -->");
+    let text = format!(
+        "{}에서 제목이 \"{title}\"인 슬라이드(앱 기준 {}번) 제목 바로 아래에 다음 주석을 넣고 /slide-fix로 반영해 줘.\n\n{issue}",
+        path.display(),
+        index + 1
+    );
+    Ok(json!({"issue": issue, "text": text}))
+}

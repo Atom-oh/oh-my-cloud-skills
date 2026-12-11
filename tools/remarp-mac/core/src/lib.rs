@@ -57,6 +57,10 @@ fn dispatch(request: &Value) -> Result<Value, String> {
             let slide = request.get("text").or(request.get("body")).and_then(Value::as_str).unwrap_or("");
             agents::suggest(&text("provider"), &text("executable"), &text("model"), &text("instruction"), slide, &text("target")).map(Value::from)
         }
+        "handoff" => agents::handoff(
+            &text("origin"), &text("file"), request["index"].as_u64().unwrap_or(0) as usize,
+            &text("title"), &text("label"), &text("instruction"),
+        ),
         op => Err(format!("알 수 없는 명령입니다: {op}")),
     }
 }
