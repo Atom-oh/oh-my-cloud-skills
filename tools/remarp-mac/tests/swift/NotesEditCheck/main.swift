@@ -9,7 +9,15 @@ final class FlakyStore: DeckStore, @unchecked Sendable {
     let base = LocalDeckStore()
     var failSave = false
     var failReload = false
+    /// Seconds each save takes, so a second caller arrives while one is running.
+    var saveDelay: Double = 0
+    /// Saves that reached the real store.
+    var saves = 0
     struct Refused: LocalizedError { var errorDescription: String? { "시험용으로 거절했습니다" } }
+    /// Wait (up to 5 s) until `count` saves have reached the store, so a check starts while one runs.
+    @MainActor func untilSaves(_ count: Int) async {
+        for _ in 0..<500 where saves < count { try? await Task.sleep(nanoseconds: 10_000_000) }
+    }
     func recent() async throws -> [RecentItem] { try await base.recent() }
     func importDeck(at url: URL) async throws -> Deck { try await base.importDeck(at: url) }
     func open(id: String) async throws -> Deck { try await base.open(id: id) }
@@ -19,6 +27,8 @@ final class FlakyStore: DeckStore, @unchecked Sendable {
     }
     func save(_ deck: Deck, index: Int, body: String, notes: String, size: String, allSlides: Bool) async throws -> Deck {
         if failSave { throw Refused() }
+        saves += 1
+        if saveDelay > 0 { try? await Task.sleep(nanoseconds: UInt64(saveDelay * 1_000_000_000)) }
         return try await base.save(deck, index: index, body: body, notes: notes, size: size, allSlides: allSlides)
     }
     func delete(id: String) async throws { try await base.delete(id: id) }
@@ -183,6 +193,71 @@ MainActor.assumeIsolated {
         check(main.deck?.slides[1].notes == "인스펙터에서 더 나중에 고친 노트",
               "a newer inspector note is not replaced by the older pending note")
         check(main.deck?.slides[0].notes == "둘째로 보류된 노트", "the pending note of the other slide is saved")
+        // A caller arriving during a save waits for the whole save, pending notes included,
+        // not only for the save that happened to be running.
+        main.showSlide(0)
+        await waitReady()
+        flaky.failSave = true
+        main.editNote(1, "기다리는 동안 보류된 노트")
+        await main.waitForSaves()
+        flaky.failSave = false
+        flaky.saveDelay = 0.8
+        main.inspector.notes.string = "먼저 저장되는 인스펙터 노트"
+        main.inspector.textDidChange(Notification(name: NSText.didChangeNotification, object: main.inspector.notes))
+        asked.removeAll()
+        flaky.saves = 0
+        let first = Task { @MainActor in await main.saveIfNeeded() }
+        await flaky.untilSaves(1) // the inspector save has reached the store and is running
+        let second = await main.saveIfNeeded()
+        check(second && main.pendingNoteSlides.isEmpty,
+              "a second caller returns only after the pending note is saved too (\(main.pendingNoteSlides))")
+        _ = await first.value
+        flaky.saveDelay = 0
+        await waitReady()
+        check(asked.isEmpty && main.deck?.slides[1].notes == "기다리는 동안 보류된 노트", "and the pending note is saved once (\(asked))")
+
+        // Two callers waiting on a presenter note save (outside any pass) start one pass between
+        // them, so a pending note is submitted once, not twice against the same deck.
+        main.showSlide(1)
+        await waitReady()
+        flaky.failSave = true
+        main.editNote(0, "두 호출자가 기다리는 노트")
+        await main.waitForSaves()
+        flaky.failSave = false
+        main.showSlide(0)
+        await waitReady()
+        flaky.saveDelay = 0.8
+        flaky.saves = 0
+        asked.removeAll()
+        main.editNote(1, "따로 저장되는 노트")
+        await flaky.untilSaves(1) // the off-slide note save is running
+        let waiterA = Task { @MainActor in await main.saveIfNeeded() }
+        let waiterB = Task { @MainActor in await main.saveIfNeeded() }
+        let both = (await waiterA.value, await waiterB.value)
+        await main.waitForSaves()
+        flaky.saveDelay = 0
+        await waitReady()
+        check(both.0 && both.1 && asked.isEmpty && flaky.saves == 2,
+              "the pending note is saved by one pass only (saves \(flaky.saves), \(asked))")
+        check(main.deck?.slides[0].notes == "두 호출자가 기다리는 노트" && main.deck?.slides[1].notes == "따로 저장되는 노트",
+              "both notes are saved")
+
+        // A save pass queued in the same turn as an off-slide note save: the note waits for the
+        // pass instead of racing it against the same deck generation.
+        flaky.saveDelay = 0.3
+        flaky.saves = 0
+        asked.removeAll()
+        main.inspector.notes.string = "같은 차례에 저장되는 인스펙터 노트"
+        main.inspector.textDidChange(Notification(name: NSText.didChangeNotification, object: main.inspector.notes))
+        let pass = Task { @MainActor in await main.saveIfNeeded() }
+        main.editNote(1, "같은 차례의 다른 장 노트")
+        let passed = await pass.value
+        await main.waitForSaves()
+        flaky.saveDelay = 0
+        await waitReady()
+        check(passed && asked.isEmpty && flaky.saves == 2, "a note save queued beside a pass waits for it (saves \(flaky.saves), \(asked))")
+        check(main.deck?.slides[0].notes == "같은 차례에 저장되는 인스펙터 노트" && main.deck?.slides[1].notes == "같은 차례의 다른 장 노트",
+              "the inspector note and the other slide's note are both saved")
         main.store = flaky.base
         asked.removeAll()
 

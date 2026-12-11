@@ -21,6 +21,8 @@ import AppKit
     private(set) var deck: Deck?
     private(set) var session: PresentationController?
     private var saving: Task<Bool, Never>?
+    /// A running `saveIfNeeded` pass: the inspector, then every pending note.
+    private var savePass: Task<Bool, Never>?
     /// The latest note save from the notes pane or the presenter; each waits for the one before.
     private var noteSave: Task<Void, Never>?
     /// A reload rebuilding the current deck. Note saves wait for it and use the reloaded deck.
@@ -343,7 +345,9 @@ import AppKit
             await previous?.value
             // Saved against the deck a running reload produces, not the generation it replaces.
             while let rebuild = reloading { await rebuild.value }
-            while let running = saving { _ = await running.value }
+            // Wait for any save pass or save; the off-slide save below then starts with no await
+            // in between, so no other save can begin against the same deck generation.
+            await awaitIdleSaves()
             guard let current = self.deck, current.slides.indices.contains(index) else { return }
             if index == position, inspector.buffer?.index == index {
                 inspector.apply(text, toNotes: true)
@@ -383,6 +387,7 @@ import AppKit
     func waitForSaves() async {
         while true {
             // Yield after a finished save so `save` can clear `saving` before the next look.
+            if let pass = savePass { _ = await pass.value; if savePass == pass { savePass = nil }; continue }
             if let running = saving { _ = await running.value; await Task.yield(); continue }
             if let note = noteSave {
                 await note.value
@@ -406,10 +411,39 @@ import AppKit
         return await saveIfNeeded()
     }
 
-    /// Save the inspector's edits. True when there was nothing to save, the save worked, or the
-    /// user chose to go on without saving. Callers during a running save wait for that save.
+    /// Save the inspector's edits, then the pending presenter notes. True when there was nothing
+    /// to save, the saves worked, or the user chose to go on without saving. A caller arriving
+    /// during another pass waits for that whole pass, then saves whatever is still unsaved.
     func saveIfNeeded() async -> Bool {
-        if let running = saving { return await running.value }
+        guard await awaitIdleSaves() else { return false }
+        // Reserved with no await since `awaitIdleSaves` saw nothing running.
+        let pass = Task { @MainActor in await self.saveEverything() }
+        savePass = pass
+        let ok = await pass.value
+        if savePass == pass { savePass = nil }
+        return ok
+    }
+
+    /// Wait until no save pass and no single save is running. Each wait suspends and other
+    /// callers resume in between, so both reservations are looked at again after every wait;
+    /// a caller that reserves right after this returns does so with no await in between.
+    /// False when a pass the caller waited for ended with the user cancelling.
+    @discardableResult
+    private func awaitIdleSaves() async -> Bool {
+        var ok = true
+        while true {
+            if let pass = savePass {
+                if !(await pass.value) { ok = false }
+                if savePass == pass { savePass = nil }
+                continue
+            }
+            // A note save outside a pass (from `editNote`): its outcome is that note's, not ours.
+            if let running = saving { _ = await running.value; await Task.yield(); continue }
+            return ok
+        }
+    }
+
+    private func saveEverything() async -> Bool {
         // The inspector first: saving the pending note afterwards reloads the inspector, which
         // must not replace an edit that is still unsaved.
         if let buffer = inspector.buffer, buffer.isEdited {
@@ -439,7 +473,8 @@ import AppKit
     /// Drop the pending presenter notes: a reload replaced the deck's edits, as the user chose.
     func dropPendingNotes() { pendingNotes = [:] }
 
-    /// Save `buffer` (validated first). Waits for nothing: callers check `saving` themselves.
+    /// Save `buffer` (validated first). Waits for nothing: every caller first waits in
+    /// `awaitIdleSaves` (`saveIfNeeded` runs it inside its pass, `editNote` before its own save).
     private func save(_ buffer: EditBuffer) async -> Bool {
         guard let deck = deck else { return true }
         if let problem = buffer.validationError() {
