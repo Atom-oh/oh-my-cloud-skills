@@ -1,6 +1,6 @@
 //! Audience bundle rules: compile with `app/compile.py`, then collect every local resource
 //! the HTML reaches, refuse remote ones, add the content security policy and text sizes.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -209,12 +209,20 @@ pub fn resource_files(output: &Path, source: &Path, html: &str, allow_notes: boo
     let mut files = Files::new();
     // Each pending file carries the HTML page that loads it, for page-relative script paths.
     let mut pending: Vec<(String, Vec<u8>, String)> = vec![("index.html".into(), html.as_bytes().to_vec(), "index.html".into())];
+    // A script's bare paths resolve against the page that loads it, so a script loaded by two
+    // pages is scanned once per page; every other file once.
+    let mut scanned: HashSet<(String, String)> = HashSet::new();
+    let is_script = |name: &str| {
+        let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+        ext == "js" || ext == "mjs"
+    };
     while let Some((name, data, loader)) = pending.pop() {
-        if files.contains_key(&name) {
-            continue;
-        }
         let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
         let page = if ext == "html" { name.clone() } else { loader };
+        let key = (name.clone(), if is_script(&name) { page.clone() } else { String::new() });
+        if !scanned.insert(key) {
+            continue;
+        }
         let mut links: Vec<(String, bool)> = Vec::new();
         if ["html", "css", "svg", "js", "mjs"].contains(&ext.as_str()) {
             let text = std::str::from_utf8(&data).map_err(|_| format!("UTF-8 텍스트가 아닙니다: {name}"))?;
@@ -249,7 +257,9 @@ pub fn resource_files(output: &Path, source: &Path, html: &str, allow_notes: boo
             if !ext_allowed(&reference) {
                 return Err(format!("지원하지 않는 공개 리소스: {reference}"));
             }
-            if files.contains_key(&reference) || pending.iter().any(|(n, _, _)| n == &reference) {
+            let key = (reference.clone(), if is_script(&reference) { page.clone() } else { String::new() });
+            let queued = pending.iter().any(|(n, _, p)| n == &reference && (!is_script(n) || p == &page));
+            if scanned.contains(&key) || queued {
                 continue;
             }
             let found = [output, source].into_iter().find_map(|folder| {
