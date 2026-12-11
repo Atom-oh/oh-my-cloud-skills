@@ -21,6 +21,8 @@ import AppKit
     private(set) var deck: Deck?
     private(set) var session: PresentationController?
     private var saving: Task<Bool, Never>?
+    /// A running `saveIfNeeded` pass: the inspector, then every pending note.
+    private var savePass: Task<Bool, Never>?
     /// The latest note save from the notes pane or the presenter; each waits for the one before.
     private var noteSave: Task<Void, Never>?
     /// A reload rebuilding the current deck. Note saves wait for it and use the reloaded deck.
@@ -406,10 +408,24 @@ import AppKit
         return await saveIfNeeded()
     }
 
-    /// Save the inspector's edits. True when there was nothing to save, the save worked, or the
-    /// user chose to go on without saving. Callers during a running save wait for that save.
+    /// Save the inspector's edits, then the pending presenter notes. True when there was nothing
+    /// to save, the saves worked, or the user chose to go on without saving. A caller arriving
+    /// during another pass waits for that whole pass, then saves whatever is still unsaved.
     func saveIfNeeded() async -> Bool {
-        if let running = saving { return await running.value }
+        while let pass = savePass {
+            if !(await pass.value) { return false }
+            if savePass == pass { savePass = nil }
+        }
+        // A note save outside a pass (from `editNote`): its outcome is that note's, not ours.
+        while let running = saving { _ = await running.value; await Task.yield() }
+        let pass = Task { @MainActor in await self.saveEverything() }
+        savePass = pass
+        let ok = await pass.value
+        if savePass == pass { savePass = nil }
+        return ok
+    }
+
+    private func saveEverything() async -> Bool {
         // The inspector first: saving the pending note afterwards reloads the inspector, which
         // must not replace an edit that is still unsaved.
         if let buffer = inspector.buffer, buffer.isEdited {

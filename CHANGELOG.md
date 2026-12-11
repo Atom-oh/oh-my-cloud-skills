@@ -112,6 +112,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   being overwritten by its retry. A reload that fails keeps the pending notes; only a reload
   that replaced the deck drops them. A script loaded by two pages bundles the bare paths it
   assigns resolved against each page, not only the first.
+- remarp-mac: a save requested while another is running (Save, leaving the deck, quitting)
+  now waits for that whole save, including its retry of pending presenter notes, and then
+  saves anything still unsaved. Before, it returned as soon as the running inspector save
+  ended, so quitting could go ahead before a pending note was written.
 - Fix Remarp extension 0.2.1 Design Studio remaining blank in code-server: authenticate
   shell-bound host messages independently of `window.parent` and bundle renderer
   resources into an opaque sandbox document, including local CSS imports. Recognize

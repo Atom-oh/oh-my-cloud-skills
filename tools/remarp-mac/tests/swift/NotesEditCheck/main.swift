@@ -9,6 +9,8 @@ final class FlakyStore: DeckStore, @unchecked Sendable {
     let base = LocalDeckStore()
     var failSave = false
     var failReload = false
+    /// Seconds each save takes, so a second caller arrives while one is running.
+    var saveDelay: Double = 0
     struct Refused: LocalizedError { var errorDescription: String? { "시험용으로 거절했습니다" } }
     func recent() async throws -> [RecentItem] { try await base.recent() }
     func importDeck(at url: URL) async throws -> Deck { try await base.importDeck(at: url) }
@@ -19,6 +21,7 @@ final class FlakyStore: DeckStore, @unchecked Sendable {
     }
     func save(_ deck: Deck, index: Int, body: String, notes: String, size: String, allSlides: Bool) async throws -> Deck {
         if failSave { throw Refused() }
+        if saveDelay > 0 { try? await Task.sleep(nanoseconds: UInt64(saveDelay * 1_000_000_000)) }
         return try await base.save(deck, index: index, body: body, notes: notes, size: size, allSlides: allSlides)
     }
     func delete(id: String) async throws { try await base.delete(id: id) }
@@ -183,6 +186,27 @@ MainActor.assumeIsolated {
         check(main.deck?.slides[1].notes == "인스펙터에서 더 나중에 고친 노트",
               "a newer inspector note is not replaced by the older pending note")
         check(main.deck?.slides[0].notes == "둘째로 보류된 노트", "the pending note of the other slide is saved")
+        // A caller arriving during a save waits for the whole save, pending notes included,
+        // not only for the save that happened to be running.
+        main.showSlide(0)
+        await waitReady()
+        flaky.failSave = true
+        main.editNote(1, "기다리는 동안 보류된 노트")
+        await main.waitForSaves()
+        flaky.failSave = false
+        flaky.saveDelay = 0.8
+        main.inspector.notes.string = "먼저 저장되는 인스펙터 노트"
+        main.inspector.textDidChange(Notification(name: NSText.didChangeNotification, object: main.inspector.notes))
+        asked.removeAll()
+        let first = Task { @MainActor in await main.saveIfNeeded() }
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        let second = await main.saveIfNeeded()
+        check(second && main.pendingNoteSlides.isEmpty,
+              "a second caller returns only after the pending note is saved too (\(main.pendingNoteSlides))")
+        _ = await first.value
+        flaky.saveDelay = 0
+        await waitReady()
+        check(asked.isEmpty && main.deck?.slides[1].notes == "기다리는 동안 보류된 노트", "and the pending note is saved once (\(asked))")
         main.store = flaky.base
         asked.removeAll()
 
