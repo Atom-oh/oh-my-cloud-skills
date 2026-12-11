@@ -182,6 +182,12 @@ pub fn animate(request: &AnimateRequest, app_dir: &Path) -> Result<Value, String
         return Err("수정 제안이 비어 있습니다.".into());
     }
     let notes = split["notes"].as_str().unwrap_or("").trim();
+    // A notes block that is not one final closed block, or that holds a block or slide separator
+    // line (which save refuses), would leave notes markup in the body: ask again instead.
+    let separator = regex::Regex::new(r"(?m)^:::+|^---[ \t]*$").unwrap();
+    if split["stray"].as_bool() != Some(false) || separator.is_match(notes) {
+        return Err("제안의 노트 블록이 마지막에 하나로 닫혀 있지 않아 적용할 수 없습니다. 다시 요청하세요.".into());
+    }
     let changed = !notes.is_empty() && notes != request.notes.trim();
     Ok(json!({"body": body, "notes": if changed { Value::from(notes) } else { Value::Null }}))
 }

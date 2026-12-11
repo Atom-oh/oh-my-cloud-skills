@@ -144,7 +144,16 @@ class SplitNotes(unittest.TestCase):
 
     def test_split_without_notes_returns_the_source(self):
         out = self.split("## T\n\nbody\n")
-        self.assertEqual(out, {"body": "## T\n\nbody\n", "notes": ""})
+        self.assertEqual(out, {"body": "## T\n\nbody\n", "notes": "", "stray": False})
+
+    def test_split_flags_notes_markup_left_in_the_body(self):
+        for source in ["## T\n\n- a\n\n:::notes\nA↓\nB↓",
+                       "## T\n\n:::notes\nA↓\n:::\n\n:::notes\nB↓\n:::",
+                       "## T\n\n:::notes\nA↓\n:::script\nx\n:::\nB↓\n:::"]:
+            self.assertTrue(self.split(source)["stray"], source)
+
+    def test_split_of_one_final_notes_block_is_not_stray(self):
+        self.assertFalse(self.split("## T\n\n- a\n\n:::notes\nA↓\n:::\n")["stray"])
 
 
 if __name__ == "__main__":

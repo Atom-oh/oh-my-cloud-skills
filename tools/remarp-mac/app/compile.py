@@ -13,7 +13,8 @@
     compile.py splice-notes        (stdin: {"source": str, "notes": str})
         Replace, add or remove the :::notes block of one slide's source and print {"source": str}.
     compile.py split-notes         (stdin: {"source": str})
-        Split one slide's source into {"body": str, "notes": str} by the compiler's notes rules.
+        Split one slide's source into {"body": str, "notes": str, "stray": bool} by the compiler's
+        notes rules. "stray" is true when notes markup is left outside one final, closed block.
 
 Everything the compiler prints goes to stderr; stdout carries only the JSON reply. A failure
 prints {"error": str} and exits 1.
@@ -21,6 +22,7 @@ prints {"error": str} and exits 1.
 import contextlib
 import json
 import posixpath
+import re
 import sys
 from pathlib import Path
 
@@ -131,6 +133,16 @@ def build(source, output, entry=""):
     return {"html": manifest["html"], "slides": slides}
 
 
+def stray_notes(compiler, raw):
+    """True when `raw` keeps a :::notes opener outside its notes block, or text after that block."""
+    masked, _ = compiler._mask_code_fences(raw.replace("\r\n", "\n"))
+    opener = re.compile(r"(?m)^:::\s*notes\b")
+    match = compiler.RemarpParser.NOTES_PATTERN.search(masked)
+    if not match:
+        return bool(opener.search(masked))
+    return bool(masked[match.end():].strip()) or bool(opener.search(masked[:match.start()]))
+
+
 def splice_notes(source, notes):
     import remarp_to_slides as compiler
     masked, literals = compiler._mask_code_fences(source.replace("\r\n", "\n"))
@@ -158,8 +170,9 @@ def main(argv):
             reply = {"source": splice_notes(request["source"], request["notes"])}
         elif argv == ["split-notes"]:
             import remarp_to_slides as compiler
-            body, notes = split_notes(compiler, json.loads(sys.stdin.read())["source"])
-            reply = {"body": body, "notes": notes}
+            source = json.loads(sys.stdin.read())["source"]
+            body, notes = split_notes(compiler, source)
+            reply = {"body": body, "notes": notes, "stray": stray_notes(compiler, source)}
         else:
             raise ValueError("사용법: compile.py build <source> <output> [<entry.md>] | discover <folder> | "
                              "references <folder> <name.md>... | splice-notes | split-notes")

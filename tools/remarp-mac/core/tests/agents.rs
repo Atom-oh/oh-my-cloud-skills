@@ -203,6 +203,24 @@ fn unchanged_notes_come_back_null() {
 }
 
 #[test]
+fn a_reply_with_a_broken_notes_block_is_refused() {
+    let _serial = serial();
+    for reply in ["## T\n\n- a\n\n:::notes\nA↓\nB↓", "## T\n\n:::notes\nA↓\n:::script\nx\n:::\nB↓\n:::"] {
+        let cli = capture_cli("animate-stray", reply);
+        let err = animate(&request("Claude", &cli, "fragments", ""), &app_dir()).unwrap_err();
+        assert!(err.contains("노트 블록"), "{reply}: {err}");
+    }
+}
+
+#[test]
+fn a_reply_whose_notes_hold_a_separator_is_refused() {
+    let _serial = serial();
+    let cli = capture_cli("animate-separator", "## T\n\n:::notes\nA↓\n---\nB↓\n:::");
+    let err = animate(&request("Claude", &cli, "fragments", ""), &app_dir()).unwrap_err();
+    assert!(err.contains("노트 블록"), "{err}");
+}
+
+#[test]
 fn timeouts_by_technique() {
     for technique in ["fragments", "canvas"] {
         assert_eq!(timeout_for(technique), Duration::from_secs(180), "{technique}");
