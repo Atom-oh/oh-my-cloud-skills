@@ -127,6 +127,7 @@ import AppKit
         inspector.onSave = { [weak self] in Task { _ = await self?.saveIfNeeded() } }
         inspector.onRevert = { [weak self] in self?.revertEdits() }
         inspector.onSuggest = { [weak self] name in self?.suggest(with: name) }
+        inspector.onAnimate = { [weak self] name in self?.animate(with: name) }
         inspector.onSettings = { [weak self] in self?.showAgentSettings(nil) }
         NSLayoutConstraint.activate([
             stageSplit.topAnchor.constraint(equalTo: deckArea.topAnchor),
@@ -535,6 +536,16 @@ import AppKit
         return true
     }
 
+    /// Put a reviewed animation into the inspector: the body, and the notes when they were accepted.
+    @discardableResult
+    func apply(_ target: SuggestionTarget, body: String, notes: String?) -> Bool {
+        guard deck?.id == target.deckID, deck?.generation == target.generation,
+              inspector.buffer?.index == target.index else { return false }
+        inspector.apply(body, toNotes: false)
+        if let notes = notes { inspector.apply(notes, toNotes: true) }
+        return true
+    }
+
     var suggesting: Bool {
         get { inspector.suggesting }
         set { inspector.suggesting = newValue }
@@ -574,6 +585,75 @@ import AppKit
             } catch {
                 Dialogs.alert("수정 제안을 받지 못했습니다", error.localizedDescription, style: .warning)
             }
+        }
+    }
+
+    /// The techniques an animation request can name; ids are those of `app/techniques.py`.
+    static let techniques: [(id: String, label: String)] = [
+        ("auto", "AI에게 맡기기"), ("fragments", "순차 공개"), ("canvas", "캔버스 단계"),
+        ("line-art", "라인 아트 장면"), ("sketch", "스케치 다이어그램"), ("smil", "SMIL 흐름도"),
+    ]
+    /// Where a Claude Code hand-off is copied; the window checks use a private pasteboard.
+    var pasteboard = NSPasteboard.general
+
+    /// Ask a provider CLI to restyle the slide with a technique, reviewing the body and then any
+    /// revised notes before applying them, or copy a request for Claude Code's /slide-fix.
+    @discardableResult
+    func animate(with provider: String) -> Task<Void, Never>? {
+        guard let buffer = inspector.buffer, let deck = deck, !suggesting,
+              let request = Dialogs.animation("애니메이션으로 표현", techniques: Self.techniques) else { return nil }
+        let index = buffer.index
+        let slide = deck.slides.indices.contains(index) ? deck.slides[index] : Slide(title: "", body: "", notes: "")
+        if request.handoff {
+            return Task { await handOff(request, deck: deck, index: index, slide: slide) }
+        }
+        let path = Settings.agentPath(provider)
+        if path.isEmpty { showAgentSettings(nil); return nil }
+        let target = suggestionTarget(toNotes: false)
+        let previous = index > 0 && deck.slides.indices.contains(index - 1) ? deck.slides[index - 1].title : ""
+        let next = deck.slides.indices.contains(index + 1) ? deck.slides[index + 1].title : ""
+        suggesting = true
+        activity = "\(provider) 애니메이션 제안 받는 중…"
+        refreshStatus()
+        return Task {
+            defer { suggesting = false; activity = nil; refreshStatus() }
+            do {
+                let reply = try await CoreBridge.call("animate", [
+                    "provider": provider, "executable": path, "model": Settings.agentModel(provider),
+                    "technique": request.technique, "instruction": request.instruction,
+                    "body": buffer.body, "notes": buffer.notes, "index": index,
+                    "previous_title": previous, "next_title": next])
+                guard let result = reply as? [String: Any], let body = result["body"] as? String,
+                      let reviewed = Dialogs.review("수정 제안 검토", body, ok: "작업본에 적용") else { return }
+                var notes: String?
+                if let proposed = result["notes"] as? String {
+                    notes = Dialogs.review("노트 검토 (↓ 단계 표시)", proposed, ok: "노트에도 적용")
+                }
+                if apply(target, body: reviewed, notes: notes) {
+                    _ = await saveIfNeeded()
+                } else {
+                    Dialogs.alert("제안을 적용하지 않았습니다", "제안을 요청한 뒤 다른 슬라이드나 덱으로 옮겼습니다. 그 슬라이드에서 다시 요청하세요.")
+                }
+            } catch {
+                Dialogs.alert("애니메이션 제안을 받지 못했습니다", error.localizedDescription, style: .warning)
+            }
+        }
+    }
+
+    /// The app's edits stay in its working copy, so the request names the imported file instead.
+    private func handOff(_ request: AnimationRequest, deck: Deck, index: Int, slide: Slide) async {
+        do {
+            let reply = try await CoreBridge.call("handoff", [
+                "origin": deck.origin, "file": slide.file, "index": index, "title": slide.title,
+                "label": request.label, "instruction": request.instruction])
+            guard let text = (reply as? [String: Any])?["text"] as? String else { return }
+            pasteboard.clearContents()
+            pasteboard.setString(text, forType: .string)
+            var message = "Claude Code에서 /slide-fix가 원본을 고친 뒤, 원본에서 새로고침(⌘R)으로 결과를 불러오세요."
+            if deck.edited { message += "\n\n이 작업본에서 저장한 수정은 원본에 없고, 새로고침하면 사라집니다." }
+            Dialogs.alert("Claude Code에 붙여 넣으세요", message)
+        } catch {
+            Dialogs.alert("Claude Code로 넘기지 못했습니다", error.localizedDescription, style: .warning)
         }
     }
 
