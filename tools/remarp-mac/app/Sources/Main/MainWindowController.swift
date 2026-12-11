@@ -413,7 +413,9 @@ import AppKit
 
     /// Save the inspector's edits, then the pending presenter notes. True when there was nothing
     /// to save, the saves worked, or the user chose to go on without saving. A caller arriving
-    /// during another pass waits for that whole pass, then saves whatever is still unsaved.
+    /// during another pass waits for that whole pass, then saves whatever is still unsaved;
+    /// if the user cancelled in a pass it waited for, it returns false without saving, so
+    /// `saveBeforeLeaving` and `selectSlide` stay where they are.
     func saveIfNeeded() async -> Bool {
         guard await awaitIdleSaves() else { return false }
         // Reserved with no await since `awaitIdleSaves` saw nothing running.
