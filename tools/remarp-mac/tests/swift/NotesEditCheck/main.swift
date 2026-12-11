@@ -11,6 +11,8 @@ final class FlakyStore: DeckStore, @unchecked Sendable {
     var failReload = false
     /// Seconds each save takes, so a second caller arrives while one is running.
     var saveDelay: Double = 0
+    /// Saves that reached the real store.
+    var saves = 0
     struct Refused: LocalizedError { var errorDescription: String? { "시험용으로 거절했습니다" } }
     func recent() async throws -> [RecentItem] { try await base.recent() }
     func importDeck(at url: URL) async throws -> Deck { try await base.importDeck(at: url) }
@@ -21,6 +23,7 @@ final class FlakyStore: DeckStore, @unchecked Sendable {
     }
     func save(_ deck: Deck, index: Int, body: String, notes: String, size: String, allSlides: Bool) async throws -> Deck {
         if failSave { throw Refused() }
+        saves += 1
         if saveDelay > 0 { try? await Task.sleep(nanoseconds: UInt64(saveDelay * 1_000_000_000)) }
         return try await base.save(deck, index: index, body: body, notes: notes, size: size, allSlides: allSlides)
     }
@@ -207,6 +210,32 @@ MainActor.assumeIsolated {
         flaky.saveDelay = 0
         await waitReady()
         check(asked.isEmpty && main.deck?.slides[1].notes == "기다리는 동안 보류된 노트", "and the pending note is saved once (\(asked))")
+
+        // Two callers waiting on a presenter note save (outside any pass) start one pass between
+        // them, so a pending note is submitted once, not twice against the same deck.
+        main.showSlide(1)
+        await waitReady()
+        flaky.failSave = true
+        main.editNote(0, "두 호출자가 기다리는 노트")
+        await main.waitForSaves()
+        flaky.failSave = false
+        main.showSlide(0)
+        await waitReady()
+        flaky.saveDelay = 0.8
+        flaky.saves = 0
+        asked.removeAll()
+        main.editNote(1, "따로 저장되는 노트")
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        let waiterA = Task { @MainActor in await main.saveIfNeeded() }
+        let waiterB = Task { @MainActor in await main.saveIfNeeded() }
+        let both = (await waiterA.value, await waiterB.value)
+        await main.waitForSaves()
+        flaky.saveDelay = 0
+        await waitReady()
+        check(both.0 && both.1 && asked.isEmpty && flaky.saves == 2,
+              "the pending note is saved by one pass only (saves \(flaky.saves), \(asked))")
+        check(main.deck?.slides[0].notes == "두 호출자가 기다리는 노트" && main.deck?.slides[1].notes == "따로 저장되는 노트",
+              "both notes are saved")
         main.store = flaky.base
         asked.removeAll()
 

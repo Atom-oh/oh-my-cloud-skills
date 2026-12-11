@@ -412,12 +412,18 @@ import AppKit
     /// to save, the saves worked, or the user chose to go on without saving. A caller arriving
     /// during another pass waits for that whole pass, then saves whatever is still unsaved.
     func saveIfNeeded() async -> Bool {
-        while let pass = savePass {
-            if !(await pass.value) { return false }
-            if savePass == pass { savePass = nil }
+        // Every wait suspends, and other callers resume in between: look at both reservations
+        // again after each one, and reserve only when neither is held (no await in between).
+        while true {
+            if let pass = savePass {
+                if !(await pass.value) { return false }
+                if savePass == pass { savePass = nil }
+                continue
+            }
+            // A note save outside a pass (from `editNote`): its outcome is that note's, not ours.
+            if let running = saving { _ = await running.value; await Task.yield(); continue }
+            break
         }
-        // A note save outside a pass (from `editNote`): its outcome is that note's, not ours.
-        while let running = saving { _ = await running.value; await Task.yield() }
         let pass = Task { @MainActor in await self.saveEverything() }
         savePass = pass
         let ok = await pass.value
@@ -455,7 +461,8 @@ import AppKit
     /// Drop the pending presenter notes: a reload replaced the deck's edits, as the user chose.
     func dropPendingNotes() { pendingNotes = [:] }
 
-    /// Save `buffer` (validated first). Waits for nothing: callers check `saving` themselves.
+    /// Save `buffer` (validated first). Waits for nothing: `saveIfNeeded` runs it inside a save
+    /// pass (`savePass`), and `editNote` waits for `saving` before its own off-slide save.
     private func save(_ buffer: EditBuffer) async -> Bool {
         guard let deck = deck else { return true }
         if let problem = buffer.validationError() {
