@@ -22,6 +22,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- remarp-mac: present single-page HTML decks not made with Remarp, from a file or an `https`
+  address, for presenting only. An injected adapter (`app/compat.js`) finds the slide group,
+  moves with the deck's own keys and `#n` address, and reads titles and notes (`aside.notes`,
+  `template.notes-src`, `data-notes`). The deck's click steps and language toggle keep working.
+  A deck is opened only after an offscreen check finds its slides and sees one press move it.
+  A local copy is staged first and committed only then, and the original file is only read.
+  The pen is not available for these decks. The security policy now also goes into a `<head>`
+  tag with attributes, or into a page without one.
+
 - Add the `iac-diff-dash` plugin, the marketplace's third Claude Code mod. `/iac-diff <file>`
   opens a pane with a Terraform plan or CloudFormation/CDK change set ranked by destroy
   risk (stateful deletes and replaces, IAM deletes and CloudFormation replacements first),

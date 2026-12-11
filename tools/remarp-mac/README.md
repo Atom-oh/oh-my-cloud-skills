@@ -28,6 +28,24 @@ Working copies imported before this feature have no recorded origin; import them
 Remote web-font imports in a deck are dropped and the deck falls back to system fonts; any
 other remote resource is refused, so a deck always plays offline.
 
+### HTML decks not made with Remarp
+
+A single-page HTML deck from another tool, as a file or a URL, opens for presenting only. The
+original file is only read. The app injects an adapter (`app/compat.js`) that finds the deck's
+slides. A slide group is a set of sibling elements where one fills the page and the rest are
+hidden, for example `.slide` with an `on` or `active` class. The adapter moves through the deck
+by pressing the keys the page already handles (→, ←, Home) and jumps through its `#n` address.
+The deck's own click steps, language toggle and scaling keep working. Titles come from
+`data-title` or the first heading. Notes come from `aside.notes`, `template.notes-src`,
+`data-notes` or `.notes`, read once in the language the page opens in. Note edits are kept on
+this Mac, as for a built Remarp deck.
+
+Before it opens, the app loads the deck offscreen and presses next once. A page whose slides it
+cannot find, or that does not move, is refused: "이 HTML에서 슬라이드를 찾지 못해 발표할 수 없습니다."
+A local copy drops remote web-font links and refuses other remote files. Files the page loads
+only from script are not copied; present such a deck from its web address. The pen and magnifier
+are not available. The deck's own buttons and counter stay visible on the audience screen.
+
 ## Present from a URL
 
 URL 열기 (⇧⌘O, the toolbar or the empty window) presents a deck that was built with the
@@ -35,7 +53,8 @@ URL 열기 (⇧⌘O, the toolbar or the empty window) presents a deck that was b
 downloaded. Before it opens, the app checks the address:
 
 - It refuses anything but `https` (plain `http` only to this Mac), a page that does not answer
-  200 within 20 s, a page over 20 MB, a page that is not Remarp HTML, and a deck with no slides.
+  200 within 20 s, a page over 20 MB, and a deck with no slides. A page not made with Remarp is
+  loaded offscreen to find its slides first (see "HTML decks not made with Remarp").
 - It warns about every file the page refers to directly (`common/*.js`, styles, images) that does
   not load, and lets you open the deck anyway.
 - It reports how many slides have notes. Files on other sites (web fonts) and files that scripts
@@ -129,7 +148,9 @@ scripts/check.sh                                    # WebKit and core checks, sc
 presenter mode in WebKit (stage mode, notes, step cue, pen), thumbnails, and screenshots of the
 main window in light and dark appearance under `build/screenshots/`. The screenshot check shows
 the window on screen for a few seconds. Set `REMARP_EXTRA_DECK` to a real deck to run the
-presenter check on it too.
+presenter check on it too. ForeignDeckCheck covers HTML decks not made with Remarp with the pages
+in `tests/fixtures/foreign/`. Set `REMARP_FOREIGN_DECKS` to a colon-separated list of real deck
+files or `https` addresses to open them too and print their slide and note counts.
 
 ## Platform sign-in
 

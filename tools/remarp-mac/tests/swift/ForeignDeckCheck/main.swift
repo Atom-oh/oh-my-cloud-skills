@@ -132,6 +132,8 @@ MainActor.assumeIsolated {
         check(await js(view, "return __remarpApi() === deck") as? Bool == true, "a Remarp deck is reached as itself")
 
         // Opening: a local file imports presenting-only and the original is only read.
+        let suite = "remarp.foreign-deck-check.\(UUID().uuidString)"
+        NoteOverrides.store = UserDefaults(suiteName: suite)!
         var asked: [String] = []
         Dialogs.answer = { title in asked.append(title); return true }
         let main = MainWindowController()
@@ -165,10 +167,88 @@ MainActor.assumeIsolated {
         let plain = await URLInspector.inspect(URL(string: base + "/plain.html")!)
         check(plain.errors.contains("이 HTML에서 슬라이드를 찾지 못해 발표할 수 없습니다."), "a page without slides is refused (\(plain.errors))")
 
+        // Presenting: click steps, the deck's own moves, notes, the presenter window.
+        main.showWindow(nil)
+        let stepsFolder = folder.appendingPathComponent("steps")
+        try? FileManager.default.createDirectory(at: stepsFolder, withIntermediateDirectories: true)
+        for name in ["active-steps.html", "img"] {
+            try? FileManager.default.copyItem(at: fixtures.appendingPathComponent(name), to: stepsFolder.appendingPathComponent(name))
+        }
+        await opener.open(stepsFolder.appendingPathComponent("active-steps.html"))
+        for _ in 0..<80 where !main.stage.isReady { await wait(100) }
+        await wait(500)
+        check(main.deck?.slides.count == 3 && main.position == 0, "the steps deck opens on slide 1")
+        await main.step("next")
+        check(main.position == 0, "the first press is a click step on the same slide")
+        for _ in 0..<4 where main.position == 0 { await main.step("next"); await wait(200) }
+        check(main.position == 1, "pressing on reaches slide 2 (\(main.position))")
+        var pane = ""
+        for _ in 0..<20 {
+            pane = (try? await main.notesPane.notes.evaluateJavaScript("document.body.innerText") as? String) ?? ""
+            if pane.contains("둘째 노트") { break }
+            await wait(100)
+        }
+        check(pane.contains("둘째 노트"), "the notes pane shows slide 2's notes (\(pane))")
+        _ = try? await main.stage.deckView.evaluateJavaScript(
+            "document.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true})); 0")
+        for _ in 0..<30 where main.position == 1 { await wait(100) }
+        check(main.position == 2, "a move the deck makes itself is followed (\(main.position))")
+        if let deck = main.deck {
+            let page = try? Data(contentsOf: deck.entry)
+            main.editNote(0, "고친 노트")
+            await wait(200)
+            check(NoteOverrides.text(for: deck, at: 0) == "고친 노트", "a note edit is kept on this Mac")
+            check((try? Data(contentsOf: deck.entry)) == page, "and the staged page is unchanged")
+            NoteOverrides.set(nil, for: deck, at: 0)
+        }
+        main.showSlide(0)
+        await wait(500)
+        main.present(nil)
+        for _ in 0..<50 where main.session == nil { await wait(100) }
+        await wait(3000)
+        if let session = main.session {
+            for _ in 0..<3 { session.advance(); await wait(600) } // two steps, then slide 2
+            await wait(1000)
+            check(session.slideIndex == 1, "the presenter follows the deck to slide 2 (\(session.slideIndex))")
+            var upcoming = -1
+            for _ in 0..<20 {
+                upcoming = (try? await session.next.evaluateJavaScript("__remarpApi().currentSlide") as? Int) ?? -1
+                if upcoming == 2 { break }
+                await wait(100)
+            }
+            check(upcoming == 2, "the next-slide view shows slide 3 (\(upcoming))")
+            let pen = try? await session.player.evaluateJavaScript("window.__remarpPresenter ? __remarpPresenter.pen('mode', 'pen') : 'none'")
+            check(pen == nil || pen is NSNull, "the pen is unavailable (\(String(describing: pen)))")
+            session.stop()
+        } else { check(false, "the presentation starts (\(asked))") }
+
+        // Optional: the user's real decks (REMARP_FOREIGN_DECKS, a colon-separated list of files
+        // or https addresses). Prints what was found; never copies them anywhere.
+        var extra: [String] = []
+        for part in (ProcessInfo.processInfo.environment["REMARP_FOREIGN_DECKS"] ?? "").components(separatedBy: ":") {
+            // "https://host/x" was split at its own colon: join the scheme back on.
+            if let last = extra.last, last == "https" || last == "http", part.hasPrefix("//") { extra[extra.count - 1] += ":" + part }
+            else { extra.append(part) }
+        }
+        for item in extra where !item.isEmpty {
+            let slides: [Slide]
+            if item.hasPrefix("https://") || item.hasPrefix("http://") {
+                let found = await URLInspector.inspect(URL(string: item)!)
+                check(found.errors.isEmpty, "\(item) passes the URL check (\(found.errors))")
+                slides = found.deck?.slides ?? []
+            } else {
+                await opener.open(URL(fileURLWithPath: (item as NSString).expandingTildeInPath))
+                slides = main.deck?.origin.hasSuffix((item as NSString).lastPathComponent) == true ? main.deck?.slides ?? [] : []
+                check(!slides.isEmpty, "\(item) opens")
+            }
+            print("deck \((item as NSString).lastPathComponent): \(slides.count) slides, \(slides.filter { !$0.notes.isEmpty }.count) with notes")
+        }
+
+        UserDefaults.standard.removePersistentDomain(forName: suite)
         window.orderOut(nil)
         print(failures == 0 ? "PASS" : "FAILED \(failures)")
         exit(failures == 0 ? 0 : 1)
     }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 120) { print("FAIL timeout"); exit(1) }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 300) { print("FAIL timeout"); exit(1) }
     NSApplication.shared.run()
 }
