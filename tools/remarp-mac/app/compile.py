@@ -12,6 +12,8 @@
         names), relative to it, so the core can stage them.
     compile.py splice-notes        (stdin: {"source": str, "notes": str})
         Replace, add or remove the :::notes block of one slide's source and print {"source": str}.
+    compile.py split-notes         (stdin: {"source": str})
+        Split one slide's source into {"body": str, "notes": str} by the compiler's notes rules.
 
 Everything the compiler prints goes to stderr; stdout carries only the JSON reply. A failure
 prints {"error": str} and exits 1.
@@ -154,9 +156,13 @@ def main(argv):
         elif argv == ["splice-notes"]:
             request = json.loads(sys.stdin.read())
             reply = {"source": splice_notes(request["source"], request["notes"])}
+        elif argv == ["split-notes"]:
+            import remarp_to_slides as compiler
+            body, notes = split_notes(compiler, json.loads(sys.stdin.read())["source"])
+            reply = {"body": body, "notes": notes}
         else:
             raise ValueError("사용법: compile.py build <source> <output> [<entry.md>] | discover <folder> | "
-                             "references <folder> <name.md>... | splice-notes")
+                             "references <folder> <name.md>... | splice-notes | split-notes")
     print(json.dumps(reply, ensure_ascii=False))
 
 

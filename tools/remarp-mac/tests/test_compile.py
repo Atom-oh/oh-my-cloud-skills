@@ -124,5 +124,28 @@ class SpliceNotes(unittest.TestCase):
         self.assertIn("body", out)
 
 
+class SplitNotes(unittest.TestCase):
+    def split(self, source):
+        proc = run("split-notes", stdin=json.dumps({"source": source}))
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr[-800:])
+        return json.loads(proc.stdout.strip().splitlines()[-1])
+
+    def test_split_takes_the_notes_block_out(self):
+        out = self.split("## T\n\n- a {.click}\n\n:::notes\n하나↓\n:::\n")
+        self.assertEqual(out["notes"], "하나↓")
+        self.assertNotIn(":::notes", out["body"])
+        self.assertIn("- a {.click}", out["body"])
+
+    def test_split_keeps_a_notes_block_inside_a_code_fence(self):
+        fenced = "## T\n\n```\n:::notes\nfake\n:::\n```\n"
+        out = self.split(fenced)
+        self.assertEqual(out["notes"], "")
+        self.assertIn(fenced.strip(), out["body"])
+
+    def test_split_without_notes_returns_the_source(self):
+        out = self.split("## T\n\nbody\n")
+        self.assertEqual(out, {"body": "## T\n\nbody\n", "notes": ""})
+
+
 if __name__ == "__main__":
     unittest.main()
