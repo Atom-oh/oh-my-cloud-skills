@@ -155,6 +155,25 @@ fn bare_paths_assigned_in_a_script_file_resolve_against_the_page() {
 }
 
 #[test]
+fn a_script_shared_by_two_pages_resolves_bare_paths_against_each_page() {
+    // index.html and deck/page.html both load scripts/load.js; its img.src = 'images/logo.png'
+    // means images/logo.png for one page and deck/images/logo.png for the other.
+    let folder = temp_dir("bare-shared");
+    for dir in ["images", "scripts", "deck/images"] {
+        fs::create_dir_all(folder.join(dir)).unwrap();
+    }
+    fs::write(folder.join("images/logo.png"), "").unwrap();
+    fs::write(folder.join("deck/images/logo.png"), "").unwrap();
+    fs::write(folder.join("scripts/load.js"), "img.src = 'images/logo.png';\n").unwrap();
+    fs::write(folder.join("deck/page.html"), r#"<script src="../scripts/load.js"></script>"#).unwrap();
+    let html = r#"<script src="scripts/load.js"></script><iframe src="deck/page.html"></iframe>"#;
+    let names: BTreeSet<String> = resource_files(&folder, &folder, html, false).unwrap().into_keys().collect();
+    let want: BTreeSet<String> = ["index.html", "deck/page.html", "scripts/load.js", "images/logo.png", "deck/images/logo.png"]
+        .map(String::from).into();
+    assert_eq!(names, want);
+}
+
+#[test]
 fn note_text_in_the_presenter_notes_block_is_not_a_resource() {
     // A built deck keeps notes as JSON in a script; a note quoting code is text, not a reference.
     let folder = temp_dir("notes-code");

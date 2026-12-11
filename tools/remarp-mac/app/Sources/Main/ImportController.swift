@@ -119,8 +119,6 @@ import AppKit
                                    ok: "새로고침", cancel: "취소", style: .warning)
             guard go else { return }
         }
-        // The user chose to replace the app's edits, so a pending presenter note goes too.
-        main.dropPendingNote()
         // Lock the inspector for the rebuild; note saves made meanwhile wait for `main.reloading`.
         main.inspector.busy = true
         main.setActivity("원본 다시 읽는 중…")
@@ -129,6 +127,9 @@ import AppKit
             defer { self.main.reloading = nil }
             do {
                 let fresh = try await self.main.store.reload(id: deck.id)
+                // The user chose to replace the app's edits, so pending presenter notes go too;
+                // a reload that fails replaced nothing and keeps them.
+                self.main.dropPendingNotes()
                 // Show it only if the window still shows the deck that was reloaded.
                 guard self.main.deck?.id == deck.id else { return }
                 await self.display(fresh, slide: slide)

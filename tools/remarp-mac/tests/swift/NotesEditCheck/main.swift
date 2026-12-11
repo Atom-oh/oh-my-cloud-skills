@@ -4,6 +4,27 @@
 //   notes-edit-check <deck.remarp.md> <built deck.html>
 import AppKit
 
+/// The real store, with saves and reloads made to fail on demand.
+final class FlakyStore: DeckStore, @unchecked Sendable {
+    let base = LocalDeckStore()
+    var failSave = false
+    var failReload = false
+    struct Refused: LocalizedError { var errorDescription: String? { "시험용으로 거절했습니다" } }
+    func recent() async throws -> [RecentItem] { try await base.recent() }
+    func importDeck(at url: URL) async throws -> Deck { try await base.importDeck(at: url) }
+    func open(id: String) async throws -> Deck { try await base.open(id: id) }
+    func reload(id: String) async throws -> Deck {
+        if failReload { throw Refused() }
+        return try await base.reload(id: id)
+    }
+    func save(_ deck: Deck, index: Int, body: String, notes: String, size: String, allSlides: Bool) async throws -> Deck {
+        if failSave { throw Refused() }
+        return try await base.save(deck, index: index, body: body, notes: notes, size: size, allSlides: allSlides)
+    }
+    func delete(id: String) async throws { try await base.delete(id: id) }
+    func address(for deck: Deck) async throws -> URL { try await base.address(for: deck) }
+}
+
 var failures = 0
 func check(_ ok: Bool, _ what: String) {
     print(ok ? "ok  " : "FAIL", what)
@@ -129,6 +150,40 @@ MainActor.assumeIsolated {
         check(leave && !main.hasUnsavedEdits, "choosing to discard drops the pending note")
         check(main.deck?.slides[main.position].notes == "인스펙터에서 고친 노트",
               "and an inspector edit made meanwhile is saved, not dropped")
+        asked.removeAll()
+
+        // Saves that fail for a reason other than validation: each slide keeps its own pending note.
+        let flaky = FlakyStore()
+        main.store = flaky
+        main.showSlide(0)
+        await waitReady()
+        flaky.failSave = true
+        main.editNote(1, "첫째로 보류된 노트")
+        await main.waitForSaves()
+        main.showSlide(1)
+        await waitReady()
+        main.editNote(0, "둘째로 보류된 노트")
+        await main.waitForSaves()
+        check(main.pendingNoteSlides == [0, 1], "two cancelled notes for different slides both stay pending (\(main.pendingNoteSlides))")
+        // A reload that fails replaces nothing, so the pending notes stay.
+        flaky.failReload = true
+        answerYes = true
+        await opener.reload()
+        answerYes = false
+        flaky.failReload = false
+        check(main.pendingNoteSlides == [0, 1], "a failed reload keeps the pending notes (\(main.pendingNoteSlides))")
+        // A note typed in the inspector for a slide with a pending note is newer: the retry keeps it.
+        flaky.failSave = false
+        main.inspector.notes.string = "인스펙터에서 더 나중에 고친 노트"
+        main.inspector.textDidChange(Notification(name: NSText.didChangeNotification, object: main.inspector.notes))
+        asked.removeAll()
+        let retried = await main.saveIfNeeded()
+        await waitReady()
+        check(retried && asked.isEmpty && main.pendingNoteSlides.isEmpty, "saving retries every pending note without asking (\(asked))")
+        check(main.deck?.slides[1].notes == "인스펙터에서 더 나중에 고친 노트",
+              "a newer inspector note is not replaced by the older pending note")
+        check(main.deck?.slides[0].notes == "둘째로 보류된 노트", "the pending note of the other slide is saved")
+        main.store = flaky.base
         asked.removeAll()
 
         // (3) The presenter window: its edit goes through the same path and keys go to the editor.

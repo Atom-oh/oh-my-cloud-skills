@@ -29,10 +29,13 @@ import AppKit
     /// A long core call in progress, shown in the status bar.
     private var activity: String?
     var position = 0
-    var hasUnsavedEdits: Bool { inspector.buffer?.isEdited == true || pendingNote != nil }
-    /// A note for a slide other than the one shown (from the presenter) whose save failed and the
-    /// user chose to keep: saved again before leaving, dropped only by a discard or a deck change.
-    private var pendingNote: (index: Int, text: String)?
+    var hasUnsavedEdits: Bool { inspector.buffer?.isEdited == true || !pendingNotes.isEmpty }
+    /// Notes, by slide, for slides other than the one shown (from the presenter) whose save failed
+    /// and the user chose to keep: saved again before leaving, dropped only by a discard, a reload
+    /// that replaced the deck, or a deck change.
+    private var pendingNotes: [Int: String] = [:]
+    /// The slides with a pending note, in order.
+    var pendingNoteSlides: [Int] { pendingNotes.keys.sorted() }
 
     var onImport: (() -> Void)?
     var onRecent: ((String) -> Void)?
@@ -167,7 +170,7 @@ import AppKit
     /// Switch between the empty state and a deck.
     func show(_ deck: Deck?) {
         // A note being typed belongs to the deck shown; another deck discards it.
-        if deck?.id != self.deck?.id { notesPane.box.cancel(); pendingNote = nil }
+        if deck?.id != self.deck?.id { notesPane.box.cancel(); pendingNotes = [:] }
         self.deck = deck
         empty.isHidden = deck != nil
         deckArea.isHidden = deck == nil
@@ -349,8 +352,8 @@ import AppKit
                 var buffer = EditBuffer(deck: current, index: index)
                 buffer.notes = text
                 // This buffer is not kept anywhere else: a cancelled save keeps the note pending.
-                if buffer.isEdited, !(await save(buffer)) { pendingNote = (index, text) }
-                else if pendingNote?.index == index { pendingNote = nil }
+                if buffer.isEdited, !(await save(buffer)) { pendingNotes[index] = text }
+                else { pendingNotes[index] = nil }
             }
         }
     }
@@ -412,26 +415,29 @@ import AppKit
         if let buffer = inspector.buffer, buffer.isEdited {
             let ok = await save(buffer)
             if !ok { return false }
+            // A note typed in the inspector is newer than that slide's pending presenter note.
+            if buffer.notesEdited { pendingNotes[buffer.index] = nil }
         }
-        if let pending = pendingNote {
-            guard let current = deck, current.slides.indices.contains(pending.index) else {
-                pendingNote = nil // its slide is gone (a reload or rebuild); nothing to save it into
-                return true
+        for index in pendingNoteSlides {
+            guard let text = pendingNotes[index] else { continue }
+            guard let current = deck, current.slides.indices.contains(index) else {
+                pendingNotes[index] = nil // its slide is gone (a rebuild); nothing to save it into
+                continue
             }
-            var buffer = EditBuffer(deck: current, index: pending.index)
-            buffer.notes = pending.text
+            var buffer = EditBuffer(deck: current, index: index)
+            buffer.notes = text
             // Saved, or the user chose to go on without it: either way it is no longer pending.
             if buffer.isEdited {
                 let ok = await save(buffer)
                 if !ok { return false }
             }
-            pendingNote = nil
+            pendingNotes[index] = nil
         }
         return true
     }
 
-    /// Drop a pending presenter note: the user chose to replace the deck's edits (a reload).
-    func dropPendingNote() { pendingNote = nil }
+    /// Drop the pending presenter notes: a reload replaced the deck's edits, as the user chose.
+    func dropPendingNotes() { pendingNotes = [:] }
 
     /// Save `buffer` (validated first). Waits for nothing: callers check `saving` themselves.
     private func save(_ buffer: EditBuffer) async -> Bool {

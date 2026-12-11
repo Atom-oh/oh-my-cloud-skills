@@ -106,6 +106,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   presenter note for another slide whose save fails and is cancelled stays an unsaved edit,
   saved again before quitting or opening another deck. The bundled compiler includes `layout_aws.py` for Archify
   icon stems.
+- Fix the last remarp-mac Minor findings of the #343 review. Each slide keeps its own pending
+  presenter note, so two failed note saves for different slides no longer lose the first. A
+  note saved from the inspector for a slide replaces that slide's older pending note instead of
+  being overwritten by its retry. A reload that fails keeps the pending notes; only a reload
+  that replaced the deck drops them. A script loaded by two pages bundles the bare paths it
+  assigns resolved against each page, not only the first.
 - Fix Remarp extension 0.2.1 Design Studio remaining blank in code-server: authenticate
   shell-bound host messages independently of `window.parent` and bundle renderer
   resources into an opaque sandbox document, including local CSS imports. Recognize

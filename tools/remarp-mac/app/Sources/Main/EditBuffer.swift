@@ -25,6 +25,7 @@ struct EditBuffer: Equatable {
 
     private func savedSize(all: Bool) -> String { sizes[all ? "all" : String(index)].map(String.init) ?? "" }
 
+    var notesEdited: Bool { notes != savedNotes }
     var isEdited: Bool { body != savedBody || notes != savedNotes || size != savedSize(all: allSlides) }
 
     func validationError() -> String? {
