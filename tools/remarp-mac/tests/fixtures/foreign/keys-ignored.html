@@ -1,0 +1,6 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>keys ignored</title><style>body{margin:0}#slides{position:absolute;left:0;top:0;width:1280px;height:720px}.slide{display:none;position:absolute;inset:0}.slide.on{display:block}aside.notes{display:none}</style></head><body>
+<input id="pad">
+<div id="slides"><div class="slide on"><h1>하나</h1></div><div class="slide"><h1>둘</h1></div></div>
+<script>(function(){var s=[].slice.call(document.querySelectorAll('.slide')),i=0;
+document.getElementById('pad').addEventListener('keydown',function(e){if(e.key==='ArrowRight'){i=Math.min(s.length-1,i+1);s.forEach(function(x,j){x.classList.toggle('on',j===i)})}})})();</script>
+</body></html>

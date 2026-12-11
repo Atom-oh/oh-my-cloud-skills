@@ -8,6 +8,14 @@ let presenterScript: String? = {
     return [override, bundled].compactMap { $0 }.lazy.compactMap { try? String(contentsOf: $0, encoding: .utf8) }.first
 }()
 
+/// The adapter for HTML decks not built by Remarp (app/compat.js): from the bundle, or
+/// `REMARP_COMPAT_JS` in checks. Every deck view gets it; a Remarp deck keeps its own `deck`.
+let compatScript: String? = {
+    let override = ProcessInfo.processInfo.environment["REMARP_COMPAT_JS"].map(URL.init(fileURLWithPath:))
+    let bundled = Bundle.main.resourceURL?.appendingPathComponent("app/compat.js")
+    return [override, bundled].compactMap { $0 }.lazy.compactMap { try? String(contentsOf: $0, encoding: .utf8) }.first
+}()
+
 /// A deck served by the core's loopback server. Deck HTML never receives a handler for calling
 /// native code; navigation stays inside the deck's folder. `presenting` injects presenter.js
 /// (stage mode, rich notes, step cue, pen).
@@ -32,6 +40,10 @@ final class DeckView: WKWebView, WKNavigationDelegate {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        if let script = compatScript {
+            config.userContentController.addUserScript(
+                WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        }
         if presenting, let script = presenterScript {
             config.userContentController.addUserScript(
                 WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: true))

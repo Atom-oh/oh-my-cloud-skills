@@ -44,6 +44,7 @@ swift_check() { # name output sources... -- args...
 swift_check CoreCheck core-check app/Sources/Core/*.swift tests/swift/CoreCheck/main.swift -- "$PWD/tests/example.remarp.md"
 
 export REMARP_PRESENTER_JS="$PWD/app/presenter.js"
+export REMARP_COMPAT_JS="$PWD/app/compat.js"
 web=(app/Sources/Core/*.swift app/Sources/Web/*.swift)
 swift_check PresenterCheck presenter-check "${web[@]}" tests/swift/PresenterCheck/main.swift -- "$PWD/tests/fixtures/steps.remarp.md"
 swift_check ThumbCheck thumb-check "${web[@]}" app/Sources/Main/ThumbnailRenderer.swift tests/swift/ThumbCheck/main.swift -- "$PWD/tests/fixtures/steps.remarp.md"
@@ -65,16 +66,19 @@ if python3 -B "$compiler" build tests/fixtures/steps.remarp.md -o "$site/deck" >
     cp -R "$site/deck/." "$site/"   # the same deck at the host root
     printf '<!doctype html><html><head><title>x</title></head><body>hi</body></html>' > "$site/plain.html"
     printf '%%PDF-1.4\n' > "$site/file.pdf"
+    cp -R tests/fixtures/foreign "$site/foreign"
     python3 -B tests/swift/RemoteCheck/serve.py "$site" </dev/null >"$work/site.url" 2>>"$work/site.log" &
     server=$!
     for _ in 1 2 3 4 5 6 7 8 9 10; do [[ -s "$work/site.url" ]] && break; sleep 0.2; done
     swift_check RemoteCheck remote-check "${app_sources[@]}" tests/swift/RemoteCheck/main.swift -- "$(head -1 "$work/site.url")"
     swift_check NotesEditCheck notes-edit-check "${app_sources[@]}" tests/swift/NotesEditCheck/main.swift -- \
         "$PWD/tests/fixtures/steps.remarp.md" "$site/deck/default.html"
+    swift_check ForeignDeckCheck foreign-deck-check "${app_sources[@]}" tests/swift/ForeignDeckCheck/main.swift -- "$(head -1 "$work/site.url")"
     kill "$server" 2>/dev/null; wait "$server" 2>/dev/null
 else
     result RemoteCheck SKIP "could not compile the fixture site (see $work/site.log)"
     result NotesEditCheck SKIP "could not compile the fixture site"
+    result ForeignDeckCheck SKIP "could not compile the fixture site"
 fi
 # Optional: a real deck with scenes and workshop assets (REMARP_EXTRA_DECK=<.md or .html>).
 if [[ -n "${REMARP_EXTRA_DECK:-}" ]]; then

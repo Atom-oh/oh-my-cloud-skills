@@ -1,0 +1,18 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>steps</title><style>body{margin:0}#stage{position:absolute;left:0;top:0;width:1280px;height:720px}.slide{display:none;position:absolute;inset:0}.slide.active{display:block}[data-step]{opacity:0}[data-step].on{opacity:1}.b{width:200px;height:40px}template{display:none}</style></head><body>
+<div id="stage">
+<div class="slide" data-title="표지"><h1>단계가 있는 표지</h1><img src="img/dot.png" width="20" height="20"><div class="b" data-step="1">하나</div><div class="b" data-step="2">둘</div>
+<template class="notes-src"><p>첫 장 <b>굵은</b> 노트</p><ul><li>항목</li></ul></template></div>
+<div class="slide"><h2>둘째 장</h2><template class="notes-src"><p>둘째 노트</p></template></div>
+<div class="slide"><h2>셋째 장</h2></div>
+</div>
+<script>(function(){var slides=[].slice.call(document.querySelectorAll('.slide')),i=0,step=0;
+function maxStep(s){var m=0;s.querySelectorAll('[data-step]').forEach(function(el){m=Math.max(m,parseInt(el.dataset.step,10)||0)});return m}
+function applyStep(){slides[i].querySelectorAll('[data-step]').forEach(function(el){el.classList.toggle('on',(parseInt(el.dataset.step,10)||0)<=step)});writeHash()}
+function writeHash(){var h='#'+(i+1)+(step?'.'+step:'');if(location.hash!==h)history.replaceState(null,'',location.pathname+location.search+h)}
+function show(n,st){i=Math.max(0,Math.min(slides.length-1,n));step=Math.max(0,Math.min(maxStep(slides[i]),st||0));applyStep();slides.forEach(function(s,k){s.classList.toggle('active',k===i)})}
+function next(){if(step<maxStep(slides[i])){step++;applyStep()}else if(i<slides.length-1)show(i+1)}
+function prev(){if(step>0){step--;applyStep()}else if(i>0)show(i-1,99)}
+document.addEventListener('keydown',function(e){if(e.key==='ArrowRight'||e.key===' '){e.preventDefault();next()}else if(e.key==='ArrowLeft'){e.preventDefault();prev()}else if(e.key==='Home'){show(0)}});
+function fromHash(){var m=/^#(\d+)(?:\.(\d+))?$/.exec(location.hash);show(m?parseInt(m[1],10)-1:0,m&&m[2]?parseInt(m[2],10):0)}
+addEventListener('hashchange',fromHash);fromHash()})();</script>
+</body></html>

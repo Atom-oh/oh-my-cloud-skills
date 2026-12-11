@@ -1,0 +1,115 @@
+// HTML decks not built by Remarp: the adapter (app/compat.js) finds their slides and drives
+// their own keys and #n address. scripts/check.sh serves tests/fixtures/foreign at /foreign/ and
+// a compiled Remarp deck at /deck/. Usage: foreign-deck-check <site base URL>
+import AppKit
+import WebKit
+
+var failures = 0
+func check(_ ok: Bool, _ what: String) {
+    print(ok ? "ok  " : "FAIL", what)
+    if !ok { failures += 1 }
+}
+
+MainActor.assumeIsolated {
+    NSApplication.shared.setActivationPolicy(.accessory)
+    let base = CommandLine.arguments[1]
+    let frame = NSRect(x: 0, y: 0, width: 1280, height: 720)
+    let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+    window.alphaValue = 0
+    window.isReleasedWhenClosed = false
+    window.orderFrontRegardless()
+
+    /// Load a page in a fresh deck view and wait until the document has finished loading.
+    @MainActor func load(_ path: String) async -> DeckView {
+        let view = DeckView(presenting: true)
+        view.frame = frame
+        window.contentView = view
+        view.open(URL(string: base + path)!)
+        for _ in 0..<100 {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            if let state = try? await view.evaluateJavaScript("document.readyState") as? String, state == "complete",
+               view.url?.path == URL(string: base + path)?.path { break }
+        }
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        return view
+    }
+    @MainActor func js(_ view: DeckView, _ body: String) async -> Any? {
+        try? await view.callAsyncJavaScript(body, arguments: [:], in: nil, contentWorld: .page)
+    }
+    @MainActor func current(_ view: DeckView) async -> Int {
+        (await js(view, "return __remarpApi().currentSlide") as? NSNumber)?.intValue ?? -99
+    }
+    @MainActor func wait(_ ms: UInt64) async { try? await Task.sleep(nanoseconds: ms * 1_000_000) }
+
+    Task { @MainActor in
+        // A page in the shape of a deck that keeps notes in <aside class="notes">.
+        var view = await load("/foreign/on-aside.html")
+        let slides = await js(view, "return __remarpApi().describe()") as? [[String: Any]] ?? []
+        check(slides.map { $0["title"] as? String ?? "" } == ["첫 장", "둘째 장", "셋째 장"], "titles come from the headings (\(slides))")
+        check(slides.first?["notes"] as? String == "첫 장 노트\n둘째 줄" && slides.last?["notes"] as? String == "",
+              "notes come from aside.notes, line breaks kept")
+        check((await js(view, "return __remarpApi().totalSlides") as? NSNumber)?.intValue == 3, "three slides")
+        _ = await js(view, "__remarpApi().showSlide(2, false)")
+        await wait(300)
+        check(await current(view) == 2, "showSlide jumps through #n")
+        _ = await js(view, "__remarpApi().handleNavigationAction('prev')")
+        _ = await js(view, "__remarpApi().handleNavigationAction('next')")
+        check(await current(view) == 2, "prev then next comes back to the same slide")
+        check(await js(view, "return await window.__remarpProbe()") is [String: Any], "the probe accepts the deck")
+
+        // A deck that reads #n only when it loads: a jump falls back to its own keys.
+        view = await load("/foreign/on-no-hashchange.html")
+        _ = await js(view, "__remarpApi().showSlide(2, false)")
+        await wait(400)
+        check(await current(view) == 2, "showSlide reaches slide 3 without hashchange")
+        let quiet = await js(view, "return __remarpApi().describe().map(function (s) { return s.notes })") as? [String]
+        check(quiet == ["", "", ""], "a deck without notes gives empty notes")
+
+        // Click builds: the first press reveals a step, later presses change the slide.
+        view = await load("/foreign/active-steps.html")
+        let built = await js(view, "return __remarpApi().describe()") as? [[String: Any]] ?? []
+        check(built.first?["title"] as? String == "표지", "data-title wins over the heading")
+        check(built.first?["notes"] as? String == "첫 장 굵은 노트\n항목", "template notes lose their markup (\(built.first?["notes"] ?? "nil"))")
+        _ = await js(view, "__remarpApi().handleNavigationAction('next')")
+        let stepped = await js(view, "return document.querySelector('[data-step=\"1\"]').classList.contains('on')") as? Bool
+        check(await current(view) == 0 && stepped == true, "the first press reveals a step on the same slide")
+        // Two steps on slide 1: the second press shows step 2, the third reaches slide 2.
+        for _ in 0..<2 { _ = await js(view, "__remarpApi().handleNavigationAction('next')") }
+        check(await current(view) == 1, "later presses reach the next slide")
+        let image = await js(view, "return document.querySelector('img').naturalWidth") as? NSNumber
+        check((image?.intValue ?? 0) > 0, "the deck's own image loads")
+
+        // A page element named "deck" is not the Remarp runtime.
+        view = await load("/foreign/id-deck.html")
+        check(await js(view, "return typeof __remarpApi().describe") as? String == "function",
+              "a page with <div id=\"deck\"> still gets the adapter")
+
+        // Pages that only look like decks are refused.
+        view = await load("/foreign/widgets-only.html")
+        check((await js(view, "return (await window.__remarpProbe()) === null") as? Bool) == true,
+              "tabs inside one page are not slides")
+        view = await load("/foreign/keys-ignored.html")
+        check((await js(view, "return (await window.__remarpProbe()) === null") as? Bool) == true,
+              "a deck that ignores the keys is refused")
+
+        // While a fade runs two slides are visible: the index stays on a settled slide.
+        view = await load("/foreign/fade.html")
+        check(await current(view) == 0, "the fade deck starts on slide 1")
+        _ = await js(view, "__remarpApi().handleNavigationAction('next')")
+        await wait(100)
+        let midway = await current(view)
+        check(midway == 0 || midway == 1, "mid-fade the index is the old or the new slide (\(midway))")
+        await wait(400)
+        check(await current(view) == 1, "after the fade the index is the new slide")
+
+        // A Remarp deck keeps its own runtime.
+        view = await load("/deck/default.html")
+        check(await js(view, "return __remarpApi() === deck") as? Bool == true, "a Remarp deck is reached as itself")
+
+        window.orderOut(nil)
+        print(failures == 0 ? "PASS" : "FAILED \(failures)")
+        exit(failures == 0 ? 0 : 1)
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 120) { print("FAIL timeout"); exit(1) }
+    NSApplication.shared.run()
+}
