@@ -27,7 +27,8 @@ final class FlakyStore: DeckStore, @unchecked Sendable {
     }
     func save(_ deck: Deck, index: Int, body: String, notes: String, size: String, allSlides: Bool) async throws -> Deck {
         if failSave { throw Refused() }
-        saves += 1
+        // Counted on the main actor, where `untilSaves` and the checks read it.
+        await MainActor.run { saves += 1 }
         if saveDelay > 0 { try? await Task.sleep(nanoseconds: UInt64(saveDelay * 1_000_000_000)) }
         return try await base.save(deck, index: index, body: body, notes: notes, size: size, allSlides: allSlides)
     }
