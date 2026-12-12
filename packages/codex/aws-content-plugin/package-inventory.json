@@ -17548,7 +17548,7 @@
       "executable": true
     },
     "skills/reactive-presentation/scripts/measure_deck.py": {
-      "sha256": "633866f732ea61457c5f75cf8e058f5a45198f0d87ab44556f8acb30725e0f85",
+      "sha256": "28a05d60b13ee62a8c525109ca8b7a29646030777f8be153c120af081d29b184",
       "executable": false
     },
     "skills/reactive-presentation/scripts/remarp_deck.py": {
