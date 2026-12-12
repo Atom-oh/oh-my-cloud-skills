@@ -125,7 +125,10 @@ class ContractTests(unittest.TestCase):
 
     def test_reference_doc_exists(self):
         t = (RP / "references/deck-format-v1.md").read_text(encoding="utf-8")
-        for needle in ("data-rp-format=\"1\"", "data-rp-id", "data-rp-list", "aside class=\"notes\"", "_fw/4.0/remarp.js"):
+        for needle in ("data-rp-format=\"1\"", "data-rp-id", "data-rp-list", "aside class=\"notes\"", "_fw/4.0/remarp.js",
+                       "remarp_deck.py ids", "remarp_deck.py serve", "check_deck.py", "measure_deck.py",
+                       "--base", "--check", "python3 -m http.server", "no `var()` fallback exemption",
+                       "first registration that provides `steps` wins", "resolves the ID deck-wide"):
             self.assertIn(needle, t)
 
 
@@ -178,7 +181,7 @@ class FixtureTests(unittest.TestCase):
         for n in self.scan.notes:
             self.assertGreaterEqual(len(n), 150)
             self.assertEqual(check_deck.lint_note_text(n), [])
-        self.assertIn("↓", self.scan.notes[1])
+        self.assertEqual([n.count("↓") for n in self.scan.notes], [0, 0, 2, 2, 0])  # the Down presses each slide takes
         self.assertIn("notesonlyword", self.scan.notes[4])
         self.assertEqual(self.text.count("notesonlyword"), 1)
         for h in self.scan.h2:

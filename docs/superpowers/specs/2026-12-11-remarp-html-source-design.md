@@ -164,7 +164,7 @@ deck as above, and `line-art-scene/` (code) becomes a framework module.
     <section class="slide" data-rp-id="k3f9">
       <div class="slide-header"><h2 data-rp-id="a81c">멀티 리전 장애 조치</h2></div>
       <div class="slide-body">
-        <div class="columns" data-rp-list>
+        <div class="columns" data-rp-list data-rp-id="m4q7">
           <div class="card" data-rp-id="b20e" data-rp-part="card">…</div>
         </div>
       </div>

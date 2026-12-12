@@ -52,7 +52,8 @@ class V4LoadTests(V4Fixture):
                          p.evaluate("document.querySelector('.slide.active').children.length"))   # paths stay aligned
 
     def test_notes_reach_framework(self):
-        self.assertIn("↓", self.open().evaluate("deck.presenterNotes[2]"))
+        notes = self.open().evaluate("deck.presenterNotes")
+        self.assertEqual([notes[str(n)].count("↓") for n in range(1, 6)], [0, 0, 2, 2, 0])   # one per Down press
 
     def test_modules_are_gated_one_by_one(self):
         for mods, nav, detail, pen in [("", False, False, False), ("pen", False, False, True),

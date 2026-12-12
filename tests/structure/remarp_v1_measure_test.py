@@ -23,6 +23,11 @@ class MeasureV1Tests(V4Fixture):
         self.assertNotEqual(r.returncode, 2, r.stderr)
         self.assertEqual([f for f in json.loads(r.stdout) if f["severity"] == "FAIL"], [])
 
+    def test_fixture_is_the_clean_reference(self):
+        r = run_py(MEASURE, str(FIXTURE), "--json", "--viewports", "1920x1080", "--themes", "light")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual([(f["rule"], f["slide"]) for f in json.loads(r.stdout)], [])
+
     def test_stub_is_not_measured(self):
         d = self.deck_copy()
         (d / "01-intro.html").write_text(

@@ -20,6 +20,14 @@
       <div class="slide-header"><h2 data-rp-id="h2aa">포맷 소개</h2></div>
       <div class="slide-body">
         <p class="text-blue" data-rp-id="p0aa">덱 하나는 index.html 한 장입니다</p>
+        <ul>
+          <li data-rp-id="i0a1">슬라이드와 노트가 한 파일에 있습니다</li>
+          <li data-rp-id="i0a2">블록이 시간과 제목을 담습니다</li>
+          <li data-rp-id="i0a3">편집 단위마다 식별자가 붙습니다</li>
+          <li data-rp-id="i0a4">프레임워크는 공유 경로에서 읽습니다</li>
+          <li data-rp-id="i0a5">자산은 assets 폴더에 둡니다</li>
+        </ul>
+        <p data-rp-id="p0a2">이 구조 덕분에 편집기가 파일을 안전하게 고칩니다</p>
       </div>
       <aside class="notes">이 슬라이드에서는 덱 하나가 index.html 한 장과 몇 개의 자산으로 이루어진다는 점을 먼저 짚습니다. 블록과 슬라이드와 편집 단위가 각각 안정적인 식별자를 가지므로 순서가 바뀌어도 주소가 흔들리지 않습니다. 발표자는 이 구조 덕분에 한 파일만 열어도 전체 흐름과 시간 배분을 한눈에 파악할 수 있습니다.</aside>
     </section>
@@ -31,8 +39,13 @@
           <div class="card" data-rp-part="card" data-rp-id="c0b2"><h3 data-rp-id="t0b2">블록</h3><p data-rp-id="p0b2">슬라이드 묶음과 시간을 담습니다</p></div>
           <div class="card" data-rp-part="card" data-rp-id="c0b3"><h3 data-rp-id="t0b3">노트</h3><p data-rp-id="p0b3">슬라이드 안에 함께 놓입니다</p></div>
         </div>
+        <p data-rp-id="p2bs">세 가지가 함께 덱의 뼈대를 이룹니다</p>
+        <p data-rp-id="p2bt">카드는 목록이어서 추가와 이동이 쉽습니다</p>
+        <p data-rp-id="p2bu">카드의 식별자는 순서가 바뀌어도 그대로입니다</p>
+        <p data-rp-id="p2bv">블록은 목차와 시간표의 근거가 됩니다</p>
+        <p data-rp-id="p2bw">노트는 화면에 나타나지 않습니다</p>
       </div>
-      <aside class="notes">세 장의 카드를 차례로 보여 주며 식별자와 블록과 노트가 어떻게 한 파일 안에서 함께 움직이는지 설명합니다. 카드를 추가하거나 순서를 바꿔도 다른 카드의 식별자는 그대로입니다. ↓ 다음 단계에서 이 구조를 편집기가 어떻게 활용하는지 이어서 이야기합니다. 카드 단위로 문장을 고쳐 써도 주변 구조가 깨지지 않는다는 점을 강조합니다.</aside>
+      <aside class="notes">세 장의 카드를 차례로 보여 주며 식별자와 블록과 노트가 어떻게 한 파일 안에서 함께 움직이는지 설명합니다. 카드를 추가하거나 순서를 바꿔도 다른 카드의 식별자는 그대로입니다. 다음 단계에서 이 구조를 편집기가 어떻게 활용하는지 이어서 이야기합니다. 카드 단위로 문장을 고쳐 써도 주변 구조가 깨지지 않는다는 점을 강조합니다.</aside>
     </section>
     <section class="slide" data-rp-id="s0cc">
       <div class="slide-header"><h2 data-rp-id="h2cc">단계와 상세 설명</h2></div>
@@ -42,6 +55,9 @@
           <li class="fragment fade-up" data-fragment-index="2" data-rp-part="item" data-rp-id="i0c2">두 번째 단계가 이어집니다</li>
         </ul>
         <p data-rp-id="p0cc">자세한 내용은 <span class="rp-detail" tabindex="0" data-detail="fixture-term" data-tip="상세 패널 용어">상세 용어</span>에서 확인합니다</p>
+        <p data-rp-id="p3c1">조각은 아래 방향키로 하나씩 드러납니다</p>
+        <p data-rp-id="p3c2">상세 패널은 용어를 눌러 엽니다</p>
+        <p data-rp-id="p3c3">패널을 닫으면 슬라이드로 돌아옵니다</p>
         <img src="assets/pixel.svg" alt="">
         <div class="rp-detail-store" hidden>
           <section data-detail-id="fixture-term" data-title="상세 용어" data-text="상세 패널에 표시되는 본문입니다.">
@@ -49,7 +65,7 @@
           </section>
         </div>
       </div>
-      <aside class="notes">두 개의 조각이 순서대로 나타나는 장면과 상세 용어 패널을 함께 확인하는 슬라이드입니다. 조각은 프레임워크가 단계로 세어 주고, 상세 용어는 슬라이드 안에 숨겨 둔 저장소에서 본문을 가져와 오른쪽 패널에 보여 줍니다. 발표 중에는 청중의 질문에 맞춰 필요한 용어만 골라 열어 보면 됩니다.</aside>
+      <aside class="notes">두 개의 조각이 순서대로 나타나는 장면과 상세 용어 패널을 함께 확인하는 슬라이드입니다. ↓ 조각은 프레임워크가 단계로 세어 주고, ↓ 상세 용어는 슬라이드 안에 숨겨 둔 저장소에서 본문을 가져와 오른쪽 패널에 보여 줍니다. 발표 중에는 청중의 질문에 맞춰 필요한 용어만 골라 열어 보면 됩니다.</aside>
     </section>
   </div>
   <div class="rp-block" data-rp-block="02-detail" data-rp-title="상세" data-rp-minutes="15">
@@ -57,8 +73,13 @@
       <div class="slide-header"><h2 data-rp-id="h2dd">슬라이드 스크립트</h2></div>
       <div class="slide-body">
         <p class="fixture-step-out" data-rp-id="p1dd">단계 0</p>
+        <p data-rp-id="p4d1">스크립트는 자기 슬라이드만 다룹니다</p>
+        <p data-rp-id="p4d2">단계 수는 data 속성에 남습니다</p>
+        <p data-rp-id="p4d3">슬라이드를 옮겨도 동작이 따라갑니다</p>
+        <p data-rp-id="p4d4">마지막 단계 다음에는 다음 슬라이드로 갑니다</p>
+        <p data-rp-id="p4d5">처음 단계에서 위로 가면 이전 슬라이드로 갑니다</p>
       </div>
-      <aside class="notes">슬라이드 안에 놓인 스크립트가 자기 슬라이드를 찾아 두 단계를 직접 진행하는 예입니다. 단계를 모두 소비하면 다음 슬라이드로 넘어가고, 처음 단계에서 위로 가면 이전 슬라이드로 돌아갑니다. 현재 단계 수는 슬라이드의 data 속성에 기록됩니다. 이렇게 하면 슬라이드를 복사해도 스크립트가 원본 슬라이드에 묶이지 않고 자기 자리를 따라갑니다.</aside>
+      <aside class="notes">슬라이드 안에 놓인 스크립트가 자기 슬라이드를 찾아 두 단계를 직접 진행하는 예입니다. ↓ 단계를 하나씩 진행하고 ↓ 단계를 모두 소비하면 다음 슬라이드로 넘어가고, 처음 단계에서 위로 가면 이전 슬라이드로 돌아갑니다. 현재 단계 수는 슬라이드의 data 속성에 기록됩니다. 이렇게 하면 슬라이드를 복사해도 스크립트가 원본 슬라이드에 묶이지 않고 자기 자리를 따라갑니다.</aside>
       <script>Remarp.onSlide(document.currentScript, {
   enter(slide) {
     slide.dataset.step = slide.dataset.step || '0';
@@ -88,6 +109,9 @@
           <tbody data-rp-list data-rp-id="l1ee">
             <tr data-rp-part="row" data-rp-id="r1e1"><td data-rp-id="d1e1">행 하나</td><td data-rp-id="d1e2">첫 번째 행입니다</td></tr>
             <tr data-rp-part="row" data-rp-id="r1e2"><td data-rp-id="d1e3">행 둘</td><td data-rp-id="d1e4">두 번째 행입니다</td></tr>
+            <tr data-rp-part="row" data-rp-id="r1e3"><td data-rp-id="d1e5">행 셋</td><td data-rp-id="d1e6">세 번째 행입니다</td></tr>
+            <tr data-rp-part="row" data-rp-id="r1e4"><td data-rp-id="d1e7">행 넷</td><td data-rp-id="d1e8">네 번째 행입니다</td></tr>
+            <tr data-rp-part="row" data-rp-id="r1e5"><td data-rp-id="d1e9">행 다섯</td><td data-rp-id="d1f0">다섯 번째 행입니다</td></tr>
           </tbody>
         </table>
       </div>
