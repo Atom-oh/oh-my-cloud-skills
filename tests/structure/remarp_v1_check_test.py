@@ -212,6 +212,71 @@ class CheckV1Tests(unittest.TestCase):
                                  '<script async src="https://example.com/a.js"></script><title>')
         self.assertEqual(fail_rules(d), [])
 
+    def test_head_requires_live_framework_elements(self):
+        R = '<script src="_fw/4.0/remarp.js"></script>'
+        T = '<link rel="stylesheet" href="_fw/4.0/theme.css">'
+        cases = {
+            "text/plain script":   (R, '<script type="text/plain" src="_fw/4.0/remarp.js"></script>'),
+            "module script":       (R, '<script type="module" src="_fw/4.0/remarp.js"></script>'),
+            "async script":        (R, '<script async src="_fw/4.0/remarp.js"></script>'),
+            "preload link":        (T, '<link rel="preload" as="style" href="_fw/4.0/theme.css">'),
+            "alternate link":      (T, '<link rel="alternate stylesheet" href="_fw/4.0/theme.css">'),
+            "disabled link":       (T, '<link rel="stylesheet" disabled href="_fw/4.0/theme.css">'),
+            "unknown module":      ('data-rp-modules="detail nav pen"', 'data-rp-modules="details navigation"'),
+            "missing lang":        ('<html lang="ko" ', '<html '),
+            "empty lang":          ('<html lang="ko" ', '<html lang=" " '),
+            "bad duration":        ('name="rp:duration" content="25"', 'name="rp:duration" content="25 minutes"'),
+            "bad level":           ('name="rp:level" content="200"', 'name="rp:level" content="advanced"'),
+            "bad date":            ('name="rp:date" content="2026-12-11"', 'name="rp:date" content="Dec 11"'),
+            "deck.js before":      (R, '<script src="deck.js"></script>' + R),
+            "deck.js deferred":    (R, R + '<script defer src="deck.js"></script>'),
+            "deck.js in body":     ('</body>', '<script src="deck.js"></script></body>'),
+        }
+        for name, (old, new) in cases.items():
+            with self.subTest(case=name):
+                d = mutate(FIXTURE, old, new)
+                (d / "deck.js").write_text("", encoding="utf-8")
+                self.assertIn("V1_HEAD", fail_rules(d), name)
+
+    def test_head_accepts_preload_plus_stylesheet_and_js_mime(self):
+        d = mutate(FIXTURE, '<link rel="stylesheet" href="_fw/4.0/theme.css">',
+                   '<link rel="preload" as="style" href="_fw/4.0/theme.css">'
+                   '<link rel="Stylesheet" href="_fw/4.0/theme.css">')
+        d = mutate(d, '<script src="_fw/4.0/remarp.js"></script>',
+                   '<script type=" Text/JavaScript " src="_fw/4.0/remarp.js"></script>'
+                   '<script src="deck.js"></script>')
+        (d / "deck.js").write_text("", encoding="utf-8")
+        self.assertEqual(fail_rules(d), [])
+
+    def test_list_container_is_never_slide_body(self):
+        d = mutate(FIXTURE, '<div class="slide-body">\n        <div class="columns" data-rp-list data-rp-id="l0bb">',
+                   '<div class="slide-body" data-rp-list data-rp-id="l0bb">')
+        d = mutate(d, '슬라이드 안에 함께 놓입니다</p></div>\n        </div>', '슬라이드 안에 함께 놓입니다</p></div>')
+        rows = [f["message"] for f in findings(d) if f["rule"] == "LIST_CHILD"]
+        self.assertTrue(rows and all("slide-body" in m for m in rows), rows)
+
+    def test_colour_rules_read_declaration_values_only(self):
+        clean = (".card:not(#fade) { filter: url(#abc) }", "a:hover #beef { margin: 0 }",
+                 '.x { content: "#abc rgb(1,2,3)" }', ".x { /* color: #abc */ margin: 0 }",
+                 '.x { background: url("#abc") }', ".x:is(#dad, #bad) > .y { margin: 0 }")
+        for css in clean:
+            with self.subTest(css=css):
+                self.assertEqual(fail_rules(mutate_file(FIXTURE, "deck.css", "", css + "\n")), [])
+        dirty = (".x { color: #abc }", "@media (min-width: 1px) { .x { color: #abc } }",
+                 ".x { color: var(--a, #abc) }", ".x { border: 1px solid rgb(0, 0, 0) }")
+        for css in dirty:
+            with self.subTest(css=css):
+                self.assertTrue({"RAW_HEX", "RAW_RGBA"} & set(fail_rules(mutate_file(FIXTURE, "deck.css", "", css + "\n"))))
+
+    def test_encoded_deck_refs_resolve_like_the_server(self):
+        d = mutate(FIXTURE, 'src="assets/pixel.svg"', 'src="assets/%70ixel.svg"')
+        (d / "assets/그림 1.svg").write_bytes((d / "assets/pixel.svg").read_bytes())
+        d2 = mutate(d, '<img src="assets/%70ixel.svg" alt="">',
+                    '<img src="assets/%70ixel.svg" alt=""><img src="assets/%EA%B7%B8%EB%A6%BC%201.svg" alt="">')
+        self.assertEqual([f for f in findings(d2) if f["rule"] == "BROKEN_REF"], [])
+        bad = mutate(FIXTURE, 'src="assets/pixel.svg"', 'src="assets/%ZZpixel.svg"')
+        self.assertIn("BROKEN_REF", fail_rules(bad))
+
     def test_raw_colour_in_deck_css_fails(self):
         self.assertIn("RAW_HEX", fail_rules(mutate_file(FIXTURE, "deck.css", "", ".x { color: #ff0000; }")))
 
