@@ -39,7 +39,7 @@ if [[ ! -f "$icon" || scripts/make-icon.swift -nt "$icon" ]]; then
     iconutil -c icns "$iconset" -o "$icon"
 fi
 cp "$icon" "$dest/Contents/Resources/AppIcon.icns"
-cp app/compile.py app/presenter.js "$dest/Contents/Resources/app/"
+cp app/compile.py app/techniques.py app/presenter.js "$dest/Contents/Resources/app/"
 vendor="$dest/Contents/Resources/vendor"
 compiler="../../plugins/aws-content-plugin/skills/reactive-presentation"
 mkdir -p "$vendor/yaml"
@@ -65,6 +65,8 @@ cp -R "$compiler/icons" "$vendor/remarp/icons"
 mkdir -p "$vendor/architecture-diagram/scripts"
 cp ../../plugins/aws-content-plugin/skills/architecture-diagram/scripts/layout_aws.py "$vendor/architecture-diagram/scripts/"
 cp ../../LICENSE "$vendor/remarp/LICENSE"
+# The animation request's technique contracts: plugin reference files, copied by the catalog itself.
+python3 -B app/techniques.py bundle "$vendor" > /dev/null
 # Bundle check: the bundled compile.py, not the checkout's, builds a deck that uses a line-art
 # scene and AWS icons, and both reach the deck's common/ folder.
 smoke="$(mktemp -d)"
@@ -76,7 +78,9 @@ for need in common/line-art-scene/ink.js common/line-art-scene/flowscene.js \
 done
 python3 -B -c 'import sys; sys.path[:0] = sys.argv[1:]; import archify_icons; assert archify_icons._load_arch_stems()' \
     "$vendor/remarp/scripts" "$vendor" || { echo "bundle check: archify icon stems do not load" >&2; exit 1; }
-echo "bundle check: scene modules, AWS icons and archify icon stems resolve from the bundled compiler"
+python3 -B "$dest/Contents/Resources/app/techniques.py" check > /dev/null ||
+    { echo "bundle check: technique contracts do not resolve" >&2; exit 1; }
+echo "bundle check: scene modules, AWS icons, archify icon stems and technique contracts resolve from the bundle"
 rm -rf "$smoke"
 codesign --force --sign - "$dest"
 codesign --verify --strict "$dest"

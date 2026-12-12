@@ -57,6 +57,14 @@ fn dispatch(request: &Value) -> Result<Value, String> {
             let slide = request.get("text").or(request.get("body")).and_then(Value::as_str).unwrap_or("");
             agents::suggest(&text("provider"), &text("executable"), &text("model"), &text("instruction"), slide, &text("target")).map(Value::from)
         }
+        "animate" => {
+            let app_dir = library::Library::from_env().compile_py.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+            agents::animate(&agents::AnimateRequest::from_value(request), &app_dir)
+        }
+        "handoff" => agents::handoff(
+            &text("origin"), &text("file"), request["index"].as_u64().unwrap_or(0) as usize,
+            &text("title"), &text("label"), &text("instruction"),
+        ),
         op => Err(format!("알 수 없는 명령입니다: {op}")),
     }
 }

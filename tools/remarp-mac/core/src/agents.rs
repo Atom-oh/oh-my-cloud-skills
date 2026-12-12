@@ -1,16 +1,31 @@
 //! Suggestions from a provider CLI. Tools are off (Claude), read-only (Codex) or untrusted
-//! (Kiro); each run happens in an empty temporary folder and is stopped after 180 s.
+//! (Kiro); each run happens in an empty temporary folder and is stopped after 180 s, or after
+//! the technique's timeout for an animation request.
 use std::path::Path;
 use std::time::Duration;
 
-use serde_json::json;
+use serde_json::{json, Value};
 
 use crate::build::Scratch;
 use crate::python::run_process;
 
 pub const TIMEOUT: Duration = Duration::from_secs(180);
+/// Scenes, sketches and SMIL diagrams take a longer reply than a reveal order.
+pub const LONG_TIMEOUT: Duration = Duration::from_secs(360);
+const HELPER_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub fn suggest(provider: &str, executable: &str, model: &str, instruction: &str, text: &str, target: &str) -> Result<String, String> {
+    let task = if target == "notes" {
+        "Return only the revised speaker notes."
+    } else {
+        "Return only replacement Remarp Markdown for one slide body, without notes or enclosing code fences."
+    };
+    let prompt = format!("{task}\n{}", json!({"instruction": instruction, "slide": text}));
+    run_cli(provider, executable, model, &prompt, TIMEOUT)
+}
+
+/// Run one provider CLI on `prompt` in an empty temporary folder and return its trimmed reply.
+fn run_cli(provider: &str, executable: &str, model: &str, prompt: &str, timeout: Duration) -> Result<String, String> {
     let path = Path::new(executable);
     let runnable = path.is_absolute()
         && std::fs::metadata(path).map_or(false, |m| m.is_file())
@@ -19,12 +34,6 @@ pub fn suggest(provider: &str, executable: &str, model: &str, instruction: &str,
     if !runnable {
         return Err("설치한 CLI의 절대 경로를 입력하세요.".into());
     }
-    let task = if target == "notes" {
-        "Return only the revised speaker notes."
-    } else {
-        "Return only replacement Remarp Markdown for one slide body, without notes or enclosing code fences."
-    };
-    let prompt = format!("{task}\n{}", json!({"instruction": instruction, "slide": text}));
     let folder = Scratch(std::env::temp_dir().join(format!("remarp-agent-{}", uuid::Uuid::new_v4().simple())));
     std::fs::create_dir_all(&folder.0).map_err(|e| e.to_string())?;
     let reply_file = folder.0.join("reply");
@@ -40,15 +49,15 @@ pub fn suggest(provider: &str, executable: &str, model: &str, instruction: &str,
     let stdin = match provider {
         "Codex" => {
             args.extend(["--output-last-message".to_string(), reply_file.to_string_lossy().into_owned(), "-".to_string()]);
-            Some(prompt.as_str())
+            Some(prompt)
         }
         "Kiro" => {
-            args.push(prompt.clone());
+            args.push(prompt.to_string());
             Some("")
         }
-        _ => Some(prompt.as_str()),
+        _ => Some(prompt),
     };
-    let done = run_process(executable, &args, stdin, TIMEOUT, Some(&folder.0))?;
+    let done = run_process(executable, &args, stdin, timeout, Some(&folder.0))?;
     if !done.success {
         return Err(format!("{provider} CLI 실패 ({}). 로그인, 실행 경로, 모델을 확인하세요.", done.status));
     }
@@ -58,4 +67,127 @@ pub fn suggest(provider: &str, executable: &str, model: &str, instruction: &str,
         return Err("수정 제안이 비어 있습니다.".into());
     }
     Ok(reply.to_string())
+}
+
+/// A request for Claude Code: the app's edits stay in its working copy, so the text names the
+/// imported file and carries a one-line `<!-- issue: -->` comment for `/slide-fix` to apply there.
+pub fn handoff(origin: &str, file: &str, index: usize, title: &str, label: &str, instruction: &str) -> Result<serde_json::Value, String> {
+    if origin.is_empty() {
+        return Err(crate::library::NO_ORIGIN.into());
+    }
+    // The compiler reads an issue comment on one line and ends it at the first `-->`.
+    let request = instruction.split_whitespace().collect::<Vec<_>>().join(" ").replace("-->", "→");
+    if request.is_empty() {
+        return Err("요청을 입력하세요.".into());
+    }
+    let path = if Path::new(origin).is_dir() { Path::new(origin).join(file) } else { Path::new(origin).to_path_buf() };
+    let title = if title.trim().is_empty() { "(제목 없음)" } else { title };
+    let issue = format!("<!-- issue: 애니메이션({label}): {request} -->");
+    let text = format!(
+        "{}에서 제목이 \"{title}\"인 슬라이드(앱 기준 {}번) 제목 바로 아래에 다음 주석을 넣고 /slide-fix로 반영해 줘.\n\n{issue}",
+        path.display(),
+        index + 1
+    );
+    Ok(json!({"issue": issue, "text": text}))
+}
+
+/// One "express this slide as an animation" request, as the app sends it.
+pub struct AnimateRequest {
+    pub provider: String,
+    pub executable: String,
+    pub model: String,
+    pub technique: String,
+    pub instruction: String,
+    pub body: String,
+    pub notes: String,
+    pub index: usize,
+    pub previous_title: String,
+    pub next_title: String,
+}
+
+impl AnimateRequest {
+    pub fn from_value(request: &Value) -> AnimateRequest {
+        let text = |key: &str| request[key].as_str().unwrap_or("").to_string();
+        AnimateRequest {
+            provider: text("provider"),
+            executable: text("executable"),
+            model: text("model"),
+            technique: text("technique"),
+            instruction: text("instruction"),
+            body: text("body"),
+            notes: text("notes"),
+            index: request["index"].as_u64().unwrap_or(0) as usize,
+            previous_title: text("previous_title"),
+            next_title: text("next_title"),
+        }
+    }
+}
+
+pub fn timeout_for(technique: &str) -> Duration {
+    if matches!(technique, "fragments" | "canvas") { TIMEOUT } else { LONG_TIMEOUT }
+}
+
+/// Drop a code fence that wraps the whole reply, as CLIs often add one around Markdown. A reply
+/// that only contains fenced samples, or opens with a fence of another language, is kept.
+pub fn strip_outer_fence(reply: &str) -> &str {
+    let reply = reply.trim();
+    let Some((first, rest)) = reply.split_once('\n') else { return reply };
+    let Some((inner, last)) = rest.rsplit_once('\n') else { return reply };
+    let marker: String = first.chars().take_while(|c| *c == '`' || *c == '~').collect();
+    let info = first[marker.len()..].trim();
+    let wrapper = marker.len() >= 3
+        && marker.chars().all(|c| c == marker.chars().next().unwrap())
+        && matches!(info, "" | "markdown" | "md" | "remarp")
+        && last.trim().starts_with(&marker)
+        && last.trim().chars().all(|c| Some(c) == marker.chars().next());
+    if wrapper { inner.trim() } else { reply }
+}
+
+pub fn animation_prompt(contract: &str, request: &AnimateRequest) -> String {
+    let facts = json!({
+        "technique": request.technique, "instruction": request.instruction, "slide_number": request.index + 1,
+        "slide": request.body, "notes": request.notes,
+        "previous_title": request.previous_title, "next_title": request.next_title,
+    });
+    format!(
+        "Rewrite one Remarp slide so it presents its content with the technique below.\n\
+         Return the slide body as Remarp Markdown, without enclosing code fences. Keep the slide's title and directives unless the technique requires a directive.\n\
+         If the number of steps changes, end with a :::notes block holding the revised speaker notes, one ↓ per step.\n\
+         Name any scene or diagram host element scene-s<N>, where N is slide_number.\n\
+         Use theme variables (var(--...)) for colours, never hex values.\n\
+         <contract>\n{}\n</contract>\n{facts}",
+        contract.trim()
+    )
+}
+
+fn helper(app_dir: &Path, script: &str, args: &[&str], stdin: Option<&str>) -> Result<Value, String> {
+    let path = app_dir.join(script).to_string_lossy().into_owned();
+    let mut all = vec!["-B", path.as_str()];
+    all.extend_from_slice(args);
+    let line = crate::python::run(&all, stdin, HELPER_TIMEOUT)?;
+    serde_json::from_str(&line).map_err(|_| format!("{script}의 응답을 읽지 못했습니다."))
+}
+
+/// Ask a provider CLI to restyle one slide with a technique. `app_dir` holds `techniques.py`
+/// and `compile.py`. Returns the new body and, when the reply carries changed notes, those notes.
+pub fn animate(request: &AnimateRequest, app_dir: &Path) -> Result<Value, String> {
+    let contract = helper(app_dir, "techniques.py", &["contract", &request.technique], None)?;
+    let contract = contract["contract"].as_str().ok_or("기법 설명을 읽지 못했습니다.")?;
+    let reply = run_cli(&request.provider, &request.executable, &request.model,
+                        &animation_prompt(contract, request), timeout_for(&request.technique))?;
+    let split = helper(app_dir, "compile.py", &["split-notes"],
+                       Some(&json!({"source": strip_outer_fence(&reply)}).to_string()))?;
+    let body = split["body"].as_str().unwrap_or("").trim().to_string();
+    if body.is_empty() {
+        return Err("수정 제안이 비어 있습니다.".into());
+    }
+    let notes = split["notes"].as_str().unwrap_or("").trim();
+    // A notes block that is not one final closed block, or that holds a block or slide separator
+    // line (which save refuses), would leave notes markup in the body: ask again instead.
+    let separator = regex::Regex::new(r"(?m)^:::+|^---[ \t]*$").unwrap();
+    if split["stray"].as_bool() != Some(false) || separator.is_match(notes) {
+        return Err("제안의 노트 블록이 마지막에 하나로 닫혀 있지 않아 적용할 수 없습니다. 다시 요청하세요.".into());
+    }
+    let changed = !notes.is_empty() && notes != request.notes.trim();
+    Ok(json!({"body": body, "notes": if changed { Value::from(notes) } else { Value::Null }}))
 }

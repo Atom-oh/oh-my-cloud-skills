@@ -124,5 +124,37 @@ class SpliceNotes(unittest.TestCase):
         self.assertIn("body", out)
 
 
+class SplitNotes(unittest.TestCase):
+    def split(self, source):
+        proc = run("split-notes", stdin=json.dumps({"source": source}))
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr[-800:])
+        return json.loads(proc.stdout.strip().splitlines()[-1])
+
+    def test_split_takes_the_notes_block_out(self):
+        out = self.split("## T\n\n- a {.click}\n\n:::notes\n하나↓\n:::\n")
+        self.assertEqual(out["notes"], "하나↓")
+        self.assertNotIn(":::notes", out["body"])
+        self.assertIn("- a {.click}", out["body"])
+
+    def test_split_keeps_a_notes_block_inside_a_code_fence(self):
+        fenced = "## T\n\n```\n:::notes\nfake\n:::\n```\n"
+        out = self.split(fenced)
+        self.assertEqual(out["notes"], "")
+        self.assertIn(fenced.strip(), out["body"])
+
+    def test_split_without_notes_returns_the_source(self):
+        out = self.split("## T\n\nbody\n")
+        self.assertEqual(out, {"body": "## T\n\nbody\n", "notes": "", "stray": False})
+
+    def test_split_flags_notes_markup_left_in_the_body(self):
+        for source in ["## T\n\n- a\n\n:::notes\nA↓\nB↓",
+                       "## T\n\n:::notes\nA↓\n:::\n\n:::notes\nB↓\n:::",
+                       "## T\n\n:::notes\nA↓\n:::script\nx\n:::\nB↓\n:::"]:
+            self.assertTrue(self.split(source)["stray"], source)
+
+    def test_split_of_one_final_notes_block_is_not_stray(self):
+        self.assertFalse(self.split("## T\n\n- a\n\n:::notes\nA↓\n:::\n")["stray"])
+
+
 if __name__ == "__main__":
     unittest.main()
