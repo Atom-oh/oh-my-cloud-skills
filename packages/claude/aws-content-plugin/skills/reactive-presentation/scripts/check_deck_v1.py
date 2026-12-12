@@ -194,12 +194,11 @@ def check_file(deck_dir: Path, name: str, text: str, fw_root: Path,
     id_re = re.compile(contract['idPattern'] if contract else DEFAULT_ID_RE)
     seen = set()
     for i, e in enumerate(els):
-        if e.excluded:
-            continue
         unit = contract is not None and rp_html.is_edit_unit(e, contract)
-        if 'data-rp-id' in e.attrs:
+        # IDs are unique in the whole document; only <template> placeholders ("@") are exempt.
+        if 'data-rp-id' in e.attrs and not any(els[a].tag == 'template' for a in ancestors(i)):
             rid = e.attrs['data-rp-id'] or ''
-            if not id_re.search(rid):
+            if not id_re.fullmatch(rid):
                 add('FAIL', 'ID_FORMAT', f'<{e.tag} data-rp-id="{rid}"> does not match {id_re.pattern}',
                     slide_of(i))
             elif rid in seen:
@@ -207,7 +206,10 @@ def check_file(deck_dir: Path, name: str, text: str, fw_root: Path,
             seen.add(rid)
         elif unit:
             add('FAIL', 'ID_MISSING', f'<{e.tag}> is an edit unit without data-rp-id', slide_of(i))
-        if unit and e.end is None:
+        # Browsers ignore "/>" on HTML elements, so a self-closed unit stays open.
+        self_closed = (text[e.insert_at:e.insert_at + 1] == '/' and e.tag not in rp_html.VOID
+                       and not any(els[a].tag in ('svg', 'math') for a in [i, *ancestors(i)]))
+        if unit and (e.end is None or self_closed):
             add('FAIL', 'UNIT_UNCLOSED', f'<{e.tag} data-rp-id="{e.id or ""}"> has no explicit end tag',
                 slide_of(i))
 

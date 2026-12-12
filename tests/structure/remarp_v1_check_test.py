@@ -165,6 +165,39 @@ class CheckV1Tests(unittest.TestCase):
             with self.subTest(rule=rule):
                 self.assertIn(rule, fail_rules(mutate(FIXTURE, old, new)), rule)
 
+    def test_self_closed_edit_unit_is_unclosed(self):
+        d = mutate(FIXTURE, '<p class="fixture-step-out" data-rp-id="p1dd">단계 0</p>',
+                   '<p class="fixture-step-out" data-rp-id="p1dd"/>')
+        rows = [(f["rule"], f["slide"]) for f in findings(d) if f["severity"] == "FAIL"]
+        self.assertIn(("UNIT_UNCLOSED", 4), rows)
+
+    def test_self_closing_void_and_svg_are_clean(self):
+        d = mutate(FIXTURE, '<img src="assets/pixel.svg" alt="">',
+                   '<img src="assets/pixel.svg" alt=""/><svg viewBox="0 0 1 1"><rect width="1" height="1"/></svg>'
+                   '<math><mi data-rp-part="item" data-rp-id="m0cc"/></math>')
+        self.assertEqual(fail_rules(d), [])
+
+    def test_id_format_is_a_full_match(self):
+        for bad in ("h2aa\n", "h2aa ", " h2aa", "h2aaaaa"):
+            with self.subTest(bad=bad):
+                self.assertIn("ID_FORMAT", fail_rules(mutate(FIXTURE, 'data-rp-id="h2aa"', f'data-rp-id="{bad}"')))
+
+    def test_ids_are_unique_in_excluded_subtrees(self):
+        for old, new in (('<p>상세 패널에 표시되는 본문입니다.</p>', '<p data-rp-id="h2aa">상세 패널에 표시되는 본문입니다.</p>'),
+                         ('<rect width="1" height="1"/>', '<rect data-rp-id="h2aa" width="1" height="1"/>'),
+                         ('<aside class="notes">이 슬라이드', '<aside class="notes"><em data-rp-id="h2aa">x</em>이 슬라이드')):
+            with self.subTest(new=new):
+                base = (mutate(FIXTURE, '<img src="assets/pixel.svg" alt="">',
+                               '<img src="assets/pixel.svg" alt=""><svg viewBox="0 0 1 1"><rect width="1" height="1"/></svg>')
+                        if "rect" in old else FIXTURE)
+                self.assertIn("ID_DUPLICATE", fail_rules(mutate(base, old, new)))
+
+    def test_template_placeholders_are_exempt(self):
+        d = mutate(FIXTURE, '<img src="assets/pixel.svg" alt="">',
+                   '<img src="assets/pixel.svg" alt=""><template><p data-rp-id="@">x</p>'
+                   '<p data-rp-id="@">y</p><p data-rp-id="h2aa">z</p></template>')
+        self.assertEqual(fail_rules(d), [])
+
     def test_loop_compare_and_extra_head_elements_are_clean(self):
         d = mutate(FIXTURE, 'enter(slide) {', 'enter(slide) { for (let i = 0; i < 3; i++) { if (i === 0) {} } ')
         d = mutate(d, '<title>', '<style>.x{margin:0}</style>'

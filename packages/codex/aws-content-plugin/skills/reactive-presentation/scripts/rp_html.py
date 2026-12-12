@@ -10,6 +10,8 @@ Tree rules, which the Rust core must match:
   it get `end=None` (an implied close, e.g. `<p>a<p>b</div>`). An end tag with no open
   match is ignored.
 - Void elements and any start tag ending in `/>` have no content: `end == start_tag_end`.
+  Browsers honour `/>` only on void and svg/math elements, so check_deck rejects it on an
+  edit unit (UNIT_UNCLOSED); the scanner keeps it self-closing for svg and `insert_at`.
 - `script`, `style`, `textarea` and `title` hold raw text up to `</name` followed by
   whitespace, `/` or `>` (any case). Comments, `<!...>` and `<?...>` are skipped.
 - Tag and attribute names are lower-cased; attribute values are raw source text (entities
@@ -220,7 +222,10 @@ def load_contract(fw_root: Path, ver: str) -> dict:
 
 
 def new_id(taken: Set[str]) -> str:
-    """A fresh data-rp-id: a letter then 3-5 more characters, 64 tries per length, from a CSPRNG."""
+    """A fresh data-rp-id: a letter then 3-5 more characters, 64 tries per length, from a CSPRNG.
+
+    Built from the alphabet, so it always fullmatches the contract idPattern (no `$` check).
+    """
     for length in (4, 5, 6):
         for _ in range(64):
             cand = (secrets.choice(_ID_ALPHABET[:26])

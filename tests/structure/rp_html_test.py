@@ -91,7 +91,7 @@ class IdTests(unittest.TestCase):
         taken = set()
         for _ in range(200):
             i = new_id(taken)
-            self.assertRegex(i, ID_RE)
+            self.assertIsNotNone(ID_RE.fullmatch(i), i)
             self.assertNotIn(i, taken)
             taken.add(i)
 

@@ -17468,7 +17468,7 @@
       "executable": false
     },
     "skills/reactive-presentation/references/deck-format-v1.md": {
-      "sha256": "96078690848228098bd0aacbbd2649ae7f31e499f39f91de6e2c7b24325510f1",
+      "sha256": "ca5f4c1e8a5b3ed2626f3a801674ac04148a9d69b253f2da227e7cc86b4ed240",
       "executable": false
     },
     "skills/reactive-presentation/references/design-direction.md": {
@@ -17524,7 +17524,7 @@
       "executable": false
     },
     "skills/reactive-presentation/scripts/check_deck_v1.py": {
-      "sha256": "ade1086ed6f72eb0dc53122e5cff47eee5c363dfe9aff50507aaf838863f9d25",
+      "sha256": "9c6f524a3b163ac8d997f9fb7994639df5732ab04743fdcad92472b76653ec90",
       "executable": false
     },
     "skills/reactive-presentation/scripts/convert_to_remarp.py": {
@@ -17564,7 +17564,7 @@
       "executable": false
     },
     "skills/reactive-presentation/scripts/rp_html.py": {
-      "sha256": "4dff67ebc37f43a2cc9e1a4fc98341ffc2ddf56b77210b478abde0aa95324895",
+      "sha256": "fcfec7742f35fd744180b6888cc55f5ecac3ae16f17c91050da676dbdc6f28a5",
       "executable": false
     },
     "skills/reactive-presentation/scripts/rp_serve.py": {

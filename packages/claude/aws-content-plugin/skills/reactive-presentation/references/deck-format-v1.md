@@ -37,8 +37,10 @@ A v1 deck is one `index.html` plus its assets. Slides, notes, block boundaries a
   <div class="rp-block" data-rp-block="01-overview" data-rp-title="개요" data-rp-minutes="25">
     <section class="slide" data-rp-id="k3f9">
       <div class="slide-header"><h2 data-rp-id="a81c">멀티 리전 장애 조치</h2></div>
-      <div class="slide-body columns" data-rp-list>
-        <div class="card" data-rp-id="b20e" data-rp-part="card">…</div>
+      <div class="slide-body">
+        <div class="columns" data-rp-list data-rp-id="m4q7">
+          <div class="card" data-rp-id="b20e" data-rp-part="card">…</div>
+        </div>
       </div>
       <aside class="notes">여기서 RTO 숫자를 먼저 묻습니다. ↓ 다음 단계에서 그림을 엽니다.</aside>
       <script>Remarp.onSlide(document.currentScript, { enter(slide) { /* … */ } });</script>
@@ -49,7 +51,7 @@ A v1 deck is one `index.html` plus its assets. Slides, notes, block boundaries a
 </html>
 ```
 
-Every list container (`data-rp-list`) also carries a `data-rp-id`. The example above abbreviates that.
+Every list container (`data-rp-list`) also carries a `data-rp-id`. A list container is never `.slide-body` itself, because fit wraps the body's children in `.fit-box`; put the list on an element inside the body, as above.
 
 ## Document shape and head
 
