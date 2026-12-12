@@ -236,8 +236,11 @@ on the wrong slide.
 
 - The 13 copies of `slide-framework.js` (12 decks and the hub) come in 9 versions
   (`md5sum */common/slide-framework.js common/slide-framework.js` in `reactive_presentation`).
-  v4 starts from the newest copy (`eks-workload-identity`, with the Korean IME fix) and merges
-  features found only in other copies (`deck-pen`, `deck-nav` and others).
+  v4 starts from the skill's `assets/`, the maintained source: it already carries the Korean
+  IME fix (`getKeyAction(key, code)`) and, checked 2026-12-11, is a superset of every deck copy
+  by methods, constructor options and module files. The deck copies add only deck content
+  (`pptx-theme/`, `aws-icons/`, `theme-override.css`) and `line-art-scene/`. `assets/` itself
+  stays unchanged until stage 6, because the compiler and old-format decks use it.
 - Versions live at `_fw/<major>.<minor>/`. A deck pins its version with `data-rp-fw`. A
   published version never changes; a fix ships as a new version.
 - **Path resolution**: decks use the relative path `_fw/4.0/…`. A root-absolute `/_fw/` does
@@ -392,6 +395,12 @@ Nothing visible on the public site changes before stage 6, which waits for the D
      format gets a per-block authoring answer before stage 6.
    - Done when the checker and edit-core tests pass, the converter converts the pilot deck locally
      with a conversion report, and the authoring trial is recorded.
+   - Scope note (coordinator call under delegation, 2026-12-11, after the plan reviews): stage 1
+     covers what the pilot needs. The rewrite of number-keyed scripts, the dedupe of repeated
+     shared scripts, the `line-art-scene` port (framework 4.1) and the migration of non-slide pages
+     to `_fw` land before stage 6. Until then the converter reports each of these inputs as an
+     error (non-slide pages keep a frozen copy of what they load), so no deck converts without
+     them silently.
 2. **Platform support** (`reactive_presentation/platform`): `fw` publish kind, the edge `_fw`
    rewrite with its strict path match and the traversal fix, metadata from v1 HTML. Deployed with
    the owner's go-ahead.
@@ -415,5 +424,4 @@ Nothing visible on the public site changes before stage 6, which waits for the D
 - ID length and alphabet; the exact list of elements that count as edit units.
 - Token class names and the contents of the part list.
 - The threshold and tool for screen comparison.
-- Resolving feature conflicts between copies when merging into v4.
 - The stub format details and the `?b=` parameter name.
