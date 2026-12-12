@@ -374,7 +374,7 @@ class V4LoadTests(V4Fixture):
     def test_notes_hidden_unsearchable_and_absent_from_copies(self):
         p = self.open()
         self.assertTrue(p.evaluate("[...document.querySelectorAll('.slide-deck aside.notes')].every(a => getComputedStyle(a).display === 'none')"))
-        self.assertFalse(p.evaluate("!!document.querySelector('.slide-sidebar aside.notes')"))
+        self.assertFalse(p.evaluate("[...document.querySelectorAll('.slide-sidebar .sidebar-thumb-content')].some(e => e.textContent.includes('notesonlyword'))"))
         self.open_search(p, "notesonlyword"); self.assertEqual(p.locator("#rp-search-results .rp-search-row").count(), 0)
         self.press(p, "End")                       # the last slide carries notesonlyword
         w = self.open_presenter(p)
