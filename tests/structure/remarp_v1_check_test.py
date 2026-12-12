@@ -174,6 +174,11 @@ class CheckV1Tests(unittest.TestCase):
         rows = [(f["rule"], f["slide"]) for f in findings(d) if f["severity"] == "FAIL"]
         self.assertIn(("UNIT_UNCLOSED", 4), rows)
 
+    def test_block_inside_edit_unit_p_is_unclosed(self):
+        d = mutate(FIXTURE, '덱 하나는 index.html 한 장입니다</p>', '덱 하나는 <div>블록</div> 한 장입니다</p>')
+        rows = [(f["rule"], f["slide"]) for f in findings(d) if f["severity"] == "FAIL"]
+        self.assertIn(("UNIT_UNCLOSED", 1), rows)
+
     def test_self_closing_void_and_svg_are_clean(self):
         d = mutate(FIXTURE, '<img src="assets/pixel.svg" alt="">',
                    '<img src="assets/pixel.svg" alt=""/><svg viewBox="0 0 1 1"><rect width="1" height="1"/></svg>'
@@ -237,6 +242,12 @@ class CheckV1Tests(unittest.TestCase):
         _write(d / "01-intro.html", '<!DOCTYPE html><html><head><meta name="rp:stub" content="index.html?b=01-intro">'
                                     '<script>new SlideFramework({});</script></head><body></body></html>')
         self.assertEqual(findings(d), [])
+
+    def test_inert_stub_marker_does_not_skip_a_deck(self):
+        d = mutate(FIXTURE, '<meta name="generator" content="remarp">',
+                   '<meta name="generator" content="remarp"><template><meta name="rp:stub"></template>')
+        d = mutate(d, '<h2 data-rp-id="h2aa">', '<h2>')
+        self.assertIn("ID_MISSING", fail_rules(d))
 
     def test_broken_fw_ref_uses_fw_root(self):
         d = mutate(FIXTURE, '<link rel="stylesheet" href="deck.css">',

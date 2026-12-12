@@ -15,7 +15,8 @@ SPANS_IN = ROOT / "tests/fixtures/remarp-v1/spans/input.html"
 SPANS_OUT = ROOT / "tests/fixtures/remarp-v1/spans/expected.json"
 FIXTURE_INDEX = ROOT / "tests/fixtures/remarp-v1/basic/index.html"
 sys.path.insert(0, str(RP / "scripts"))
-from rp_html import (content_span, is_edit_unit, load_contract, new_id, scan,  # noqa: E402
+import rp_html  # noqa: E402
+from rp_html import (content_span, is_edit_unit, is_stub, load_contract, new_id, scan,  # noqa: E402
                      slides)
 
 FW_ROOT = RP / "framework"
@@ -25,7 +26,8 @@ ID_RE = re.compile(r"^[a-z][a-z0-9]{3,5}$")
 def to_bytes(text, e):
     b = lambda i: None if i is None else len(text[:i].encode("utf-8"))  # noqa: E731
     return {"tag": e.tag, "id": e.id, "start": b(e.start), "insert_at": b(e.insert_at),
-            "start_tag_end": b(e.start_tag_end), "end": b(e.end)}
+            "start_tag_end": b(e.start_tag_end), "end": b(e.end), "parent": e.parent,
+            "excluded": e.excluded}
 
 
 def read(p):
@@ -39,6 +41,8 @@ class ScanTests(unittest.TestCase):
         self.assertIn(b"\r\n", raw)
         got = [to_bytes(text, e) for e in scan(text) if e.id]
         self.assertEqual(got, json.loads(SPANS_OUT.read_text(encoding="utf-8")))
+        self.assertNotIn(b"\n", raw.replace(b"\r\n", b""))                 # CRLF only
+        self.assertTrue(raw.rstrip().endswith(b"</textarea"))               # raw text open at EOF
 
     def test_attributes(self):
         text = read(SPANS_IN)
@@ -67,7 +71,71 @@ class ScanTests(unittest.TestCase):
         els = scan(text)
         self.assertEqual([(e.tag, e.end) for e in els],
                          [("div", 19), ("p", None), ("p", None), ("br", 30), ("img", 36)])
-        self.assertEqual(els[2].parent, 1)
+        self.assertEqual(els[2].parent, 0)                        # the second <p> closed the first
+
+    def test_block_start_tag_implicitly_closes_p(self):
+        text = '<section><p id="u">a <div class="card">b</div> c</p><p id="k">d</p></section>'
+        els = scan(text)
+        by = {e.attrs.get("id") or e.tag: (i, e) for i, e in enumerate(els)}
+        self.assertIsNone(by["u"][1].end)                         # never claims the later </p>
+        self.assertEqual(by["div"][1].parent, by["section"][0])   # the div is the p's sibling
+        self.assertEqual(by["k"][1].end, text.index("</section>"))
+        self.assertEqual(by["section"][1].end, len(text))
+        for closer in ("address", "article", "aside", "blockquote", "details", "dl", "fieldset",
+                       "figcaption", "figure", "footer", "form", "h1", "h6", "header", "hgroup",
+                       "hr", "main", "menu", "nav", "ol", "p", "pre", "section", "table", "ul"):
+            with self.subTest(closer=closer):
+                p = scan(f"<p>a<{closer}>b</p>")[0]
+                self.assertIsNone(p.end)
+        for inline in ("span", "em", "a", "img", "br", "code"):
+            with self.subTest(inline=inline):
+                self.assertIsNotNone(scan(f"<p>a<{inline}>b</p>")[0].end)
+
+    def test_implied_close_stops_at_button_scope(self):
+        for boundary in ("button", "td", "th", "caption", "template", "object", "marquee", "applet"):
+            with self.subTest(boundary=boundary):
+                text = f"<p>a<{boundary}><div>x</div></{boundary}>b</p>"
+                self.assertEqual(scan(text)[0].end, len(text))
+        text = "<p>a<svg><rect/></svg>b</p>"
+        self.assertEqual(scan(text)[0].end, len(text))
+
+    def test_comment_edge_cases(self):
+        for comment in ("<!-->", "<!--->", "<!-- x --!>", "<!---->", "<!-- a -- b -->"):
+            with self.subTest(comment=comment):
+                els = scan(comment + '<p data-rp-id="p0aa">x</p>')
+                self.assertEqual([e.id for e in els], ["p0aa"])
+        self.assertEqual(scan("<!-- x --!<p>y</p>"), [])          # "--!" without ">" does not close
+        self.assertEqual(scan("<!-- open to EOF <p>y</p>"), [])
+
+    def test_unterminated_raw_text_at_eof_has_no_end(self):
+        for text in ("<script>x", "<script>x</script", "<style>x</style ", "<textarea>x</textarea",
+                     "<title>x</title/"):
+            with self.subTest(text=text):
+                self.assertIsNone(scan(text)[0].end)
+        self.assertEqual(scan("<script>x</script >")[0].end, 19)
+
+    def test_excluded_containers_match_the_contract(self):
+        c = load_contract(FW_ROOT, "4.0")
+        self.assertEqual(list(rp_html.EXCLUDED_CONTAINERS), c["excludedContainers"])
+        for sel in c["excludedContainers"]:
+            tag, _, cls = sel.partition(".")
+            tag = tag or "div"
+            attr = f' class="{cls}"' if cls else ""
+            with self.subTest(sel=sel):
+                self.assertTrue(rp_html._excluding(tag, cls.split()))
+                if tag not in rp_html.RAW_TEXT:                      # raw text has no child elements
+                    self.assertTrue(scan(f"<{tag}{attr}><p>x</p></{tag}>")[1].excluded)
+        self.assertFalse(scan('<aside class="side"><p>x</p></aside>')[1].excluded)
+
+    def test_stub_only_in_live_head(self):
+        self.assertTrue(is_stub(scan('<html><head><meta name="rp:stub" content="x"></head><body></body></html>')))
+        self.assertTrue(is_stub(scan('<!DOCTYPE html><meta name="RP:STUB" content="x"><title>t</title>')))
+        for text in ('<html><head><template><meta name="rp:stub"></template></head></html>',
+                     '<html><head><!-- <meta name="rp:stub"> --></head></html>',
+                     '<html><head></head><body><meta name="rp:stub"></body></html>',
+                     '<html><head><script>"<meta name=\'rp:stub\'>"</script></head></html>'):
+            with self.subTest(text=text):
+                self.assertFalse(is_stub(scan(text)))
 
     def test_content_span(self):
         text = "<p>ab</p><script>x</script><br>"

@@ -5,7 +5,9 @@
     "start": 368,
     "insert_at": 408,
     "start_tag_end": 409,
-    "end": 1182
+    "end": 1441,
+    "parent": 7,
+    "excluded": false
   },
   {
     "tag": "h2",
@@ -13,7 +15,9 @@
     "start": 411,
     "insert_at": 439,
     "start_tag_end": 440,
-    "end": 456
+    "end": 456,
+    "parent": 8,
+    "excluded": false
   },
   {
     "tag": "p",
@@ -21,7 +25,9 @@
     "start": 458,
     "insert_at": 488,
     "start_tag_end": 489,
-    "end": 514
+    "end": 514,
+    "parent": 8,
+    "excluded": false
   },
   {
     "tag": "p",
@@ -29,7 +35,9 @@
     "start": 514,
     "insert_at": 534,
     "start_tag_end": 535,
-    "end": 552
+    "end": 552,
+    "parent": 8,
+    "excluded": false
   },
   {
     "tag": "p",
@@ -37,7 +45,9 @@
     "start": 554,
     "insert_at": 596,
     "start_tag_end": 597,
-    "end": 618
+    "end": 618,
+    "parent": 8,
+    "excluded": false
   },
   {
     "tag": "div",
@@ -45,7 +55,9 @@
     "start": 620,
     "insert_at": 655,
     "start_tag_end": 656,
-    "end": 733
+    "end": 733,
+    "parent": 8,
+    "excluded": false
   },
   {
     "tag": "p",
@@ -53,7 +65,9 @@
     "start": 696,
     "insert_at": 716,
     "start_tag_end": 717,
-    "end": 727
+    "end": 727,
+    "parent": 13,
+    "excluded": false
   },
   {
     "tag": "ul",
@@ -61,7 +75,9 @@
     "start": 735,
     "insert_at": 769,
     "start_tag_end": 770,
-    "end": 828
+    "end": 828,
+    "parent": 8,
+    "excluded": false
   },
   {
     "tag": "li",
@@ -69,7 +85,9 @@
     "start": 770,
     "insert_at": 811,
     "start_tag_end": 812,
-    "end": 823
+    "end": 823,
+    "parent": 17,
+    "excluded": false
   },
   {
     "tag": "p",
@@ -77,7 +95,9 @@
     "start": 835,
     "insert_at": 855,
     "start_tag_end": 856,
-    "end": null
+    "end": null,
+    "parent": 19,
+    "excluded": false
   },
   {
     "tag": "rect",
@@ -85,7 +105,9 @@
     "start": 903,
     "insert_at": 947,
     "start_tag_end": 949,
-    "end": 949
+    "end": 949,
+    "parent": 21,
+    "excluded": true
   },
   {
     "tag": "textarea",
@@ -93,6 +115,68 @@
     "start": 957,
     "insert_at": 984,
     "start_tag_end": 985,
-    "end": 1024
+    "end": 1024,
+    "parent": 8,
+    "excluded": false
+  },
+  {
+    "tag": "p",
+    "id": "p0ae",
+    "start": 1119,
+    "insert_at": 1139,
+    "start_tag_end": 1140,
+    "end": 1158,
+    "parent": 8,
+    "excluded": false
+  },
+  {
+    "tag": "p",
+    "id": "p0af",
+    "start": 1166,
+    "insert_at": 1186,
+    "start_tag_end": 1187,
+    "end": 1208,
+    "parent": 8,
+    "excluded": false
+  },
+  {
+    "tag": "p",
+    "id": "p0ag",
+    "start": 1226,
+    "insert_at": 1246,
+    "start_tag_end": 1247,
+    "end": 1271,
+    "parent": 8,
+    "excluded": false
+  },
+  {
+    "tag": "p",
+    "id": "p0bk",
+    "start": 1273,
+    "insert_at": 1293,
+    "start_tag_end": 1294,
+    "end": null,
+    "parent": 8,
+    "excluded": false
+  },
+  {
+    "tag": "div",
+    "id": "c0bk",
+    "start": 1305,
+    "insert_at": 1340,
+    "start_tag_end": 1341,
+    "end": 1360,
+    "parent": 8,
+    "excluded": false
+  },
+  {
+    "tag": "textarea",
+    "id": "x0eo",
+    "start": 1477,
+    "insert_at": 1504,
+    "start_tag_end": 1505,
+    "end": null,
+    "parent": null,
+    "excluded": false
   }
 ]
