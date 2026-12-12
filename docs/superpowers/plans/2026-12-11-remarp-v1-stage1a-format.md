@@ -36,7 +36,7 @@
 
 **Document shape:** `<html lang="…" data-rp-format="1" data-rp-fw="<ver>">`, where `<ver>` matches `^[0-9]+\.[0-9]+$`. The head carries `<meta name="generator" content="remarp">`.
 
-**Head:** the `V1_HEAD` rule checks relative order only.
+**Head:** the `V1_HEAD` rule checks the live framework elements and their order: an active `_fw` theme stylesheet link, a classic synchronous `_fw` remarp.js, any `deck.js` after it in `<head>` and also classic and synchronous, `data-rp-modules` tokens within the contract's `modules`, a non-empty `<html lang>`, and catalog meta formats (`rp:duration`, `rp:level` integers; `rp:date` `YYYY-MM-DD`).
 - `_fw/<ver>/theme.css` comes before `theme/theme-override.css` and `deck.css`, when those exist.
 - `_fw/<ver>/remarp.js` comes before `deck.js`. Neither has `defer`, `async` or `type="module"`.
 - Other head elements may sit anywhere: inline `<style>`, GA4 or other third-party scripts, other meta.
@@ -93,7 +93,7 @@
 **Notes:**
 - At most one `<aside class="notes">` per slide, as a direct child of the slide.
 - Its content is text plus `p`, `br`, `em`, `strong`, `ul`, `ol` and `li`. An optional `data-timing` works as on today's `template.notes`.
-- The note is `aside.textContent.trim()`, or `{text, timing}` when `data-timing` is set. This is the shape today's `template.notes` path produces.
+- The note is plain text: `p` and `li` boundaries and `br` become line breaks (runs collapsed, trimmed); a note without them is `aside.textContent.trim()`, the shape today's `template.notes` path produces. It is `{text, timing}` when `data-timing` is set.
 - `aside.notes` is never rendered (`display: none !important`).
 - It is kept out of the Cmd-K search index and out of fit and measurement. In the sidebar thumbnail copy and the presenter preview clone it is **emptied, not removed** (`textContent = ''`), because the presenter maps clicks back to the live slide by child-index paths (`presenter-view.js:944-963`). Removing a node would shift those paths. Cloned scripts are inert and stay where they are.
 - The live note still reaches the presenter's notes pane.

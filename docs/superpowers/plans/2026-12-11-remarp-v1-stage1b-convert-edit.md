@@ -47,11 +47,12 @@ Everything in stage 1A's Global Constraints applies here, plus the following.
 | `logoDarkSrc` | `rp:logo-dark` |
 | `pagination` | `rp:pagination` |
 | `sidebar` | `rp:sidebar` |
-| `pen` | `rp:pen` |
+| `pen` | Report **error** (v4 has no pen options object; `rp:pen` is only an on/off flag) |
 | `presenterNotes` | The notes below |
 | `onSlideChange` | Dropped when its body is empty (`{}` or whitespace); otherwise a report **error** |
 
 - Any other key is a report **error**.
+- Any other code in the config script (anything beyond the `presenterNotes` declaration, the `new SlideFramework({…})` call and `window.__remarpKeys = {…}`) is a report **error**, for example `deck.registerSlideAction(6, …)` in the same script.
 - `window.__remarpKeys = {…}` in the same script becomes `rp:keys`. `window.__remarpTheme` scripts in the head are kept as they are.
 
 **Notes:**
@@ -61,7 +62,7 @@ Everything in stage 1A's Global Constraints applies here, plus the following.
 - Any existing `template.notes` in the slide is removed once its text has been used, so a slide never carries two notes.
 - Round-trip comparisons trim both sides.
 
-**Slides:** keep their original tag. Every `data-remarp-id` attribute (`sN`, `sN-header`, `sN-body`) is removed.
+**Slides:** keep their original tag. Every `data-remarp-id` attribute (`sN`, `sN-header`, `sN-body`) is removed. The report notes that viewer overrides stored under the old `data-remarp-id` keys (hidden slides, presenter-edited notes) do not carry over to the new IDs.
 
 **Head:** rebuilt in this order.
 1. `meta charset`, then `meta viewport` if present.
@@ -103,12 +104,13 @@ Everything in stage 1A's Global Constraints applies here, plus the following.
 - YAML is read with PyYAML. Without it, every value that needs YAML becomes a `fill` item. The compiler's fallback parser is not used.
 
 **Automatic lists** (never inside excluded containers):
-- A container whose element children are 2 or more cards, and nothing else, gets `data-rp-list`; each card gets `data-rp-part="card"`.
+- A container whose element children are 2 or more cards, and nothing else, gets `data-rp-list`; each card gets `data-rp-part="card"`. When that container is `.slide-body` itself, the cards are first wrapped in a new `<div class="columns" data-rp-list>` inside it, because fit wraps `.slide-body`'s children in `.fit-box` at runtime and 1A's `LIST_CHILD` rejects a list on `.slide-body`.
 - A `ul` or `ol` whose element children are only `li` gets the same, with part `item`.
-- A `tbody`, or a `table` without a `tbody`, whose element children are only `tr` gets the same, with part `row`.
+- A `tbody` whose element children are only `tr` gets the same, with part `row`. A `table` without a `tbody` first gets an explicit `<tbody>` around its `tr` children (the browser inserts one anyway, which would leave the rows outside the marked list).
 
 **Other rules:**
-- `<html>` gets `data-rp-legacy-style` when any slide has a `style` attribute or a raw colour.
+- `<html>` gets `data-rp-legacy-style` whenever 1A's style rules (`INLINE_STYLE`, `RAW_HEX`, `RAW_RGBA`, `DOC_GET_BY_ID`) would flag the output anywhere they look: any `style` attribute, the head's inline `<style>`, and any copied deck CSS. Compute it by running those rules on the converted text, not by a separate heuristic.
+- An edit unit `p` containing a block-level start tag (1A's implied-close `UNIT_UNCLOSED`) is a report **error** listing each location; the converter does not restructure it.
 - `data-rp-modules` lists those of `deck-detail.js`, `deck-nav.js` and `deck-pen.js` that the original loaded.
 - NUL characters are removed and counted.
 - IDs are assigned last, by `rp_ids.fill_ids(text, contract)`.
@@ -444,7 +446,7 @@ class CompareTests(unittest.TestCase):
   - Before Run A, a smoke run confirms that auth works and that the init event lists no plugins or MCP servers.
   - The model is recorded.
   - Each run starts a new session in its own folder, initialized with `git init` and an initial commit.
-  - The prompt names `RP/references/deck-format-v1.md` (copied into the folder) and the target file.
+  - The prompt names `RP/references/deck-format-v1.md` (copied into the folder) and the target file. The author omits `data-rp-id`s; after each prompt the harness (not the model) runs `remarp_deck.py ids <folder>` and then the checks, and records the `ids` changes. The model's tokens therefore measure authoring only.
 - **Tokens.** Record `input_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens` and `output_tokens` from the final `result` event. Keep the stream, so the tool calls show how the file was read.
 - **Baseline.** A no-op run ("reply OK") in an empty folder. The bounds apply to each run's numbers minus the baseline.
 - **Run A, a new deck: 4 prompts, each a new session on the same folder.**
