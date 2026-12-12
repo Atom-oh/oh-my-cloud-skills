@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="ko" data-rp-format="1" data-rp-fw="4.0" data-rp-modules="detail nav pen">
+<head>
+  <meta charset="utf-8">
+  <meta name="generator" content="remarp">
+  <title>Remarp 포맷 픽스처</title>
+  <meta name="rp:description" content="Remarp 덱 포맷 v1 검증용 합성 덱">
+  <meta name="rp:duration" content="25">
+  <meta name="rp:level" content="200">
+  <meta name="rp:date" content="2026-12-11">
+  <meta name="rp:footer" content="Fixture footer">
+  <link rel="stylesheet" href="_fw/4.0/theme.css">
+  <link rel="stylesheet" href="deck.css">
+  <script src="_fw/4.0/remarp.js"></script>
+</head>
+<body>
+<div class="slide-deck">
+  <div class="rp-block" data-rp-block="01-intro" data-rp-title="소개" data-rp-minutes="10">
+    <section class="slide" data-rp-id="s0aa">
+      <div class="slide-header"><h2 data-rp-id="h2aa">포맷 소개</h2></div>
+      <div class="slide-body">
+        <p class="text-blue" data-rp-id="p0aa">덱 하나는 index.html 한 장입니다</p>
+      </div>
+      <aside class="notes">이 슬라이드에서는 덱 하나가 index.html 한 장과 몇 개의 자산으로 이루어진다는 점을 먼저 짚습니다. 블록과 슬라이드와 편집 단위가 각각 안정적인 식별자를 가지므로 순서가 바뀌어도 주소가 흔들리지 않습니다. 발표자는 이 구조 덕분에 한 파일만 열어도 전체 흐름과 시간 배분을 한눈에 파악할 수 있습니다.</aside>
+    </section>
+    <section class="slide" data-rp-id="s0bb">
+      <div class="slide-header"><h2 data-rp-id="h2bb">세 가지 카드</h2></div>
+      <div class="slide-body columns" data-rp-list data-rp-id="l0bb">
+        <div class="card" data-rp-part="card" data-rp-id="c0b1"><h3 data-rp-id="t0b1">식별자</h3><p data-rp-id="p0b1">모든 편집 단위에 붙습니다</p></div>
+        <div class="card" data-rp-part="card" data-rp-id="c0b2"><h3 data-rp-id="t0b2">블록</h3><p data-rp-id="p0b2">슬라이드 묶음과 시간을 담습니다</p></div>
+        <div class="card" data-rp-part="card" data-rp-id="c0b3"><h3 data-rp-id="t0b3">노트</h3><p data-rp-id="p0b3">슬라이드 안에 함께 놓입니다</p></div>
+      </div>
+      <aside class="notes">세 장의 카드를 차례로 보여 주며 식별자와 블록과 노트가 어떻게 한 파일 안에서 함께 움직이는지 설명합니다. 카드를 추가하거나 순서를 바꿔도 다른 카드의 식별자는 그대로입니다. ↓ 다음 단계에서 이 구조를 편집기가 어떻게 활용하는지 이어서 이야기합니다. 카드 단위로 문장을 고쳐 써도 주변 구조가 깨지지 않는다는 점을 강조합니다.</aside>
+    </section>
+    <section class="slide" data-rp-id="s0cc">
+      <div class="slide-header"><h2 data-rp-id="h2cc">단계와 상세 설명</h2></div>
+      <div class="slide-body">
+        <ul data-rp-list data-rp-id="l0cc">
+          <li class="fragment fade-up" data-fragment-index="1" data-rp-part="item" data-rp-id="i0c1">첫 번째 단계가 나타납니다</li>
+          <li class="fragment fade-up" data-fragment-index="2" data-rp-part="item" data-rp-id="i0c2">두 번째 단계가 이어집니다</li>
+        </ul>
+        <p data-rp-id="p0cc">자세한 내용은 <span class="rp-detail" tabindex="0" data-detail="fixture-term" data-tip="상세 패널 용어">상세 용어</span>에서 확인합니다</p>
+        <img src="assets/pixel.svg" alt="">
+        <div class="rp-detail-store" hidden>
+          <section data-detail-id="fixture-term" data-title="상세 용어" data-text="상세 패널에 표시되는 본문입니다.">
+            <p>상세 패널에 표시되는 본문입니다.</p>
+          </section>
+        </div>
+      </div>
+      <aside class="notes">두 개의 조각이 순서대로 나타나는 장면과 상세 용어 패널을 함께 확인하는 슬라이드입니다. 조각은 프레임워크가 단계로 세어 주고, 상세 용어는 슬라이드 안에 숨겨 둔 저장소에서 본문을 가져와 오른쪽 패널에 보여 줍니다. 발표 중에는 청중의 질문에 맞춰 필요한 용어만 골라 열어 보면 됩니다.</aside>
+    </section>
+  </div>
+  <div class="rp-block" data-rp-block="02-detail" data-rp-title="상세" data-rp-minutes="15">
+    <section class="slide" data-rp-id="s1dd">
+      <div class="slide-header"><h2 data-rp-id="h2dd">슬라이드 스크립트</h2></div>
+      <div class="slide-body">
+        <p class="fixture-step-out" data-rp-id="p1dd">단계 0</p>
+      </div>
+      <aside class="notes">슬라이드 안에 놓인 스크립트가 자기 슬라이드를 찾아 두 단계를 직접 진행하는 예입니다. 단계를 모두 소비하면 다음 슬라이드로 넘어가고, 처음 단계에서 위로 가면 이전 슬라이드로 돌아갑니다. 현재 단계 수는 슬라이드의 data 속성에 기록됩니다. 이렇게 하면 슬라이드를 복사해도 스크립트가 원본 슬라이드에 묶이지 않고 자기 자리를 따라갑니다.</aside>
+      <script>Remarp.onSlide(document.currentScript, {
+  enter(slide) {
+    slide.dataset.step = slide.dataset.step || '0';
+    slide.querySelector('.fixture-step-out').textContent = '단계 ' + slide.dataset.step;
+  },
+  steps: {
+    down(slide) {
+      const n = Number(slide.dataset.step || '0');
+      if (n >= 2) return false;
+      slide.dataset.step = String(n + 1);
+      slide.querySelector('.fixture-step-out').textContent = '단계 ' + (n + 1);
+    },
+    up(slide) {
+      const n = Number(slide.dataset.step || '0');
+      if (n <= 0) return false;
+      slide.dataset.step = String(n - 1);
+      slide.querySelector('.fixture-step-out').textContent = '단계 ' + (n - 1);
+    }
+  }
+});</script>
+    </section>
+    <section class="slide" data-rp-id="s1ee">
+      <div class="slide-header"><h2 data-rp-id="h2ee">표와 행</h2></div>
+      <div class="slide-body">
+        <table>
+          <thead><tr><th data-rp-id="th1e">항목</th><th data-rp-id="th2e">설명</th></tr></thead>
+          <tbody data-rp-list data-rp-id="l1ee">
+            <tr data-rp-part="row" data-rp-id="r1e1"><td data-rp-id="d1e1">행 하나</td><td data-rp-id="d1e2">첫 번째 행입니다</td></tr>
+            <tr data-rp-part="row" data-rp-id="r1e2"><td data-rp-id="d1e3">행 둘</td><td data-rp-id="d1e4">두 번째 행입니다</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <aside class="notes">표의 본문은 행 단위 목록이어서 편집기가 행을 추가하거나 순서를 바꿀 수 있습니다. 이 노트에만 들어 있는 낱말 notesonlyword 는 검색 색인에서 노트가 제외되는지 확인하는 용도로 쓰이며 화면에는 나타나지 않습니다. 같은 이유로 화면 맞춤과 측정 단계에서도 노트 영역은 계산에서 빠집니다.</aside>
+    </section>
+  </div>
+</div>
+</body>
+</html>

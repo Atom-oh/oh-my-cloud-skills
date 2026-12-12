@@ -575,6 +575,14 @@
       "sha256": "1063d9287e032f918d2e234d8349f25fd7ae5403830f0b1fcb3ed5b9b9661602",
       "executable": false
     },
+    "skills/reactive-presentation/framework/src/contract.json": {
+      "sha256": "36f10a74685d7bf084aea3eddf2fc380b2ad3e21357f4d9b0935db1390561e92",
+      "executable": false
+    },
+    "skills/reactive-presentation/framework/src/parts.html": {
+      "sha256": "8651532e240edcf762b32ef8fc59a301d58453bf4d6e087058e0ee3f35b35283",
+      "executable": false
+    },
     "skills/reactive-presentation/icons/AgentCore/dark-blue/AI-Agent.png": {
       "sha256": "726bab290f2fcae4eab6d438736a090e6f986fa8cb013f91e71cf6a75c03873f",
       "executable": false
@@ -17357,6 +17365,10 @@
     },
     "skills/reactive-presentation/references/data-visualization-guide.md": {
       "sha256": "c2f99f1aaafc8af00585d352d819ca457993a576bc7e0573036d36a162cf8634",
+      "executable": false
+    },
+    "skills/reactive-presentation/references/deck-format-v1.md": {
+      "sha256": "96078690848228098bd0aacbbd2649ae7f31e499f39f91de6e2c7b24325510f1",
       "executable": false
     },
     "skills/reactive-presentation/references/design-direction.md": {
