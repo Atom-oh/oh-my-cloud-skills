@@ -1,0 +1,99 @@
+from __future__ import annotations
+
+import shutil
+import sys
+import tempfile
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+RP = ROOT / "plugins/aws-content-plugin/skills/reactive-presentation"
+sys.path.insert(0, str(RP / "scripts"))
+from rp_serve import DeckServer, match_fw_path  # noqa: E402
+
+FIXTURE = ROOT / "tests/fixtures/remarp-v1/basic"
+
+ACCEPT = [("x/_fw/4.0/remarp.js", ("4.0", "remarp.js")),
+          ("/deck/_fw/4.0/line-art-scene/ink.js", ("4.0", "line-art-scene/ink.js")),
+          ("/a/_fw/b/_fw/4.10/theme.css", ("4.10", "theme.css")),
+          ("/d/_fw/4.0/remarp.js?v=1", ("4.0", "remarp.js"))]
+REJECT = ["/_fw/4/remarp.js", "/_fw/4.0/../secret", "/_fw/4.0/./a.js", "/_fw/4.0/a//b.js",
+          "/_fw/4.0/a%2fb.js", "/_fw/4.0/%2e%2e/x", "/_fw/4.0/a%5Cb", "/_fw/4.0/a\\b",
+          "/_fw/4.0/%E0%A4%A", "/_fw/v4.0/a.js", "/_fw/4.0/", "/_fw/4.0/a b.js",
+          "/_fw/4.0/a%20b.js",
+          "/x%2e%2e/_fw/4.0/remarp.js", "/bad%ZZ/_fw/4.0/remarp.js", "/%C3%28/_fw/4.0/remarp.js",
+          "/a\\b/_fw/4.0/remarp.js"]
+
+
+def get(url):
+    try:
+        with urllib.request.urlopen(url, timeout=10) as r:
+            return r.status, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
+
+
+class MatchTests(unittest.TestCase):
+    def test_accepts(self):
+        for raw, want in ACCEPT:
+            self.assertEqual(match_fw_path(raw), want, raw)
+
+    def test_rejects(self):
+        for raw in REJECT:
+            self.assertIsNone(match_fw_path(raw), raw)
+
+
+class ServerTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="rp-serve-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.deck = self.tmp / "deck"
+        shutil.copytree(FIXTURE, self.deck)
+        (self.deck / "_fw/4.0").mkdir(parents=True)
+        (self.deck / "_fw/4.0/remarp.js").write_bytes(b"//DECK-COPY")
+        self.fw = self.tmp / "fw"
+        (self.fw / "4.0/sub").mkdir(parents=True)
+        (self.fw / "4.0/remarp.js").write_bytes(b"//FW-ROOT")
+        (self.fw / "4.0/sub/a.js").write_bytes(b"//SUB")
+        (self.tmp / "secret.txt").write_bytes(b"SECRET")
+
+    def test_fw_answers_from_fw_root(self):
+        with DeckServer(self.deck, fw_root=self.fw) as s:
+            self.assertEqual(get(s.url + "_fw/4.0/remarp.js"), (200, b"//FW-ROOT"))
+            self.assertEqual(get(s.url + "sub/_fw/4.0/remarp.js"), (200, b"//FW-ROOT"))
+            self.assertEqual(get(s.url + "_fw/4.0/remarp.js?v=1"), (200, b"//FW-ROOT"))
+            self.assertEqual(get(s.url + "_fw/4.0/sub/a.js"), (200, b"//SUB"))
+
+    def test_rejected_path_never_reads_fw_root(self):
+        with DeckServer(self.deck, fw_root=self.fw) as s:
+            for p in ("x%2e%2e/_fw/4.0/remarp.js", "_fw/4.0/a%2fb.js", "_fw/4.0/a%20b.js"):
+                code, body = get(s.url + p)
+                self.assertNotEqual(body, b"//FW-ROOT", p)
+            # a rejected path is an ordinary deck path
+            (self.deck / "a b.js").write_bytes(b"//PLAIN")
+            self.assertEqual(get(s.url + "a%20b.js"), (200, b"//PLAIN"))
+
+    def test_unknown_version_and_deck_files(self):
+        with DeckServer(self.deck, fw_root=self.fw) as s:
+            self.assertEqual(get(s.url + "_fw/9.9/remarp.js")[0], 404)
+            self.assertEqual(get(s.url + "_fw/4.0/missing.js")[0], 404)
+            self.assertEqual(get(s.url + "_fw/4.0/sub")[0], 404)
+            self.assertEqual(get(s.url + "assets/pixel.svg")[0], 200)
+
+    def test_symlink_escape_is_404(self):
+        (self.fw / "4.0/leak.txt").symlink_to(self.tmp / "secret.txt")
+        with DeckServer(self.deck, fw_root=self.fw) as s:
+            code, body = get(s.url + "_fw/4.0/leak.txt")
+            self.assertEqual(code, 404)
+            self.assertNotEqual(body, b"SECRET")
+
+    def test_binds_loopback_only(self):
+        with DeckServer(self.deck, fw_root=self.fw) as s:
+            self.assertTrue(s.url.startswith("http://127.0.0.1:"))
+            self.assertTrue(s.url.endswith("/"))
+
+
+if __name__ == "__main__":
+    unittest.main()

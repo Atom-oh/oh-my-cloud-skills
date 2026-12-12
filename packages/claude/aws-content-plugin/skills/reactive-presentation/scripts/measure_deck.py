@@ -45,6 +45,9 @@ import sys
 import urllib.parse
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import rp_serve  # noqa: E402
+
 # --- page-side helpers -------------------------------------------------------
 
 # Freeze motion so rects are stable; reveal all fragments (hidden fragments
@@ -580,26 +583,13 @@ def discover(target: Path):
 def measure(deck_dir: Path, blocks, viewports, themes, max_steps, shots_dir,
             only_slides=None):
     from playwright.sync_api import sync_playwright
-    import http.server
-    import socketserver
-    import threading
-    import functools
     import os
-
-    class QuietHandler(http.server.SimpleHTTPRequestHandler):
-        def log_message(self, *args):
-            pass
-
-    handler = functools.partial(QuietHandler, directory=str(deck_dir))
-    httpd = socketserver.TCPServer(('127.0.0.1', 0), handler)
-    httpd.allow_reuse_address = True
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    base_url = f"http://127.0.0.1:{httpd.server_address[1]}"
 
     findings = []
     ratio_probes = {}  # (block, slide, theme) -> [(vw, vh, deckW, deckH, headingH)]
 
-    try:
+    with rp_serve.DeckServer(deck_dir) as srv:
+        base_url = srv.url.rstrip('/')
         with sync_playwright() as p:
             kw = {}
             if os.environ.get('CHROMIUM_PATH'):
@@ -701,8 +691,6 @@ def measure(deck_dir: Path, blocks, viewports, themes, max_steps, shots_dir,
                                          message=u[:200]))
                 page.close()
             browser.close()
-    finally:
-        httpd.shutdown()
 
     # --- density rules: one finding per (file, slide, rule, severity) ---
     # Geometry is identical across viewports/themes on the fixed canvas, so
