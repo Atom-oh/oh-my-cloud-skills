@@ -1,0 +1,15 @@
+/* Remarp deck format v1 (framework v4). */
+
+/* A block groups slides without adding a box: slides lay out as deck children. */
+.rp-block { display: contents; }
+
+/* Speaker notes live in the slide but are never rendered. */
+aside.notes { display: none !important; }
+
+/* Token classes (contract.json "size" and "emphasis"). The repeated class gives (0,3,0),
+   which outranks the theme's role rules such as `.slide :is(.card, …) :is(p, li)` in the
+   slide, its sidebar copy and the presenter preview alike. */
+.rp-size-sm.rp-size-sm.rp-size-sm { font-size: var(--text-sm); }
+.rp-size-lg.rp-size-lg.rp-size-lg { font-size: var(--text-lg); }
+.rp-size-xl.rp-size-xl.rp-size-xl { font-size: var(--text-xl); }
+.rp-em.rp-em.rp-em { font-weight: 700; }

@@ -1,0 +1,85 @@
+"""Framework v4 in a browser: head startup, block wrapper, notes, module gating."""
+from __future__ import annotations
+
+import sys
+import unittest
+
+sys.dont_write_bytecode = True
+
+from remarp_v4_fixture import PEN_ACTIVE_JS, V4Fixture, with_modules  # noqa: E402
+
+
+class V4LoadTests(V4Fixture):
+    def test_head_start_initializes_once(self):
+        p = self.open()
+        self.assertEqual(p.evaluate("document.querySelectorAll('.slide-deck .slide').length"), 5)
+        self.assertEqual(p.evaluate("document.querySelectorAll('.slide-footer').length"), 1)
+        self.assertEqual(p.evaluate("[Remarp.version, deck === Remarp.deck]"), ["4.0", True])
+        self.assertEqual(self.errors, [])
+
+    def test_navigation_through_wrapper(self):
+        p = self.open()
+        self.press(p, "ArrowRight")
+        self.press(p, "ArrowRight")
+        self.assertEqual(self.active(p), 2)
+
+    def test_agenda_groups_by_block(self):
+        p = self.open()
+        p.hover("#rp-agenda-hotzone")
+        p.wait_for_selector("#rp-agenda", state="visible")
+        titles = p.locator("#rp-agenda .rp-agenda-block-title").all_inner_texts()
+        self.assertEqual(len(titles), 2)
+
+    def test_detail_term_opens_on_live_slide(self):
+        p = self.open("index.html#3")
+        p.click(".slide.active .rp-detail[data-detail]")
+        p.wait_for_selector("#rp-detail-panel", state="visible")
+
+    def test_notes_hidden_unsearchable_and_absent_from_copies(self):
+        p = self.open()
+        self.assertTrue(p.evaluate("[...document.querySelectorAll('.slide-deck aside.notes')].every(a => getComputedStyle(a).display === 'none')"))
+        self.assertFalse(p.evaluate("[...document.querySelectorAll('.slide-sidebar .sidebar-thumb-content')].some(e => e.textContent.includes('notesonlyword'))"))
+        self.open_search(p, "notesonlyword")
+        self.assertEqual(p.locator("#rp-search-results .rp-search-row").count(), 0)
+        # Deviation from the brief: close search first, or End and n go to the search input.
+        p.keyboard.press("Escape")
+        p.wait_for_function("() => !document.body.classList.contains('rp-search-open')")
+        self.press(p, "End")                       # the last slide carries notesonlyword
+        self.assertEqual(self.active(p), 4)
+        w = self.open_presenter(p)
+        self.assertFalse(w.evaluate("[...document.querySelectorAll('.slide-preview')].some(e => e.textContent.includes('notesonlyword'))"))
+        self.assertEqual(w.evaluate("document.querySelector('.slide-preview .slide').children.length"),
+                         p.evaluate("document.querySelector('.slide.active').children.length"))   # paths stay aligned
+
+    def test_notes_reach_framework(self):
+        self.assertIn("↓", self.open().evaluate("deck.presenterNotes[2]"))
+
+    def test_modules_are_gated_one_by_one(self):
+        for mods, nav, detail, pen in [("", False, False, False), ("pen", False, False, True),
+                                       ("nav", True, False, False), ("detail", False, True, False)]:
+            p = self.open(deck_dir=with_modules(mods))
+            self.assertEqual(p.evaluate(f"[!!document.querySelector('#rp-agenda-hotzone'), !!document.querySelector('#rp-detail-panel'), {PEN_ACTIVE_JS}]"), [nav, detail, pen], mods)
+
+    def test_size_token_beats_role_rules(self):
+        p = self.open("index.html#2")
+        before, after, want = p.evaluate("""() => {
+          const el = document.querySelector('.slide.active .card p');
+          const probe = document.createElement('span');
+          probe.style.fontSize = 'var(--text-lg)';
+          el.parentElement.appendChild(probe);
+          const before = getComputedStyle(el).fontSize;
+          el.classList.add('rp-size-lg');
+          return [before, getComputedStyle(el).fontSize, getComputedStyle(probe).fontSize];
+        }""")
+        self.assertNotEqual(before, want)
+        self.assertEqual(after, want)
+
+    def test_meta_config(self):
+        self.assertEqual(self.open().evaluate("document.querySelector('.slide-footer').textContent.trim()"), "Fixture footer")
+
+
+if __name__ == "__main__":
+    result = unittest.main(exit=False, verbosity=2).result
+    if result.skipped and result.testsRun <= len(result.skipped):
+        print("SKIPPED-ALL")
+    sys.exit(0 if result.wasSuccessful() else 1)
