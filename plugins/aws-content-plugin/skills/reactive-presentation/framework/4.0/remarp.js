@@ -3969,9 +3969,10 @@ class SlideFramework {
           const next = at < 0 ? (back ? rows.length - 1 : 0) : (at + (back ? -1 : 1) + rows.length) % rows.length;
           rows[next].focus({ preventScroll: true });
         }
-      } else if (!(e.key === 'Enter' || e.key === ' ') || at < 0) {
+      } else if ((e.key === 'Enter' || e.key === ' ') && at < 0) {
         e.preventDefault();
       }
+      // Other keys keep browser defaults (reload, address bar) but never reach deck listeners.
       e.stopImmediatePropagation();
     }, true);
   }
@@ -5087,6 +5088,9 @@ class PresenterView {
     const presenterRoot = this.presenterWindow.document.documentElement;
     presenterRoot.lang = document.documentElement.lang;
     presenterRoot.className = document.documentElement.className;
+    // Module-scoped CSS (e.g. detail terms) keys off this attribute; keep the preview identical.
+    const modules = document.documentElement.getAttribute('data-rp-modules');
+    if (modules !== null) presenterRoot.setAttribute('data-rp-modules', modules);
     presenterRoot.style.setProperty(
       'font-size',
       getComputedStyle(document.documentElement).fontSize,

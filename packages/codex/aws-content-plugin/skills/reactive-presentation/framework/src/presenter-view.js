@@ -92,6 +92,9 @@ class PresenterView {
     const presenterRoot = this.presenterWindow.document.documentElement;
     presenterRoot.lang = document.documentElement.lang;
     presenterRoot.className = document.documentElement.className;
+    // Module-scoped CSS (e.g. detail terms) keys off this attribute; keep the preview identical.
+    const modules = document.documentElement.getAttribute('data-rp-modules');
+    if (modules !== null) presenterRoot.setAttribute('data-rp-modules', modules);
     presenterRoot.style.setProperty(
       'font-size',
       getComputedStyle(document.documentElement).fontSize,

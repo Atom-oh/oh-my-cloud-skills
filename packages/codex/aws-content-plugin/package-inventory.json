@@ -588,7 +588,7 @@
       "executable": false
     },
     "skills/reactive-presentation/framework/4.0/remarp.js": {
-      "sha256": "ad8a3f9eac312fd1629f3cbc6c352cda8d5c6a0dc04b9870b75c4281f9902b50",
+      "sha256": "95f8f6eb23842df48aabd546316f245e62a3080e28f4b09b6bf04455ce00c57c",
       "executable": false
     },
     "skills/reactive-presentation/framework/4.0/slide-renderer.js": {
@@ -652,7 +652,7 @@
       "executable": false
     },
     "skills/reactive-presentation/framework/src/presenter-view.js": {
-      "sha256": "742c680fd5b2ae6f2ba6b1cd635a533ffc56aff0b83a3037d870c333541569ba",
+      "sha256": "a978cdc38ee0c0c730cee236b67a48ba804b8e4adee1389b31cd252d7e2937be",
       "executable": false
     },
     "skills/reactive-presentation/framework/src/quiz-component.js": {
@@ -668,7 +668,7 @@
       "executable": false
     },
     "skills/reactive-presentation/framework/src/slide-framework.js": {
-      "sha256": "85f496dba3712d8eae0f83ec83c993fa15403a1c7d95ec12d403399cadb285e3",
+      "sha256": "bc569dbf20feee0aec25d823d3c72f8c750ddba75665e66344e9fc7895aee3a3",
       "executable": false
     },
     "skills/reactive-presentation/framework/src/slide-renderer.js": {

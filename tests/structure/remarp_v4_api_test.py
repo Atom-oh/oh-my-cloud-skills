@@ -57,6 +57,13 @@ class V4ApiTests(V4Fixture):
         p = self.open("index.html#4"); w = self.open_presenter(p); w.wait_for_timeout(500)
         self.assertEqual(self.errors + self.presenter_errors, [])
 
+    def test_presenter_preview_keeps_detail_term_style(self):
+        p = self.open("index.html#3"); w = self.open_presenter(p)
+        w.wait_for_selector("#p-current .rp-detail", state="attached")
+        # Detail-term CSS is scoped to html[data-rp-modules~="detail"]; the popup root must carry it.
+        self.assertEqual(w.evaluate("document.documentElement.getAttribute('data-rp-modules')"),
+                         p.evaluate("document.documentElement.getAttribute('data-rp-modules')"))
+
     # --- additions beyond the brief -------------------------------------------
     def test_step_state_reaches_step_info_and_events(self):
         d = deck_variant(lambda t: t.replace(
@@ -181,6 +188,16 @@ class V4ApiTests(V4Fixture):
         p.evaluate("deck.handleNavigationAction('next')"); p.wait_for_function("() => !deck.transitioning")
         self.assertEqual(self.active(p), 0)
         self.assertTrue(p.evaluate("document.body.classList.contains('rp-toc-open')"))
+
+    def test_toc_leaves_browser_keys_alone(self):
+        p = self.open("index.html#toc")
+        js = ("([key, ctrl]) => { const e = new KeyboardEvent('keydown', {key, ctrlKey: ctrl, metaKey: ctrl, "
+              "bubbles: true, cancelable: true}); document.activeElement.dispatchEvent(e); return e.defaultPrevented; }")
+        for key, ctrl in (("F5", False), ("r", True), ("l", True)):
+            self.assertFalse(p.evaluate(js, [key, ctrl]), key)
+        for key in ("Tab", "ArrowDown", "Escape"):
+            p.evaluate("deck.openToc()")
+            self.assertTrue(p.evaluate(js, [key, False]), key)
 
     def test_toc_escape_restores_focus(self):
         p = self.open("index.html#3")

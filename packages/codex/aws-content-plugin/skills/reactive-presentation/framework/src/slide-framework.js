@@ -1022,9 +1022,10 @@ class SlideFramework {
           const next = at < 0 ? (back ? rows.length - 1 : 0) : (at + (back ? -1 : 1) + rows.length) % rows.length;
           rows[next].focus({ preventScroll: true });
         }
-      } else if (!(e.key === 'Enter' || e.key === ' ') || at < 0) {
+      } else if ((e.key === 'Enter' || e.key === ' ') && at < 0) {
         e.preventDefault();
       }
+      // Other keys keep browser defaults (reload, address bar) but never reach deck listeners.
       e.stopImmediatePropagation();
     }, true);
   }
