@@ -24,12 +24,14 @@ REJECT = ["/_fw/4/remarp.js", "/_fw/4.0/../secret", "/_fw/4.0/./a.js", "/_fw/4.0
           "/_fw/4.0/%E0%A4%A", "/_fw/v4.0/a.js", "/_fw/4.0/", "/_fw/4.0/a b.js",
           "/_fw/4.0/a%20b.js",
           "/x%2e%2e/_fw/4.0/remarp.js", "/bad%ZZ/_fw/4.0/remarp.js", "/%C3%28/_fw/4.0/remarp.js",
-          "/a\\b/_fw/4.0/remarp.js"]
+          "/a\\b/_fw/4.0/remarp.js",
+          "/_fw/4.0%0a/remarp.js", "/_fw/4.0/remarp.js%0a", "/_fw/4.0/..%0a/x"]
 
 
-def get(url):
+def get(url, host=None):
+    req = urllib.request.Request(url, headers={"Host": host} if host else {})
     try:
-        with urllib.request.urlopen(url, timeout=10) as r:
+        with urllib.request.urlopen(req, timeout=10) as r:
             return r.status, r.read()
     except urllib.error.HTTPError as e:
         return e.code, e.read()
@@ -83,11 +85,46 @@ class ServerTests(unittest.TestCase):
             self.assertEqual(get(s.url + "assets/pixel.svg")[0], 200)
 
     def test_symlink_escape_is_404(self):
-        (self.fw / "4.0/leak.txt").symlink_to(self.tmp / "secret.txt")
+        try:
+            (self.fw / "4.0/leak.txt").symlink_to(self.tmp / "secret.txt")
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks unavailable")
         with DeckServer(self.deck, fw_root=self.fw) as s:
             code, body = get(s.url + "_fw/4.0/leak.txt")
             self.assertEqual(code, 404)
             self.assertNotEqual(body, b"SECRET")
+
+    def test_version_dir_symlink_out_of_fw_root_is_404(self):
+        outside = self.tmp / "outside"
+        outside.mkdir()
+        (outside / "remarp.js").write_bytes(b"OUTSIDE")
+        try:
+            (self.fw / "4.1").symlink_to(outside, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks unavailable")
+        with DeckServer(self.deck, fw_root=self.fw) as s:
+            code, body = get(s.url + "_fw/4.1/remarp.js")
+            self.assertEqual(code, 404)
+            self.assertNotEqual(body, b"OUTSIDE")
+
+    def test_host_header_check(self):
+        with DeckServer(self.deck, fw_root=self.fw) as s:
+            port = s.port
+            for path in ("index.html", "_fw/4.0/remarp.js"):
+                self.assertEqual(get(s.url + path, host="evil.example")[0], 403, path)
+                self.assertEqual(get(s.url + path, host="127.0.0.1")[0], 403, path)
+                self.assertEqual(get(s.url + path, host="localhost:%d" % port)[0], 200, path)
+                self.assertEqual(get(s.url + path, host="LocalHost:%d" % port)[0], 200, path)
+            self.assertEqual(get(s.url + "index.html")[0], 200)
+
+    def test_directory_listing_off_but_index_served(self):
+        (self.deck / "emptydir").mkdir()
+        with DeckServer(self.deck, fw_root=self.fw) as s:
+            self.assertEqual(get(s.url + "emptydir/")[0], 404)
+            self.assertEqual(get(s.url + "assets/")[0], 404)
+            code, body = get(s.url)
+            self.assertEqual(code, 200)
+            self.assertEqual(body, (self.deck / "index.html").read_bytes())
 
     def test_binds_loopback_only(self):
         with DeckServer(self.deck, fw_root=self.fw) as s:

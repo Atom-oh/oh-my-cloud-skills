@@ -37,19 +37,21 @@ def match_fw_path(raw_path: str) -> Optional[Tuple[str, str]]:
     if idx < 0:
         return None
     rest = segments[idx + 1:]
-    if len(rest) < 2 or not _VER.match(rest[0]):
+    if len(rest) < 2 or not _VER.fullmatch(rest[0]):
         return None
     files = rest[1:]
-    if any(s in (".", "..") or not _SEGMENT.match(s) for s in files):
+    if any(s in (".", "..") or not _SEGMENT.fullmatch(s) for s in files):
         return None
     return rest[0], "/".join(files)
 
 
 def _resolve_fw_file(fw_root: Path, ver: str, rel: str) -> Optional[Path]:
+    root = fw_root.resolve()
     base = (fw_root / ver).resolve()
     try:
         target = (base / rel).resolve()
         target.relative_to(base)
+        target.relative_to(root)
     except (ValueError, OSError):
         return None
     return target if target.is_file() else None
@@ -59,6 +61,28 @@ def _make_handler(deck_dir: Path, fw_root: Path):
     class Handler(SimpleHTTPRequestHandler):
         def log_message(self, *args):
             pass
+
+        def _host_ok(self) -> bool:
+            host = (self.headers.get("Host") or "").lower()
+            port = self.server.server_address[1]
+            return host in (f"127.0.0.1:{port}", f"localhost:{port}")
+
+        # Reject foreign Host headers first (DNS rebinding) for fw and deck paths alike.
+        def do_GET(self):
+            if self._host_ok():
+                super().do_GET()
+            else:
+                self.send_error(403, "Forbidden host")
+
+        def do_HEAD(self):
+            if self._host_ok():
+                super().do_HEAD()
+            else:
+                self.send_error(403, "Forbidden host")
+
+        def list_directory(self, path):
+            self.send_error(404, "File not found")
+            return None
 
         def translate_path(self, path):
             m = match_fw_path(path)
