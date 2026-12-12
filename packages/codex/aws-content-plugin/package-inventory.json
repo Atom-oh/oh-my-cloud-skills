@@ -17552,7 +17552,7 @@
       "executable": false
     },
     "skills/reactive-presentation/scripts/remarp_deck.py": {
-      "sha256": "6e457b2be2d9f179298954e0892bd24bdad2228e833105a623ff6209c973a189",
+      "sha256": "d88cb990992426a06aceb19ee18c0eefed9b171c501c950d41004c781a5a9d29",
       "executable": false
     },
     "skills/reactive-presentation/scripts/remarp_studio.py": {
@@ -17568,7 +17568,7 @@
       "executable": false
     },
     "skills/reactive-presentation/scripts/rp_ids.py": {
-      "sha256": "5d2d515b5d7a796fd851044c6be99fb72ab71a1ba9c0ad23b50be76c47ba8f77",
+      "sha256": "445fedaa04613f53a6fcb250b0e0401491dd1ee745b89c8868ecb68bb7839aea",
       "executable": false
     },
     "skills/reactive-presentation/scripts/rp_serve.py": {

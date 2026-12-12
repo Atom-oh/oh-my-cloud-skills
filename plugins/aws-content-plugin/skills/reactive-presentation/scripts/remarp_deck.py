@@ -7,9 +7,14 @@
 from __future__ import annotations
 
 import argparse
+import os
+import re
+import stat
 import sys
+import tempfile
 import time
 from pathlib import Path
+from typing import Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rp_html  # noqa: E402
@@ -32,16 +37,52 @@ def cmd_serve(args: argparse.Namespace) -> int:
     return 0
 
 
+VER_RE = re.compile(r"[0-9]+\.[0-9]+")
+
+
+def _read_text(path: Path, what: str) -> Optional[str]:
+    """File text with line endings kept, or None after printing why it cannot be read."""
+    try:
+        with open(path, encoding="utf-8", newline="") as f:
+            return f.read()
+    except UnicodeDecodeError as e:
+        print(f"error: {what} {path} is not UTF-8: {e}", file=sys.stderr)
+    except OSError as e:
+        print(f"error: cannot read {what} {path}: {e.strerror or e}", file=sys.stderr)
+    return None
+
+
+def _write_atomically(path: Path, text: str) -> None:
+    """Replace path with text through a sibling temp file, keeping the file mode."""
+    mode = stat.S_IMODE(os.stat(path).st_mode)
+    fd, tmp = tempfile.mkstemp(prefix="." + path.name + ".", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def cmd_ids(args: argparse.Namespace) -> int:
     index = Path(args.deck_dir) / "index.html"
     if not index.is_file():
         print(f"error: no index.html in {args.deck_dir}", file=sys.stderr)
         return 2
-    with open(index, encoding="utf-8", newline="") as f:
-        text = f.read()
+    text = _read_text(index, "deck")
+    if text is None:
+        return 2
     ver = next((e.attrs.get("data-rp-fw") for e in rp_html.scan(text) if e.tag == "html"), None)
     if not ver:
         print("error: <html> has no data-rp-fw", file=sys.stderr)
+        return 2
+    if not VER_RE.fullmatch(ver):
+        print(f"error: <html data-rp-fw={ver!r}> must be <major>.<minor>", file=sys.stderr)
         return 2
     try:
         contract = rp_html.load_contract(args.fw_root, ver)
@@ -50,15 +91,20 @@ def cmd_ids(args: argparse.Namespace) -> int:
         return 2
     base = None
     if args.base:
-        with open(args.base, encoding="utf-8", newline="") as f:
-            base = f.read()
+        base = _read_text(args.base, "--base")
+        if base is None:
+            return 2
     try:
         out, changes = rp_ids.fill_ids(text, contract, base=base)
     except rp_ids.AmbiguousDuplicate as e:
         print(f"error: {e}", file=sys.stderr)
         for c in e.candidates:
             print(f"  candidate {c}")
-        print("pass --base <previous index.html> to decide which one keeps the ID")
+        if args.base:
+            print("the supplied --base was inconclusive: it matches none or several of the candidates")
+        else:
+            print("pass --base <previous index.html> to decide which one keeps the ID")
+        print(f"or delete data-rp-id=\"{e.id}\" from the copy that should get a new ID and run ids again")
         return 3
     for c in changes:
         print(c)
@@ -66,8 +112,7 @@ def cmd_ids(args: argparse.Namespace) -> int:
         return 0
     if args.check:
         return 1
-    with open(index, "w", encoding="utf-8", newline="") as f:
-        f.write(out)
+    _write_atomically(index, out)
     return 0
 
 

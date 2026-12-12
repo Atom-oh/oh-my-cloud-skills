@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -156,6 +158,68 @@ class IdsTests(unittest.TestCase):
         twin = FIXTURE_TEXT[:m.end()] + m.group(0) + FIXTURE_TEXT[m.end():]
         with self.assertRaises(AmbiguousDuplicate):
             fill_ids(twin, C, base=FIXTURE_TEXT)
+
+    def test_displayed_id_text_is_not_blanked(self):
+        orig = '<p data-rp-id="p0aa">예: data-rp-id="x1yy"</p>'
+        copy = '<p data-rp-id="p0aa">예: data-rp-id="z9qq"</p>'
+        base = wrap(orig)
+        out, ch = fill_ids(wrap(orig + copy), C, base=base)
+        self.assertIn(orig, out)
+        self.assertNotIn(copy, out)
+        self.assertEqual(len(ch), 1)
+
+    def test_cli_input_errors_exit_2(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = copy_deck(tmp)
+            r = run_cli("ids", d, "--base", Path(tmp) / "missing.html")
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertIn(b"missing.html", r.stderr)
+            self.assertNotIn(b"Traceback", r.stderr)
+            bad = Path(tmp) / "bad.html"
+            bad.write_bytes(b"\xff\xfe<html>")
+            r = run_cli("ids", d, "--base", bad)
+            self.assertEqual((r.returncode, b"Traceback" in r.stderr), (2, False), r.stderr)
+            (d / "index.html").write_bytes(b"\xff" + (d / "index.html").read_bytes())
+            r = run_cli("ids", d)
+            self.assertEqual((r.returncode, b"Traceback" in r.stderr), (2, False), r.stderr)
+
+    def test_cli_rejects_a_bad_framework_version(self):
+        for ver in ("../4.0", "4.0/..", "4", "v4.0", "4.0\n"):
+            with self.subTest(ver=ver), tempfile.TemporaryDirectory() as tmp:
+                d = copy_deck(tmp)
+                wr(d / "index.html", rd(d / "index.html").replace('data-rp-fw="4.0"', f'data-rp-fw="{ver}"', 1))
+                r = run_cli("ids", d)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn(b"data-rp-fw", r.stderr)
+
+    def test_cli_writes_atomically_and_keeps_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = copy_deck(tmp)
+            p = d / "index.html"
+            wr(p, rd(p).replace(' data-rp-id="h2aa"', '', 1))
+            os.chmod(p, 0o640)
+            before = os.stat(p).st_ino
+            self.assertEqual(run_cli("ids", d).returncode, 0)
+            st = os.stat(p)
+            self.assertNotEqual(st.st_ino, before)                    # replaced, not rewritten in place
+            self.assertEqual(stat.S_IMODE(st.st_mode), 0o640)
+            self.assertEqual(sorted(x.name for x in d.iterdir()), sorted(x.name for x in FIXTURE.iterdir()))
+
+    def test_cli_ambiguous_hints(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = copy_deck(tmp)
+            m = CARD_RE.search(FIXTURE_TEXT)
+            wr(d / "index.html", FIXTURE_TEXT[:m.end()] + m.group(0) + FIXTURE_TEXT[m.end():])
+            plain = run_cli("ids", d)
+            self.assertEqual(plain.returncode, 3)
+            out = (plain.stdout + plain.stderr).decode()
+            self.assertIn("--base", out)
+            self.assertIn("delete", out)
+            based = run_cli("ids", d, "--base", FIXTURE / "index.html")
+            self.assertEqual(based.returncode, 3)
+            out = (based.stdout + based.stderr).decode()
+            self.assertIn("supplied --base was inconclusive", out)
+            self.assertIn("delete", out)
 
     def test_cli_check(self):
         with tempfile.TemporaryDirectory() as tmp:

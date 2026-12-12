@@ -14,7 +14,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rp_html  # noqa: E402
 
 _ATTR = re.compile(r'''([^\s"'<>/=]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+))?''')
-_ID_VALUE = re.compile(r'''data-rp-id\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]*)''', re.I)
 
 
 class AmbiguousDuplicate(Exception):
@@ -40,9 +39,26 @@ def _id_attr_span(text: str, el: rp_html.Element) -> Tuple[int, int]:
     raise ValueError("data-rp-id attribute not found")
 
 
-def _blanked(text: str, el: rp_html.Element) -> str:
+def _blanked(text: str, els: List[rp_html.Element], i: int) -> str:
+    """els[i]'s source with every real data-rp-id attribute in its subtree set to "".
+
+    Only attributes the scanner saw are blanked: ID-looking text in content stays.
+    """
+    el = els[i]
     end = el.end if el.end is not None else len(text)
-    return _ID_VALUE.sub('data-rp-id=""', text[el.start:end])
+    spans = []
+    for e in els[i:]:                                # document order: the subtree is a prefix
+        if e.start >= end:
+            break
+        if "data-rp-id" in e.attrs:
+            spans.append(_id_attr_span(text, e))
+    out, last = [], el.start
+    for s, t in spans:
+        out.append(text[last:s])
+        out.append('data-rp-id=""')
+        last = t
+    out.append(text[last:end])
+    return "".join(out)
 
 
 def _in_template(els: List[rp_html.Element], i: int) -> bool:
@@ -95,8 +111,8 @@ def fill_ids(text: str, contract: dict, base: Optional[str] = None) -> Tuple[str
         inside = [i for i in idxs if _has_ancestor_in(els, i, copies)]
         cands = [i for i in idxs if i not in inside]
         if len(cands) > 1:
-            wanted = {_blanked(base, b) for b in base_els if b.id == rid}
-            keep = [i for i in cands if _blanked(text, els[i]) in wanted]
+            wanted = {_blanked(base, base_els, j) for j, b in enumerate(base_els) if b.id == rid}
+            keep = [i for i in cands if _blanked(text, els, i) in wanted]
             if len(keep) != 1:
                 raise AmbiguousDuplicate(rid, [_candidate(text, els[i]) for i in cands])
             cands = keep
