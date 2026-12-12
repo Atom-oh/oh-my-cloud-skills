@@ -23,7 +23,12 @@ class SlideFramework {
     this.logoDarkSrc = null;
     this.presenterNotes = {};
     this.presenterView = null;
-    this.slideActions = {};  // Task 4 replaces this with Remarp.onSlide bindings.
+    // Remarp.onSlide handlers keyed by slide element, so they follow the slide when it moves.
+    this.slideScripts = new WeakMap();
+    this.enteredSlide = null;
+    // #toc table of contents and timeline.
+    this.toc = null;
+    this.tocOpen = false;
     this.pagination = false;
     this.modules = new Set();
     // Pen mode options (deck-pen.js).
@@ -103,6 +108,9 @@ class SlideFramework {
     this.readConfig();
     // Before createSidebar() copies slide markup.
     this.harvestNotes();
+    if (window.Remarp && typeof window.Remarp._takePending === 'function') {
+      window.Remarp._takePending().forEach(r => this.bindSlideScript(r.target, r.handlers));
+    }
 
     // Read theme config
     if (window.__remarpTheme) {
@@ -133,9 +141,9 @@ class SlideFramework {
     this.bindKeys();
     this.bindTouch();
     this.bindStepClicks();
-    this.handleHash();
-    // Without an explicit #hash, never open on a hidden slide.
-    if (!window.location.hash && this.isHidden(this.currentSlide)) {
+    const address = this.resolveAddress();
+    // Without an explicit address, never open on a hidden slide.
+    if (!address.explicit && this.isHidden(this.currentSlide)) {
       const first = this.nextVisibleIndex(-1, 1);
       if (first !== -1) this.currentSlide = first;
     }
@@ -145,6 +153,8 @@ class SlideFramework {
     this.positionNavHint();
     this.initFragments(this.currentSlide);
     this.applyHiddenState();
+    // Before showSlide, which would otherwise replace #toc with the slide number.
+    if (address.toc) this.openToc();
     this.showSlide(this.currentSlide, false);
     if (window.ReactiveFit) {
       window.ReactiveFit.fitAll();
@@ -613,6 +623,13 @@ class SlideFramework {
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' ||
           (e.target && e.target.isContentEditable) ||
           document.body.classList.contains('rp-search-open')) return;
+      if (this.tocOpen) {
+        if (e.key === 'Escape' && !e.repeat) {
+          e.preventDefault();
+          this.closeToc();
+        }
+        return;
+      }
 
       const action = this.getKeyAction(e.key, e.code);
       if (!action) return;
@@ -667,7 +684,7 @@ class SlideFramework {
   }
 
   // Shared by deck and presenter keyboards so steps and fragments stay in sync.
-  // A slide action changed animation state. If the browser is not delivering frames to this
+  // A slide-script step changed animation state. If the browser is not delivering frames to this
   // window (it is behind the presenter window), the next frame may not come, so draw now.
   redrawAnimations() {
     if (typeof AnimationLoop !== 'undefined' && AnimationLoop.redrawAll) AnimationLoop.redrawAll();
@@ -675,7 +692,7 @@ class SlideFramework {
 
   // rp:stepchange: a press (or a scene-internal click) changed the step shown on a slide.
   // Scenes that advance themselves call notifyStepChange(); the framework emits it for
-  // fragments, tabs/compare, canvas steps and slide actions.
+  // fragments, tabs/compare, canvas steps and slide-script steps.
   notifyStepChange(index = this.currentSlide) { this._emitStepChange(index); }
 
   _emitStepChange(index) {
@@ -692,24 +709,30 @@ class SlideFramework {
         if (this.overviewMode) return;
         if (!this.revealPrevFragment()) this.prev();
         break;
-      case 'down':
-        if (this.slideActions[this.currentSlide] && this.slideActions[this.currentSlide].down) {
-          const result = this.slideActions[this.currentSlide].down();
+      case 'down': {
+        const slide = this.slides[this.currentSlide];
+        const steps = this.slideSteps(slide);
+        if (steps && typeof steps.down === 'function') {
+          const result = steps.down(slide);
           if (result === false) this.next();
           else { this.redrawAnimations(); this._emitStepChange(this.currentSlide); }
         } else if (!this.cycleInteractive(1)) {
           if (!this.revealNextFragment()) this.next();
         }
         break;
-      case 'up':
-        if (this.slideActions[this.currentSlide] && this.slideActions[this.currentSlide].up) {
-          const result = this.slideActions[this.currentSlide].up();
+      }
+      case 'up': {
+        const slide = this.slides[this.currentSlide];
+        const steps = this.slideSteps(slide);
+        if (steps && typeof steps.up === 'function') {
+          const result = steps.up(slide);
           if (result === false) this.prev();
           else { this.redrawAnimations(); this._emitStepChange(this.currentSlide); }
         } else if (!this.cycleInteractive(-1)) {
           if (!this.revealPrevFragment()) this.prev();
         }
         break;
+      }
       case 'first': {
         const i = this.nextVisibleIndex(-1, 1);
         this.goTo(i === -1 ? 0 : i);
@@ -756,14 +779,185 @@ class SlideFramework {
     }, { passive: true });
   }
 
-  handleHash() {
-    const hash = window.location.hash;
-    if (hash) {
-      const num = parseInt(hash.replace('#', ''), 10);
-      if (!isNaN(num) && num >= 1 && num <= this.totalSlides) {
-        this.currentSlide = num - 1;
+  // --- Slide scripts (Remarp.onSlide) -------------------------------------
+  // target: a <script> inside the slide, or the slide itself.
+  bindSlideScript(target, handlers) {
+    const slide = target && target.closest ? target.closest('.slide') : null;
+    if (!slide || this.slides.indexOf(slide) < 0) {
+      console.warn('Remarp.onSlide: target is not inside a slide');
+      return;
+    }
+    this.slideScripts.set(slide, handlers || {});
+    // Bound after this slide was entered (a script added at runtime): enter it now.
+    if (slide === this.enteredSlide) this._runSlideHook(slide, 'enter');
+  }
+
+  slideSteps(slide) {
+    const handlers = slide ? this.slideScripts.get(slide) : null;
+    return handlers && handlers.steps ? handlers.steps : null;
+  }
+
+  // A throwing enter/leave is reported but never leaves a slide change half done.
+  _runSlideHook(slide, name) {
+    const handlers = slide ? this.slideScripts.get(slide) : null;
+    if (!handlers || typeof handlers[name] !== 'function') return;
+    try { handlers[name](slide); } catch (e) {
+      if (typeof reportError === 'function') reportError(e); else console.error(e);
+    }
+  }
+
+  _enterSlide(slide) {
+    if (slide === this.enteredSlide) return;
+    const left = this.enteredSlide;
+    this.enteredSlide = slide;
+    if (left) this._runSlideHook(left, 'leave');
+    this._runSlideHook(slide, 'enter');
+  }
+
+  // --- Addresses -------------------------------------------------------------
+  // Block of a slide: its .rp-block wrapper, else the slide's own data-block (converted decks).
+  slideBlock(slide) {
+    const el = slide.closest('.rp-block');
+    if (el) {
+      return { key: el, name: el.dataset.rpBlock || '', title: el.dataset.rpTitle || el.dataset.rpBlock || '',
+        minutes: parseInt(el.dataset.rpMinutes, 10) };
+    }
+    const name = slide.dataset.block || '';
+    return { key: name || null, name: name, title: slide.dataset.blockTitle || name, minutes: NaN };
+  }
+
+  // Consecutive runs of slides per block: { key, name, title, minutes, first, count }.
+  blockRuns() {
+    const runs = [];
+    this.slides.forEach((slide, index) => {
+      const b = this.slideBlock(slide);
+      const last = runs[runs.length - 1];
+      if (last && last.key === b.key) { last.count++; return; }
+      runs.push(Object.assign(b, { first: index, count: 1 }));
+    });
+    return runs;
+  }
+
+  // #<n> (1-based), #<data-rp-id>, #toc, ?b=<block> (its first slide), ?b=<block>#<n> (its n-th).
+  // ?b= is rewritten once to #<global n>; an unknown block, number or ID opens slide 1 with one warning.
+  resolveAddress() {
+    const params = new URLSearchParams(window.location.search);
+    const blockName = params.get('b');
+    let ref = window.location.hash.replace(/^#/, '');
+    try { ref = decodeURIComponent(ref); } catch (e) { /* keep it raw: it will not match */ }
+    const toc = ref === 'toc';
+    if (toc) ref = '';
+    let pool = this.slides;
+    let known = true;
+    if (blockName !== null) {
+      pool = this.slides.filter(s => this.slideBlock(s).name === blockName);
+      known = pool.length > 0;
+    }
+    let index = known ? this.slides.indexOf(pool[0]) : 0;
+    if (known && ref) {
+      if (/^[0-9]+$/.test(ref)) {
+        const n = Number(ref);
+        known = n >= 1 && n <= pool.length;
+        if (known) index = this.slides.indexOf(pool[n - 1]);
+      } else {
+        index = this.slides.findIndex(s => s.dataset.rpId === ref);
+        known = index >= 0;
       }
     }
+    if (!known) {
+      console.warn('Remarp: unknown address "' + window.location.search + window.location.hash + '", opening slide 1');
+      index = 0;
+    }
+    this.currentSlide = index;
+    if (blockName !== null) {
+      params.delete('b');
+      const query = params.toString();
+      const url = window.location.pathname + (query ? '?' + query : '') + '#' + (toc ? 'toc' : index + 1);
+      try { history.replaceState(history.state, '', url); } catch (e) { /* opaque origin: keep the URL */ }
+    }
+    return { explicit: known && (blockName !== null || ref !== ''), toc: toc };
+  }
+
+  // --- Table of contents and timeline (#toc) --------------------------------
+  buildToc() {
+    const ko = (document.documentElement.lang || '').toLowerCase().startsWith('ko');
+    const mins = m => (ko ? m + '분' : m + ' min');
+    const clock = m => Math.floor(m / 60) + ':' + String(m % 60).padStart(2, '0');
+    const make = (tag, cls, text) => {
+      const el = document.createElement(tag);
+      if (cls) el.className = cls;
+      if (text !== undefined) el.textContent = text;
+      return el;
+    };
+    const root = make('div', 'rp-toc rp-overlay-ui');
+    if (document.documentElement.lang) root.lang = document.documentElement.lang;
+    root.setAttribute('role', 'dialog');
+    root.setAttribute('aria-modal', 'true');
+    root.setAttribute('aria-label', ko ? '목차' : 'Contents');
+    const dialog = make('div', 'rp-toc-dialog');
+    dialog.appendChild(make('div', 'rp-toc-title', document.title || (ko ? '목차' : 'Contents')));
+    const list = make('ol', 'rp-toc-list');
+    let start = 0;
+    let timed = false;
+    this.blockRuns().forEach((run, i) => {
+      const item = make('li');
+      const btn = make('button', 'rp-toc-block');
+      btn.type = 'button';
+      btn.dataset.index = String(run.first);
+      btn.appendChild(make('span', 'rp-toc-number', String(i + 1).padStart(2, '0')));
+      btn.appendChild(make('span', 'rp-toc-block-title', run.title || document.title));
+      if (Number.isFinite(run.minutes) && run.minutes >= 0) {
+        timed = true;
+        btn.appendChild(make('span', 'rp-toc-time', clock(start) + ' - ' + clock(start + run.minutes)));
+        btn.appendChild(make('span', 'rp-toc-minutes', mins(run.minutes)));
+        start += run.minutes;
+      }
+      btn.addEventListener('click', () => {
+        this.closeToc();
+        this.goTo(run.first);
+      });
+      item.appendChild(btn);
+      list.appendChild(item);
+    });
+    dialog.appendChild(list);
+    if (timed) dialog.appendChild(make('div', 'rp-toc-total', (ko ? '합계 ' : 'Total ') + mins(start)));
+    root.appendChild(dialog);
+    root.addEventListener('click', e => { if (e.target === root) this.closeToc(); });
+    document.body.appendChild(root);
+    return root;
+  }
+
+  openToc() {
+    if (!this.toc) this.toc = this.buildToc();
+    const deck = this.getDeck();
+    const active = this.slides[this.currentSlide];
+    // Same rule as the overlay modules: follow the current slide's theme.
+    const dark = !!active && (active.classList.contains('theme-dark') ||
+      (!!deck && deck.classList.contains('theme-dark') && !active.classList.contains('theme-light')));
+    this.toc.classList.toggle('theme-dark', dark);
+    this.toc.classList.toggle('theme-light', !dark);
+    let current = null;
+    const runs = this.blockRuns();
+    this.toc.querySelectorAll('.rp-toc-block').forEach(btn => {
+      const first = Number(btn.dataset.index);
+      const run = runs.find(r => r.first === first);
+      const here = !!run && this.currentSlide >= run.first && this.currentSlide < run.first + run.count;
+      btn.classList.toggle('is-current', here);
+      if (here) current = btn;
+    });
+    this.tocOpen = true;
+    document.body.classList.add('rp-toc-open');
+    if (window.location.hash !== '#toc') window.location.hash = 'toc';
+    const focus = current || this.toc.querySelector('.rp-toc-block');
+    if (focus) focus.focus({ preventScroll: true });
+  }
+
+  closeToc() {
+    if (!this.tocOpen) return;
+    this.tocOpen = false;
+    document.body.classList.remove('rp-toc-open');
+    if (this.toc && this.toc.contains(document.activeElement)) document.activeElement.blur();
+    window.location.hash = this.currentSlide + 1;
   }
 
   showSlide(index, animate = true) {
@@ -820,7 +1014,9 @@ class SlideFramework {
     if (this.sidebar) this.updateSidebarHighlight(index);
     this.updateFooterVisibility(next);
     this.updateRefs(next);
-    window.location.hash = index + 1;
+    this._enterSlide(next);
+    // An open table of contents keeps #toc; closing it writes the slide number.
+    if (!this.tocOpen) window.location.hash = index + 1;
     document.dispatchEvent(new CustomEvent('rp:slidechange', { detail: { index: index } }));
 
     // Sync with presenter view
@@ -900,9 +1096,11 @@ class SlideFramework {
     return -1;
   }
 
-  slideId(index) {
+  // Key for per-viewer overrides: the slide's ID when it has one, so overrides follow the slide.
+  slideId(indexOrSlide) {
+    const index = typeof indexOrSlide === 'number' ? indexOrSlide : this.slides.indexOf(indexOrSlide);
     const slide = this.slides[index];
-    return (slide && slide.dataset.remarpId) || String(index);
+    return (slide && (slide.dataset.rpId || slide.dataset.remarpId)) || String(index);
   }
 
   isHidden(index) {
@@ -1064,7 +1262,7 @@ class SlideFramework {
   }
 
   // Single lookup for "how many presses are left on this slide". Follows the order
-  // handleNavigationAction('down') really uses: registered slide action, then tabs/compare/
+  // handleNavigationAction('down') really uses: slide-script steps (Remarp.onSlide), then tabs/compare/
   // __canvasStep (cycleInteractive), then fragments. Reports the phase Down acts on now.
   // Read-only: never changes currentSlide or reveals anything.
   getStepInfo(index = this.currentSlide) {
@@ -1072,11 +1270,11 @@ class SlideFramework {
     const slide = this.slides[index];
     if (!slide) return none;
 
-    const action = this.slideActions[index];
-    if (action && action.down) {
+    const steps = this.slideSteps(slide);
+    if (steps && typeof steps.down === 'function') {
       let st = null;
-      if (typeof action.state === 'function') {
-        try { st = action.state(); } catch (e) { st = null; }
+      if (typeof steps.state === 'function') {
+        try { st = steps.state(slide); } catch (e) { st = null; }
       }
       if (st && Number.isFinite(st.cur) && Number.isFinite(st.total) && st.total >= 1) {
         return { kind: 'action', cur: st.cur, total: st.total, more: st.cur < st.total };

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import atexit
+import os
 import re
 import shutil
 import sys
@@ -20,6 +21,21 @@ from rp_serve import DeckServer  # noqa: E402
 
 # Only true when deck-pen's initDeck ran: the canvas is created there and nowhere else.
 PEN_ACTIVE_JS = "!!document.querySelector('#rp-pen-canvas')"
+
+# Page globals, installed before every document so they survive reloads. They go through
+# the framework's own hidden-slide methods, addressed by data-rp-id.
+HIDDEN_BY_ID_JS = """
+window.HIDE_BY_ID = function (id) {
+  const i = deck.slides.findIndex(s => s.dataset.rpId === id);
+  if (i < 0) throw new Error('no slide ' + id);
+  deck.setHidden(i, true);
+};
+window.IS_HIDDEN_BY_ID = function (id) {
+  const i = deck.slides.findIndex(s => s.dataset.rpId === id);
+  if (i < 0) throw new Error('no slide ' + id);
+  return deck.isHidden(i);
+};
+"""
 
 
 def _load_playwright():
@@ -76,6 +92,7 @@ class V4Fixture(unittest.TestCase):
         self.addCleanup(self.ctx.close)
         # Hermetic: the theme's remote font imports never leave the machine.
         self.ctx.route(re.compile(r"^https?://(?!127\.0\.0\.1[:/])"), lambda route: route.abort())
+        self.ctx.add_init_script(HIDDEN_BY_ID_JS)
 
     # --- serving and pages -------------------------------------------------
     def serve(self, deck_dir) -> str:
@@ -140,4 +157,101 @@ def with_modules(mods: str) -> Path:
         raise AssertionError("fixture has no data-rp-modules attribute")
     with open(index, "w", encoding="utf-8", newline="") as f:
         f.write(text)
+    return dest
+
+
+# --- deck file rewriting -----------------------------------------------------
+_TAG = re.compile(r"<!--.*?-->|<(/?)([A-Za-z][A-Za-z0-9-]*)\b[^>]*?(/?)>", re.S)
+_CLASS = re.compile(r"""\bclass\s*=\s*(?:"([^"]*)"|'([^']*)')""")
+_VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
+
+
+def _has_class(open_tag: str, name: str) -> bool:
+    m = _CLASS.search(open_tag)
+    return bool(m) and name in (m.group(1) or m.group(2) or "").split()
+
+
+def _slides(text: str):
+    """Sorted (start, end) of every element whose class list contains `slide`."""
+    out, stack, i = [], [], 0
+    while True:
+        m = _TAG.search(text, i)
+        if not m:
+            return sorted(out)
+        i = m.end()
+        if m.group(2) is None:
+            continue                                   # comment
+        closing, tag = m.group(1), m.group(2).lower()
+        if closing:
+            while stack:
+                top_tag, top_start, is_slide = stack.pop()
+                if top_tag == tag:
+                    if is_slide:
+                        out.append((top_start, m.end()))
+                    break
+        elif tag in ("script", "style"):
+            close = text.lower().find("</" + tag, i)
+            stack.append((tag, m.start(), False))
+            i = len(text) if close < 0 else close
+        elif not m.group(3) and tag not in _VOID:
+            stack.append((tag, m.start(), _has_class(m.group(0), "slide")))
+
+
+def _line_span(text: str, start: int, end: int):
+    """Widen [start, end) to whole lines: leading indentation and the trailing newline."""
+    ls = text.rfind("\n", 0, start) + 1
+    if text[ls:start].strip():
+        ls = start
+    le = end
+    if text.startswith("\r\n", le):
+        le += 2
+    elif text.startswith("\n", le):
+        le += 1
+    return ls, le
+
+
+def move_step_slide(deck_dir, to_index: int) -> None:
+    """Move the slide carrying the inline Remarp.onSlide script so its global index is to_index.
+
+    Rewrites deck_dir/index.html in place. The slide joins the block that owns that position:
+    before the slide now there, or at the end of the last block.
+    """
+    index = Path(deck_dir) / "index.html"
+    before = os.stat(index).st_mtime
+    with open(index, encoding="utf-8", newline="") as f:
+        text = f.read()
+    step = [s for s in _slides(text) if "Remarp.onSlide" in text[s[0]:s[1]]]
+    if len(step) != 1:
+        raise AssertionError(f"expected one scripted slide, found {len(step)}")
+    ls, le = _line_span(text, *step[0])
+    moved = text[ls:le]
+    if not moved.endswith("\n"):
+        moved += "\r\n" if "\r\n" in text else "\n"
+    rest = text[:ls] + text[le:]
+    slides = _slides(rest)
+    if not 0 <= to_index <= len(slides):
+        raise AssertionError(f"to_index {to_index} outside 0..{len(slides)}")
+    at = (_line_span(rest, *slides[to_index])[0] if to_index < len(slides)
+          else _line_span(rest, *slides[-1])[1])
+    with open(index, "w", encoding="utf-8", newline="") as f:
+        f.write(rest[:at] + moved + rest[at:])
+    # The server answers If-Modified-Since in whole seconds; a reload must never get a 304.
+    stamp = max(os.stat(index).st_mtime, before + 1.0)
+    os.utime(index, (stamp, stamp))
+
+
+def deck_variant(edit) -> Path:
+    """A temp copy of the basic fixture whose index.html text is edit(text)."""
+    dest = Path(tempfile.mkdtemp(prefix="rp-v4-var-"))
+    atexit.register(shutil.rmtree, dest, ignore_errors=True)
+    shutil.rmtree(dest)
+    shutil.copytree(FIXTURE, dest)
+    index = dest / "index.html"
+    with open(index, encoding="utf-8", newline="") as f:
+        text = f.read()
+    new = edit(text)
+    if new == text:
+        raise AssertionError("deck_variant edit changed nothing")
+    with open(index, "w", encoding="utf-8", newline="") as f:
+        f.write(new)
     return dest

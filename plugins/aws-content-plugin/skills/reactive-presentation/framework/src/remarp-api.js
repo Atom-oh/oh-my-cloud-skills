@@ -37,8 +37,11 @@
     deck: null,
 
     // target: the slide-script's <script> (document.currentScript) or the slide element.
+    // handlers: { enter(slide), leave(slide), steps: { down(slide), up(slide), state(slide) } }.
     onSlide(target, handlers) {
-      pending.push({ target: target, handlers: handlers || {} });
+      const fw = api.deck;
+      if (fw && fw.initialized) fw.bindSlideScript(target, handlers || {});
+      else pending.push({ target: target, handlers: handlers || {} });
     },
 
     // Internal: registrations not yet bound; SlideFramework.init takes them all.
