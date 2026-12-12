@@ -1,2 +1,3 @@
 .fixture-note { margin-top: var(--space-4, 1rem); }
 .fixture-step-out { font-size: var(--text-lg); }
+.slide-body img { align-self: flex-start; width: var(--space-4); height: var(--space-4); }

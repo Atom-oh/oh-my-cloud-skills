@@ -46,6 +46,7 @@ import urllib.parse
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import rp_html  # noqa: E402
 import rp_serve  # noqa: E402
 
 # --- page-side helpers -------------------------------------------------------
@@ -575,7 +576,10 @@ def discover(target: Path):
         if f.name == 'toc.html':
             continue
         text = f.read_text(encoding='utf-8', errors='ignore')
-        if 'new SlideFramework(' in text:
+        elements = rp_html.scan(text)
+        if rp_html.is_stub(elements):
+            continue  # a redirect left at an old per-block URL
+        if 'new SlideFramework(' in text or rp_html.deck_format(elements) == '1':
             blocks.append(f.name)
     return target, blocks
 
