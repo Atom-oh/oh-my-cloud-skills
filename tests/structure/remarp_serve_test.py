@@ -25,7 +25,8 @@ REJECT = ["/_fw/4/remarp.js", "/_fw/4.0/../secret", "/_fw/4.0/./a.js", "/_fw/4.0
           "/_fw/4.0/a%20b.js",
           "/x%2e%2e/_fw/4.0/remarp.js", "/bad%ZZ/_fw/4.0/remarp.js", "/%C3%28/_fw/4.0/remarp.js",
           "/a\\b/_fw/4.0/remarp.js",
-          "/_fw/4.0%0a/remarp.js", "/_fw/4.0/remarp.js%0a", "/_fw/4.0/..%0a/x"]
+          "/_fw/4.0%0a/remarp.js", "/_fw/4.0/remarp.js%0a", "/_fw/4.0/..%0a/x",
+          "/_fw/4.0/remarp.js#frag"]                                  # only "?" is stripped
 
 
 def get(url, host=None):
@@ -106,6 +107,28 @@ class ServerTests(unittest.TestCase):
             code, body = get(s.url + "_fw/4.1/remarp.js")
             self.assertEqual(code, 404)
             self.assertNotEqual(body, b"OUTSIDE")
+
+    def _link(self, link: Path, target: Path, is_dir=False):
+        try:
+            link.symlink_to(target, target_is_directory=is_dir)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks unavailable")
+
+    def test_deck_symlink_out_of_deck_root_is_404(self):
+        outside = self.tmp / "outside"
+        outside.mkdir()
+        (outside / "index.html").write_bytes(b"OUTSIDE-INDEX")
+        self._link(self.deck / "leak.txt", self.tmp / "secret.txt")
+        self._link(self.deck / "outdir", outside, is_dir=True)
+        (self.deck / "sub").mkdir()
+        self._link(self.deck / "sub/index.html", outside / "index.html")
+        self._link(self.deck / "inside.svg", self.deck / "assets/pixel.svg")
+        with DeckServer(self.deck, fw_root=self.fw) as s:
+            for path in ("leak.txt", "outdir/index.html", "outdir/", "outdir", "sub/", "sub/index.html"):
+                code, body = get(s.url + path)
+                self.assertEqual(code, 404, path)
+                self.assertNotIn(body, (b"SECRET", b"OUTSIDE-INDEX"), path)
+            self.assertEqual(get(s.url + "inside.svg"), (200, (self.deck / "assets/pixel.svg").read_bytes()))
 
     def test_host_header_check(self):
         with DeckServer(self.deck, fw_root=self.fw) as s:

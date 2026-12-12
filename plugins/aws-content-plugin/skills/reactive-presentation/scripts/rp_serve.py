@@ -23,7 +23,7 @@ _SEGMENT = re.compile(r"^[A-Za-z0-9._-]+$")
 
 def match_fw_path(raw_path: str) -> Optional[Tuple[str, str]]:
     """Return (ver, file) when the raw request path addresses the shared framework, else None."""
-    raw = raw_path.split("?", 1)[0].split("#", 1)[0]
+    raw = raw_path.split("?", 1)[0]                   # the query only: "#" is not special in a request path
     if "\\" in raw or _BAD_ESCAPE.search(raw) or _FORBIDDEN_ESCAPE.search(raw):
         return None
     try:
@@ -57,7 +57,26 @@ def _resolve_fw_file(fw_root: Path, ver: str, rel: str) -> Optional[Path]:
     return target if target.is_file() else None
 
 
+def _inside_deck(root: Path, local: str) -> bool:
+    """True when `local` (and, for a directory, the index page it would serve) resolves inside root."""
+    try:
+        target = Path(local).resolve()
+        target.relative_to(root)
+        if target.is_dir():
+            for name in ("index.html", "index.htm"):        # SimpleHTTPRequestHandler's order
+                index = target / name
+                if index.exists():
+                    index.resolve().relative_to(root)
+                    break
+    except (ValueError, OSError):
+        return False
+    return True
+
+
 def _make_handler(deck_dir: Path, fw_root: Path):
+    deck_root = Path(deck_dir).resolve()
+    not_found = str(fw_root / ".rp-fw-not-found" / "x")
+
     class Handler(SimpleHTTPRequestHandler):
         def log_message(self, *args):
             pass
@@ -87,10 +106,12 @@ def _make_handler(deck_dir: Path, fw_root: Path):
         def translate_path(self, path):
             m = match_fw_path(path)
             if m is None:
-                return super().translate_path(path)
+                # Deck paths follow symlinks only while they stay inside the deck root.
+                local = super().translate_path(path)
+                return local if _inside_deck(deck_root, local) else not_found
             found = _resolve_fw_file(fw_root, m[0], m[1])
             # A well-formed fw path never falls back to the deck: miss means 404.
-            return str(found) if found else str(fw_root / ".rp-fw-not-found" / "x")
+            return str(found) if found else not_found
 
     return functools.partial(Handler, directory=str(deck_dir))
 
