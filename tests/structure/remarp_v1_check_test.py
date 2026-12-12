@@ -28,7 +28,8 @@ ICONS = (
     "icons/Architecture-Service-Icons_07312025/Arch_Storage/48/Arch_Amazon-Elastic-Block-Store_48.svg",
     "icons/Architecture-Service-Icons_07312025/Arch_Networking-Content-Delivery/48/Arch_Elastic-Load-Balancing_48.svg",
 )
-BASE_REF = "origin/main"
+# origin/main at the branch point (4d48b989); pinned so the golden never compares against a moving base.
+BASE_REF = "4d48b989adf9d911c4faf6e69d3e89c33b6f4d99"
 FIRST_NOTE = re.compile(r'<template class="notes"[^>]*>.*?</template>', re.S)
 
 _TMP = tempfile.TemporaryDirectory(prefix="rp-v1-check-")
@@ -52,7 +53,9 @@ def extract_base(dest: Path) -> Path:
     archive = subprocess.run(["git", "-C", str(ROOT), "archive", "--format=tar", BASE_REF, "--", *paths],
                              capture_output=True)
     if archive.returncode != 0:
-        raise unittest.SkipTest(f"git archive {BASE_REF} failed: {archive.stderr.decode(errors='replace')}")
+        # A missing base must not pass as a skip: the old-format comparison would silently not run.
+        raise AssertionError(f"old-format golden base {BASE_REF} is unavailable (fetch it, e.g. "
+                             f"`git fetch origin {BASE_REF}`): {archive.stderr.decode(errors='replace').strip()}")
     subprocess.run(["tar", "-x", "-C", str(dest)], input=archive.stdout, check=True)
     return dest / RP_REL
 
@@ -244,6 +247,18 @@ class CheckV1Tests(unittest.TestCase):
         r = run_check(FIXTURE, "--json", "--fw-root", empty_root)
         self.assertEqual(r["exit"], 1)
         self.assertIn("BROKEN_REF", {f["rule"] for f in json.loads(r["stdout"])})
+
+    def test_base_ref_is_pinned_and_a_missing_one_fails(self):
+        global BASE_REF
+        self.assertRegex(BASE_REF, r"^[0-9a-f]{40}$")
+        kept = BASE_REF
+        BASE_REF = "0" * 40
+        try:
+            with self.assertRaises(AssertionError) as cm:
+                extract_base(TMP / "missing-base")
+        finally:
+            BASE_REF = kept
+        self.assertIn("0" * 40, str(cm.exception))
 
     def test_old_format_unchanged(self):
         golden = json.loads(GOLDEN.read_text(encoding="utf-8"))

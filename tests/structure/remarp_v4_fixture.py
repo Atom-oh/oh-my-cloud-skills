@@ -22,6 +22,10 @@ from rp_serve import DeckServer  # noqa: E402
 # Only true when deck-pen's initDeck ran: the canvas is created there and nowhere else.
 PEN_ACTIVE_JS = "!!document.querySelector('#rp-pen-canvas')"
 
+# Deck readiness for both formats (as measure_deck.py checks it): `typeof deck`, not window.deck.
+WAIT_DECK_JS = ("() => typeof deck !== 'undefined' && deck && deck.slides.length > 0 "
+                "&& !deck.transitioning")
+
 # Page globals, installed before every document so they survive reloads. They go through
 # the framework's own hidden-slide methods, addressed by data-rp-id.
 HIDDEN_BY_ID_JS = """
@@ -104,17 +108,24 @@ class V4Fixture(unittest.TestCase):
         return server.url
 
     def open(self, path="index.html", deck_dir=None):
-        return self.open_url(self.serve(deck_dir or self.deck_dir) + path)
+        page = self.open_url(self.serve(deck_dir or self.deck_dir) + path)
+        self.wait_deck(page)
+        return page
 
     def open_url(self, url):
+        """Any page (old-format deck, plain page): navigation and load only."""
         page = self.ctx.new_page()
         page.set_default_timeout(5000)
         page.on("pageerror", lambda exc: self.errors.append(str(exc)))
         page.on("console", lambda msg: self.warnings.append(msg.text) if msg.type == "warning" else None)
         page.goto(url, wait_until="networkidle")
-        page.wait_for_function("() => window.deck && deck.slides.length > 0 && !deck.transitioning")
-        page.wait_for_timeout(200)
         return page
+
+    @staticmethod
+    def wait_deck(page):
+        """Wait for a deck of either format: old decks bind a top-level `const deck`, not window.deck."""
+        page.wait_for_function(WAIT_DECK_JS)
+        page.wait_for_timeout(200)
 
     # --- helpers -------------------------------------------------------------
     @staticmethod

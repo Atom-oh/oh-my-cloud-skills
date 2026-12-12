@@ -6,7 +6,7 @@ import unittest
 
 sys.dont_write_bytecode = True
 
-from remarp_v4_fixture import PEN_ACTIVE_JS, V4Fixture, with_modules  # noqa: E402
+from remarp_v4_fixture import PEN_ACTIVE_JS, RP, V4Fixture, with_modules  # noqa: E402
 
 
 class V4LoadTests(V4Fixture):
@@ -76,6 +76,21 @@ class V4LoadTests(V4Fixture):
 
     def test_meta_config(self):
         self.assertEqual(self.open().evaluate("document.querySelector('.slide-footer').textContent.trim()"), "Fixture footer")
+
+    def test_open_url_loads_old_deck_and_plain_page(self):
+        from remarp_v1_check_test import assemble_example
+        old = assemble_example(RP, self.tmp_root / "old-deck")
+        p = self.open_url(self.serve(old) + "index.html")
+        self.wait_deck(p)
+        self.assertEqual(p.evaluate("[typeof window.deck, deck.slides.length > 0]"), ["undefined", True])
+        plain = self.tmp_root / "plain"
+        plain.mkdir()
+        (plain / "post.css").write_text("h1 { margin: 0; }", encoding="utf-8")
+        (plain / "post.html").write_text('<!DOCTYPE html><html lang="ko"><head><title>글</title>'
+                                         '<link rel="stylesheet" href="post.css"></head><body><h1>글</h1></body></html>',
+                                         encoding="utf-8")
+        p = self.open_url(self.serve(plain) + "post.html")
+        self.assertEqual(p.evaluate("document.styleSheets.length"), 1)
 
 
 if __name__ == "__main__":
