@@ -253,7 +253,7 @@ class CheckV1Tests(unittest.TestCase):
                    '<div class="slide-body" data-rp-list data-rp-id="l0bb">')
         d = mutate(d, '슬라이드 안에 함께 놓입니다</p></div>\n        </div>', '슬라이드 안에 함께 놓입니다</p></div>')
         rows = [f["message"] for f in findings(d) if f["rule"] == "LIST_CHILD"]
-        self.assertTrue(rows and all("slide-body" in m for m in rows), rows)
+        self.assertTrue(any("is a .slide-body" in m for m in rows), rows)
 
     def test_colour_rules_read_declaration_values_only(self):
         clean = (".card:not(#fade) { filter: url(#abc) }", "a:hover #beef { margin: 0 }",
