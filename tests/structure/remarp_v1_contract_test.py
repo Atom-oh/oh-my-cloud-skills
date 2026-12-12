@@ -117,6 +117,12 @@ class ContractTests(unittest.TestCase):
                            (FW_SRC / "parts.html").read_text(encoding="utf-8"))
         self.assertEqual(sorted(names), ["card", "item", "row", "slide"])
 
+    def test_slide_template_is_a_plain_slide(self):
+        parts = (FW_SRC / "parts.html").read_text(encoding="utf-8")
+        slide = re.search(r'<template data-rp-part="slide">(.*?)</template>', parts, re.S).group(1)
+        self.assertTrue(slide.startswith('<section class="slide" data-rp-id="@">'), slide[:80])
+        self.assertNotIn('data-rp-part="slide"', slide)             # a block is implicitly a list of slides
+
     def test_reference_doc_exists(self):
         t = (RP / "references/deck-format-v1.md").read_text(encoding="utf-8")
         for needle in ("data-rp-format=\"1\"", "data-rp-id", "data-rp-list", "aside class=\"notes\"", "_fw/4.0/remarp.js"):

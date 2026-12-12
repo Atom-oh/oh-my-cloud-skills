@@ -3,7 +3,8 @@
  * All overlay roots are attached directly to document.body.
  */
 
-.rp-detail {
+/* Live-looking only when the detail module is on (html[data-rp-modules~="detail"]). */
+html[data-rp-modules~="detail"] .rp-detail {
   text-decoration-line: underline;
   text-decoration-style: dotted;
   text-decoration-color: var(--accent);
@@ -11,16 +12,16 @@
   cursor: help;
 }
 
-.rp-detail:focus-visible {
+html[data-rp-modules~="detail"] .rp-detail:focus-visible {
   outline: 2px solid var(--border-focus);
   outline-offset: 2px;
 }
 
-.rp-detail[data-detail] {
+html[data-rp-modules~="detail"] .rp-detail[data-detail] {
   cursor: pointer;
 }
 
-.rp-detail[data-detail]::after {
+html[data-rp-modules~="detail"] .rp-detail[data-detail]::after {
   content: "i" / "";
   display: inline-flex;
   align-items: center;

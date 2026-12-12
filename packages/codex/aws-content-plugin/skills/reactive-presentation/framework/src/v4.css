@@ -28,6 +28,12 @@ aside.notes { display: none !important; }
 
 body.rp-toc-open .rp-toc { display: flex; }
 
+/* Its own size, independent of whether an overlay module set --rp-ui-rem. */
+.rp-toc.rp-overlay-ui { font-size: calc(var(--text-base) * var(--rp-toc-scale, 1)); }
+
+.rp-toc-block:disabled { cursor: default; }
+.rp-toc-block:disabled .rp-toc-block-title { color: var(--on-surface-muted); }
+
 .rp-toc-dialog {
   width: min(44em, 100%);
   max-height: calc(100vh - var(--space-8) - var(--space-8));

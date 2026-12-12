@@ -584,11 +584,11 @@
       "executable": false
     },
     "skills/reactive-presentation/framework/4.0/parts.html": {
-      "sha256": "8651532e240edcf762b32ef8fc59a301d58453bf4d6e087058e0ee3f35b35283",
+      "sha256": "6514fb645fbcc6366f50d3b23bb277326c1b784dbd03cbdb30b6039b07cd6f80",
       "executable": false
     },
     "skills/reactive-presentation/framework/4.0/remarp.js": {
-      "sha256": "651d3aed98c53026397e98ea187aab3879fc0b0075241026c7988fd8ee6da203",
+      "sha256": "ad8a3f9eac312fd1629f3cbc6c352cda8d5c6a0dc04b9870b75c4281f9902b50",
       "executable": false
     },
     "skills/reactive-presentation/framework/4.0/slide-renderer.js": {
@@ -596,7 +596,7 @@
       "executable": false
     },
     "skills/reactive-presentation/framework/4.0/theme.css": {
-      "sha256": "95b462fa2a99e964f4e34d152b476bf05465a15900cc5eb1c97bed09ff2e8d94",
+      "sha256": "69a85bda7bc065bc1aee726917fcf6f43a04fd8607cbce38ad5fb0eb99f0a26e",
       "executable": false
     },
     "skills/reactive-presentation/framework/src/animation-utils.js": {
@@ -608,7 +608,7 @@
       "executable": false
     },
     "skills/reactive-presentation/framework/src/deck-detail.css": {
-      "sha256": "b3243879b388b9575b5ae793003fe8184f08906f5b8b6a8dd498c16ae6e5405c",
+      "sha256": "5c4cbe4eaded8675a771b06de976c7a80df06257335fe14c75a69bbc37e03537",
       "executable": false
     },
     "skills/reactive-presentation/framework/src/deck-detail.js": {
@@ -648,7 +648,7 @@
       "executable": false
     },
     "skills/reactive-presentation/framework/src/parts.html": {
-      "sha256": "8651532e240edcf762b32ef8fc59a301d58453bf4d6e087058e0ee3f35b35283",
+      "sha256": "6514fb645fbcc6366f50d3b23bb277326c1b784dbd03cbdb30b6039b07cd6f80",
       "executable": false
     },
     "skills/reactive-presentation/framework/src/presenter-view.js": {
@@ -668,7 +668,7 @@
       "executable": false
     },
     "skills/reactive-presentation/framework/src/slide-framework.js": {
-      "sha256": "60a8efad54f277da80bfbafd0b32a51dbec7a74f7beb238a47493a51ca096e0e",
+      "sha256": "85f496dba3712d8eae0f83ec83c993fa15403a1c7d95ec12d403399cadb285e3",
       "executable": false
     },
     "skills/reactive-presentation/framework/src/slide-renderer.js": {
@@ -680,7 +680,7 @@
       "executable": false
     },
     "skills/reactive-presentation/framework/src/v4.css": {
-      "sha256": "8e9165921461f348eb81f395facda9fa62dbfa4e21ea17d2543c38cfcd67ae6e",
+      "sha256": "3ef3cb968a10ecd317c51fcc56e8420cb5c16bfea827049dadd881a0cb93a67f",
       "executable": false
     },
     "skills/reactive-presentation/icons/AgentCore/dark-blue/AI-Agent.png": {

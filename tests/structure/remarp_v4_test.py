@@ -6,7 +6,7 @@ import unittest
 
 sys.dont_write_bytecode = True
 
-from remarp_v4_fixture import PEN_ACTIVE_JS, RP, V4Fixture, with_modules  # noqa: E402
+from remarp_v4_fixture import PEN_ACTIVE_JS, RP, V4Fixture, deck_variant, with_modules  # noqa: E402
 
 
 class V4LoadTests(V4Fixture):
@@ -73,6 +73,29 @@ class V4LoadTests(V4Fixture):
         }""")
         self.assertNotEqual(before, want)
         self.assertEqual(after, want)
+
+    def test_sidebar_copies_drop_edit_ids(self):
+        p = self.open()
+        self.assertEqual(p.evaluate("document.querySelectorAll('[data-rp-id=\"h2aa\"]').length"), 1)
+        self.assertEqual(p.evaluate("document.querySelectorAll('.slide-sidebar [data-rp-id]').length"), 0)
+
+    def test_notes_keep_paragraph_and_line_breaks(self):
+        d = deck_variant(lambda t: t.replace(
+            '<aside class="notes">이 슬라이드에서는',
+            '<aside class="notes"><p>a</p><p>b</p><ul>\n  <li>c</li>\n</ul>d<br>e<em>f</em></aside><aside hidden>이 슬라이드에서는', 1))
+        p = self.open(deck_dir=d)
+        self.assertEqual(p.evaluate("deck.presenterNotes[1]"), "a\nb\nc\nd\nef")
+        plain = p.evaluate("document.querySelectorAll('.slide-deck aside.notes')[1].textContent.trim()")
+        self.assertEqual(p.evaluate("deck.presenterNotes[2]"), plain)       # a tag-free note is textContent.trim()
+
+    def test_detail_terms_look_live_only_with_the_module(self):
+        cursor = "getComputedStyle(document.querySelector('.slide-deck .rp-detail[data-detail]')).cursor"
+        deco = "getComputedStyle(document.querySelector('.slide-deck .rp-detail[data-detail]')).textDecorationLine"
+        on = self.open("index.html#3")
+        self.assertEqual([on.evaluate(cursor), on.evaluate(deco)], ["pointer", "underline"])
+        off = self.open("index.html#3", deck_dir=with_modules("nav pen"))
+        self.assertNotEqual(off.evaluate(cursor), "pointer")
+        self.assertEqual(off.evaluate(deco), "none")
 
     def test_meta_config(self):
         self.assertEqual(self.open().evaluate("document.querySelector('.slide-footer').textContent.trim()"), "Fixture footer")

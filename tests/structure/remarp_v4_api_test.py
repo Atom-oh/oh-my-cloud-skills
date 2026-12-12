@@ -118,6 +118,93 @@ class V4ApiTests(V4Fixture):
         p = self.open(deck_dir=d)
         self.assertEqual(p.evaluate("window.__atParse"), [True, True, "loading", 0])
 
+    # --- final review: composition, TOC modality, addresses -----------------------
+    def test_onslide_registrations_compose(self):
+        def edit(t):
+            t = t.replace("  enter(slide) {",
+                          "  leave(slide) { window.__l.push('a'); },\n  enter(slide) {\n    window.__e.push('a');", 1)
+            return t.replace("});</script>\n    </section>",
+                             "});</script>\n      <script>Remarp.onSlide(document.currentScript, {\n"
+                             "  enter(slide) { window.__e.push('b'); }, leave(slide) { window.__l.push('b'); },\n"
+                             "  steps: { down(slide) { window.__e.push('second-down'); } }\n});</script>\n    </section>", 1)
+        d = deck_variant(lambda t: edit(t).replace('<div class="slide-deck">',
+                                                   '<script>window.__e = []; window.__l = [];</script>\n<div class="slide-deck">', 1))
+        p = self.open("index.html#4", deck_dir=d)
+        self.assertEqual(p.evaluate("window.__e"), ["a", "b"])
+        self.assertEqual(len([w for w in self.warnings if "steps" in w]), 1, self.warnings)
+        self.press(p, "ArrowDown"); self.press(p, "ArrowDown")
+        self.assertEqual(p.evaluate("[deck.currentSlide, document.querySelector('[data-rp-id=\"s1dd\"]').dataset.step]"), [3, "2"])
+        self.press(p, "ArrowDown"); self.assertEqual(self.active(p), 4)
+        self.assertEqual(p.evaluate("[window.__e, window.__l]"), [["a", "b"], ["a", "b"]])
+
+    def test_late_registration_enters_only_itself(self):
+        p = self.open("index.html#1")
+        p.evaluate("""() => { window.__x = []; const s = document.querySelector('[data-rp-id="s0aa"]');
+          Remarp.onSlide(s, { enter() { __x.push('x'); } }); Remarp.onSlide(s, { enter() { __x.push('y'); } }); }""")
+        self.assertEqual(p.evaluate("window.__x"), ["x", "y"])
+
+    def test_invalid_address_with_hidden_first_slide_opens_slide_1(self):
+        d = deck_variant(lambda t: t.replace('<section class="slide" data-rp-id="s0aa">',
+                                             '<section class="slide" data-rp-id="s0aa" data-hidden="true">', 1))
+        p = self.open("index.html#missing", deck_dir=d)
+        self.assertEqual(self.active(p), 0)
+        self.assertEqual(len(self.warnings), 1)
+        self.assertEqual(self.active(self.open(deck_dir=d)), 1)          # no address: skip the hidden slide
+
+    def test_toc_lists_empty_blocks(self):
+        d = deck_variant(lambda t: t.replace("  </div>\n</div>\n</body>",
+                                             '  </div>\n  <div class="rp-block" data-rp-block="03-empty" '
+                                             'data-rp-title="빈 블록" data-rp-minutes="5"></div>\n</div>\n</body>', 1))
+        p = self.open("index.html#toc", deck_dir=d)
+        rows = p.locator(".rp-toc .rp-toc-block")
+        self.assertEqual(rows.count(), 3)
+        self.assertIn("빈 블록", rows.nth(2).inner_text())
+        self.assertIn("5분", rows.nth(2).inner_text())
+        self.assertIn("0:25 - 0:30", rows.nth(2).inner_text())
+        self.assertIn("30", p.locator(".rp-toc .rp-toc-total").inner_text())
+        self.assertTrue(rows.nth(2).is_disabled())
+        rows.nth(2).click(force=True)
+        p.wait_for_timeout(200)
+        self.assertTrue(p.evaluate("document.body.classList.contains('rp-toc-open')"))
+
+    def test_toc_owns_focus_and_keys(self):
+        p = self.open("index.html#toc")
+        inside = "() => !!document.activeElement && !!document.activeElement.closest('.rp-toc')"
+        self.assertTrue(p.evaluate(inside))
+        for key in ("Tab", "Tab", "Tab", "Shift+Tab", "Shift+Tab", "Shift+Tab"):
+            p.keyboard.press(key); p.wait_for_timeout(50)
+            self.assertTrue(p.evaluate(inside), key)
+        p.keyboard.press("Meta+K"); p.wait_for_timeout(150)
+        p.keyboard.press("Control+K"); p.wait_for_timeout(150)
+        self.assertFalse(p.evaluate("document.body.classList.contains('rp-search-open')"))
+        self.press(p, "ArrowRight"); self.press(p, "End")
+        p.evaluate("deck.handleNavigationAction('next')"); p.wait_for_function("() => !deck.transitioning")
+        self.assertEqual(self.active(p), 0)
+        self.assertTrue(p.evaluate("document.body.classList.contains('rp-toc-open')"))
+
+    def test_toc_escape_restores_focus(self):
+        p = self.open("index.html#3")
+        p.evaluate("document.querySelector('.slide.active .rp-detail').focus()")
+        p.evaluate("deck.openToc()")
+        self.assertTrue(p.evaluate("!!document.activeElement.closest('.rp-toc')"))
+        p.keyboard.press("Escape"); p.wait_for_timeout(100)
+        self.assertFalse(p.evaluate("document.body.classList.contains('rp-toc-open')"))
+        self.assertTrue(p.evaluate("document.activeElement.matches('.slide.active .rp-detail')"))
+
+    def test_toc_row_click_writes_one_history_entry(self):
+        p = self.open("index.html#toc")
+        before = p.evaluate("history.length")
+        p.locator(".rp-toc .rp-toc-block").nth(1).click()
+        p.wait_for_function("() => !deck.transitioning && !document.body.classList.contains('rp-toc-open')")
+        self.assertEqual(p.evaluate("history.length") - before, 1)
+        self.assertTrue(p.url.endswith("index.html#4"))
+
+    def test_toc_font_size_does_not_depend_on_modules(self):
+        size = "getComputedStyle(document.querySelector('.rp-toc-block')).fontSize"
+        with_mods = self.open("index.html#toc").evaluate(size)
+        without = self.open("index.html#toc", deck_dir=with_modules("")).evaluate(size)
+        self.assertEqual(with_mods, without)
+
     def test_pen_meta_false_removes_pen_only(self):
         d = deck_variant(lambda t: t.replace(
             '<meta name="rp:footer"', '<meta name="rp:pen" content="false">\n  <meta name="rp:footer"', 1))

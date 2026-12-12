@@ -23,12 +23,16 @@ class SlideFramework {
     this.logoDarkSrc = null;
     this.presenterNotes = {};
     this.presenterView = null;
-    // Remarp.onSlide handlers keyed by slide element, so they follow the slide when it moves.
+    // Remarp.onSlide registrations keyed by slide element (an array each, in registration
+    // order), so they follow the slide when it moves.
     this.slideScripts = new WeakMap();
     this.enteredSlide = null;
     // #toc table of contents and timeline.
     this.toc = null;
     this.tocOpen = false;
+    this.tocReturnFocus = null;
+    // Registered at construction, before any module's window listener.
+    this.bindTocKeys();
     this.pagination = false;
     this.modules = new Set();
     // Pen mode options (deck-pen.js).
@@ -89,11 +93,29 @@ class SlideFramework {
       const tpl = aside ? null : slide.querySelector('template.notes');
       const source = aside || tpl;
       if (!source) return;
-      const text = (aside ? aside.textContent : tpl.content.textContent).trim();
+      const text = aside ? this.noteText(aside) : tpl.content.textContent.trim();
       if (!text) return;
       const timing = source.dataset.timing || null;
       this.presenterNotes[idx + 1] = timing ? { text: text, timing: timing } : text;
     });
+  }
+
+  // aside.notes as text: a newline at each p and li boundary and at br, runs collapsed.
+  // A note without p, li or br is exactly textContent.trim().
+  noteText(aside) {
+    if (!aside.querySelector('p, li, br')) return aside.textContent.trim();
+    let out = '';
+    const walk = node => node.childNodes.forEach(n => {
+      if (n.nodeType === Node.TEXT_NODE) { out += n.data; return; }
+      if (n.nodeType !== Node.ELEMENT_NODE) return;
+      if (n.tagName === 'BR') { out += '\n'; return; }
+      const block = n.tagName === 'P' || n.tagName === 'LI';
+      if (block) out += '\n';
+      walk(n);
+      if (block) out += '\n';
+    });
+    walk(aside);
+    return out.replace(/[ \t]*\n\s*/g, '\n').trim();
   }
 
   init() {
@@ -142,8 +164,9 @@ class SlideFramework {
     this.bindTouch();
     this.bindStepClicks();
     const address = this.resolveAddress();
-    // Without an explicit address, never open on a hidden slide.
-    if (!address.explicit && this.isHidden(this.currentSlide)) {
+    // Without an address, never open on a hidden slide. A supplied address that did not
+    // resolve opens slide 1, as its warning says, even when slide 1 is hidden.
+    if (!address.supplied && this.isHidden(this.currentSlide)) {
       const first = this.nextVisibleIndex(-1, 1);
       if (first !== -1) this.currentSlide = first;
     }
@@ -285,7 +308,11 @@ class SlideFramework {
       content.innerHTML = slide.innerHTML;
       // The clone sits BEFORE the deck (sidebar is prepended to body), so duplicated ids
       // would make getElementById() return the thumbnail copy instead of the live slide.
-      content.querySelectorAll('[id]').forEach(el => el.removeAttribute('id'));
+      // Edit IDs too: a lookup by data-rp-id must find the live slide's element only.
+      content.querySelectorAll('[id], [data-rp-id]').forEach(el => {
+        el.removeAttribute('id');
+        el.removeAttribute('data-rp-id');
+      });
       // Emptied, not removed, so the copy keeps the live slide's child structure.
       content.querySelectorAll('aside.notes').forEach(aside => { aside.textContent = ''; });
       // Carry the slide's theme scope so a dark slide renders dark in its thumbnail too.
@@ -700,6 +727,8 @@ class SlideFramework {
   }
 
   handleNavigationAction(action) {
+    // The open TOC is modal: the presenter window's navigation waits for it to close.
+    if (this.tocOpen) return;
     switch (action) {
       case 'next':
         if (this.overviewMode) return;
@@ -787,23 +816,34 @@ class SlideFramework {
       console.warn('Remarp.onSlide: target is not inside a slide');
       return;
     }
-    this.slideScripts.set(slide, handlers || {});
-    // Bound after this slide was entered (a script added at runtime): enter it now.
-    if (slide === this.enteredSlide) this._runSlideHook(slide, 'enter');
+    // Registrations compose: every enter/leave runs in order; the first `steps` wins.
+    const list = this.slideScripts.get(slide) || [];
+    const reg = handlers || {};
+    if (reg.steps && list.some(r => r.steps)) {
+      console.warn('Remarp.onSlide: this slide already has steps; the later steps are ignored');
+    }
+    list.push(reg);
+    this.slideScripts.set(slide, list);
+    // Bound after this slide was entered (a script added at runtime): enter only this one now.
+    if (slide === this.enteredSlide) this._runHook(slide, reg, 'enter');
   }
 
   slideSteps(slide) {
-    const handlers = slide ? this.slideScripts.get(slide) : null;
-    return handlers && handlers.steps ? handlers.steps : null;
+    const list = slide ? this.slideScripts.get(slide) : null;
+    const reg = list ? list.find(r => r.steps) : null;
+    return reg ? reg.steps : null;
   }
 
   // A throwing enter/leave is reported but never leaves a slide change half done.
-  _runSlideHook(slide, name) {
-    const handlers = slide ? this.slideScripts.get(slide) : null;
-    if (!handlers || typeof handlers[name] !== 'function') return;
-    try { handlers[name](slide); } catch (e) {
+  _runHook(slide, reg, name) {
+    if (typeof reg[name] !== 'function') return;
+    try { reg[name](slide); } catch (e) {
       if (typeof reportError === 'function') reportError(e); else console.error(e);
     }
+  }
+
+  _runSlideHook(slide, name) {
+    (slide ? this.slideScripts.get(slide) || [] : []).forEach(reg => this._runHook(slide, reg, name));
   }
 
   _enterSlide(slide) {
@@ -812,6 +852,31 @@ class SlideFramework {
     this.enteredSlide = slide;
     if (left) this._runSlideHook(left, 'leave');
     this._runSlideHook(slide, 'enter');
+  }
+
+  // TOC rows in source order: one per .rp-block (an empty one has first -1), and for slides
+  // outside any .rp-block (converted decks) one per run of their data-block.
+  tocRows() {
+    const rows = [];
+    const deck = this.getDeck();
+    if (!deck) return this.blockRuns();
+    Array.from(deck.children).forEach(el => {
+      if (el.classList.contains('rp-block')) {
+        const own = this.slides.filter(s => s.parentElement === el);
+        rows.push({ key: el, name: el.dataset.rpBlock || '', title: el.dataset.rpTitle || el.dataset.rpBlock || '',
+          minutes: parseInt(el.dataset.rpMinutes, 10),
+          first: own.length ? this.slides.indexOf(own[0]) : -1, count: own.length });
+      } else if (el.classList.contains('slide')) {
+        const index = this.slides.indexOf(el);
+        if (index < 0) return;
+        const b = this.slideBlock(el);
+        const last = rows[rows.length - 1];
+        if (last && last.key === b.key && last.first >= 0 && last.first + last.count === index &&
+            !(last.key instanceof Element)) { last.count++; return; }
+        rows.push(Object.assign(b, { first: index, count: 1 }));
+      }
+    });
+    return rows;
   }
 
   // --- Addresses -------------------------------------------------------------
@@ -875,7 +940,7 @@ class SlideFramework {
       const url = window.location.pathname + (query ? '?' + query : '') + '#' + (toc ? 'toc' : index + 1);
       try { history.replaceState(history.state, '', url); } catch (e) { /* opaque origin: keep the URL */ }
     }
-    return { explicit: known && (blockName !== null || ref !== ''), toc: toc };
+    return { supplied: blockName !== null || ref !== '', toc: toc };
   }
 
   // --- Table of contents and timeline (#toc) --------------------------------
@@ -899,11 +964,14 @@ class SlideFramework {
     const list = make('ol', 'rp-toc-list');
     let start = 0;
     let timed = false;
-    this.blockRuns().forEach((run, i) => {
+    this.tocRows().forEach((run, i) => {
       const item = make('li');
       const btn = make('button', 'rp-toc-block');
       btn.type = 'button';
       btn.dataset.index = String(run.first);
+      btn.dataset.count = String(run.count);
+      // An empty block keeps its title and minutes but has no slide to open.
+      if (run.first < 0) btn.disabled = true;
       btn.appendChild(make('span', 'rp-toc-number', String(i + 1).padStart(2, '0')));
       btn.appendChild(make('span', 'rp-toc-block-title', run.title || document.title));
       if (Number.isFinite(run.minutes) && run.minutes >= 0) {
@@ -913,7 +981,9 @@ class SlideFramework {
         start += run.minutes;
       }
       btn.addEventListener('click', () => {
-        this.closeToc();
+        if (run.first < 0 || this.transitioning) return;
+        // Navigate first: showSlide writes the destination hash once (no #<current> entry).
+        this.closeToc({ writeHash: false, restoreFocus: false });
         this.goTo(run.first);
       });
       item.appendChild(btn);
@@ -924,7 +994,39 @@ class SlideFramework {
     root.appendChild(dialog);
     root.addEventListener('click', e => { if (e.target === root) this.closeToc(); });
     document.body.appendChild(root);
+    window.addEventListener('resize', () => { if (this.tocOpen) this.updateTocScale(); });
     return root;
+  }
+
+  // The TOC sizes itself from --text-base and the deck scale, with or without the overlay.
+  updateTocScale() {
+    const deck = this.getDeck();
+    const scale = deck ? parseFloat(getComputedStyle(deck).getPropertyValue('--deck-scale')) : NaN;
+    if (this.toc) this.toc.style.setProperty('--rp-toc-scale', String(Number.isFinite(scale) && scale > 0 ? scale : 1));
+  }
+
+  // While the TOC is open it owns the keyboard: capture on window runs before every
+  // document listener (deck keys, overlay modules). Escape closes, Tab stays inside.
+  bindTocKeys() {
+    window.addEventListener('keydown', e => {
+      if (!this.tocOpen || !this.toc) return;
+      const rows = Array.from(this.toc.querySelectorAll('.rp-toc-block:not(:disabled)'));
+      const at = rows.indexOf(document.activeElement);
+      if (e.key === 'Escape') {
+        if (!e.repeat) this.closeToc();
+        e.preventDefault();
+      } else if (e.key === 'Tab' || e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const back = e.key === 'ArrowUp' || (e.key === 'Tab' && e.shiftKey);
+        if (rows.length) {
+          const next = at < 0 ? (back ? rows.length - 1 : 0) : (at + (back ? -1 : 1) + rows.length) % rows.length;
+          rows[next].focus({ preventScroll: true });
+        }
+      } else if (!(e.key === 'Enter' || e.key === ' ') || at < 0) {
+        e.preventDefault();
+      }
+      e.stopImmediatePropagation();
+    }, true);
   }
 
   openToc() {
@@ -937,27 +1039,33 @@ class SlideFramework {
     this.toc.classList.toggle('theme-dark', dark);
     this.toc.classList.toggle('theme-light', !dark);
     let current = null;
-    const runs = this.blockRuns();
     this.toc.querySelectorAll('.rp-toc-block').forEach(btn => {
       const first = Number(btn.dataset.index);
-      const run = runs.find(r => r.first === first);
-      const here = !!run && this.currentSlide >= run.first && this.currentSlide < run.first + run.count;
+      const count = Number(btn.dataset.count);
+      const here = first >= 0 && this.currentSlide >= first && this.currentSlide < first + count;
       btn.classList.toggle('is-current', here);
       if (here) current = btn;
     });
+    this.updateTocScale();
+    const before = document.activeElement;
+    this.tocReturnFocus = before && before !== document.body && !this.toc.contains(before) ? before : null;
     this.tocOpen = true;
     document.body.classList.add('rp-toc-open');
     if (window.location.hash !== '#toc') window.location.hash = 'toc';
-    const focus = current || this.toc.querySelector('.rp-toc-block');
+    const focus = current || this.toc.querySelector('.rp-toc-block:not(:disabled)');
     if (focus) focus.focus({ preventScroll: true });
   }
 
-  closeToc() {
+  // writeHash: false when a navigation right after writes the destination itself.
+  closeToc({ writeHash = true, restoreFocus = true } = {}) {
     if (!this.tocOpen) return;
     this.tocOpen = false;
     document.body.classList.remove('rp-toc-open');
     if (this.toc && this.toc.contains(document.activeElement)) document.activeElement.blur();
-    window.location.hash = this.currentSlide + 1;
+    const back = this.tocReturnFocus;
+    this.tocReturnFocus = null;
+    if (restoreFocus && back && back.isConnected && typeof back.focus === 'function') back.focus({ preventScroll: true });
+    if (writeHash) window.location.hash = this.currentSlide + 1;
   }
 
   showSlide(index, animate = true) {

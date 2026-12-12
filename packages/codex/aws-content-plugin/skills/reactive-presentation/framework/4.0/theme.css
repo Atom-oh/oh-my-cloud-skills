@@ -2401,7 +2401,8 @@ body:has(.slide-deck.overview-mode) .rp-overlay-ui {
  * All overlay roots are attached directly to document.body.
  */
 
-.rp-detail {
+/* Live-looking only when the detail module is on (html[data-rp-modules~="detail"]). */
+html[data-rp-modules~="detail"] .rp-detail {
   text-decoration-line: underline;
   text-decoration-style: dotted;
   text-decoration-color: var(--accent);
@@ -2409,16 +2410,16 @@ body:has(.slide-deck.overview-mode) .rp-overlay-ui {
   cursor: help;
 }
 
-.rp-detail:focus-visible {
+html[data-rp-modules~="detail"] .rp-detail:focus-visible {
   outline: 2px solid var(--border-focus);
   outline-offset: 2px;
 }
 
-.rp-detail[data-detail] {
+html[data-rp-modules~="detail"] .rp-detail[data-detail] {
   cursor: pointer;
 }
 
-.rp-detail[data-detail]::after {
+html[data-rp-modules~="detail"] .rp-detail[data-detail]::after {
   content: "i" / "";
   display: inline-flex;
   align-items: center;
@@ -2945,6 +2946,12 @@ aside.notes { display: none !important; }
 }
 
 body.rp-toc-open .rp-toc { display: flex; }
+
+/* Its own size, independent of whether an overlay module set --rp-ui-rem. */
+.rp-toc.rp-overlay-ui { font-size: calc(var(--text-base) * var(--rp-toc-scale, 1)); }
+
+.rp-toc-block:disabled { cursor: default; }
+.rp-toc-block:disabled .rp-toc-block-title { color: var(--on-surface-muted); }
 
 .rp-toc-dialog {
   width: min(44em, 100%);
