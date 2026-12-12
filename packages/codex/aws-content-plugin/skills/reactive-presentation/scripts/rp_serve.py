@@ -57,20 +57,28 @@ def _resolve_fw_file(fw_root: Path, ver: str, rel: str) -> Optional[Path]:
     return target if target.is_file() else None
 
 
-def _inside_deck(root: Path, local: str) -> bool:
-    """True when `local` (and, for a directory, the index page it would serve) resolves inside root."""
+def _deck_target(root: Path, local: str, is_dir_request: bool) -> Optional[str]:
+    """The path to serve for a deck request, or None (404) when it would leave root.
+
+    A directory requested with a trailing "/" is answered with its index page, chosen here
+    (first of index.html, index.htm that is a regular file) and returned resolved, so the
+    file the server opens is the file that was checked.
+    """
     try:
         target = Path(local).resolve()
         target.relative_to(root)
-        if target.is_dir():
-            for name in ("index.html", "index.htm"):        # SimpleHTTPRequestHandler's order
-                index = target / name
-                if index.exists():
-                    index.resolve().relative_to(root)
-                    break
+        if is_dir_request and not target.is_dir():
+            return None                                  # "file/" is 404, as in SimpleHTTPRequestHandler
+        if is_dir_request:
+            index = next((target / n for n in ("index.html", "index.htm") if (target / n).is_file()), None)
+            if index is None:
+                return None
+            index = index.resolve()
+            index.relative_to(root)
+            return str(index)
     except (ValueError, OSError):
-        return False
-    return True
+        return None
+    return str(target)
 
 
 def _make_handler(deck_dir: Path, fw_root: Path):
@@ -108,7 +116,8 @@ def _make_handler(deck_dir: Path, fw_root: Path):
             if m is None:
                 # Deck paths follow symlinks only while they stay inside the deck root.
                 local = super().translate_path(path)
-                return local if _inside_deck(deck_root, local) else not_found
+                is_dir_request = path.split("?", 1)[0].split("#", 1)[0].endswith("/")
+                return _deck_target(deck_root, local, is_dir_request) or not_found
             found = _resolve_fw_file(fw_root, m[0], m[1])
             # A well-formed fw path never falls back to the deck: miss means 404.
             return str(found) if found else not_found

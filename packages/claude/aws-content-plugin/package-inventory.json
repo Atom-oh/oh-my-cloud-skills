@@ -17524,7 +17524,7 @@
       "executable": false
     },
     "skills/reactive-presentation/scripts/check_deck_v1.py": {
-      "sha256": "9c6f524a3b163ac8d997f9fb7994639df5732ab04743fdcad92472b76653ec90",
+      "sha256": "76fab35e585291395eecd79117430d56ae58c9b0d0f14ca93f6e28c2b16438ec",
       "executable": false
     },
     "skills/reactive-presentation/scripts/convert_to_remarp.py": {
@@ -17572,7 +17572,7 @@
       "executable": false
     },
     "skills/reactive-presentation/scripts/rp_serve.py": {
-      "sha256": "0fc1ad042cdd37c619c980c99c7bde422ce0a629bcf3e4eb729c5ce63818e426",
+      "sha256": "aa3c1c0ed1cc25241b44e491c04a787a59abcd73bc8a7a09a5dde243959ec093",
       "executable": false
     },
     "skills/sketch-diagram/SKILL.md": {

@@ -130,6 +130,26 @@ class ServerTests(unittest.TestCase):
                 self.assertNotIn(body, (b"SECRET", b"OUTSIDE-INDEX"), path)
             self.assertEqual(get(s.url + "inside.svg"), (200, (self.deck / "assets/pixel.svg").read_bytes()))
 
+    def test_served_index_is_the_checked_index(self):
+        (self.tmp / "outside.html").write_bytes(b"OUTSIDE-HTM")
+        for name in ("dirindex", "dangling", "escaping"):
+            (self.deck / name).mkdir()
+        (self.deck / "dirindex/index.html").mkdir()
+        self._link(self.deck / "dangling/index.html", self.tmp / "no-such-file")
+        self._link(self.deck / "escaping/index.html", self.tmp / "secret.txt")
+        for name in ("dirindex", "dangling", "escaping"):
+            self._link(self.deck / name / "index.htm", self.tmp / "outside.html")
+        (self.deck / "good").mkdir()
+        (self.deck / "good/index.html").mkdir()
+        (self.deck / "good/index.htm").write_bytes(b"INSIDE-HTM")
+        with DeckServer(self.deck, fw_root=self.fw) as s:
+            for name in ("dirindex", "dangling", "escaping"):
+                code, body = get(s.url + name + "/")
+                self.assertEqual(code, 404, name)
+                self.assertNotIn(body, (b"OUTSIDE-HTM", b"SECRET"), name)
+            self.assertEqual(get(s.url + "good/"), (200, b"INSIDE-HTM"))
+            self.assertEqual(get(s.url + "index.html/")[0], 404)
+
     def test_host_header_check(self):
         with DeckServer(self.deck, fw_root=self.fw) as s:
             port = s.port

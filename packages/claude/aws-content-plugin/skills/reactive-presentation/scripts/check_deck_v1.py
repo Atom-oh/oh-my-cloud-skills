@@ -13,6 +13,7 @@ from __future__ import annotations
 import html as html_mod
 import re
 import sys
+import urllib.parse
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
@@ -46,6 +47,16 @@ CSS_COMMENT_RE = re.compile(r'/\*.*?\*/', re.S)
 CLASS_RULE_RE = re.compile(r'^\s*\.([A-Za-z0-9_-]+)\s*\{', re.M)
 TAG_RE = re.compile(r'<[^>]+>')
 URL_PREFIXES = ('http://', 'https://', '//', 'data:', 'mailto:', '#')
+# The HTML spec's JavaScript MIME type essences: a <script> with one of these (or no type) is classic.
+JS_MIME_TYPES = frozenset((
+    'application/ecmascript', 'application/javascript', 'application/x-ecmascript',
+    'application/x-javascript', 'text/ecmascript', 'text/javascript', 'text/javascript1.0',
+    'text/javascript1.1', 'text/javascript1.2', 'text/javascript1.3', 'text/javascript1.4',
+    'text/javascript1.5', 'text/jscript', 'text/livescript', 'text/x-ecmascript',
+    'text/x-javascript'))
+CATALOG_META = {'rp:duration': (re.compile(r'[0-9]+'), 'a whole number of minutes'),
+                'rp:level': (re.compile(r'[0-9]+'), 'a whole number'),
+                'rp:date': (re.compile(r'[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])'), 'YYYY-MM-DD')}
 
 
 def _collapse(s: str) -> str:
@@ -63,13 +74,63 @@ def _local(ref: Optional[str]) -> str:
     return ref[2:] if ref.startswith('./') else ref
 
 
-def _declaration_values(css: str) -> List[str]:
-    """The value side of every `prop: value` declaration in a stylesheet or style attribute."""
-    out = []
-    for piece in re.split(r'[;{}]', CSS_COMMENT_RE.sub('', css)):
-        if ':' in piece:
-            out.append(piece.split(':', 1)[1].strip())
+def _css_pieces(css: str):
+    """(text, terminator) runs of CSS split at `{`, `}` and `;` outside comments and strings."""
+    out, buf, i, n = [], [], 0, len(css)
+    while i < n:
+        c = css[i]
+        if css.startswith('/*', i):
+            j = css.find('*/', i + 2)
+            i = n if j < 0 else j + 2
+            buf.append(' ')
+            continue
+        if c in '"\'':
+            j = i + 1
+            while j < n and css[j] != c and css[j] != '\n':
+                j += 2 if css[j] == '\\' else 1
+            buf.append(css[i:j + 1])
+            i = j + 1
+            continue
+        if c in '{};':
+            out.append((''.join(buf), c))
+            buf = []
+        else:
+            buf.append(c)
+        i += 1
+    out.append((''.join(buf), ''))
     return out
+
+
+_CSS_STRING_RE = re.compile(r'"(?:\\.|[^"\\\n])*"?|\'(?:\\.|[^\'\\\n])*\'?')
+_CSS_URL_RE = re.compile(r'\burl\([^)]*\)', re.I)
+
+
+def _declaration_values(css: str) -> List[str]:
+    """The value of every `prop: value` declaration in a stylesheet or style attribute.
+
+    A run ending in `{` is a selector or at-rule prelude and is skipped, so `:not(#fade)`
+    and `a:hover #beef` are never values. Strings and `url(...)` are blanked in each value.
+    """
+    out = []
+    for piece, end in _css_pieces(css):
+        if end == '{' or ':' not in piece:
+            continue
+        value = piece.split(':', 1)[1]
+        value = _CSS_URL_RE.sub('url()', _CSS_STRING_RE.sub('""', value)).strip()
+        if value:
+            out.append(value)
+    return out
+
+
+def _script_is_classic(e) -> bool:
+    """True for a script the browser runs as a classic script (no type, or a JS MIME type)."""
+    t = e.attrs.get('type')
+    return t is None or t.strip() == '' or t.strip().lower() in JS_MIME_TYPES
+
+
+def _link_is_active_stylesheet(e) -> bool:
+    rel = (e.attrs.get('rel') or '').lower().split()
+    return 'stylesheet' in rel and 'alternate' not in rel and 'disabled' not in e.attrs
 
 
 def _samples(rows: List[str]) -> str:
@@ -163,32 +224,65 @@ def check_file(deck_dir: Path, name: str, text: str, fw_root: Path,
                and (e.attrs.get('content') or '').strip().lower() == 'remarp'
                and in_head(i) for i, e in enumerate(els)):
         add('FAIL', 'V1_HEAD', '<head> has no <meta name="generator" content="remarp">')
-    links = [(i, e.attrs.get('href') or '') for i, e in enumerate(els) if e.tag == 'link']
+    if not (hattrs.get('lang') or '').strip():
+        add('FAIL', 'V1_HEAD', '<html> needs a non-empty lang attribute')
+    if contract is not None:
+        unknown = [m for m in (hattrs.get('data-rp-modules') or '').split() if m not in contract['modules']]
+        if unknown:
+            add('FAIL', 'V1_HEAD', f'data-rp-modules names unknown module(s) {", ".join(unknown)}; '
+                                   f'use a subset of {" ".join(contract["modules"])}')
+    for i, e in enumerate(els):
+        name = (e.attrs.get('name') or '').lower()
+        if e.tag == 'meta' and name in CATALOG_META and in_head(i):
+            pattern, want = CATALOG_META[name]
+            value = (e.attrs.get('content') or '').strip()
+            if not pattern.fullmatch(value):
+                add('FAIL', 'V1_HEAD', f'<meta name="{name}" content="{value}"> must be {want}')
+
+    def sync_classic(e) -> List[str]:
+        bad = [a for a in ('defer', 'async') if a in e.attrs]
+        if not _script_is_classic(e):
+            bad.append(f'type="{(e.attrs.get("type") or "").strip()}"')
+        return bad
+
+    links = [(i, e) for i, e in enumerate(els) if e.tag == 'link']
     scripts_src = [(i, e) for i, e in enumerate(els) if e.tag == 'script' and e.attrs.get('src')]
-    theme = next((i for i, h in links if FW_THEME_RE.search(h)), None)
-    remarp = next((i for i, e in scripts_src if FW_REMARP_RE.search(e.attrs['src'])), None)
-    if theme is None:
+    theme_refs = [(i, e) for i, e in links if FW_THEME_RE.search(e.attrs.get('href') or '')]
+    remarp_refs = [(i, e) for i, e in scripts_src if FW_REMARP_RE.search(e.attrs['src'])]
+    # The first live one counts: an extra preload link or an inert script beside it is fine.
+    theme = next((i for i, e in theme_refs if _link_is_active_stylesheet(e)), None)
+    remarp = next((i for i, e in remarp_refs if not sync_classic(e)), None)
+    if not theme_refs:
         add('FAIL', 'V1_HEAD', 'no <link href="_fw/<ver>/theme.css">')
+    elif theme is None:
+        add('FAIL', 'V1_HEAD', '_fw/<ver>/theme.css is not an active stylesheet; use '
+                               '<link rel="stylesheet"> without "alternate" or disabled')
     elif not in_head(theme):
         add('FAIL', 'V1_HEAD', '_fw/<ver>/theme.css must be linked in <head>')
-    if remarp is None:
+    if not remarp_refs:
         add('FAIL', 'V1_HEAD', 'no <script src="_fw/<ver>/remarp.js">')
+    elif remarp is None:
+        e = remarp_refs[0][1]
+        add('FAIL', 'V1_HEAD', f'<script src="{e.attrs["src"]}"> must run as a synchronous classic '
+                               f'script; drop {", ".join(sync_classic(e))}')
     elif not in_head(remarp):
         add('FAIL', 'V1_HEAD', '_fw/<ver>/remarp.js must load in <head>')
-    for i, h in links:
-        if _local(h) in ('theme/theme-override.css', 'deck.css') and theme is not None and i < theme:
-            add('FAIL', 'V1_HEAD', f'{_local(h)} is linked before _fw/<ver>/theme.css')
+    for i, e in links:
+        h = _local(e.attrs.get('href'))
+        if h in ('theme/theme-override.css', 'deck.css') and theme is not None and i < theme:
+            add('FAIL', 'V1_HEAD', f'{h} is linked before _fw/<ver>/theme.css')
     for i, e in scripts_src:
         src = e.attrs['src']
-        is_deck_js = _local(src) == 'deck.js'
-        if is_deck_js and remarp is not None and i < remarp:
+        if _local(src) != 'deck.js':
+            continue
+        if remarp is not None and i < remarp:
             add('FAIL', 'V1_HEAD', 'deck.js loads before _fw/<ver>/remarp.js')
-        if i == remarp or is_deck_js:
-            bad = [a for a in ('defer', 'async') if a in e.attrs]
-            if (e.attrs.get('type') or '').strip().lower() == 'module':
-                bad.append('type="module"')
-            if bad:
-                add('FAIL', 'V1_HEAD', f'<script src="{src}"> must run synchronously; drop {", ".join(bad)}')
+        if not in_head(i):
+            add('FAIL', 'V1_HEAD', 'deck.js must load in <head>, after _fw/<ver>/remarp.js')
+        bad = sync_classic(e)
+        if bad:
+            add('FAIL', 'V1_HEAD', f'<script src="{src}"> must run as a synchronous classic script; '
+                                   f'drop {", ".join(bad)}')
 
     # --- IDs and edit units ---
     id_re = re.compile(contract['idPattern'] if contract else DEFAULT_ID_RE)
@@ -219,6 +313,10 @@ def check_file(deck_dir: Path, name: str, text: str, fw_root: Path,
         if e.excluded:
             continue
         if 'data-rp-list' in e.attrs:
+            if 'slide-body' in e.classes:
+                add('FAIL', 'LIST_CHILD', f'list "{e.id or e.tag}" is a .slide-body; fit wraps the body\'s '
+                                          f'children, so put the list on an element inside the body',
+                    slide_of(i))
             for c in children[i]:
                 missing = [a for a in ('data-rp-part', 'data-rp-id') if a not in els[c].attrs]
                 if missing:
@@ -414,14 +512,18 @@ def check_file(deck_dir: Path, name: str, text: str, fw_root: Path,
             ref = e.attrs.get(attr)
             if not ref or ref.startswith(URL_PREFIXES):
                 continue
-            path_part = html_mod.unescape(ref.split('#')[0].split('?')[0])
+            path_part = html_mod.unescape(ref).split('#')[0].split('?')[0]
             if not path_part or path_part in seen_missing:
                 continue
             fw = rp_serve.match_fw_path(path_part)
             try:
-                exists = (rp_serve._resolve_fw_file(fw_root, *fw) is not None if fw
-                          else (deck_dir / path_part).exists())
-            except OSError:
+                if fw:
+                    exists = rp_serve._resolve_fw_file(fw_root, *fw) is not None
+                else:
+                    # Deck paths are percent-decoded (strict UTF-8) as the server decodes them.
+                    exists = (not rp_serve._BAD_ESCAPE.search(path_part)
+                              and (deck_dir / urllib.parse.unquote(path_part, errors='strict')).exists())
+            except (OSError, UnicodeDecodeError):
                 exists = False
             if not exists:
                 seen_missing.add(path_part)
