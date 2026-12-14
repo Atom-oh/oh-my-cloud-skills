@@ -36,6 +36,27 @@ class OrderDiffTests(unittest.TestCase):
             "CHANGELOG.md", "docs/guide.md", "results/report.md", "doc-sites/docs/x.md",
             "packages/claude/x/run.py", "plugins/x/.codex-plugin/inventory.json"])
 
+    def test_only_the_framework_version_the_check_builds_is_a_generated_copy(self):
+        fw = "plugins/aws-content-plugin/skills/reactive-presentation/framework"
+        diff = "".join(chunk(p) for p in [
+            f"{fw}/4.0/remarp.js", f"{fw}/src/slide-framework.js", f"{fw}/4.1/theme.css", f"{fw}/12.3/theme.css",
+            f"{fw}/4.0x/a.js", f"{fw}/4/a.js", "plugins/x/skills/other/framework/4.0/a.js"])
+        code, out, err = order(diff)
+        self.assertEqual(code, 0)
+        self.assertEqual(paths(out), [
+            f"{fw}/src/slide-framework.js", f"{fw}/4.1/theme.css", f"{fw}/12.3/theme.css", f"{fw}/4.0x/a.js",
+            f"{fw}/4/a.js", "plugins/x/skills/other/framework/4.0/a.js", f"{fw}/4.0/remarp.js"])
+        self.assertIn("generated 1 files", err)
+
+    def test_the_generated_framework_version_is_the_one_the_validation_job_checks(self):
+        build = (ROOT / "plugins/aws-content-plugin/skills/reactive-presentation/scripts/build_framework.py").read_text()
+        default = re.search(r'add_argument\("--version", default="([^"]+)"\)', build)
+        self.assertIsNotNone(default)
+        order_diff = SCRIPT.read_text()
+        self.assertIn(f'BUILT_FRAMEWORK = "{default.group(1)}"', order_diff)
+        workflow = (ROOT / ".github/workflows/codex-validation.yml").read_text()
+        self.assertIn("reactive-presentation/scripts/build_framework.py --check\n", workflow)
+
     def test_order_inside_a_class_is_the_input_order(self):
         names = ["tools/z.ts", "plugins/b.py", "scripts/a.sh", "plugins/a.py"]
         code, out, _ = order("".join(chunk(p) for p in names))

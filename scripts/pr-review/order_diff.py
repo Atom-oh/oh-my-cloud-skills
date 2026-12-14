@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
-"""Order a unified diff so the review's line cap trims generated copies, not maintained source.
+"""Classify the files of a unified diff as maintained source, documentation or generated copies.
 
 Usage: order_diff.py < filtered-diff > ordered-diff
 
-The review sees only the first lines of the diff. Git lists files by path, so documentation and the
-generated package copies (`packages/`, `plugins/*/.codex-plugin/`) come before `plugins/` and
-`tools/`, and a large release can push the maintained source out of the reviewed part. This
-stable-partitions the per-file chunks into three classes, keeping the input order inside each class:
+prepare_patches.py imports `classify`: the review reads maintained source first, then documentation,
+and lists generated copies without reading them, because the Codex package validation job checks those.
+Run as a script, this stable-partitions the per-file chunks into the same three classes, keeping the
+input order inside each class:
 
   0 maintained source, tests, scripts, configuration (everything else)
   1 documentation: docs/, doc-sites/, results/, CHANGELOG.md, README.md
-  2 generated copies: packages/, plugins/<name>/.codex-plugin/
+  2 generated copies: packages/, plugins/<name>/.codex-plugin/, and the built Remarp framework
+    plugins/<name>/skills/reactive-presentation/framework/<BUILT_FRAMEWORK>/, which
+    codex-validation.yml checks with build_framework.py --check. Only the version that check builds
+    is a generated copy; any other framework/<version>/ directory is reviewed.
 
 Nothing is dropped or edited. Text before the first `diff --git` line stays first. A file is classified
 by its new path. The chunk counts and line counts per class go to stderr. The diff is data: it is read
@@ -27,7 +30,11 @@ HEADER = re.compile(r'^diff --git (?:"a/(?:[^"\\]|\\.)*"|a/.+?) (?:"b/((?:[^"\\]
 LINES = re.compile(r"[^\n]*\n|[^\n]+")
 DOCS_DIRS = ("docs/", "doc-sites/", "results/")
 DOCS_FILES = ("CHANGELOG.md", "README.md")
-GENERATED = (re.compile(r"^packages/"), re.compile(r"^plugins/[^/]+/\.codex-plugin/"))
+# The --version default of build_framework.py, the only version its --check verifies.
+BUILT_FRAMEWORK = "4.0"
+GENERATED = (re.compile(r"^packages/"), re.compile(r"^plugins/[^/]+/\.codex-plugin/"),
+             re.compile(r"^plugins/[^/]+/skills/reactive-presentation/framework/"
+                        + re.escape(BUILT_FRAMEWORK) + "/"))
 NAMES = ("maintained", "documentation", "generated")
 
 

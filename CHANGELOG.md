@@ -71,6 +71,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- CI review: the built Remarp framework (`reactive-presentation/framework/4.0/`) is a generated copy.
+  The review lists it without reading it, and the Codex package validation job runs
+  `build_framework.py --check`, which fails when the committed bundle differs from a fresh build of
+  `framework/src/`. Only the version that check builds is skipped; another `framework/<version>/`
+  directory is reviewed.
+
 - CI review: `AI Code Review` now runs the official `anthropics/claude-code-action` instead of the
   Codex panel with a Claude chair. Claude reads one complete patch per changed file, with no
   3,000-line cap, using read-only tools in a job with a read-only token. `render_review.py` computes
