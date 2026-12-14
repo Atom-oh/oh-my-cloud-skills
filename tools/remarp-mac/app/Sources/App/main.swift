@@ -4,7 +4,9 @@ import AppKit
 MainActor.assumeIsolated {
     #if UPDATE_TEST
     // Sparkle relaunches via Launch Services, which drops the launching shell's environment.
-    precondition(Bundle.main.bundleIdentifier == "studio.reactive.presenter.test")
+    let testID = Bundle.main.bundleIdentifier ?? ""
+    precondition(testID.range(of: #"^studio\.reactive\.presenter\.test\.[a-f0-9]{32}$"#,
+                              options: .regularExpression) != nil)
     let library = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("TestLibrary")
     precondition(setenv("REMARP_LIBRARY", library.path, 1) == 0)
     let configured = URL(fileURLWithPath: String(cString: getenv("REMARP_LIBRARY")))

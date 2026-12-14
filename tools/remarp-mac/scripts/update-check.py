@@ -1,4 +1,5 @@
 """Build and run two isolated Remarp bundles against a loopback Sparkle feed on Apple Silicon."""
+import fcntl
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -10,6 +11,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 
 from appcast import ASSET, PRODUCT, SIGN, sign
 
@@ -18,7 +20,7 @@ def run(*args, **kwargs):
     return subprocess.run(args, check=True, **kwargs)
 
 
-def exercise(work, manual):
+def exercise(work, manual, bundle):
     key = work / "key"
     key_code = """
 import CryptoKit
@@ -28,9 +30,15 @@ try key.rawRepresentation.base64EncodedString().write(toFile: CommandLine.argume
 print(key.publicKey.rawRepresentation.base64EncodedString())
 """
     public = subprocess.check_output(["swift", "-", key], input=key_code, text=True).strip()
-    run("scripts/build.sh", "--update-test", env=dict(os.environ, REMARP_PUBLIC_KEY=public))
     template = work / "template.app"
-    Path("build/update-test.app").rename(template)
+    # Only the build uses shared outputs. Running sessions keep independent app copies.
+    with Path("build/update-test.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        run("scripts/build.sh", "--update-test", env=dict(os.environ, REMARP_PUBLIC_KEY=public))
+        Path("build/update-test.app").rename(template)
+    fixture = template / "Contents/Resources/UpdateFixture"
+    fixture.mkdir()
+    shutil.copyfile("tests/fixtures/steps.remarp.md", fixture / "steps.remarp.md")
     site = work / "site"
     site.mkdir()
     handler = partial(SimpleHTTPRequestHandler, directory=str(site))
@@ -49,7 +57,7 @@ print(key.publicKey.rawRepresentation.base64EncodedString())
             shutil.rmtree(app)
         run("ditto", template, app)
         info = plistlib.loads(plist.read_bytes())
-        info["CFBundleIdentifier"] = PRODUCT + ".test"
+        info["CFBundleIdentifier"] = bundle
         info["SUFeedURL"] = url + "/appcast.xml"
         info.pop("CFBundleURLTypes")
         if not manual:
@@ -68,7 +76,7 @@ print(key.publicKey.rawRepresentation.base64EncodedString())
     original = feed.read_bytes()
     invalid = {}
     for label, old, new in [
-        ("wrong product", b"studio.reactive.presenter.test", b"studio.reactive.other"),
+        ("wrong product", bundle.encode(), b"studio.reactive.other"),
         ("prerelease", b"0.3.0", b"0.3.0-beta"),
         ("older version", b"0.3.0", b"0.1.0"),
         ("other asset", ASSET.encode(), b"other.zip"),
@@ -135,6 +143,18 @@ print(key.publicKey.rawRepresentation.base64EncodedString())
     server.shutdown()
 
 
-Path("build").mkdir(exist_ok=True)
-with tempfile.TemporaryDirectory(dir=Path("build").resolve()) as tmp:
-    exercise(Path(tmp), "--manual" in sys.argv)
+def main():
+    Path("build").mkdir(exist_ok=True)
+    # Both versions share an identity. Fresh runs never reuse even an interrupted run's domain.
+    bundle = PRODUCT + ".test." + uuid.uuid4().hex
+    print(f"Update test bundle: {bundle}", flush=True)
+    with tempfile.TemporaryDirectory(dir=Path("build").resolve()) as tmp:
+        exercise(Path(tmp), "--manual" in sys.argv, bundle)
+    subprocess.run(["defaults", "delete", bundle], stderr=subprocess.DEVNULL)
+    cache = Path.home() / "Library/Caches" / bundle
+    if cache.is_dir() and not cache.is_symlink():
+        shutil.rmtree(cache)
+
+
+if __name__ == "__main__":
+    main()

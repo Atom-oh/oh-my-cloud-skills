@@ -18,7 +18,20 @@ import AppKit
         controller.setRecent([])
         controller.showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
+        #if UPDATE_TEST
+        if Bundle.main.object(forInfoDictionaryKey: "UpdateTestMarker") == nil {
+            Task {
+                if Settings.lastDeckID == nil {
+                    let fixture = Bundle.main.resourceURL!.appendingPathComponent("UpdateFixture/steps.remarp.md")
+                    await opener?.open(fixture)
+                } else {
+                    await opener?.restoreLast()
+                }
+            }
+        }
+        #else
         Task { await opener?.restoreLast() }
+        #endif
         #if canImport(Sparkle)
         updates = AppUpdates { [weak self] in
             self?.main?.canRestartForUpdate == true && self?.publishing == nil

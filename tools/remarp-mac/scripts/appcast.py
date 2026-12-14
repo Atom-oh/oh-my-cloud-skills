@@ -65,7 +65,8 @@ def sign(directory, tag, *, test_url=None, test_key=None):
     if not re.fullmatch("[1-9][0-9]*", build) or int(build) <= 1:
         raise ValueError("Increase CFBundleVersion for each release")
     if test_key:
-        if not re.fullmatch(r"http://127\.0\.0\.1:[0-9]+", test_url) or bundle != PRODUCT + ".test":
+        if not re.fullmatch(r"http://127\.0\.0\.1:[0-9]+", test_url or "") or not re.fullmatch(
+                re.escape(PRODUCT) + r"\.test\.[a-f0-9]{32}", bundle):
             raise ValueError("Test feeds require loopback and an isolated test bundle")
         signer = [SIGN, "--ed-key-file", test_key]
         base = test_url

@@ -227,11 +227,14 @@ Developer builds without `REMARP_PUBLIC_KEY` omit Sparkle. On an Apple Silicon M
 `tools/remarp-mac`, run `python3 -B scripts/update-check.py` to exercise the actual Sparkle
 installer with a disposable key and loopback server. Both builds use the current updater code,
 simulating 0.2.0 (1) → 0.3.0 (2). The original 0.2.0 binary requires the manual bootstrap.
-Use `--manual` for menu testing. Keep the terminal open, import a test deck, edit and present,
-check the disabled menu, save and stop, install and verify About after restart. Quit before
-pressing Return. The test app uses a separate bundle ID, temporary sibling library and disabled
-account initialization. The test library is removed on cleanup. Sparkle preferences stay in the
-`studio.reactive.presenter.test` defaults domain between runs.
+Use `python3 -B scripts/update-check.py --manual` for menu testing. Keep the terminal open.
+The test build opens a bundled copy of the two-slide steps fixture on first launch. Verify
+automatic installation starts off. Edit a note in the inspector, check that the manual update
+item is disabled, save with ⌘S and verify it is enabled. Present with ⌥⌘P, check it is disabled,
+then press Escape and check again. Install and verify About after restart. Quit before pressing
+Return. Each invocation gets a new `studio.reactive.presenter.test.<uuid>` domain for defaults
+and caches. Both versions share it across restarts. Test builds use a temporary library and
+skip account initialization. An interrupted run may leave its own domain behind.
 
 ## Stable release procedure
 
