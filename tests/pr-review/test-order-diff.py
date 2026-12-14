@@ -1,4 +1,4 @@
-"""The review diff lists maintained source first, so the diff cap trims generated copies, not source."""
+"""Maintained source, documentation and generated copies are classified apart; the review skips only checked copies."""
 import re
 import subprocess
 import sys
@@ -50,16 +50,14 @@ class OrderDiffTests(unittest.TestCase):
             "plugins/x/skills/reactive-presentation/framework/4.0/a.js", f"{fw}/4.0/remarp.js"])
         self.assertIn("generated 1 files", err)
 
-    def test_the_generated_framework_version_is_the_one_the_validation_job_checks(self):
-        skill = "plugins/aws-content-plugin/skills/reactive-presentation"
-        build = (ROOT / skill / "scripts/build_framework.py").read_text()
-        default = re.search(r'add_argument\("--version", default="([^"]+)"\)', build)
-        self.assertIsNotNone(default)
+    def test_the_generated_framework_directory_is_the_one_the_validation_job_checks(self):
+        build = (ROOT / "plugins/aws-content-plugin/skills/reactive-presentation/scripts/build_framework.py").read_text()
         self.assertIn('FW = RP / "framework"', build)
-        order_diff = SCRIPT.read_text()
-        self.assertIn(f'BUILT_FRAMEWORK = "{skill}/framework/{default.group(1)}/"', order_diff)
         workflow = (ROOT / ".github/workflows/codex-validation.yml").read_text()
-        self.assertIn("reactive-presentation/scripts/build_framework.py --check\n", workflow)
+        checked = re.findall(r"(plugins/\S+)/scripts/build_framework\.py --check --version (\S+)\n", workflow)
+        self.assertEqual(len(checked), 1)
+        skill, version = checked[0]
+        self.assertIn(f'BUILT_FRAMEWORK = "{skill}/framework/{version}/"', SCRIPT.read_text())
 
     def test_order_inside_a_class_is_the_input_order(self):
         names = ["tools/z.ts", "plugins/b.py", "scripts/a.sh", "plugins/a.py"]

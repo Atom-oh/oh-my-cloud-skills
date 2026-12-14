@@ -1,5 +1,5 @@
 if python3 -I tests/pr-review/test-order-diff.py; then
-  pass "review diff lists maintained source before documentation and generated copies"
+  pass "review classifies maintained source, documentation and checked generated copies"
 else
-  fail "review diff lists maintained source before documentation and generated copies"
+  fail "review classifies maintained source, documentation and checked generated copies"
 fi

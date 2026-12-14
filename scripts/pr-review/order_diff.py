@@ -30,7 +30,7 @@ HEADER = re.compile(r'^diff --git (?:"a/(?:[^"\\]|\\.)*"|a/.+?) (?:"b/((?:[^"\\]
 LINES = re.compile(r"[^\n]*\n|[^\n]+")
 DOCS_DIRS = ("docs/", "doc-sites/", "results/")
 DOCS_FILES = ("CHANGELOG.md", "README.md")
-# The one directory build_framework.py --check verifies: its own framework/ at its --version default.
+# The one directory build_framework.py --check verifies: its own framework/ at the --version codex-validation.yml passes.
 BUILT_FRAMEWORK = "plugins/aws-content-plugin/skills/reactive-presentation/framework/4.0/"
 GENERATED = (re.compile(r"^packages/"), re.compile(r"^plugins/[^/]+/\.codex-plugin/"),
              re.compile("^" + re.escape(BUILT_FRAMEWORK)))
