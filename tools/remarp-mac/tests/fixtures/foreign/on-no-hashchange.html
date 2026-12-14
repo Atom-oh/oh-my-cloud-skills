@@ -1,0 +1,12 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>no hashchange</title><style>body{margin:0}#stage{position:absolute;left:0;top:0;width:1280px;height:720px}.sl{display:none;position:absolute;inset:0}.sl.on{display:block}aside.notes{display:none}</style></head><body>
+<div id="stage">
+<div class="sl on"><h1>표지</h1></div>
+<div class="sl"><h2>안건</h2></div>
+<div class="sl"><h2>마무리</h2></div>
+</div>
+<script>(function(){var S=[].slice.call(document.querySelectorAll('.sl')),N=S.length,cur=0;
+var start=(parseInt(location.hash.slice(1),10)||1)-1;
+function go(n){cur=Math.max(0,Math.min(N-1,n));S.forEach(function(s,i){s.classList.toggle('on',i===cur)});history.replaceState(null,'','#'+(cur+1))}
+document.addEventListener('keydown',function(e){if(['ArrowRight','PageDown',' ','Enter'].indexOf(e.key)>=0){e.preventDefault();go(cur+1)}else if(['ArrowLeft','PageUp','Backspace'].indexOf(e.key)>=0){e.preventDefault();go(cur-1)}else if(e.key==='Home'){go(0)}else if(e.key==='End'){go(N-1)}});
+go(start)})();</script>
+</body></html>

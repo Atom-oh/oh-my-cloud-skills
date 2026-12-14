@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 use regex::Regex;
 use serde_json::{json, Value};
 
-use crate::build::{page_references, resource_files, strip_remote_imports, unescape_html, with_policy, Files};
+use crate::build::{page_references, resource_files, strip_remote_font_links, strip_remote_imports, unescape_html, with_policy, Files};
 
 macro_rules! regex {
     ($pattern:expr) => {{
@@ -67,6 +67,35 @@ pub fn static_package(path: &Path, text: &str) -> Result<(Files, Value), String>
     let folder = path.parent().ok_or("폴더를 찾을 수 없습니다.")?;
     let page = with_policy(&strip_remote_imports(text));
     Ok((resource_files(folder, folder, &page, true)?, html_slides(text)?))
+}
+
+/// Package a page Remarp did not build, as it is: remote font links dropped (the copy stays
+/// offline), the security policy added, and the local files it references.
+pub fn foreign_package(path: &Path, text: &str) -> Result<Files, String> {
+    let folder = path.parent().ok_or("폴더를 찾을 수 없습니다.")?;
+    let page = with_policy(&strip_font_stylesheets(&strip_remote_font_links(text)));
+    // The page's own notes stay as written (a <template class="notes"> included): the original is
+    // only read, so asking for Remarp :::notes blocks would ask the user to change it.
+    resource_files(folder, folder, &page, true)
+}
+
+/// Drop remote `<link>`s to web fonts other than Google's: a known font host, or an address that
+/// names a font (Pretendard on a CDN). Any other remote stylesheet still refuses the import.
+fn strip_font_stylesheets(html: &str) -> String {
+    regex!(r#"(?i)<link\b[^>]*>\s*"#)
+        .replace_all(html, |tag: &regex::Captures| {
+            let text = &tag[0];
+            let href = regex!(r#"(?i)\bhref\s*=\s*["']((?:https?:)?//[^"']+)["']"#).captures(text).map(|c| c[1].to_ascii_lowercase());
+            let font = href.map_or(false, |href| {
+                let host = href.trim_start_matches("https:").trim_start_matches("http:").trim_start_matches("//");
+                let host = host.split(['/', '?', '#']).next().unwrap_or("");
+                ["fonts.googleapis.com", "fonts.gstatic.com", "use.typekit.net", "p.typekit.net", "fonts.bunny.net", "rsms.me"]
+                    .contains(&host)
+                    || regex!(r"(?i)font|pretendard").is_match(&href[href.find(host).map_or(0, |i| i + host.len())..])
+            });
+            if font { String::new() } else { text.to_string() }
+        })
+        .into_owned()
 }
 
 /// What the app needs to check and show a fetched page: is it Remarp, its slides and notes,

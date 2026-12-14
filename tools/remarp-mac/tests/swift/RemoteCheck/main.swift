@@ -11,6 +11,7 @@ func check(_ ok: Bool, _ what: String) {
 
 MainActor.assumeIsolated {
     NSApplication.shared.setActivationPolicy(.accessory)
+    ForeignSlides.probe = { await ForeignProbe.slides(at: $0) }
     let base = CommandLine.arguments[1]
     func url(_ path: String) -> URL { URL(string: base + path)! }
     Task { @MainActor in
@@ -48,7 +49,7 @@ MainActor.assumeIsolated {
               "a missing resource is one warning that names it (\(broken.warnings))")
 
         let plain = await URLInspector.inspect(url("/plain.html"))
-        check(plain.errors.first?.contains("Remarp로 만든 HTML이 아닙니다") == true, "a plain page is refused (\(plain.errors))")
+        check(plain.errors.contains("이 HTML에서 슬라이드를 찾지 못해 발표할 수 없습니다."), "a plain page without slides is refused (\(plain.errors))")
         let gone = await URLInspector.inspect(url("/missing.html"))
         check(gone.errors.first?.contains("404") == true, "a missing page is refused with its status (\(gone.errors))")
         let pdf = await URLInspector.inspect(url("/file.pdf"))

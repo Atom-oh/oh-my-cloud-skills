@@ -34,7 +34,13 @@ macro_rules! regex {
 }
 
 pub fn with_policy(html: &str) -> String {
-    html.replacen("<head>", &format!(r#"<head><meta http-equiv="Content-Security-Policy" content="{POLICY}">"#), 1)
+    let meta = format!(r#"<meta http-equiv="Content-Security-Policy" content="{POLICY}">"#);
+    // Any head tag, with or without attributes; a page without one gets a head of its own.
+    if let Some(head) = regex!(r"(?i)<head\b[^>]*>").find(html) {
+        return format!("{}{meta}{}", &html[..head.end()], &html[head.end()..]);
+    }
+    let at = regex!(r"(?i)<html\b[^>]*>").find(html).map_or(0, |m| m.end());
+    format!("{}<head>{meta}</head>{}", &html[..at], &html[at..])
 }
 
 /// Drop the theme's web-font `@import url('https://…')` lines. The policy blocks them anyway.

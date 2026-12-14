@@ -8,6 +8,14 @@ let presenterScript: String? = {
     return [override, bundled].compactMap { $0 }.lazy.compactMap { try? String(contentsOf: $0, encoding: .utf8) }.first
 }()
 
+/// The adapter for HTML decks not built by Remarp (app/compat.js): from the bundle, or
+/// `REMARP_COMPAT_JS` in checks. Every deck view gets it; a Remarp deck keeps its own `deck`.
+let compatScript: String? = {
+    let override = ProcessInfo.processInfo.environment["REMARP_COMPAT_JS"].map(URL.init(fileURLWithPath:))
+    let bundled = Bundle.main.resourceURL?.appendingPathComponent("app/compat.js")
+    return [override, bundled].compactMap { $0 }.lazy.compactMap { try? String(contentsOf: $0, encoding: .utf8) }.first
+}()
+
 /// A deck served by the core's loopback server. Deck HTML never receives a handler for calling
 /// native code; navigation stays inside the deck's folder. `presenting` injects presenter.js
 /// (stage mode, rich notes, step cue, pen).
@@ -32,6 +40,10 @@ final class DeckView: WKWebView, WKNavigationDelegate {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        if let script = compatScript {
+            config.userContentController.addUserScript(
+                WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        }
         if presenting, let script = presenterScript {
             config.userContentController.addUserScript(
                 WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
@@ -59,13 +71,13 @@ final class DeckView: WKWebView, WKNavigationDelegate {
 
     /// Show a slide without animation and without the deck's own sidebar.
     func show(slide index: Int) {
-        evaluateJavaScript("typeof deck !== 'undefined' && (deck.hideSidebar(), deck.showSlide(\(index), false))")
+        evaluateJavaScript("\(DeckJS.ready) && (\(DeckJS.api).hideSidebar(), \(DeckJS.api).showSlide(\(index), false))")
     }
 
     /// WebKit reports some failures (a refused connection, a blocked port) as a finished load of an
     /// empty page, so a load only counts as ready when the deck's framework is there.
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        evaluateJavaScript("typeof deck !== 'undefined' && typeof deck.showSlide === 'function'") { [weak self] value, _ in
+        evaluateJavaScript(DeckJS.ready) { [weak self] value, _ in
             guard let self = self else { return }
             if value as? Bool == true { self.onReady?() } else { self.onFail?("Remarp 덱을 불러오지 못했습니다. 주소와 네트워크를 확인하세요.") }
         }

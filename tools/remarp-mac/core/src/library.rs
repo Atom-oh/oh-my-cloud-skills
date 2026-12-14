@@ -225,7 +225,7 @@ impl Library {
     fn import_html(&self, path: &Path, existing: Option<(PathBuf, Value)>) -> Result<Value, String> {
         let text = fs::read_to_string(path).map_err(io)?;
         if !htmldeck::is_remarp_html(&text) {
-            return Err(htmldeck::NOT_REMARP.into());
+            return self.stage_probe(path, &text, existing);
         }
         let name = htmldeck::source_name(&text).unwrap_or_default();
         let notice = match htmldeck::find_source(path, &name).filter(|_| !name.is_empty()) {
@@ -254,6 +254,76 @@ impl Library {
         }
     }
 
+    /// Stage a page Remarp did not build as a generation that is not yet current. The app finds
+    /// its slides in that copy, then commits it (`commit_probe`) or discards it (`discard_probe`).
+    fn stage_probe(&self, path: &Path, text: &str, existing: Option<(PathBuf, Value)>) -> Result<Value, String> {
+        let files = htmldeck::foreign_package(path, text)?;
+        let (folder, mut meta, fresh) = self.target(path, existing)?;
+        let generation = uuid::Uuid::new_v4().simple().to_string();
+        let written = (|| -> Result<(), String> {
+            let stage = folder.join(&generation);
+            for (name, data) in &files {
+                let file = stage.join("public").join(build::safe(name)?);
+                fs::create_dir_all(file.parent().unwrap()).map_err(io)?;
+                fs::write(&file, data).map_err(io)?;
+            }
+            meta["hash"] = json!(digest(&files));
+            write_json(&stage.join("pending.json"), &meta)
+        })();
+        if let Err(e) = written {
+            let _ = fs::remove_dir_all(if fresh { folder.clone() } else { folder.join(&generation) });
+            return Err(e);
+        }
+        let entry = folder.join(&generation).join("public").join("index.html");
+        Ok(json!({"probe": {"id": folder.file_name().unwrap_or_default().to_string_lossy(),
+                            "generation": generation, "entry": entry.to_string_lossy()}}))
+    }
+
+    /// Make a probed generation current, presenting-only, with the slides the app found.
+    pub fn commit_probe(&self, id: &str, generation: &str, slides: &Value) -> Result<Value, String> {
+        let folder = self.probe_folder(id, generation)?;
+        let _lock = Lock::exclusive(&folder.join("lock"))?;
+        let stage = folder.join(generation);
+        let mut meta = read_json(&stage.join("pending.json"))?;
+        let previous = read_json(&folder.join("head.json")).ok().and_then(|m| m["gen"].as_str().map(String::from));
+        let rows: Vec<Value> = slides.as_array().cloned().unwrap_or_default().into_iter().map(|s| json!({
+            "title": s["title"].as_str().unwrap_or(""), "body": "", "notes": s["notes"].as_str().unwrap_or(""),
+            "file": "", "span": null, "eol": "\n"})).collect();
+        if rows.is_empty() {
+            return Err("발표할 슬라이드가 없습니다.".into());
+        }
+        let count = rows.len();
+        write_json(&stage.join("data.json"), &json!({"private": null, "slides": rows}))?;
+        fs::remove_file(stage.join("pending.json")).map_err(io)?;
+        meta["gen"] = json!(generation);
+        write_json(&folder.join("head.json"), &meta)?;
+        self.prune(&folder, generation, previous.as_deref())?;
+        let mut deck = self.view(&folder)?;
+        deck["notice"] = json!(format!("Remarp로 만든 HTML이 아니라 발표 전용으로 열었습니다. 슬라이드 {count}장을 찾았습니다."));
+        Ok(deck)
+    }
+
+    /// Drop a probed generation; a fresh import (no working copy yet) leaves no folder behind.
+    pub fn discard_probe(&self, id: &str, generation: &str) -> Result<Value, String> {
+        let folder = self.probe_folder(id, generation)?;
+        if !folder.join("head.json").is_file() {
+            fs::remove_dir_all(&folder).map_err(io)?;
+            return Ok(Value::Null);
+        }
+        let _lock = Lock::exclusive(&folder.join("lock"))?;
+        fs::remove_dir_all(folder.join(generation)).map_err(io)?;
+        Ok(Value::Null)
+    }
+
+    /// The working-copy folder of a staged probe, refusing a generation that is not pending.
+    fn probe_folder(&self, id: &str, generation: &str) -> Result<PathBuf, String> {
+        let folder = self.folder(id)?;
+        if !is_generation(generation) || !folder.join(generation).join("pending.json").is_file() {
+            return Err("확인 중인 덱을 찾을 수 없습니다.".into());
+        }
+        Ok(folder)
+    }
+
     /// Build `private` into a new generation of `folder` and make it current.
     pub fn compile_generation(&self, folder: &Path, meta: Value, private: &mut Value, imported: Option<&Path>) -> Result<Value, String> {
         let staging = Scratch(folder.join(format!(".build-{}", uuid::Uuid::new_v4().simple())));
@@ -278,16 +348,23 @@ impl Library {
         meta["gen"] = json!(generation);
         meta["hash"] = json!(digest(files));
         write_json(&folder.join("head.json"), &meta)?;
-        // Keep one previous generation so a recently loaded view can finish reading.
+        self.prune(folder, &generation, previous.as_deref())?;
+        self.view(folder)
+    }
+
+    /// Keep one previous generation so a recently loaded view can finish reading. A generation
+    /// still being probed (it has `pending.json`) is not this commit's to remove.
+    fn prune(&self, folder: &Path, generation: &str, previous: Option<&str>) -> Result<(), String> {
         for item in fs::read_dir(folder).map_err(io)?.flatten() {
             let name = item.file_name().to_string_lossy().into_owned();
-            if item.path().is_dir() && is_generation(&name) && name != generation && Some(&name) != previous.as_ref() {
+            if item.path().is_dir() && is_generation(&name) && name != generation && Some(name.as_str()) != previous
+                && !item.path().join("pending.json").exists() {
                 if let Some(_lease) = Lock::try_exclusive(&item.path().join("data.json")) {
                     let _ = fs::remove_dir_all(item.path());
                 }
             }
         }
-        self.view(folder)
+        Ok(())
     }
 
     pub fn view(&self, folder: &Path) -> Result<Value, String> {

@@ -28,7 +28,7 @@ final class LocalDeckStore: DeckStore {
     }
 
     func importDeck(at url: URL) async throws -> Deck {
-        try Deck(await CoreBridge.call("import", ["path": url.path]))
+        try await settle(await CoreBridge.call("import", ["path": url.path]))
     }
 
     func open(id: String) async throws -> Deck {
@@ -36,7 +36,27 @@ final class LocalDeckStore: DeckStore {
     }
 
     func reload(id: String) async throws -> Deck {
-        try Deck(await CoreBridge.call("reload", ["id": id]))
+        try await settle(await CoreBridge.call("reload", ["id": id]))
+    }
+
+    /// A page Remarp did not build comes back staged, not yet current: find its slides in that
+    /// copy (the one the audience will see), then commit it, or discard it and refuse.
+    private func settle(_ value: Any) async throws -> Deck {
+        guard let probe = (value as? [String: Any])?["probe"] as? [String: Any],
+              let id = probe["id"] as? String, let generation = probe["generation"] as? String,
+              let entry = probe["entry"] as? String else { return try Deck(value) }
+        let staged = ["id": id, "generation": generation]
+        var slides: [Slide]?
+        if let text = try? await CoreBridge.call("address", ["entry": entry]) as? String, let address = URL(string: text) {
+            slides = await ForeignSlides.find(at: address)
+        }
+        guard let found = slides else {
+            _ = try? await CoreBridge.call("discard_probe", staged)
+            throw CoreError.failed(ForeignSlides.refusal)
+        }
+        var commit: [String: Any] = staged
+        commit["slides"] = found.map { ["title": $0.title, "notes": $0.notes] }
+        return try Deck(await CoreBridge.call("commit_probe", commit))
     }
 
     func save(_ deck: Deck, index: Int, body: String, notes: String, size: String, allSlides: Bool) async throws -> Deck {

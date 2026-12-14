@@ -39,7 +39,7 @@ if [[ ! -f "$icon" || scripts/make-icon.swift -nt "$icon" ]]; then
     iconutil -c icns "$iconset" -o "$icon"
 fi
 cp "$icon" "$dest/Contents/Resources/AppIcon.icns"
-cp app/compile.py app/techniques.py app/presenter.js "$dest/Contents/Resources/app/"
+cp app/compile.py app/techniques.py app/presenter.js app/compat.js "$dest/Contents/Resources/app/"
 vendor="$dest/Contents/Resources/vendor"
 compiler="../../plugins/aws-content-plugin/skills/reactive-presentation"
 mkdir -p "$vendor/yaml"

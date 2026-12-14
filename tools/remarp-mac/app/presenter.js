@@ -42,7 +42,8 @@
     }
   }
 
-  function framework() { return typeof deck !== 'undefined' ? deck : null; } // eslint-disable-line no-undef
+  // An element with id="deck" also makes `deck` defined; only the Remarp runtime has showSlide.
+  function framework() { return typeof deck !== 'undefined' && deck && typeof deck.showSlide === 'function' ? deck : null; } // eslint-disable-line no-undef
 
   // Chrome with no fullscreen rule of its own: the keyboard hint strip.
   var chrome = document.createElement('style');

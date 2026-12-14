@@ -78,12 +78,16 @@ enum URLInspector {
             result.errors.append("페이지를 읽지 못했습니다.")
             return result
         }
-        guard page["remarp"] as? Bool == true else {
-            result.errors.append("Remarp로 만든 HTML이 아닙니다. reactive-presentation으로 만든 덱의 주소를 넣으세요.")
-            return result
-        }
-        let slides = (page["slides"] as? [[String: Any]] ?? []).map {
+        var slides = (page["slides"] as? [[String: Any]] ?? []).map {
             Slide(title: $0["title"] as? String ?? "", body: "", notes: $0["notes"] as? String ?? "")
+        }
+        // A deck Remarp did not build: the adapter finds its slides at the address itself.
+        if page["remarp"] as? Bool != true {
+            guard let found = await ForeignSlides.find(at: final) else {
+                result.errors.append(ForeignSlides.refusal)
+                return result
+            }
+            slides = found
         }
         guard !slides.isEmpty else {
             result.errors.append("발표할 슬라이드가 없습니다.")

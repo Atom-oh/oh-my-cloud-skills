@@ -1,0 +1,13 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>on-aside.html</title><style>body{margin:0}#slides{position:absolute;left:0;top:0;width:1280px;height:720px}.slide{display:none;position:absolute;inset:0}.slide.on{display:block}aside.notes{display:none}</style></head><body>
+<div id="slides">
+<div class="slide on"><h1>첫 장</h1><p>본문</p><aside class="notes">첫 장 노트
+둘째 줄</aside></div>
+<div class="slide"><h2>둘째 장</h2><aside class="notes">둘째 노트</aside></div>
+<div class="slide"><h1>셋째 장</h1></div>
+</div>
+<script>(function(){var s=[].slice.call(document.querySelectorAll('#slides .slide')),i=0;
+function go(n,keep){i=Math.max(0,Math.min(s.length-1,n));s.forEach(function(e,j){e.classList.toggle('on',j===i)});if(!keep)history.replaceState(null,'','#'+(i+1))}
+addEventListener('keydown',function(e){if(e.target.closest&&e.target.closest('input,textarea'))return;
+if(['ArrowRight','PageDown',' '].indexOf(e.key)>=0){e.preventDefault();go(i+1)}else if(['ArrowLeft','PageUp'].indexOf(e.key)>=0){e.preventDefault();go(i-1)}else if(e.key==='Home')go(0);else if(e.key==='End')go(s.length-1)});
+addEventListener('hashchange',function(){go((parseInt(location.hash.slice(1))||1)-1,true)});go((parseInt(location.hash.slice(1))||1)-1,true)})();</script>
+</body></html>

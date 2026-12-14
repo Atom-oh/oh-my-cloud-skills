@@ -6,6 +6,7 @@ import AppKit
     private var account: AccountSession?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        ForeignSlides.probe = { await ForeignProbe.slides(at: $0) }
         NSApp.mainMenu = MainMenu.build()
         let controller = MainWindowController()
         main = controller

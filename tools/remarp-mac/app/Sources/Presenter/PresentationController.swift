@@ -208,8 +208,8 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
     func start() {
         clock = SessionClock()
         // The audience screen starts without deck chrome, as the HTML deck does in fullscreen.
-        let stage = "deck.hideSidebar(); window.__remarpPresenter && __remarpPresenter.stage(true)"
-        let opening = startSlide > 0 ? "; deck.showSlide(\(startSlide), false)" : ""
+        let stage = "\(DeckJS.api).hideSidebar(); window.__remarpPresenter && __remarpPresenter.stage(true)"
+        let opening = startSlide > 0 ? "; \(DeckJS.api).showSlide(\(startSlide), false)" : ""
         player.onReady = { [weak self] in self?.player.evaluateJavaScript(stage + opening) }
         next.onReady = { [weak self] in
             self?.next.evaluateJavaScript(stage)
@@ -328,7 +328,7 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
     }
     func navigate(_ action: String) {
         presses = max(0, presses + (action == "down" || action == "next" ? 1 : -1))
-        player.evaluateJavaScript("typeof deck !== 'undefined' && deck.handleNavigationAction('\(action)')") { [weak self] _, _ in
+        player.evaluateJavaScript("\(DeckJS.ready) && \(DeckJS.api).handleNavigationAction('\(action)')") { [weak self] _, _ in
             self?.tick() // show the new step cue without waiting for the timer
         }
     }
@@ -371,8 +371,8 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
         time.stringValue = String(format: "%02d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
         guard presenter.isVisible, !busy, !ended else { return }
         busy = true
-        let probe = "[deck.currentSlide, deck.nextVisibleIndex(deck.currentSlide,1), deck.totalSlides, " +
-                    "window.__remarpPresenter ? __remarpPresenter.cue() : null]"
+        let probe = "(function (d) { return [d.currentSlide, d.nextVisibleIndex(d.currentSlide,1), d.totalSlides, " +
+                    "window.__remarpPresenter ? __remarpPresenter.cue() : null]; })(\(DeckJS.api))"
         player.evaluateJavaScript(probe) { [weak self] value, _ in
             guard let self = self else { return }
             self.busy = false
@@ -390,7 +390,7 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
             self.notes.follow(cueInfo?["step"] as? Int ?? self.presses, last: cueInfo?["more"] as? Bool == false)
             if n != self.nextIndex && self.nextLoaded {
                 self.nextIndex = n; self.next.isHidden = n < 0
-                if n >= 0 { self.next.evaluateJavaScript("deck.showSlide(\(n),false)") }
+                if n >= 0 { self.next.evaluateJavaScript("\(DeckJS.api).showSlide(\(n),false)") }
             }
             self.capture()
         }

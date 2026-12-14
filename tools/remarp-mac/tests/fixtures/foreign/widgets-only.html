@@ -1,0 +1,5 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>widgets</title><style>body{margin:0}.slide{position:absolute;inset:0;width:1280px;height:720px}.tab{display:none;width:300px;height:100px}.tab.on{display:block}</style></head><body>
+<div class="slide"><h1>한 장짜리 페이지</h1>
+<div class="tabs"><div class="tab on">가</div><div class="tab">나</div><div class="tab">다</div><div class="tab">라</div><div class="tab">마</div></div></div>
+<script>document.addEventListener('keydown',function(e){if(e.key==='ArrowRight'){var t=[].slice.call(document.querySelectorAll('.tab')),k=t.findIndex(function(x){return x.classList.contains('on')});t.forEach(function(x,j){x.classList.toggle('on',j===(k+1)%t.length)})}});</script>
+</body></html>
