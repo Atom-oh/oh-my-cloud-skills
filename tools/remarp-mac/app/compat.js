@@ -195,16 +195,19 @@
           if (!logo.closest('.slide')) pictures.push(logo);
         });
       }
-      var images = pictures.map(function (image) {
-        if (!image.naturalWidth || !image.naturalHeight) throw new Error('이미지를 읽을 수 없습니다.');
-        var canvas = document.createElement('canvas');
-        var scale = Math.min(1, 1920 / Math.max(image.naturalWidth, image.naturalHeight));
-        canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
-        canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
-        canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
-        return canvas.toDataURL('image/png').split(',')[1];
+      var images = [];
+      pictures.forEach(function (image) {
+        if (!image.naturalWidth || !image.naturalHeight) return;
+        try {
+          var canvas = document.createElement('canvas');
+          var scale = Math.min(1, 1920 / Math.max(image.naturalWidth, image.naturalHeight));
+          canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+          canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+          canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+          images.push(canvas.toDataURL('image/png').split(',')[1]);
+        } catch (error) { /* unreadable cross-origin image, reported below */ }
       });
-      return { lines: tidy(text(copy)).split('\n'), images: images };
+      return { lines: tidy(text(copy)).split('\n'), images: images, skipped: images.length !== pictures.length };
     });
   };
 

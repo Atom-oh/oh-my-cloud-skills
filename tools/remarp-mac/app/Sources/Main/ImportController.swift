@@ -200,10 +200,28 @@ import AppKit
         await reserving {
             do {
                 let result = try await main.stage.deckView.evaluateJavaScript("window.__remarpPages()")
-                guard var pages = result as? [[String: Any]], pages.count == deck.slides.count else {
+                guard let rows = result as? [[String: Any]], rows.count == deck.slides.count, rows.count <= 500 else {
                     throw CoreError.failed("슬라이드 내용을 확인할 수 없습니다.")
                 }
-                for i in pages.indices { pages[i]["notes"] = NoteOverrides.text(for: deck, at: i) }
+                // The page can replace the adapter. Accept bounded text and PNG payloads only.
+                var pages = [[String: Any]]()
+                var textBudget = 8 << 20, imageBudget = 128 << 20
+                var skipped = false
+                for (index, row) in rows.enumerated() {
+                    guard let lines = row["lines"] as? [String], lines.count <= 10000,
+                          let images = row["images"] as? [String], images.count <= 200,
+                          images.allSatisfy({ $0.hasPrefix("iVBORw0KGgo") }) else {
+                        throw CoreError.failed("슬라이드 데이터가 올바르지 않습니다.")
+                    }
+                    let notes = NoteOverrides.text(for: deck, at: index)
+                    textBudget -= lines.reduce(notes.utf8.count) { $0 + $1.utf8.count + 1 }
+                    imageBudget -= images.reduce(0) { $0 + $1.utf8.count }
+                    guard textBudget >= 0, imageBudget >= 0 else { throw CoreError.failed("슬라이드가 너무 큽니다.") }
+                    skipped = skipped || row["skipped"] as? Bool == true
+                    pages.append(["lines": lines, "images": images, "notes": notes])
+                }
+                if skipped && !Dialogs.alert("일부 이미지를 읽지 못했습니다", "읽을 수 있는 이미지와 텍스트로 초안을 만들까요?",
+                                             ok: "계속", cancel: "취소", style: .warning) { return }
                 let draft = try Deck(await CoreBridge.call("rebuild", ["title": deck.title, "pages": pages]))
                 await display(draft)
             } catch {

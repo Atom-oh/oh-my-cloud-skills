@@ -83,6 +83,7 @@ struct Publication: Codable {
     var revision = 0
     var pendingID: String?
     var pendingHash: String?
+    var pendingFiles: [[String: String]]?
     var publishedHash: String?
 }
 
@@ -156,44 +157,60 @@ struct Publication: Codable {
             create["customer"] = target.customer
             detail = try await api("decks", create)
         }
-        guard detail["slug"] as? String == target.slug, detail["customer"] == nil || detail["customer"] is String,
+        guard detail["slug"] as? String == target.slug,
+              detail["customer"] == nil || detail["customer"] is NSNull || detail["customer"] is String,
               detail["customer"] as? String == target.customer, detail["takenDown"] as? Bool != true,
               let head = detail["headRev"] as? Int else { throw CoreError.failed("게시 경로 또는 고객이 일치하지 않습니다.") }
-        let retry = state.pendingHash == digest && state.pendingID != nil
-        guard head == state.revision || (retry && head == state.revision + 1) else {
+        // A lost response may have advanced the head. Replay the exact old request even
+        // after a local edit. Another writer's version will fail the old baseRev check.
+        if head == state.revision + 1, state.pendingID != nil, state.pendingFiles != nil {
+            state = try await commit(path, state, stateFile)
+        }
+        guard head == state.revision else {
             throw CoreError.failed("서버에 다른 버전이 있습니다. 새 경로를 선택하세요.")
         }
-        if head == state.revision && state.publishedHash == digest { return }
-        if head == state.revision {
-            let entries: [[String: Any]] = files.map { ["path": $0.path, "sha256": $0.hash, "size": $0.data.count] }
-            let response = try await api(path + "/uploads", ["files": entries])
-            guard let uploads = response["uploads"] as? [[String: Any]] else { throw AuthError.malformed }
-            for upload in uploads {
-                try checkSession()
-                guard let hash = upload["sha256"] as? String, let file = files.first(where: { $0.hash == hash }),
-                      let raw = upload["url"] as? String, let url = URL(string: raw), url.scheme == "https",
-                      url.host != nil, url.user == nil, url.password == nil,
-                      let headers = upload["headers"] as? [String: String],
-                      headers == ["x-amz-checksum-sha256": Data(SHA256.hash(data: file.data)).base64EncodedString()]
-                else { throw AuthError.malformed }
-                var put = URLRequest(url: url)
-                put.httpMethod = "PUT"
-                put.allHTTPHeaderFields = headers
-                put.httpBody = file.data
-                let (_, response) = try await transport.send(put)
-                guard response.statusCode == 200 else { throw AccountError.server(response.statusCode) }
-            }
-        }
+        if state.publishedHash == digest { return }
+        try await upload(files, path: path)
         try checkSession()
-        let previous = retry ? state.pendingID : nil
-        let id = previous ?? UUID().uuidString.lowercased()
-        state.pendingID = id
+        if state.pendingHash != digest || state.pendingID == nil {
+            state.pendingID = UUID().uuidString.lowercased()
+        }
         state.pendingHash = digest
+        state.pendingFiles = manifest
         try JSONEncoder().encode(state).write(to: stateFile, options: .atomic)
+        _ = try await commit(path, state, stateFile)
+    }
+
+    private func upload(_ files: [AudienceFile], path: String) async throws {
+        let entries: [[String: Any]] = files.map { ["path": $0.path, "sha256": $0.hash, "size": $0.data.count] }
+        let response = try await api(path + "/uploads", ["files": entries])
+        guard let uploads = response["uploads"] as? [[String: Any]] else { throw AuthError.malformed }
+        for upload in uploads {
+            try checkSession()
+            guard let hash = upload["sha256"] as? String, let file = files.first(where: { $0.hash == hash }),
+                  let raw = upload["url"] as? String, let url = URL(string: raw), url.scheme == "https",
+                  url.host != nil, url.user == nil, url.password == nil,
+                  let headers = upload["headers"] as? [String: String],
+                  headers == ["x-amz-checksum-sha256": Data(SHA256.hash(data: file.data)).base64EncodedString()]
+            else { throw AuthError.malformed }
+            var put = URLRequest(url: url)
+            put.httpMethod = "PUT"
+            put.allHTTPHeaderFields = headers
+            put.httpBody = file.data
+            let (_, response) = try await transport.send(put)
+            guard response.statusCode == 200 else { throw AccountError.server(response.statusCode) }
+        }
+    }
+
+    private func commit(_ path: String, _ state: Publication, _ stateFile: URL) async throws -> Publication {
+        guard let id = state.pendingID, let manifest = state.pendingFiles, let digest = state.pendingHash else {
+            throw CoreError.failed("이전 게시 요청을 확인할 수 없습니다.")
+        }
         let result = try await api(path + "/versions", ["baseRev": state.revision, "requestId": id, "files": manifest])
         guard let rev = result["rev"] as? Int, rev == state.revision + 1,
               let vid = result["vid"] as? String, !vid.isEmpty else { throw AuthError.malformed }
-        state = Publication(revision: rev, publishedHash: digest)
-        try JSONEncoder().encode(state).write(to: stateFile, options: .atomic)
+        let committed = Publication(revision: rev, publishedHash: digest)
+        try JSONEncoder().encode(committed).write(to: stateFile, options: .atomic)
+        return committed
     }
 }

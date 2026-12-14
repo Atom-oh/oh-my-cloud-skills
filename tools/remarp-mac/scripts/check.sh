@@ -67,6 +67,9 @@ if python3 -B "$compiler" build tests/fixtures/steps.remarp.md -o "$site/deck" >
     printf '<!doctype html><html><head><title>x</title></head><body>hi</body></html>' > "$site/plain.html"
     printf '%%PDF-1.4\n' > "$site/file.pdf"
     cp -R tests/fixtures/foreign "$site/foreign"
+    cp -R ../../tests/fixtures/remarp-v1/basic "$site/v1"
+    mkdir -p "$site/v1/_fw"
+    cp -R ../../plugins/aws-content-plugin/skills/reactive-presentation/framework/4.0 "$site/v1/_fw/"
     python3 -B tests/swift/RemoteCheck/serve.py "$site" </dev/null >"$work/site.url" 2>>"$work/site.log" &
     server=$!
     for _ in 1 2 3 4 5 6 7 8 9 10; do [[ -s "$work/site.url" ]] && break; sleep 0.2; done

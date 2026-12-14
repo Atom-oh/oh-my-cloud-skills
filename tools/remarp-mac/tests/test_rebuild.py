@@ -39,6 +39,16 @@ class Rebuild(unittest.TestCase):
             self.assertNotIn("<script>", text)
             self.assertEqual(list(result["assets"].values()), [base64.b64encode(logo).decode()])
 
+    def test_punctuation_and_note_delimiters(self):
+        title = "AWS re:Invent 2024-12 (Seoul)!"
+        proc = run("rebuild", stdin=json.dumps({"pages": [{"lines": [title, "---", ":::notes"],
+                                                           "notes": "Start\n:::\n---\nEnd"}]}))
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        source = json.loads(proc.stdout)["sources"]["draft.remarp.md"]
+        self.assertIn("## " + title, source)
+        reply = run("split-notes", stdin=json.dumps({"source": source}))
+        self.assertEqual(json.loads(reply.stdout)["notes"], "Start\n\\:::\n\\---\nEnd")
+
     def test_refuses_xml_declarations(self):
         with tempfile.TemporaryDirectory() as tmp:
             file = Path(tmp) / "unsafe.pptx"

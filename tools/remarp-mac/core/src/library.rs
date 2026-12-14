@@ -253,7 +253,9 @@ impl Library {
             }
             styles = styles.replace(&format!(r#"[data-remarp-id="s{index}"]"#), &format!(r#"[data-rp-id="{id}"]"#));
         }
-        let page = build::with_policy(html).replacen("</head>", &format!("<style>{styles}</style></head>"), 1);
+        let page = build::with_policy(html);
+        let end = Regex::new(r"(?i)</head\s*>").unwrap().find(&page).ok_or("HTML head 태그를 닫아 주세요.")?.start();
+        let page = format!("{}<style>{styles}</style>{}", &page[..end], &page[end..]);
         let files = build::resource_files(source, source, &page, false)?;
         for required in ["_fw/4.0/theme.css", "_fw/4.0/remarp.js"] {
             if !files.contains_key(required) {

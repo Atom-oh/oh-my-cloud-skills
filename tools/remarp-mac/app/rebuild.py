@@ -68,8 +68,10 @@ def paragraphs(element):
 
 def literal(value):
     # Document text cannot introduce source directives, HTML, slide breaks or resource links.
-    return re.sub(r"([\\[\]()!@:#*_\x60{}|~\-])", lambda m: "&#%d;" % ord(m[0]),
-                  html.escape(value.strip(), quote=False))
+    escaped = html.escape(value.strip(), quote=False)
+    # Keep ordinary punctuation readable, including dates, parentheses and hyphenated words.
+    return re.sub(r":{3,}|^[#>@:+*-]|[\\\[\]{}|\x60]|[*_]{2}",
+                  lambda m: "".join("&#%d;" % ord(c) for c in m[0]), escaped)
 
 
 def rebuild(request):
@@ -146,7 +148,8 @@ def v1(request):
             if el.tag == "aside" and "notes" in el.classes:
                 if not el.end or el.end > end or "index" in request:
                     raise ValueError("발표자 노트는 노트 입력란에 작성하세요.")
-                notes = html.unescape(re.sub(r"<[^>]+>", "", text[a:b])).strip()
+                note = html.unescape(re.sub(r"<[^>]+>", "", text[a:b])).strip()
+                notes = "\n".join(filter(None, (notes, note)))
                 cuts.append((el.start, el.end))
         for a, b in reversed(cuts):
             if start <= a < end:

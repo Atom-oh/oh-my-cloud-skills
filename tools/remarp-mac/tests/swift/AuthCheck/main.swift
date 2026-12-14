@@ -257,7 +257,7 @@ func checkPublishing() async throws {
         case "/api/v1/decks/demo/versions":
             ids.append(body?["requestId"] as? String ?? "")
             head = (body?["baseRev"] as? Int ?? -1) + 1
-            if ids.count == 1 { throw Unreachable() }
+            if ids.count == 1 || ids.count == 4 { throw Unreachable() }
             if ids.count == 2 { return (500, Data()) }
             return try json(["rev": head, "vid": "v\(head)-example"])
         default: throw Unreachable()
@@ -281,13 +281,43 @@ func checkPublishing() async throws {
           Set(commits.compactMap(\.httpBody)).count == 1, "lost response and 500 retry identical request bytes")
     try Data("Changed".utf8).write(to: root.appendingPathComponent("index.html"))
     let updated = try AudienceFile.snapshot(root)
-    try await publisher.publish(updated, title: "Demo", target: customer, stateFile: state)
-    check(ids.count == 4 && ids.last != ids.first && head == 2, "changed content receives a new UUID and base")
+    do {
+        try await publisher.publish(updated, title: "Demo", target: customer, stateFile: state)
+        check(false, "second lost response reported")
+    } catch is Unreachable {}
+    try Data("Edited again".utf8).write(to: root.appendingPathComponent("index.html"))
+    let latest = try AudienceFile.snapshot(root)
+    let reopenedPublisher = try Publisher(session, transport: network, current: { true })
+    try await reopenedPublisher.publish(latest, title: "Demo", target: customer, stateFile: state)
+    let retried = network.requests(to: "/api/v1/decks/demo/versions")
+    check(ids.count == 6 && ids[3] == ids[4] && retried[3].httpBody == retried[4].httpBody &&
+          ids[4] != ids[5] && head == 3, "edit after response loss replays saved request before committing a new UUID and base")
     do {
         try await publisher.publish(files, title: "Demo", target: everyone, stateFile: state)
         check(false, "customer cannot become public")
     } catch is CoreError {}
-    check(ids.count == 4, "no commit after mismatch")
+    check(ids.count == 6, "no commit after mismatch")
+    let publicState = folder.appendingPathComponent("public.json")
+    let publicNetwork = FakeTransport()
+    var publicHead = 0
+    publicNetwork.handler = { request in
+        switch request.url?.path {
+        case "/api/v1/decks/demo":
+            let detail: [String: Any] = ["slug": "demo", "headRev": publicHead, "customer": NSNull()]
+            return (200, try JSONSerialization.data(withJSONObject: detail))
+        case "/api/v1/decks/demo/uploads": return (200, Data(#"{"uploads":[]}"#.utf8))
+        case "/api/v1/decks/demo/versions": return (201, Data(#"{"rev":1,"vid":"v1-demo"}"#.utf8))
+        default: throw Unreachable()
+        }
+    }
+    let publicPublisher = try Publisher(session, transport: publicNetwork, current: { true })
+    try await publicPublisher.publish(files, title: "Demo", target: everyone, stateFile: publicState)
+    publicHead = 2
+    do {
+        try await publicPublisher.publish(updated, title: "Demo", target: everyone, stateFile: publicState)
+        check(false, "another writer advanced the head")
+    } catch is CoreError {}
+    check(publicNetwork.requests(to: "/api/v1/decks/demo/versions").count == 1, "public upload and stale revision refusal")
     var valid = true
     let interrupted = try Publisher(session, transport: network, current: { valid })
     network.holdWhen = { $0.url?.path == "/blob" }
@@ -296,7 +326,7 @@ func checkPublishing() async throws {
     valid = false
     network.pending?.resume()
     do { try await task.value; check(false, "stale upload stopped") } catch AccountError.notSignedIn {}
-    check(ids.count == 4, "changed draft during upload prevents a commit")
+    check(ids.count == 6, "changed draft during upload prevents a commit")
     network.pending = nil
     let leaving = Task { try await publisher.publish(files, title: "Demo", target: customer, stateFile: state) }
     await waitUntil { network.pending != nil }
@@ -311,7 +341,7 @@ func checkPublishing() async throws {
         try await refreshed.publish(files, title: "Demo", target: customer, stateFile: state)
         check(false, "rejected refresh stopped publishing")
     } catch AccountError.notSignedIn {}
-    check(ids.count == 4 && FileManager.default.fileExists(atPath: state.path), "logout and expiry preserve state without another commit")
+    check(ids.count == 6 && FileManager.default.fileExists(atPath: state.path), "logout and expiry preserve state without another commit")
     let document = PDFDocument()
     let image = NSImage(size: NSSize(width: 200, height: 120))
     image.lockFocus()

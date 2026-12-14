@@ -248,7 +248,14 @@ import AppKit
                 menu.addItem(NSMenuItem(title: "최근 작업본 없음", action: nil, keyEquivalent: ""))
             }
             let titles = Dictionary(grouping: items, by: \.title)
-            for item in items {
+            var destination = menu
+            for (index, item) in items.enumerated() {
+                if index == 12 {
+                    let more = NSMenuItem(title: "더 보기", action: nil, keyEquivalent: "")
+                    destination = NSMenu(title: more.title)
+                    more.submenu = destination
+                    menu.addItem(more)
+                }
                 var label = item.title
                 if (titles[item.title]?.count ?? 0) > 1 {
                     label += " · " + item.touched.formatted(date: .numeric, time: .standard)
@@ -256,7 +263,7 @@ import AppKit
                 let entry = NSMenuItem(title: label, action: #selector(openRecentItem(_:)), keyEquivalent: "")
                 entry.target = self
                 entry.representedObject = item.id
-                menu.addItem(entry)
+                destination.addItem(entry)
             }
         }
     }
