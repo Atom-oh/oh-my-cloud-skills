@@ -205,7 +205,8 @@ fn unchanged_notes_come_back_null() {
 #[test]
 fn a_reply_with_a_broken_notes_block_is_refused() {
     let _serial = serial();
-    for reply in ["## T\n\n- a\n\n:::notes\nA↓\nB↓", "## T\n\n:::notes\nA↓\n:::script\nx\n:::\nB↓\n:::"] {
+    for reply in ["## T\n\n- a\n\n:::notes\nA↓\nB↓", "## T\n\n:::notes\nA↓\n:::script\nx\n:::\nB↓\n:::",
+                  "## T\n\n- a {.click}\n  :::notes\n  하나↓\n  :::\n", "## T\n\n:::notes\nA↓\n  :::script\n  x\n:::"] {
         let cli = capture_cli("animate-stray", reply);
         let err = animate(&request("Claude", &cli, "fragments", ""), &app_dir()).unwrap_err();
         assert!(err.contains("노트 블록"), "{reply}: {err}");

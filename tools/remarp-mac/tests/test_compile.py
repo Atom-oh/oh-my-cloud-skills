@@ -149,7 +149,10 @@ class SplitNotes(unittest.TestCase):
     def test_split_flags_notes_markup_left_in_the_body(self):
         for source in ["## T\n\n- a\n\n:::notes\nA↓\nB↓",
                        "## T\n\n:::notes\nA↓\n:::\n\n:::notes\nB↓\n:::",
-                       "## T\n\n:::notes\nA↓\n:::script\nx\n:::\nB↓\n:::"]:
+                       "## T\n\n:::notes\nA↓\n:::script\nx\n:::\nB↓\n:::",
+                       "## T\n\n- a {.click}\n  :::notes\n  하나↓\n  :::\n",
+                       "## T\n\n- a\n  :::notes\n하나↓\n:::\n",
+                       "## T\n\n- a\n  :::notes\n  A↓\n  :::\n\n:::notes\nB↓\n:::\n"]:
             self.assertTrue(self.split(source)["stray"], source)
 
     def test_split_of_one_final_notes_block_is_not_stray(self):

@@ -134,13 +134,19 @@ def build(source, output, entry=""):
 
 
 def stray_notes(compiler, raw):
-    """True when `raw` keeps a :::notes opener outside its notes block, or text after that block."""
+    """True when `raw` keeps a :::notes opener outside its notes block, or text after that block.
+
+    The compiler's NOTES_PATTERN finds an opener anywhere on a line, so an opener is any line
+    that starts a notes block after optional indentation, and the block itself must begin a line.
+    """
     masked, _ = compiler._mask_code_fences(raw.replace("\r\n", "\n"))
-    opener = re.compile(r"(?m)^:::\s*notes\b")
+    opener = re.compile(r"(?m)^[ \t]*:::\s*notes\b")
     match = compiler.RemarpParser.NOTES_PATTERN.search(masked)
     if not match:
         return bool(opener.search(masked))
-    return bool(masked[match.end():].strip()) or bool(opener.search(masked[:match.start()]))
+    at_line_start = match.start() == 0 or masked[match.start() - 1] == "\n"
+    return (not at_line_start or bool(masked[match.end():].strip())
+            or bool(opener.search(masked[:match.start()])))
 
 
 def splice_notes(source, notes):
