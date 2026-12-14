@@ -218,7 +218,9 @@ running, even when signed out. Use **remarp → 업데이트 확인…** for a m
 **업데이트 자동 설치** opts into background download and installation on quit. Uncheck it
 to stop future automatic downloads. A previously staged update may still install at quit.
 Save drafts and notes, finish publishing and end the presentation before checking or restarting.
-Sparkle verifies the signed feed and the ZIP before extraction. On a network or signature
+Sparkle verifies the signed feed and the ZIP before extraction.
+See [Sparkle configuration](https://sparkle-project.org/documentation/customization/) and
+[feed signing](https://sparkle-project.org/documentation/#signing-feeds-optional). On a network or signature
 error, continue with the installed app and retry later.
 
 Developer builds without `REMARP_PUBLIC_KEY` omit Sparkle. On an Apple Silicon Mac, from
@@ -243,6 +245,8 @@ account initialization. The test library is removed on cleanup. Sparkle preferen
    `build/Sparkle-2.11.0/bin/generate_keys --account remarp -p`. Keep private keys in Keychain.
    The pinned Sparkle archive is checked by SHA-256.
 2. Increase both the three-part marketing version and integer build number in `app/Info.plist`.
+   The Rust library has its own crate version. Keep the loopback fixture at 0.2.0 → 0.3.0
+   to cover the original migration scenario across future releases.
    Require passing tests, review and content-review-agent ≥85 before deployment. Tag the tested
    commit with the matching stable `remarp-vX.Y.Z`. The workflow builds an ad hoc candidate,
    VSIX and SHA256SUMS and attaches them to a draft. Manual workflow runs only build artifacts.
@@ -254,7 +258,8 @@ account initialization. The test library is removed on cleanup. Sparkle preferen
    SHA256SUMS together, retain the VSIX, verify the staged assets and edit the draft notes.
 4. After approval, publish the stable release. Run `python3 -B scripts/appcast.py remarp-vX.Y.Z`
    with authenticated GitHub CLI. It checks the published tag, stable status, ZIP digest, product
-   and public key before signing and verifying the ZIP metadata and feed. Upload the resulting
+   and public key before signing and verifying the ZIP metadata and feed. Generate the first
+   appcast before creating the `remarp-stable` release. Upload the resulting
    `build/release/appcast.xml` unchanged to the dedicated public GitHub release tagged
    `remarp-stable` (create once, mark as non-latest). Replace only that asset on later releases.
    The app reads `https://github.com/Atom-oh/oh-my-cloud-skills/releases/download/remarp-stable/appcast.xml`.

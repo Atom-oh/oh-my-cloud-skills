@@ -51,6 +51,7 @@ while IFS= read -r file; do app_sources+=("$file"); done < <(find app/Sources -n
 swift_check EditFlowCheck edit-flow-check "${app_sources[@]}" tests/swift/EditFlowCheck/main.swift -- "$PWD/tests/fixtures/steps.remarp.md"
 swift_check RehearsalCheck rehearsal-check "${app_sources[@]}" tests/swift/RehearsalCheck/main.swift -- "$PWD/tests/fixtures/steps.remarp.md"
 if [[ "${1:-}" == --update-guards ]]; then
+    echo "logs: $work"
     exit "$failed"
 fi
 

@@ -36,8 +36,12 @@ def check_increase(version, build):
             return
     with tempfile.TemporaryDirectory() as tmp:
         feed = Path(tmp) / "appcast.xml"
-        subprocess.run(["gh", "release", "download", "remarp-stable", "--repo",
-                        "Atom-oh/oh-my-cloud-skills", "--pattern", feed.name, "--dir", tmp], check=True)
+        try:
+            subprocess.run(["gh", "release", "download", "remarp-stable", "--repo",
+                            "Atom-oh/oh-my-cloud-skills", "--pattern", feed.name, "--dir", tmp], check=True)
+        except subprocess.CalledProcessError as error:
+            raise ValueError("Cannot read the previous appcast.xml. For the first release, "
+                             "generate the signed feed before creating remarp-stable.") from error
         subprocess.run([SIGN, "--account", "remarp", "--verify", feed], check=True)
         previous = feed.read_text()
     # Read the two fields emitted by this signer without resolving external XML entities.
