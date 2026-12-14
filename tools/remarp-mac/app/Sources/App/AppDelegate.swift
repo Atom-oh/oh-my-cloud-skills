@@ -4,6 +4,9 @@ import AppKit
     private var main: MainWindowController?
     private var opener: ImportController?
     private var publishing: Task<Void, Never>?
+    #if canImport(Sparkle)
+    private var updates: AppUpdates?
+    #endif
     private var account: AccountSession?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -16,6 +19,11 @@ import AppKit
         controller.showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
         Task { await opener?.restoreLast() }
+        #if canImport(Sparkle)
+        updates = AppUpdates { [weak self] in
+            self?.main?.canRestartForUpdate == true && self?.publishing == nil
+        }
+        #endif
         startAccount(controller)
     }
 

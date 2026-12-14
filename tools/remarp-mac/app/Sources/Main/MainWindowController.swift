@@ -31,6 +31,10 @@ import AppKit
     /// A long core call in progress, shown in the status bar.
     private var activity: String?
     var position = 0
+    var canRestartForUpdate: Bool {
+        session == nil && !startingPresentation && saving == nil && !hasUnsavedEdits && !notesPane.box.isEditing
+    }
+
     var hasUnsavedEdits: Bool { inspector.buffer?.isEdited == true || !pendingNotes.isEmpty }
     /// Notes, by slide, for slides other than the one shown (from the presenter) whose save failed
     /// and the user chose to keep: saved again before leaving, dropped only by a discard, a reload
