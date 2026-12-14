@@ -17,7 +17,7 @@ export default function WorkflowDetail({workflow, guide, host, checked, onCheck,
   const preview = useRef<HTMLDialogElement>(null);
   const image = useBaseUrl(workflow.image || '/img/logo.svg');
   const demo = useBaseUrl(workflow.demo || '/');
-  const dashboard = ['pr-dash', 'agent-dash'].includes(workflow.plugin);
+  const dashboard = ['pr-dash', 'agent-dash', 'iac-diff-dash'].includes(workflow.plugin);
   const prompt = host === 'codex' && dashboard && guide.codexPrompt ? guide.codexPrompt : workflow.prompt;
   const result = host === 'codex' && dashboard && guide.codexResult ? guide.codexResult : workflow.result;
   const check = host === 'codex' && dashboard && guide.codexCheck ? guide.codexCheck : workflow.check;

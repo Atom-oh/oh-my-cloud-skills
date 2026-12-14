@@ -8,6 +8,8 @@ struct Slide: Codable, Equatable {
     var title: String
     var body: String
     var notes: String
+    /// The source file the slide came from, relative to the imported folder; empty when unknown.
+    var file: String = ""
 }
 
 /// A working copy as the core describes it.
@@ -49,7 +51,8 @@ struct Deck: Equatable {
         self.generation = generation
         self.entry = URL(fileURLWithPath: entry)
         self.slides = (d["slides"] as? [[String: Any]] ?? []).map {
-            Slide(title: $0["title"] as? String ?? "", body: $0["body"] as? String ?? "", notes: $0["notes"] as? String ?? "")
+            Slide(title: $0["title"] as? String ?? "", body: $0["body"] as? String ?? "", notes: $0["notes"] as? String ?? "",
+                  file: $0["file"] as? String ?? "")
         }
         self.sizes = d["sizes"] as? [String: Int] ?? [:]
         self.editable = d["editable"] as? Bool == true

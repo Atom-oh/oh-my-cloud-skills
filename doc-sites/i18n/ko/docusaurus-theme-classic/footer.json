@@ -58,5 +58,9 @@
   "link.item.label.agent-dash": {
     "message": "agent-dash",
     "description": "The label of footer link with label=agent-dash linking to /docs/agent-dash/overview"
+  },
+  "link.item.label.iac-diff-dash": {
+    "message": "iac-diff-dash",
+    "description": "The label of footer link with label=iac-diff-dash linking to /docs/iac-diff-dash/overview"
   }
 }

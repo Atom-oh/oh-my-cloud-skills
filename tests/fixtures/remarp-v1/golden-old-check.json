@@ -1,0 +1,22 @@
+{
+  "example-assembled": {
+    "exit": 0,
+    "findings": [],
+    "text_exit": 0,
+    "text": "=== index.html ===\n  OK 21 | WARN 0 | FAIL 0\n\n0 FAIL, 0 WARN (1 deck file(s); skipped: toc.html)\n"
+  },
+  "example-assembled-short-note": {
+    "exit": 0,
+    "findings": [
+      {
+        "file": "index.html",
+        "slide": 1,
+        "severity": "WARN",
+        "rule": "SHORT_NOTES",
+        "message": "notes are 9 chars (<150)"
+      }
+    ],
+    "text_exit": 0,
+    "text": "=== index.html ===\n  OK 20 | WARN 1 | FAIL 0\n  WARN  SHORT_NOTES     slide 1    notes are 9 chars (<150)\n\n0 FAIL, 1 WARN (1 deck file(s); skipped: toc.html)\n"
+  }
+}

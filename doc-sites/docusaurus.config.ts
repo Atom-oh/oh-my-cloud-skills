@@ -95,6 +95,7 @@ const config: Config = {
             {label: 'aws-ops-plugin', to: '/?plugin=aws-ops-plugin'},
             {label: 'pr-dash', to: '/?plugin=pr-dash'},
             {label: 'agent-dash', to: '/?plugin=agent-dash'},
+            {label: 'iac-diff-dash', to: '/?plugin=iac-diff-dash'},
           ],
         },
         {
@@ -131,6 +132,7 @@ const config: Config = {
             {label: 'aws-ops-plugin', to: '/docs/aws-ops-plugin/overview'},
             {label: 'pr-dash', to: '/docs/pr-dash/overview'},
             {label: 'agent-dash', to: '/docs/agent-dash/overview'},
+            {label: 'iac-diff-dash', to: '/docs/iac-diff-dash/overview'},
           ],
         },
         {

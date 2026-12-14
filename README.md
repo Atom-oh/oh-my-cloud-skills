@@ -268,15 +268,17 @@ disclosures before enabling
 [co-agent hooks](plugins/co-agent/commands/configure.md).
 
 Repository PRs require **latest-HEAD AI Code Review and Codex package validation**.
-The configured review roster covers the full reviewed diff, and a chair verifies
-findings. Active Critical/Major findings block merge. Missing, failed, or truncated
-required coverage is an error, not an implicit pass. Review the HEAD, target branch,
-and prerequisite PRs immediately before merge; retain the enforced diff caps.
+One Claude review (the official claude-code-action, read-only tools) reads a
+complete patch for every changed file except generated package copies, which the Codex
+package validation job checks. Active Critical/Major findings block merge.
+A review that fails, does not finish, misses a listed patch or names another HEAD
+is an error, not an implicit pass. Review the HEAD, target branch, and prerequisite PRs immediately
+before merge.
 
 Use [current review policy](docs/decisions/ADR-021-english-docs-current-review-authority.md),
 [CI review operations](docs/ci-pr-review-runbook.md),
 [artifact review routing](docs/reference/review-routing.md),
-[CI roster defaults](scripts/pr-review/pr-review.defaults.json),
+[CI review design](docs/ci-pr-review.md),
 [AI review workflow](.github/workflows/pr-review.yml), and
 [Codex validation workflow](.github/workflows/codex-validation.yml) as the authority.
 The privileged review executes trusted-base code and treats PR content as data;

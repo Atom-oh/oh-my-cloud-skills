@@ -35,6 +35,7 @@ title: "시작하기"
 | [aws-ops-plugin](/docs/aws-ops-plugin/overview) | 컴퓨팅, 네트워크, 자격 증명, 관측성, 스토리지, 데이터베이스, 분석, 비용 영역의 AWS 및 EKS 인시던트를 진단합니다. |
 | [pr-dash](/docs/pr-dash/overview) | 풀 리퀘스트의 CI 검사와 AI 리뷰를 Claude Code 패널에서, Codex에서는 텍스트로 확인합니다. |
 | [agent-dash](/docs/agent-dash/overview) | 어떤 에이전트가 일하고 있는지, 누가 누구에게 일을 맡겼는지, 누가 기다리는지를 Claude Code 패널에서, Codex에서는 명단으로 확인합니다. |
+| [iac-diff-dash](/docs/iac-diff-dash/overview) | Terraform plan이나 CloudFormation/CDK 변경 세트가 바꿀 내용을 삭제 위험 순으로 Claude Code 패널에서, Codex에서는 텍스트로 확인합니다. |
 
 <span id="quick-install" />
 

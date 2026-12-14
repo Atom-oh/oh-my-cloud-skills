@@ -7,7 +7,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/pr-review/order_diff.py"
-WORKFLOW = ROOT / ".github/workflows/pr-review.yml"
 
 
 def chunk(path, body="+changed\n", old=None):
@@ -116,18 +115,6 @@ class OrderDiffTests(unittest.TestCase):
         self.assertIn("maintained", err)
         self.assertIn("generated", err)
         self.assertNotIn("maintained", out)
-
-
-class WorkflowWiringTests(unittest.TestCase):
-    def test_the_workflow_orders_the_diff_after_filtering_and_before_counting(self):
-        text = WORKFLOW.read_text()
-        awk = text.index("!skip")
-        order_call = text.index("scripts/pr-review/order_diff.py")
-        count = text.index('TOTAL_LINES=$(wc -l < "$pr_work_dir/pr-diff.txt")')
-        cap = text.index("MAX_LINES=3000")
-        self.assertLess(awk, order_call)
-        self.assertLess(order_call, count)
-        self.assertLess(count, cap)
 
 
 if __name__ == "__main__":

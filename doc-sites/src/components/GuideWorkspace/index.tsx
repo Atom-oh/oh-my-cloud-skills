@@ -8,7 +8,7 @@ import WorkflowDetail from './WorkflowDetail';
 import Icon from './Icon';
 import styles from './styles.module.css';
 
-const pluginIcons: Record<string, string> = {'aws-content-plugin': 'slides', 'co-agent': 'review', 'project-init': 'project', 'aws-ops-plugin': 'cloud', 'pr-dash': 'branches', 'agent-dash': 'branches'};
+const pluginIcons: Record<string, string> = {'aws-content-plugin': 'slides', 'co-agent': 'review', 'project-init': 'project', 'aws-ops-plugin': 'cloud', 'pr-dash': 'branches', 'agent-dash': 'branches', 'iac-diff-dash': 'cloud'};
 
 function matchesQuery(workflow: typeof workflows[number], query: string) {
   const text = [workflow.title, workflow.summary, workflow.skill, workflow.plugin,

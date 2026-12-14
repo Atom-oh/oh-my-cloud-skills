@@ -1,10 +1,20 @@
 import AppKit
 
+/// An animation request: a technique and an instruction, sent to the CLI or handed to Claude Code.
+struct AnimationRequest {
+    let technique: String
+    let label: String
+    let instruction: String
+    let handoff: Bool
+}
+
 /// Small modal dialogs shared by the main window.
 @MainActor enum Dialogs {
     /// When set, dialogs are answered by this closure (given the title) instead of shown.
     /// Used by the window checks; nil in the app.
     static var answer: ((String) -> Bool)?
+    /// What `animation(...)` returns while `answer` is set and answers its title with true.
+    static var animationAnswer: AnimationRequest?
 
     /// An informational alert, or a question with `ok` and `cancel` buttons. True when OK.
     @discardableResult
@@ -48,6 +58,34 @@ import AppKit
         a.addButton(withTitle: "취소")
         a.window.initialFirstResponder = inputs.first
         return a.runModal() == .alertFirstButtonReturn ? inputs.map(\.stringValue) : nil
+    }
+
+    /// Pick a technique and write what the slide should show. Nil when cancelled.
+    static func animation(_ title: String, techniques: [(id: String, label: String)]) -> AnimationRequest? {
+        if let answer = answer { return answer(title) ? animationAnswer : nil }
+        let a = NSAlert()
+        a.messageText = title
+        a.informativeText = "기법을 고르고 무엇을 어떻게 보여 줄지 적으세요. 무거운 장면은 Claude Code로 넘기세요."
+        let popup = NSPopUpButton()
+        popup.addItems(withTitles: techniques.map(\.label))
+        let field = NSTextField()
+        field.placeholderString = "예: 요청이 네 단계를 거쳐 돌아오는 흐름을 보여 줘"
+        field.widthAnchor.constraint(equalToConstant: 380).isActive = true
+        let column = NSStackView(views: [popup, field])
+        column.orientation = .vertical
+        column.alignment = .leading
+        column.spacing = 8
+        column.frame.size = column.fittingSize
+        a.accessoryView = column
+        a.addButton(withTitle: "제안 받기")
+        a.addButton(withTitle: "Claude Code로 넘기기")
+        a.addButton(withTitle: "취소")
+        a.window.initialFirstResponder = field
+        let choice = a.runModal()
+        guard choice != .alertThirdButtonReturn, techniques.indices.contains(popup.indexOfSelectedItem) else { return nil }
+        let pick = techniques[popup.indexOfSelectedItem]
+        return AnimationRequest(technique: pick.id, label: pick.label, instruction: field.stringValue,
+                                handoff: choice == .alertSecondButtonReturn)
     }
 
     /// Review and optionally edit `text` before it is applied. Nil when cancelled.

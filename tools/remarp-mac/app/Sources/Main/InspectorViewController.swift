@@ -9,6 +9,7 @@ import AppKit
     let revertButton = NSButton(title: "되돌리기", target: nil, action: nil)
     let provider = NSPopUpButton()
     let suggestButton = NSButton(title: "수정 제안…", target: nil, action: nil)
+    let animateButton = NSButton(title: "애니메이션…", target: nil, action: nil)
     let settingsButton = NSButton(title: "설정…", target: nil, action: nil)
     private(set) var buffer: EditBuffer?
     private var editable = false
@@ -21,6 +22,7 @@ import AppKit
     var onSave: (() -> Void)?
     var onRevert: (() -> Void)?
     var onSuggest: ((_ provider: String) -> Void)?
+    var onAnimate: ((_ provider: String) -> Void)?
     var onSettings: (() -> Void)?
 
     override func loadView() {
@@ -36,7 +38,8 @@ import AppKit
         provider.addItems(withTitles: Settings.providers)
         provider.selectItem(withTitle: UserDefaults.standard.string(forKey: "provider") ?? "Claude")
         for (button, action) in [(saveButton, #selector(save)), (revertButton, #selector(revert)),
-                                 (suggestButton, #selector(suggest)), (settingsButton, #selector(settings))] {
+                                 (suggestButton, #selector(suggest)), (animateButton, #selector(animate)),
+                                 (settingsButton, #selector(settings))] {
             button.target = self
             button.action = action
             button.bezelStyle = .rounded
@@ -44,7 +47,8 @@ import AppKit
         saveButton.toolTip = "저장 (⌘S)"
         let sizeRow = NSStackView(views: [sizeField, NSTextField(labelWithString: "px"), scope])
         let actions = NSStackView(views: [revertButton, NSView(), saveButton])
-        let ai = NSStackView(views: [provider, settingsButton, NSView(), suggestButton])
+        animateButton.toolTip = "기법을 골라 이 슬라이드를 애니메이션으로 바꾸는 제안을 받거나 Claude Code로 넘깁니다"
+        let ai = NSStackView(views: [provider, settingsButton, NSView(), animateButton, suggestButton])
         let column = NSStackView(views: [
             caption("슬라이드 원본"), sourceBox,
             caption("발표자 노트"), notesBox,
@@ -123,6 +127,7 @@ import AppKit
             control.isEnabled = open
         }
         suggestButton.isEnabled = open && !suggesting
+        animateButton.isEnabled = open && !suggesting
         source.isEditable = open
         notes.isEditable = open
     }
@@ -150,10 +155,12 @@ import AppKit
     }
     @objc private func save() { onSave?() }
     @objc private func revert() { onRevert?() }
-    @objc private func suggest() {
+    @objc private func suggest() { onSuggest?(selectedProvider()) }
+    @objc private func animate() { onAnimate?(selectedProvider()) }
+    private func selectedProvider() -> String {
         let name = provider.titleOfSelectedItem ?? "Claude"
         UserDefaults.standard.set(name, forKey: "provider")
-        onSuggest?(name)
+        return name
     }
     @objc private func settings() { onSettings?() }
 }
