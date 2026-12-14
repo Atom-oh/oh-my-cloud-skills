@@ -2,6 +2,8 @@
 // Run by scripts/auth-check.sh (no window, no network, no real Keychain).
 import AppKit
 import AuthenticationServices
+import CryptoKit
+import PDFKit
 import Foundation
 
 var failures = 0
@@ -198,6 +200,88 @@ func approve(_ web: FakeWeb, code: String = "CODE") {
 @MainActor
 func waitUntil(_ condition: () -> Bool) async {
     for _ in 0..<500 where !condition() { try? await Task.sleep(nanoseconds: 10_000_000) }
+}
+
+@MainActor
+func checkPublishing() async throws {
+    let network = FakeTransport(), web = FakeWeb(), keychain = FakeKeychain()
+    let session = makeSession(network, web, keychain)
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let root = folder.appendingPathComponent("public")
+    try FileManager.default.createDirectory(at: root.appendingPathComponent("assets"), withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let state = folder.appendingPathComponent("state.json")
+    let logo = Data("<svg>Example</svg>".utf8)
+    try logo.write(to: root.appendingPathComponent("assets/logo.svg"))
+    try Data("Example".utf8).write(to: root.appendingPathComponent("index.html"))
+    try Data("Private".utf8).write(to: folder.appendingPathComponent("data.json"))
+    let files = try AudienceFile.snapshot(root)
+    check(files.map(\.path) == ["assets/logo.svg", "index.html"], "only audience files are uploaded")
+    let customer = try PublishTarget(slug: "demo", customer: "example")
+    let everyone = try PublishTarget(slug: "demo", customer: nil)
+    check(customer.address(sessionBase).absoluteString == "https://platform.example.com/example/demo/", "customer URL")
+    check(everyone.address(sessionBase).absoluteString == "https://platform.example.com/demo/", "public URL")
+    check((try? PublishTarget(slug: "../demo", customer: nil)) == nil, "unsafe target refused")
+    check((try? Publisher(session, transport: network, current: { true })) == nil, "signed out cannot upload")
+    var head = 0, ids = [String](), created = false
+    network.handler = platform { request in
+        func json(_ body: [String: Any]) throws -> (Int, Data) {
+            (200, try JSONSerialization.data(withJSONObject: body))
+        }
+        let path = request.url!.path
+        if path == "/oauth2/token" { return (200, tokenResponse(exp: Date().timeIntervalSince1970 + 900, refresh: "fake")) }
+        if path == "/blob" {
+            check(request.value(forHTTPHeaderField: "X-Remarp-Token") == nil && request.httpBody == logo, "token-free logo PUT")
+            return (200, Data())
+        }
+        check(request.value(forHTTPHeaderField: "X-Remarp-Token") != nil, "authenticated API")
+        check(request.value(forHTTPHeaderField: "x-amz-content-sha256") == sha256Hex(request.httpBody ?? Data()), "payload hash")
+        let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        switch path {
+        case "/api/v1/customers": return try json(["customers": [["name": "example", "decks": 0]]])
+        case "/api/v1/decks":
+            check(body?["customer"] as? String == "example", "customer assigned on create")
+            created = true
+            fallthrough
+        case "/api/v1/decks/demo":
+            if !created { return (404, Data()) }
+            return try json(["slug": "demo", "customer": "example", "headRev": head])
+        case "/api/v1/decks/demo/uploads":
+            let headers = ["x-amz-checksum-sha256": Data(SHA256.hash(data: logo)).base64EncodedString()]
+            return try json(["uploads": [["sha256": sha256Hex(logo), "url": "https://storage.example/blob", "headers": headers]]])
+        case "/api/v1/decks/demo/versions":
+            ids.append(body?["requestId"] as? String ?? "")
+            head = 1
+            if ids.count == 1 { throw Unreachable() }
+            return try json(["rev": head, "vid": "v1-example"])
+        default: throw Unreachable()
+        }
+    }
+    approve(web)
+    try await session.signIn()
+    let publisher = try Publisher(session, transport: network, current: { true })
+    check(try await publisher.customers() == ["example"], "customer selection")
+    do {
+        try await publisher.publish(files, title: "Demo", target: customer, stateFile: state)
+        check(false, "lost response reported")
+    } catch is Unreachable {}
+    try await publisher.publish(files, title: "Demo", target: customer, stateFile: state)
+    check(ids.count == 2 && ids[0] == ids[1] && UUID(uuidString: ids[0]) != nil, "lost response retries same UUID")
+    do {
+        try await publisher.publish(files, title: "Demo", target: everyone, stateFile: state)
+        check(false, "customer cannot become public")
+    } catch is CoreError {}
+    check(ids.count == 2, "no commit after mismatch")
+    let document = PDFDocument()
+    let image = NSImage(size: NSSize(width: 200, height: 120))
+    image.lockFocus()
+    NSColor.blue.setFill()
+    NSBezierPath(rect: NSRect(origin: .zero, size: image.size)).fill()
+    image.unlockFocus()
+    if let page = PDFPage(image: image) { document.insert(page, at: 0) }
+    let file = folder.appendingPathComponent("example.pdf")
+    check(document.write(to: file), "synthetic PDF written")
+    check(try DocumentImport.pdfPages(file).count == 1, "scanned PDF has a raster fallback")
 }
 
 @MainActor
@@ -561,6 +645,7 @@ Task { @MainActor in
 var sessionChecksDone = false
 Task { @MainActor in
     await runSessionChecks()
+    do { try await checkPublishing() } catch { check(false, "publication failed \(error)") }
     sessionChecksDone = true
 }
 let sessionDeadline = Date().addingTimeInterval(60)

@@ -10,7 +10,7 @@ final class EmptyStateView: NSView {
         symbol.contentTintColor = .tertiaryLabelColor
         let title = NSTextField(labelWithString: "Remarp 덱 열기")
         title.font = .systemFont(ofSize: 22, weight: .semibold)
-        let detail = NSTextField(wrappingLabelWithString: "Remarp 원본, 빌드한 HTML 또는 프로젝트 폴더를 가져오거나, 웹에 올린 덱의 URL을 여세요.")
+        let detail = NSTextField(wrappingLabelWithString: "Markdown, HTML, PDF, PPTX 또는 프로젝트 폴더를 가져오거나 URL을 여세요.")
         detail.alignment = .center
         detail.textColor = .secondaryLabelColor
         let open = NSButton(title: "가져오기…", target: nil, action: #selector(DeckActions.importDeck(_:)))

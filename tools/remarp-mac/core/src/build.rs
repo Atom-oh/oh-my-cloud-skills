@@ -154,6 +154,11 @@ fn html_references(text: &str, allow_notes: bool) -> Result<(Vec<String>, String
                 }
             }
         }
+        if name == "meta" && matches!(attrs.get("name").map(String::as_str), Some("rp:logo" | "rp:logo-dark")) {
+            if let Some(path) = attrs.get("content") {
+                links.push(path.clone());
+            }
+        }
         if name == "link" {
             if let (Some(rel), Some(href)) = (attrs.get("rel"), attrs.get("href")) {
                 // `rel` is a token list: "shortcut icon", "preload stylesheet", "alternate stylesheet".
@@ -210,6 +215,25 @@ fn inside(folder: &Path, path: &Path) -> bool {
     }
 }
 
+/// The v1 source folder deliberately omits the shared framework. Resolve only the six
+/// files in its pinned release, including when the app is run outside a checkout.
+fn framework_file(name: &str) -> Option<Vec<u8>> {
+    macro_rules! asset {
+        ($file:literal) => {
+            include_bytes!(concat!("../../../../plugins/aws-content-plugin/skills/reactive-presentation/framework/4.0/", $file)).to_vec()
+        }
+    }
+    Some(match name.strip_prefix("_fw/4.0/")? {
+        "remarp.js" => asset!("remarp.js"),
+        "theme.css" => asset!("theme.css"),
+        "slide-renderer.js" => asset!("slide-renderer.js"),
+        "export-utils.js" => asset!("export-utils.js"),
+        "parts.html" => asset!("parts.html"),
+        "contract.json" => asset!("contract.json"),
+        _ => return None,
+    })
+}
+
 /// Every file the page reaches, looked up in `output` then `source`. `index.html` is the page.
 pub fn resource_files(output: &Path, source: &Path, html: &str, allow_notes: bool) -> Result<Files, String> {
     let mut files = Files::new();
@@ -260,7 +284,7 @@ pub fn resource_files(output: &Path, source: &Path, html: &str, allow_notes: boo
             }
             let normalized = join_normalized(if page_relative { &page } else { &name }, &percent_decode(path));
             let reference = safe(&normalized)?.to_string();
-            if !ext_allowed(&reference) {
+            if !ext_allowed(&reference) && reference != "_fw/4.0/contract.json" {
                 return Err(format!("지원하지 않는 공개 리소스: {reference}"));
             }
             let key = (reference.clone(), if is_script(&reference) { page.clone() } else { String::new() });
@@ -268,13 +292,17 @@ pub fn resource_files(output: &Path, source: &Path, html: &str, allow_notes: boo
             if scanned.contains(&key) || queued {
                 continue;
             }
-            let found = [output, source].into_iter().find_map(|folder| {
-                let path = folder.join(&reference);
-                (path.is_file() && inside(folder, &path)).then(|| fs::read(&path).ok()).flatten()
-            });
+            let found = if reference.starts_with("_fw/") {
+                framework_file(&reference)
+            } else {
+                [output, source].into_iter().find_map(|folder| {
+                    let path = folder.join(&reference);
+                    (path.is_file() && inside(folder, &path)).then(|| fs::read(&path).ok()).flatten()
+                })
+            };
             match found {
                 Some(mut payload) => {
-                    if reference == "common/theme.css" {
+                    if reference == "common/theme.css" || reference == "_fw/4.0/theme.css" {
                         payload = strip_remote_imports(&String::from_utf8_lossy(&payload)).into_bytes();
                     } else if reference.starts_with("archify/") && reference.ends_with(".html") {
                         payload = strip_remote_font_links(&String::from_utf8_lossy(&payload)).into_bytes();
@@ -336,7 +364,7 @@ pub fn unpack(files: &Map<String, Value>, folder: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn size_styles(sizes: &Map<String, Value>) -> Result<String, String> {
+pub fn size_styles(sizes: &Map<String, Value>) -> Result<String, String> {
     let mut keys: Vec<&String> = sizes.keys().collect();
     keys.sort_by_key(|k| (k.as_str() != "all", (*k).clone()));
     let mut css = String::new();

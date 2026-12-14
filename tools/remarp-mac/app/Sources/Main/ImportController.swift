@@ -32,6 +32,7 @@ import AppKit
         main.onImport = { [weak self] in Task { await self?.runImportPanel() } }
         main.onRecent = { [weak self] id in Task { await self?.openRecent(id: id) } }
         main.onOpenURL = { [weak self] in Task { await self?.runURLPanel() } }
+        main.onRebuild = { [weak self] in Task { await self?.rebuild() } }
         main.onReload = { [weak self] in Task { await self?.reload() } }
         (main.window as? MainWindow)?.dropHandler = { [weak self] urls in
             guard let self = self, let target = Self.dropTarget(urls) else { return false }
@@ -51,7 +52,7 @@ import AppKit
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
-        panel.message = "Remarp Markdown, 빌드한 Remarp HTML 또는 블록 프로젝트 폴더를 선택하세요."
+        panel.message = "Markdown, HTML, PDF, PPTX 또는 블록 프로젝트 폴더를 선택하세요."
         panel.prompt = "가져오기"
         guard let window = main.window else { return }
         let response = await panel.beginSheetModal(for: window)
@@ -65,7 +66,7 @@ import AppKit
             if url.isFileURL {
                 var folder: ObjCBool = false
                 if FileManager.default.fileExists(atPath: url.path, isDirectory: &folder), folder.boolValue { return true }
-                return ["html", "htm", "md"].contains(url.pathExtension.lowercased())
+                return ["html", "htm", "md", "pdf", "pptx"].contains(url.pathExtension.lowercased())
                     || (url.hasDirectoryPath && !FileManager.default.fileExists(atPath: url.path))
             }
             return ["https", "http"].contains(url.scheme?.lowercased() ?? "")
@@ -83,7 +84,12 @@ import AppKit
         var notice: String?
         await reserving {
             do {
-                let deck = try await main.store.importDeck(at: url)
+                let deck: Deck
+                if DocumentImport.supports(url) {
+                    deck = try await DocumentImport.convert(url)
+                } else {
+                    deck = try await main.store.importDeck(at: url)
+                }
                 await display(deck)
                 notice = deck.notice
             } catch {
@@ -147,7 +153,7 @@ import AppKit
     func runURLPanel() async {
         let clip = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let prefill = clip.hasPrefix("https://") || clip.hasPrefix("http://") ? clip : ""
-        guard let input = Dialogs.fields("URL 열기", "reactive-presentation으로 만들어 웹에 올린 덱의 주소를 넣으세요. 내려받지 않고 그 주소에서 바로 발표합니다.",
+        guard let input = Dialogs.fields("URL 열기", "HTML 발표 주소 또는 PDF·PPTX 파일 주소를 넣으세요.",
                                          [("주소", prefill, false)], ok: "확인 후 열기"),
               let url = URL(string: input[0].trimmingCharacters(in: .whitespacesAndNewlines)), url.scheme != nil else { return }
         await openURL(url)
@@ -159,6 +165,10 @@ import AppKit
         // A reload of a URL deck comes here itself; any other open waits for a running reload.
         // An import or open that began during the save above also wins.
         guard !isChecking, !isOpening, !isReloading || main.deck?.remote == url else { return }
+        if DocumentImport.supports(url), URLInspector.allowed(url) {
+            await open(url)
+            return
+        }
         isChecking = true
         main.inspector.busy = true
         main.setActivity("\(url.host ?? "URL") 확인 중…")
@@ -180,6 +190,26 @@ import AppKit
         }
         Settings.addRecentURL(deck.remote ?? url, title: deck.title)
         await display(deck, slide: slide)
+    }
+
+    func rebuild() async {
+        guard isIdle, let deck = main.deck, !deck.editable, main.stage.isReady,
+              Dialogs.alert("편집 가능한 초안으로 변환", "텍스트와 이미지를 새 작업본에 복사합니다. 원본 레이아웃과 애니메이션은 달라질 수 있습니다.",
+                            ok: "변환", cancel: "취소"), await main.saveBeforeLeaving(),
+              isIdle, main.deck == deck else { return }
+        await reserving {
+            do {
+                let result = try await main.stage.deckView.evaluateJavaScript("window.__remarpPages()")
+                guard var pages = result as? [[String: Any]], pages.count == deck.slides.count else {
+                    throw CoreError.failed("슬라이드 내용을 확인할 수 없습니다.")
+                }
+                for i in pages.indices { pages[i]["notes"] = deck.slides[i].notes }
+                let draft = try Deck(await CoreBridge.call("rebuild", ["title": deck.title, "pages": pages]))
+                await display(draft)
+            } catch {
+                Dialogs.alert("변환하지 못했습니다", error.localizedDescription, style: .warning)
+            }
+        }
     }
 
     func openRecent(id: String) async {

@@ -2,6 +2,8 @@ import AppKit
 
 /// Actions the menu sends down the responder chain. The main window controller implements them.
 @MainActor @objc protocol DeckActions {
+    func rebuildDraft(_ sender: Any?)
+    func publishDraft(_ sender: Any?)
     func importDeck(_ sender: Any?)
     func openRecentDeck(_ sender: Any?)
     func present(_ sender: Any?)
@@ -42,6 +44,8 @@ import AppKit
             item("가져오기…", #selector(DeckActions.importDeck(_:)), "o"),
             item("URL 열기…", #selector(DeckActions.openURL(_:)), "O"),
             recentItem,
+            item("편집 가능한 초안으로 변환…", #selector(DeckActions.rebuildDraft(_:))),
+            item("초안 게시…", #selector(DeckActions.publishDraft(_:))),
             item("원본에서 새로고침", #selector(DeckActions.reloadDeck(_:)), "r"),
             .separator(),
             item("저장", #selector(DeckActions.saveSlide(_:)), "s"),
