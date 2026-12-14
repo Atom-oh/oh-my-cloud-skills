@@ -85,7 +85,10 @@ print(key.publicKey.rawRepresentation.base64EncodedString())
                 stream.write(b"x")
         if case == "upgrade":
             os.truncate(archive, archive.stat().st_size - 1)
-        env = dict(os.environ, REMARP_LIBRARY=str(work / "forbidden"))
+        env = os.environ.copy()
+        env.pop("REMARP_LIBRARY", None)
+        if case == "bad feed":
+            env["REMARP_LIBRARY"] = str(work / "forbidden")
         with subprocess.Popen([app / "Contents/MacOS/remarp"], env=env) as process:
             try:
                 for _ in range(120):
