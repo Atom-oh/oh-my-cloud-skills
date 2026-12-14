@@ -44,6 +44,16 @@ its path. Every job checks out the trusted base without persisted credentials.
 
 The job that runs the model has a read-only token. The jobs that can write run no model.
 
+Residual risk: the claude-code-action requires AWS keys in the environment for
+Bedrock, so the review step exports the runner's EKS Pod Identity session keys. That
+role is the shared CI runner role, which grants far more than Bedrock. The `Read(...)`
+deny rules (`/proc`, `/etc`, `/var`, `/run`, `/tmp`, dotfiles, the runner temp
+directory, `.git`) and `render_review.py`'s secret scrub are best-effort defenses
+against a prompt injection in the PR that tries to copy those keys into the comment;
+they are not a sandbox. Only accounts with push access can open a reviewed PR, and
+those can already run workflows on this runner. A dedicated Bedrock-only role for this
+runner's service account would remove the remaining exposure.
+
 ## Decision contract
 
 - `PENDING`: review is not complete. A previous result does not approve this HEAD.

@@ -144,8 +144,9 @@ jobs:
             `.pr-review/`: `index.json` lists one complete patch per changed file under `files`, maintained
             source first. Read `index.json`, then read EVERY listed patch completely. `lines` gives each
             patch's length: read it in consecutive Read calls that always pass offset and limit (limit at
-            most 2000: 1-2000, 2001-4000, ...) until the last line. Coverage is checked against those Read
-            calls, so a skipped range makes the review an ERROR. `generated` lists package copies that the separate
+            most 1000: 1-1000, 1001-2000, ...) until the last line. If a Read fails as too large, read that
+            range again in smaller pieces. Coverage is checked against the successful Read calls, so a
+            skipped range makes the review an ERROR. `generated` lists package copies that the separate
             Codex package validation job checks; `filtered` lists lockfiles, binaries and build output.
             Do not review those two lists.
 
