@@ -243,3 +243,32 @@ fn only_a_whole_reply_fence_is_stripped() {
     assert_eq!(strip_outer_fence("```md\n## T\n```"), "## T");
     assert_eq!(strip_outer_fence("## T\n\n```\ncode\n```"), "## T\n\n```\ncode\n```");
 }
+
+#[test]
+fn the_colour_rule_leaves_canvas_hex_alone() {
+    let _serial = serial();
+    let cli = capture_cli("animate-canvas-prompt", "## 배포 흐름");
+    animate(&request("Claude", &cli, "canvas", ""), &app_dir()).unwrap();
+    let prompt = fs::read_to_string(cli.with_file_name("prompt")).unwrap();
+    assert!(prompt.contains("Inside a :::canvas block, write colours as the hex values the contract shows"), "{prompt}");
+    assert!(!prompt.contains("\nUse theme variables"), "an unscoped colour rule turns canvas colours into var(--...)");
+}
+
+#[test]
+fn a_canvas_reply_keeps_its_steps_through_the_compiler() {
+    let _serial = serial();
+    let reply = "## 배포 흐름\n\n:::canvas\nbox a \"Build\" at 30,210 size 90,30 color #FF9900 step 1\nbox b \"Deploy\" at 180,210 size 90,30 color #3B48CC step 2\n:::";
+    let cli = capture_cli("animate-canvas-build", reply);
+    let out = animate(&request("Claude", &cli, "canvas", ""), &app_dir()).unwrap();
+    let dir = temp_dir("animate-canvas-deck");
+    fs::write(dir.join("deck.remarp.md"), format!("---\n{}\n", out["body"].as_str().unwrap())).unwrap();
+    let target = dir.join("out");
+    let built = Command::new("python3").arg("-B").arg(app_dir().join("compile.py"))
+        .arg("build").arg(&dir).arg(&target).arg("deck.remarp.md").output().unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stdout));
+    let reply: serde_json::Value = serde_json::from_slice(built.stdout.trim_ascii_end().rsplit(|b| *b == b'\n').next().unwrap()).unwrap();
+    let html = fs::read_to_string(target.join(reply["html"].as_str().unwrap())).unwrap();
+    for step in ["if (step >= 1) { drawBox(ctx, 30, 210, 90, 30, 'Build', '#FF9900')", "if (step >= 2)"] {
+        assert!(html.contains(step), "missing {step}");
+    }
+}

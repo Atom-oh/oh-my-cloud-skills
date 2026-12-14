@@ -154,7 +154,8 @@ pub fn animation_prompt(contract: &str, request: &AnimateRequest) -> String {
          Return the slide body as Remarp Markdown, without enclosing code fences. Keep the slide's title and directives unless the technique requires a directive.\n\
          If the number of steps changes, end with a :::notes block holding the revised speaker notes, one ↓ per step.\n\
          Name any scene or diagram host element scene-s<N>, where N is slide_number.\n\
-         Use theme variables (var(--...)) for colours, never hex values.\n\
+         Outside :::canvas blocks, use theme variables (var(--...)) for colours, never hex values. \
+         Inside a :::canvas block, write colours as the hex values the contract shows: the canvas DSL does not read var(--...) and drops the step of a line that uses it.\n\
          <contract>\n{}\n</contract>\n{facts}",
         contract.trim()
     )
