@@ -62,6 +62,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- CI review: `AI Code Review` now runs the official `anthropics/claude-code-action` instead of the
+  Codex panel with a Claude chair. Claude reads one complete patch per changed file, with no
+  3,000-line cap, using read-only tools in a job with a read-only token. `render_review.py` computes
+  the verdict: incomplete coverage or another HEAD is ERROR, any Critical/Major is BLOCKED. The
+  comment format that pr-autofix and pr-dash parse is unchanged.
+
 - Remove Kiro from Remarp extension AI generation (extension 0.3.1): the providers are
   Claude (default) and Codex, the `remarp.ai.kiro.*` settings are gone, and a stale
   `remarp.ai.provider: "kiro"` falls back to Claude. Codex can use a configured model

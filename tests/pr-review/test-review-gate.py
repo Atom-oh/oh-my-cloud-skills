@@ -10,8 +10,12 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 extract = runpy.run_path(str(ROOT / "tests/structure/test-pr-review-template.py"))["template_steps"]
 STEPS = extract((ROOT / ".github/workflows/pr-review.yml").read_text())
-GATE = next(step["run"] for step in STEPS
-            if step.get("name") == "Check for blocking issues")
+# The gate command the former panel workflow ran; the panel scripts stay until their retirement.
+GATE = """set -euo pipefail
+. scripts/pr-review/lib.sh
+review_gate "${pr_work_dir:-/nonexistent}/review.md" "${pr_work_dir:-/nonexistent}" \\
+  --github-output "$GITHUB_OUTPUT"
+"""
 
 
 def review(major="None.", critical="None.", minor="None.", verdict="PASS"):
@@ -304,21 +308,6 @@ class ReviewGateTests(unittest.TestCase):
         result = self.publish("final", [], COMMENT_OUTCOME="failure")
         self.assertIn("**Status: ERROR**", result["writes"][0]["body"])
         self.assertNotIn("PASSED", result["writes"][0]["body"])
-
-    def test_actual_comment_builder_publishes_the_semantic_gate_status(self):
-        source = next(step["run"] for step in STEPS if step.get("name") == "Build review comment")
-        source = source.replace("${{ github.event.pull_request.head.sha }}", "a" * 40)
-        for body, expected in ((review(), "PASSED"), (review(major="- Confirmed break."), "BLOCKED")):
-            gated = self.gate(body)
-            env = {**os.environ, "pr_work_dir": str(self.work), "GATE_RESULT": gated["result"],
-                   "GATE_REASON": gated["reason"]}
-            built = subprocess.run(["bash", "-euo", "pipefail", "-c", source],
-                                   cwd=ROOT, env=env, capture_output=True, text=True)
-            self.assertEqual(0, built.returncode, built.stderr)
-            result = self.publish("final", [], GATE_RESULT=gated["result"],
-                                  comment_body=(self.work / "comment.md").read_text())
-            self.assertFalse(result["failures"])
-            self.assertIn(f"**Status: {expected}**", result["writes"][0]["body"])
 
 
 if __name__ == "__main__":

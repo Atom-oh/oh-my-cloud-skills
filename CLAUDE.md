@@ -37,8 +37,8 @@ architecture, decisions and working records live in `docs/`.
 | Claude execution settings | `hosts/claude/*/plugin.json`, `agents.json` |
 | Codex execution settings | `hosts/codex/*`, `scripts/codex/` |
 | Installed packages | Generated `packages/claude/*`, `packages/codex/*` |
-| CI review roster | `scripts/pr-review/pr-review.defaults.json`, `panel_config.py` |
-| CI verdict/coverage | `review_gate.py` in co-agent/pr-autofix, `pr-review.yml` |
+| CI review | `.github/workflows/pr-review.yml` (claude-code-action) |
+| CI verdict/coverage | `scripts/pr-review/render_review.py`, `prepare_patches.py` |
 | Local co-agent modes/gates | co-agent SKILL/references, defaults and `consensus_hooks.py` |
 | Diagram geometry/colors | architecture-diagram `references/design-tokens.md` |
 
@@ -68,11 +68,10 @@ releases; an ordinary development PR need not bump the version or create a tag.
   the legacy Gemini CLI are retired by ADR-022; stale settings cannot restore them.
 - Opt-in local PR/push hooks retain their documented quorum, failure and consent
   policies. They are different from the repository's required GitHub CI review.
-- CI runs the configured peer roster over the full diff, then a chair verifies
-  findings. Active Critical/Major blocks merge. The chair is informed of any
-  degraded coverage (a failed reviewer, a truncated diff) before it decides and
-  its resulting verdict governs — this is a chair judgment call, not a separate
-  mechanical override (ADR-026). Preserve the caps.
+- CI runs one Claude review (claude-code-action, read-only tools) over complete
+  per-file patches, with no line cap. Active Critical/Major blocks merge; a result
+  that does not cover every listed patch at the latest HEAD is ERROR, never PASS.
+  The verdict is computed from the structured result, not taken from the model.
 - The privileged `pull_request_target` review runs trusted-base code and reads the
   PR tree as data. The separate GitHub-hosted `pull_request` job runs the PR's own
   generator with read-only repository permissions and no provider secrets.
