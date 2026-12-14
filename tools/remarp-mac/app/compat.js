@@ -43,6 +43,7 @@
   /* The slide group: siblings sharing a class token (or `section` elements), exactly one of them
    * shown, and the shown one covering at least half of the page's largest visible box. */
   function detect() {
+    staticGroup = false;
     var all = document.body ? document.body.getElementsByTagName('*') : [];
     var largest = 0, i, j, k;
     for (i = 0; i < all.length; i++) {

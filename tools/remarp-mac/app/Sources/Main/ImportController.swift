@@ -116,7 +116,7 @@ import AppKit
         guard let deck = main.deck else { return }
         let slide = main.position
         guard !deck.origin.isEmpty else {
-            Dialogs.alert("새로고침할 수 없습니다", "이 작업본은 원본 위치를 기록하기 전에 가져왔습니다. 원본 파일을 한 번 다시 가져오면 그 뒤로 새로고침할 수 있습니다.", style: .warning)
+            Dialogs.alert("새로고침할 수 없습니다", "이 초안에는 연결된 원본이 없습니다. 새 작업본을 만들려면 원본 파일이나 URL을 다시 가져오세요.", style: .warning)
             return
         }
         if deck.edited || main.hasUnsavedEdits {

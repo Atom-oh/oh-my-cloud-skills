@@ -6,7 +6,12 @@ import posixpath
 import re
 import zipfile
 from pathlib import Path
-from xml.etree import ElementTree as ET
+from xml.etree.ElementTree import ParseError
+
+try:
+    from defusedxml import ElementTree as ET
+except ImportError:
+    from xml.etree import ElementTree as ET
 
 LIMIT = 96 << 20
 REL = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
@@ -70,7 +75,7 @@ def literal(value):
     # Document text cannot introduce source directives, HTML, slide breaks or resource links.
     escaped = html.escape(value.strip(), quote=False)
     # Keep ordinary punctuation readable, including dates, parentheses and hyphenated words.
-    return re.sub(r":{3,}|^[#>@:+*-]|[\\\[\]{}|\x60]|[*_]{2}",
+    return re.sub(r"~{3,}|:{3,}|^[#>@:+*-]|[\\\[\]{}|\x60]|[*_]{2}",
                   lambda m: "".join("&#%d;" % ord(c) for c in m[0]), escaped)
 
 
@@ -79,8 +84,11 @@ def rebuild(request):
         path = Path(request["pptx"])
         if path.stat().st_size > LIMIT:
             raise ValueError("PPTX가 너무 큽니다.")
-        with zipfile.ZipFile(path) as archive:
-            return source(Presentation(archive).slides())
+        try:
+            with zipfile.ZipFile(path) as archive:
+                return source(Presentation(archive).slides())
+        except (KeyError, ParseError, zipfile.BadZipFile, UnicodeError) as exc:
+            raise ValueError("PPTX 파일의 슬라이드 또는 연결된 리소스를 읽을 수 없습니다.") from exc
     return source(request["pages"])
 
 
@@ -90,7 +98,7 @@ def source(pages):
     for number, page in enumerate(pages, 1):
         if number > 500:
             raise ValueError("최대 500장까지 변환할 수 있습니다.")
-        lines = [literal(s) for s in page["lines"] if s.strip()]
+        lines = [literal(line) for item in page["lines"] for line in item.splitlines() if line.strip()]
         parts = ["## " + (lines[0] if lines else f"Slide {number}")] + lines[1:]
         for encoded in page.get("images", []):
             image = base64.b64decode(encoded, validate=True)
@@ -104,9 +112,10 @@ def source(pages):
             name = "images/" + hashlib.sha256(image).hexdigest() + "." + ext
             assets[name] = encoded
             parts.append(f"![image]({name})")
-        notes = page.get("notes", "").strip()
+        notes = "\n".join(page.get("notes", "").splitlines()).strip()
         if notes:
-            notes = re.sub(r"(?m)^(\s*)(:::|---)", r"\1\\\2", notes)
+            # Fences are masked before the compiler separates slides or extracts notes.
+            notes = re.sub(r"(?m)^([ \t]*)(:::|---|~{3,}|\x60{3,})", r"\1\\\2", notes)
             parts.append(":::notes\n" + notes + "\n:::")
         slides.append("\n\n".join(parts))
     if not slides:

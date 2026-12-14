@@ -15,7 +15,8 @@ need it. It uses system fonts and colours and follows light and dark appearance.
   PPTX uses presentation order, text, speaker notes and embedded PNG, JPEG and GIF pictures.
   Layout, transitions, master graphics and charts may need manual adjustment.
 - HTML v1 files or their folders. The editor shows each slide's inner HTML and keeps notes
-  in the local working copy. During editing, resource paths refer to the saved bundle.\n  Add new images to the original folder and reference them before importing. The app resolves the shared Framework 4.0 assets at build time.
+  in the local working copy. During editing, resource paths refer to the saved bundle.
+  Add new images to the original folder and reference them before importing. The app resolves the shared Framework 4.0 assets at build time.
 - A legacy built Remarp HTML file. When the file named in its `remarp-source` tag sits in the same
   folder or the folder above, the app opens that source for editing. Otherwise it opens the
   HTML for presenting only, with the speaker notes the HTML carries, and says why.
@@ -228,4 +229,5 @@ The app publishes the working copy’s public directory. Presentation-only HTML 
 scripts and notes in the original file. Rebuilding creates an editable draft with separate
 notes. A new destination starts at revision zero. The platform fixes each slug’s customer
 at creation. Choose another slug if the destination has a conflicting revision or audience.
-After a lost response, retry the destination to finish the pending version using its saved\nmanifest and request ID. Subsequent edits get a new version. Signing out retains local work.
+After a lost response, retry the destination to finish the pending version using its saved
+manifest and request ID. Subsequent edits get a new version. Signing out retains local work.
