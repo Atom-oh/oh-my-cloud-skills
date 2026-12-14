@@ -18,6 +18,8 @@ import Sparkle
         #if UPDATE_TEST
         if let marker = Bundle.main.object(forInfoDictionaryKey: "UpdateTestMarker") as? String {
             if Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String == "2" {
+                precondition(controller.updater.automaticallyDownloadsUpdates,
+                             "Sparkle restart lost the session's automatic installation setting")
                 FileManager.default.createFile(atPath: marker, contents: Data("restarted".utf8))
                 DispatchQueue.main.async { NSApp.terminate(nil) }
             } else {

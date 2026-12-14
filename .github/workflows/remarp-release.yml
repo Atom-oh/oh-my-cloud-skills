@@ -27,7 +27,7 @@ jobs:
       - run: |
           python3 -m pip install pyyaml==6.0.3
           echo "REACTIVE_PYTHON=$(command -v python3)" >> "$GITHUB_ENV"
-      - run: python3 -B scripts/update-check.py
+      - run: python3 -B scripts/update-control.py
         working-directory: tools/remarp-mac
       - run: tools/remarp-mac/scripts/check.sh --update-guards
 

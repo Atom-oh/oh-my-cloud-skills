@@ -228,6 +228,7 @@ Developer builds without `REMARP_PUBLIC_KEY` omit Sparkle. On an Apple Silicon M
 installer with a disposable key and loopback server. Both builds use the current updater code,
 simulating 0.2.0 (1) → 0.3.0 (2). The original 0.2.0 binary requires the manual bootstrap.
 Use `python3 -B scripts/update-check.py --manual` for menu testing. Keep the terminal open.
+Both versions run as **Remarp Update Test.app** with executable `RemarpUpdateTest`.
 The test build opens a bundled copy of the two-slide steps fixture on first launch. Verify
 automatic installation starts off. Edit a note in the inspector, check that the manual update
 item is disabled, save with ⌘S and verify it is enabled. Present with ⌥⌘P, check it is disabled,
@@ -235,6 +236,10 @@ then press Escape and check again. Install and verify About after restart. Quit 
 Return. Each invocation gets a new `studio.reactive.presenter.test.<uuid>` domain for defaults
 and caches. Both versions share it across restarts. Test builds use a temporary library and
 skip account initialization. An interrupted run may leave its own domain behind.
+The unattended run also opens the fixture in a fresh session, verifies the manual menu states
+and checks that the prior session's defaults and cache survive. CI runs
+`python3 -B scripts/update-control.py` on an isolated runner to verify a synthetic same-name app
+keeps its PID through the update and cleanup.
 
 ## Stable release procedure
 

@@ -13,11 +13,22 @@ import threading
 import time
 import uuid
 
-from appcast import ASSET, PRODUCT, SIGN, sign
+from appcast import ASSET, PRODUCT, SIGN, TEST_EXECUTABLE, TEST_NAME, sign
 
 
 def run(*args, **kwargs):
     return subprocess.run(args, check=True, **kwargs)
+
+
+def session_id():
+    return PRODUCT + ".test." + uuid.uuid4().hex
+
+
+def cleanup(bundle):
+    subprocess.run(["defaults", "delete", bundle], stderr=subprocess.DEVNULL)
+    cache = Path.home() / "Library/Caches" / bundle
+    if cache.is_dir() and not cache.is_symlink():
+        shutil.rmtree(cache)
 
 
 def exercise(work, manual, bundle):
@@ -36,6 +47,8 @@ print(key.publicKey.rawRepresentation.base64EncodedString())
         fcntl.flock(lock, fcntl.LOCK_EX)
         run("scripts/build.sh", "--update-test", env=dict(os.environ, REMARP_PUBLIC_KEY=public))
         Path("build/update-test.app").rename(template)
+    binaries = template / "Contents/MacOS"
+    (binaries / "remarp").rename(binaries / TEST_EXECUTABLE)
     fixture = template / "Contents/Resources/UpdateFixture"
     fixture.mkdir()
     shutil.copyfile("tests/fixtures/steps.remarp.md", fixture / "steps.remarp.md")
@@ -45,11 +58,11 @@ print(key.publicKey.rawRepresentation.base64EncodedString())
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_port}"
-    app = work / "remarp.app"
+    app = work / f"{TEST_NAME}.app"
     plist = app / "Contents/Info.plist"
     marker = work / "result"
 
-    def prepare(build):
+    def prepare(build, menu_session=None):
         library = work / "TestLibrary"
         if library.exists():
             shutil.rmtree(library)
@@ -57,10 +70,13 @@ print(key.publicKey.rawRepresentation.base64EncodedString())
             shutil.rmtree(app)
         run("ditto", template, app)
         info = plistlib.loads(plist.read_bytes())
-        info["CFBundleIdentifier"] = bundle
+        info.update(CFBundleIdentifier=menu_session or bundle, CFBundleName=TEST_NAME,
+                    CFBundleDisplayName=TEST_NAME, CFBundleExecutable=TEST_EXECUTABLE)
         info["SUFeedURL"] = url + "/appcast.xml"
         info.pop("CFBundleURLTypes")
-        if not manual:
+        if menu_session:
+            info["UpdateTestMenu"] = True
+        elif not manual:
             info["UpdateTestMarker"] = str(marker)
         info.update(CFBundleVersion="2", CFBundleShortVersionString="0.3.0")
         if build == 1:
@@ -70,7 +86,9 @@ print(key.publicKey.rawRepresentation.base64EncodedString())
 
     prepare(2)
     archive = site / ASSET
-    run("ditto", "-c", "-k", "--keepParent", app, archive)
+    original_archive = work / ASSET
+    run("ditto", "-c", "-k", "--keepParent", app, original_archive)
+    shutil.copyfile(original_archive, archive)
     sign(site, "remarp-v0.3.0", test_url=url, test_key=key)
     feed = site / "appcast.xml"
     original = feed.read_bytes()
@@ -116,12 +134,12 @@ print(key.publicKey.rawRepresentation.base64EncodedString())
             with archive.open("ab") as stream:
                 stream.write(b"x")
         if case == "upgrade":
-            os.truncate(archive, archive.stat().st_size - 1)
+            shutil.copyfile(original_archive, archive)
         env = os.environ.copy()
         env.pop("REMARP_LIBRARY", None)
         if case == "bad feed":
             env["REMARP_LIBRARY"] = str(work / "forbidden")
-        with subprocess.Popen([app / "Contents/MacOS/remarp"], env=env) as process:
+        with subprocess.Popen([app / "Contents/MacOS" / TEST_EXECUTABLE], env=env) as process:
             try:
                 for _ in range(120):
                     if marker.exists():
@@ -140,20 +158,31 @@ print(key.publicKey.rawRepresentation.base64EncodedString())
             finally:
                 if process.poll() is None:
                     process.kill()
+    # Simulate an interrupted previous run: its enabled preference and cache are still present.
+    old_cache = Path.home() / "Library/Caches" / bundle
+    old_cache.mkdir(parents=True, exist_ok=True)
+    sentinel = old_cache / "control"
+    sentinel.touch()
+    fresh = session_id()
+    prepare(1, menu_session=fresh)
+    output = subprocess.check_output([app / "Contents/MacOS" / TEST_EXECUTABLE], text=True, timeout=60)
+    print(output, flush=True)
+    assert "PASS UpdateMenuCheck" in output
+    cleanup(fresh)
+    assert sentinel.exists()
+    assert subprocess.check_output(["defaults", "read", bundle, "SUAutomaticallyUpdate"], text=True).strip() == "1"
+    print("PASS independent settings and caches", flush=True)
     server.shutdown()
 
 
 def main():
     Path("build").mkdir(exist_ok=True)
     # Both versions share an identity. Fresh runs never reuse even an interrupted run's domain.
-    bundle = PRODUCT + ".test." + uuid.uuid4().hex
+    bundle = session_id()
     print(f"Update test bundle: {bundle}", flush=True)
     with tempfile.TemporaryDirectory(dir=Path("build").resolve()) as tmp:
         exercise(Path(tmp), "--manual" in sys.argv, bundle)
-    subprocess.run(["defaults", "delete", bundle], stderr=subprocess.DEVNULL)
-    cache = Path.home() / "Library/Caches" / bundle
-    if cache.is_dir() and not cache.is_symlink():
-        shutil.rmtree(cache)
+    cleanup(bundle)
 
 
 if __name__ == "__main__":

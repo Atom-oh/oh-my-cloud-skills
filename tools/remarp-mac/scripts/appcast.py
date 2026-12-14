@@ -12,6 +12,8 @@ import zipfile
 SIGN = Path("build/Sparkle-2.11.0/bin/sign_update")
 ASSET = "remarp-macos-arm64.zip"
 PRODUCT = "studio.reactive.presenter"
+TEST_NAME = "Remarp Update Test"
+TEST_EXECUTABLE = "RemarpUpdateTest"
 ROOT = "https://github.com/Atom-oh/oh-my-cloud-skills/releases/download"
 
 
@@ -56,7 +58,8 @@ def check_increase(version, build):
 def sign(directory, tag, *, test_url=None, test_key=None):
     archive = directory / ASSET
     with zipfile.ZipFile(archive) as z:
-        info = plistlib.loads(z.read("remarp.app/Contents/Info.plist"))
+        name = TEST_NAME if test_key else "remarp"
+        info = plistlib.loads(z.read(f"{name}.app/Contents/Info.plist"))
     version = info["CFBundleShortVersionString"]
     build = info["CFBundleVersion"]
     bundle = info["CFBundleIdentifier"]

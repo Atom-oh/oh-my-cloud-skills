@@ -7,6 +7,11 @@ MainActor.assumeIsolated {
     let testID = Bundle.main.bundleIdentifier ?? ""
     precondition(testID.range(of: #"^studio\.reactive\.presenter\.test\.[a-f0-9]{32}$"#,
                               options: .regularExpression) != nil)
+    // Keep the first manual launch available for menu checks before Sparkle schedules a poll.
+    if Bundle.main.object(forInfoDictionaryKey: "UpdateTestMarker") == nil,
+       UserDefaults.standard.object(forKey: "SULastCheckTime") == nil {
+        UserDefaults.standard.set(Date(), forKey: "SULastCheckTime")
+    }
     let library = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("TestLibrary")
     precondition(setenv("REMARP_LIBRARY", library.path, 1) == 0)
     let configured = URL(fileURLWithPath: String(cString: getenv("REMARP_LIBRARY")))

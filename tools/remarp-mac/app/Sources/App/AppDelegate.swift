@@ -24,6 +24,9 @@ import AppKit
                 if Settings.lastDeckID == nil {
                     let fixture = Bundle.main.resourceURL!.appendingPathComponent("UpdateFixture/steps.remarp.md")
                     await opener?.open(fixture)
+                    if Bundle.main.object(forInfoDictionaryKey: "UpdateTestMenu") as? Bool == true {
+                        await checkUpdateMenu(controller)
+                    }
                 } else {
                     await opener?.restoreLast()
                 }

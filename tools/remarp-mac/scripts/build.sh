@@ -26,7 +26,7 @@ if [[ -n "${REMARP_PUBLIC_KEY:-}" ]]; then
     ditto "$sparkle/Sparkle.framework" "$dest/Contents/Frameworks/Sparkle.framework"
     cp "$sparkle/LICENSE" "$dest/Contents/Resources/Sparkle-LICENSE"
     flags=(-F "$sparkle" -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks)
-    if [[ "${1:-}" == --update-test ]]; then flags+=(-D UPDATE_TEST); fi
+    if [[ "${1:-}" == --update-test ]]; then flags+=(-D UPDATE_TEST tests/swift/UpdateMenuCheck.swift); fi
 fi
 # The Rust core is a static library linked into the app; the app calls it through core/include.
 MACOSX_DEPLOYMENT_TARGET=13.0 cargo build --release --quiet --manifest-path core/Cargo.toml
