@@ -50,8 +50,10 @@ The job that runs the model has a read-only token. The jobs that can write run n
 - `PASSED`: the review names this HEAD, read every listed patch, and lists no
   Critical or Major finding.
 - `BLOCKED`: a Critical or Major finding, or an L1 validation failure.
-- `ERROR`: no structured result, a result for another HEAD, or incomplete coverage
-  (fewer patches read than listed). This is not proof of a code defect and is never
+- `ERROR`: no structured result, a result for another HEAD, or incomplete coverage.
+  Coverage is not taken from the model's own count: `render_review.py` checks the
+  action's execution file and requires successful Read calls that returned every line
+  of every listed patch. This is not proof of a code defect and is never
   an implicit approval.
 
 The comment keeps the contract that pr-autofix (`review_verdict.py`) and pr-dash
@@ -76,9 +78,9 @@ are set in the workflow.
 ## Retired panel
 
 The former Codex panel with a Claude chair (ADR-009, ADR-016, ADR-026) cut the diff
-at 3,000 lines. That cap dates from the Kiro cells, which received the diff as one
-command-line argument (Linux limits one argument to 128 KiB); it was kept after Kiro
-was retired (#329). The panel scripts (`run-panel.sh`, `synthesize.sh`,
+at 3,000 lines. That cap dates from the Kiro cells, which first received the diff as one
+command-line argument (ADR-009, "Diff delivery"; ADR-011 later moved Kiro to a file
+reference); it was kept after Kiro was retired (#329). The panel scripts (`run-panel.sh`, `synthesize.sh`,
 `panel_config.py`, `lib.sh`'s `review_gate`, `context.py`, `publish_chair.py`) and their tests stay until a follow-up removes them. The workflow no
 longer calls them, except `order_diff.py`'s classifier, which `prepare_patches.py` reuses.
 

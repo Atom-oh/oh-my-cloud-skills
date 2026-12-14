@@ -5,8 +5,9 @@ name: AI Code Review
 # - Policy 22551 allows pull_request_target only for this file; keep its path.
 # - Every job checks out the trusted base. PR changes arrive as per-file patches built from
 #   pinned commits (pr_diff.py) and are read as data. No line cap: Claude reads every patch.
-# - The review job holds a read-only token and Claude gets Read/Grep/Glob only. The jobs that
-#   write the PR comment run no model. The verdict is computed by render_review.py, not taken
+# - The review job holds a read-only token. Claude runs in the default permission mode with
+#   Read/Grep/Glob only, and may not read system, runner or credential paths. The jobs that
+#   write the PR comment run no model, and the rendered comment is scrubbed of credentials. The verdict is computed by render_review.py, not taken
 #   from the model, and the comment keeps the marker/status/footer contract that pr-autofix
 #   and pr-dash parse.
 
@@ -80,8 +81,10 @@ jobs:
           else
             scrub_secrets < "$WORK/l1-raw.txt" > "$WORK/l1-output.txt"
             echo "result=fail" >> "$GITHUB_OUTPUT"
+            # precheck.sh writes this sentinel just before its validators run.
+            [ -f "$WORK/l1-validators-started" ] || echo "infrastructure=true" >> "$GITHUB_OUTPUT"
           fi
-          cat "$WORK/l1-raw.txt"
+          scrub_secrets < "$WORK/l1-raw.txt"
 
       - name: Prepare per-file review patches
         if: steps.l1.outputs.result == 'pass'
@@ -93,20 +96,44 @@ jobs:
           python3 scripts/pr-review/prepare_patches.py --diff "$pr_work_dir/pr-diff-raw.txt" \
             --out "$GITHUB_WORKSPACE/.pr-review" --base "$REVIEW_BASE_SHA" --head "$REVIEW_HEAD"
 
+      # The action accepts Bedrock credentials only from the environment; the runner pod has
+      # EKS Pod Identity. Same pattern as the sibling repositories' claude-code-action review.
+      - name: Export Bedrock credentials (masked)
+        if: steps.l1.outputs.result == 'pass'
+        run: |
+          set -euo pipefail
+          if [ -n "${AWS_CONTAINER_CREDENTIALS_FULL_URI:-}" ]; then
+            creds=$(curl -fsS -H "Authorization: $(cat "$AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE")" \
+              "$AWS_CONTAINER_CREDENTIALS_FULL_URI")
+            for k in AccessKeyId SecretAccessKey Token; do
+              echo "::add-mask::$(jq -r ".$k" <<<"$creds")"
+            done
+            {
+              echo "AWS_ACCESS_KEY_ID=$(jq -r .AccessKeyId <<<"$creds")"
+              echo "AWS_SECRET_ACCESS_KEY=$(jq -r .SecretAccessKey <<<"$creds")"
+              echo "AWS_SESSION_TOKEN=$(jq -r .Token <<<"$creds")"
+            } >> "$GITHUB_ENV"
+          elif [ -z "${AWS_ACCESS_KEY_ID:-}" ]; then
+            echo "::error::No AWS credentials: the runner pod has no EKS Pod Identity association."
+            exit 1
+          fi
+
       - name: Claude review
         id: claude
         if: steps.l1.outputs.result == 'pass'
         # A failed or exhausted run leaves no complete structured output; render_review.py
-        # then publishes ERROR instead of a verdict.
+        # then publishes ERROR instead of a verdict. The step timeout leaves time to publish.
         continue-on-error: true
+        timeout-minutes: 50
         uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         with:
           use_bedrock: "true"
           github_token: ${{ github.token }}
           claude_args: |
             --model ${{ env.MODEL }}
+            --permission-mode default
             --allowedTools Read,Grep,Glob
-            --disallowedTools Bash,Edit,Write,MultiEdit,NotebookEdit,Task,Agent,WebFetch,WebSearch
+            --disallowedTools "Bash,Edit,Write,MultiEdit,NotebookEdit,Task,Agent,WebFetch,WebSearch,Read(//proc/**),Read(//sys/**),Read(//run/**),Read(//var/**),Read(//etc/**),Read(//tmp/**),Read(//root/**),Read(~/.*),Read(~/.*/**),Read(/${{ runner.temp }}/**),Read(./.git/**)"
             --max-turns 400
             --json-schema '{"type":"object","required":["review_complete","reviewed_head_sha","reviewed_patches","summary","critical","major","minor"],"additionalProperties":false,"properties":{"review_complete":{"type":"boolean"},"reviewed_head_sha":{"type":"string"},"reviewed_patches":{"type":"integer"},"coverage_gaps":{"type":"string"},"summary":{"type":"string"},"critical":{"type":"array","items":{"type":"string"}},"major":{"type":"array","items":{"type":"string"}},"minor":{"type":"array","items":{"type":"string"}}}}'
           prompt: |
@@ -115,8 +142,10 @@ jobs:
 
             The working directory is the trusted BASE checkout, before this PR. The PR's changes are in
             `.pr-review/`: `index.json` lists one complete patch per changed file under `files`, maintained
-            source first. Read `index.json`, then read EVERY listed patch completely; a long patch needs
-            several Read calls with offset and limit. `generated` lists package copies that the separate
+            source first. Read `index.json`, then read EVERY listed patch completely. `lines` gives each
+            patch's length: read it in consecutive Read calls that always pass offset and limit (limit at
+            most 2000: 1-2000, 2001-4000, ...) until the last line. Coverage is checked against those Read
+            calls, so a skipped range makes the review an ERROR. `generated` lists package copies that the separate
             Codex package validation job checks; `filtered` lists lockfiles, binaries and build output.
             Do not review those two lists.
 
@@ -145,6 +174,7 @@ jobs:
           CLAUDE_OUTCOME: ${{ steps.claude.outcome }}
           EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
           L1_RESULT: ${{ steps.l1.outputs.result }}
+          L1_INFRASTRUCTURE: ${{ steps.l1.outputs.infrastructure }}
         run: |
           set -euo pipefail
           WORK="${pr_work_dir:-$RUNNER_TEMP/pr-review}"
@@ -153,6 +183,7 @@ jobs:
           [ -n "$EXECUTION_FILE" ] && args+=(--execution-file "$EXECUTION_FILE")
           if [ "$L1_RESULT" = "fail" ]; then
             args+=(--l1-output "$WORK/l1-output.txt")
+            [ "$L1_INFRASTRUCTURE" = "true" ] && args+=(--l1-infrastructure)
           fi
           python3 scripts/pr-review/render_review.py "${args[@]}"
           delimiter="EOF_$(openssl rand -hex 16)"

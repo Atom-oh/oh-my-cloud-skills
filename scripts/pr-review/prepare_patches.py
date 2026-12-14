@@ -7,6 +7,11 @@ The review reads every listed patch with its own file tools, so no line cap appl
 source comes first, then documentation (the order_diff.py classes). Generated copies (`packages/`,
 `plugins/*/.codex-plugin/`) are listed but not written: the Codex package validation job checks them.
 Lockfiles, binaries and build output are listed as filtered. The diff is data: it is never executed.
+
+A file's path comes from its `diff --git` header. With `--no-renames` both sides name the same path,
+so the header is split where its two halves are equal; a path that itself contains ` b/` therefore
+cannot pose as a generated copy. A header whose halves differ, or that cannot be split, fails closed:
+the file is reviewed.
 """
 
 import argparse
@@ -20,6 +25,22 @@ FILTERED = re.compile(r"(^|/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$|(^
                       r"|\.(pptx|png|jpg|jpeg|gif|pdf|vsix)$")
 
 
+QUOTED = re.compile(r'^diff --git "a/((?:[^"\\]|\\.)*)" "b/((?:[^"\\]|\\.)*)"$')
+
+
+def header_path(header):
+    """(path, trusted): the path both sides of the header name, or the raw header text and False."""
+    header = header.rstrip("\n")
+    quoted = QUOTED.match(header)
+    if quoted:
+        return quoted.group(1), quoted.group(1) == quoted.group(2)
+    rest = header[len("diff --git a/"):] if header.startswith("diff --git a/") else ""
+    half = (len(rest) - 3) // 2
+    if half > 0 and rest[half:half + 3] == " b/" and rest[:half] == rest[half + 3:]:
+        return rest[:half], True
+    return rest or header, False
+
+
 def main():
     parser = argparse.ArgumentParser(description="Split a pinned PR diff into per-file review patches.")
     for name in ("--diff", "--out", "--base", "--head"):
@@ -28,7 +49,11 @@ def main():
     text = Path(args.diff).read_bytes().decode("utf-8", "surrogateescape")
     _, chunks = ORDER["split_chunks"](ORDER["LINES"].findall(text))
     reviewed, generated, filtered = ([], []), [], []
-    for path, lines in chunks:
+    for _, lines in chunks:
+        path, trusted = header_path(lines[0])
+        if not trusted:
+            reviewed[0].append((path, lines))
+            continue
         if FILTERED.search(path):
             filtered.append(path)
             continue

@@ -8,11 +8,12 @@ The structured output is read from the action's execution file (its last `result
 from the `structured_output` step output: a long review exceeds the 128 KiB limit on one
 environment string, which would fail the step that receives it.
 
-The verdict is computed here, not taken from the model: ERROR unless the review covered every
-listed patch at REVIEW_HEAD, BLOCKED for any CRITICAL or MAJOR finding (or an L1 failure),
+The verdict is computed here, not taken from the model: ERROR unless the review names REVIEW_HEAD
+and the execution file shows successful Read calls that returned every line of every listed patch, BLOCKED for any CRITICAL or MAJOR finding (or an L1 failure),
 PASSED otherwise. The comment keeps the contract pr-autofix and pr-dash parse: the marker first,
 one `**Status: ...**` line, `### CRITICAL|MAJOR|MINOR` sections and the `Triggered by commit` footer.
-Model text is flattened to single lines so it cannot open fences, headings or status lines.
+Model text is scrubbed of credential-shaped strings and this job's credential values, and flattened
+to single lines so it cannot open fences, headings or status lines.
 """
 
 import argparse
@@ -29,9 +30,40 @@ BADGES = {"pass": "**Status: PASSED** — No blocking issues found",
           "error": "**Status: ERROR** — review evidence is incomplete; inspect the reason below before retrying"}
 
 
+# The patterns of lib.sh's scrub_secrets, which the former chair publisher applied.
+KEYWORDS = r"api[_-]?key|aws_secret_access_key|aws_access_key_id|access[_-]?token|client[_-]?secret|secret|passwd|password|token"
+SECRETS = [
+    (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S),
+     "[REDACTED-PRIVATE-KEY]"),
+    (re.compile(r"A(?:KIA|SIA)[0-9A-Z]{16}"), "[REDACTED-AWS-KEY]"),
+    (re.compile(r"gh[pousr]_[A-Za-z0-9]{30,}"), "[REDACTED-GH-TOKEN]"),
+    (re.compile(r"github_pat_[A-Za-z0-9_]{30,}"), "[REDACTED-GH-TOKEN]"),
+    (re.compile(r"xox[abprs]-[A-Za-z0-9-]{10,}"), "[REDACTED-SLACK-TOKEN]"),
+    (re.compile(r"(^|[^A-Za-z0-9_])sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}"), r"\1[REDACTED-API-KEY]"),
+    (re.compile(r"AIza[0-9A-Za-z_-]{30,}"), "[REDACTED-GOOGLE-KEY]"),
+    (re.compile(r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"), "[REDACTED-JWT]"),
+    (re.compile(rf"""(({KEYWORDS})['"]?\s*[:=]\s*['"])[^'"]{{8,}}(['"])""", re.I), r"\1[REDACTED]\3"),
+    (re.compile(rf"((^|[^A-Za-z0-9_])({KEYWORDS})\s*[:=]\s*)[A-Za-z0-9/+_-]{{16,}}", re.I), r"\1[REDACTED]"),
+]
+# Credentials present in the review job's environment, redacted by exact value.
+CREDENTIAL_ENV = ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_BEARER_TOKEN_BEDROCK",
+                  "ACTIONS_RUNTIME_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "GITHUB_TOKEN", "GH_TOKEN")
+
+
+def scrub(text):
+    """Redact credential-shaped text and this job's credential values; keep @names from pinging."""
+    for name in CREDENTIAL_ENV:
+        value = os.environ.get(name, "")
+        if len(value) >= 8:
+            text = text.replace(value, f"[REDACTED-{name}]")
+    for pattern, replacement in SECRETS:
+        text = pattern.sub(replacement, text)
+    return re.sub(r"@(?=[A-Za-z0-9])", "@​", text)
+
+
 def flat(text, limit=ITEM_LIMIT):
-    """One line of plain text: no newlines, fences or leading markdown control characters."""
-    text = re.sub(r"\s+", " ", str(text)).strip()
+    """One line of scrubbed plain text: no newlines, fences or leading markdown control characters."""
+    text = re.sub(r"\s+", " ", scrub(str(text))).strip()
     text = re.sub(r"`{3,}|~{3,}", lambda m: m.group(0)[0] * 2, text)
     text = text.replace(MARKER, "").replace("**Status:", "Status:")
     if len(text) > limit:
@@ -39,16 +71,56 @@ def flat(text, limit=ITEM_LIMIT):
     return text.lstrip("#>|-+* ") or "(empty)"
 
 
-def structured_output(path):
-    """The last result message's structured output from the execution file, or None."""
+READ_DEFAULT_LIMIT = 2000
+
+
+def load_messages(path):
+    """The execution file's messages, or an empty list."""
     try:
         messages = json.loads(Path(path).read_text())
     except (OSError, TypeError, ValueError):
-        return None
-    if not isinstance(messages, list):
-        return None
-    results = [m for m in messages if isinstance(m, dict) and m.get("type") == "result"]
+        return []
+    return [m for m in messages if isinstance(m, dict)] if isinstance(messages, list) else []
+
+
+def structured_output(messages):
+    """The last result message's structured output, or None."""
+    results = [m for m in messages if m.get("type") == "result"]
     return results[-1].get("structured_output") if results else None
+
+
+def blocks(messages, role):
+    for message in messages:
+        if message.get("type") == role:
+            content = (message.get("message") or {}).get("content")
+            yield from (b for b in content if isinstance(b, dict)) if isinstance(content, list) else ()
+
+
+def unread_patches(messages, files):
+    """Listed files whose patch lines were not all returned by successful Read calls."""
+    failed = {b.get("tool_use_id") for b in blocks(messages, "user")
+              if b.get("type") == "tool_result" and b.get("is_error")}
+    ranges = {}
+    for b in blocks(messages, "assistant"):
+        arguments = b.get("input") or {}
+        if b.get("type") != "tool_use" or b.get("name") != "Read" or b.get("id") in failed:
+            continue
+        path = str(arguments.get("file_path", ""))
+        offset, limit = arguments.get("offset") or 1, arguments.get("limit") or READ_DEFAULT_LIMIT
+        if isinstance(offset, int) and isinstance(limit, int):
+            ranges.setdefault(path, []).append((offset, offset + limit - 1))
+    missing = []
+    for entry in files:
+        suffix = "/.pr-review/" + entry.get("patch", "")
+        spans = sorted(span for path, found in ranges.items() if path.endswith(suffix) for span in found)
+        covered = 0
+        for start, end in spans:
+            if start > covered + 1:
+                break
+            covered = max(covered, end)
+        if covered < entry.get("lines", 1):
+            missing.append(entry.get("path", "?"))
+    return missing
 
 
 def parse(data, head, expected):
@@ -85,7 +157,7 @@ def build(result, reason, review, cells, index, head, l1_text):
                  f"_Coverage: {files} per-file patches; {generated} generated copies left to Codex package validation._",
                  "", BADGES[result], reason, ""]
         if l1_text is not None:
-            parts += ["## L1 validation", "", "The model review did not run.", "",
+            parts += ["## L1 pre-check", "", "The model review did not run.", "",
                       "\n".join("    " + line for line in l1_text.splitlines()[:200]), ""]
         if review is not None:
             minor = review["minor"]
@@ -116,6 +188,8 @@ def main():
     parser.add_argument("--model", required=True)
     parser.add_argument("--execution-file")
     parser.add_argument("--l1-output")
+    parser.add_argument("--l1-infrastructure", action="store_true",
+                        help="L1 failed before its validators started (fetch/archive)")
     args = parser.parse_args()
     head = os.environ.get("REVIEW_HEAD", "")
     if not re.fullmatch(r"[0-9a-f]{40}", head):
@@ -126,12 +200,20 @@ def main():
         index = {}
     review, l1_text = None, None
     if args.l1_output:
-        l1_text = Path(args.l1_output).read_text(errors="replace") or "(no precheck output captured)"
-        result, reason = "fail", "L1 validation failed: manifest, version or source-inventory errors."
+        l1_text = scrub(Path(args.l1_output).read_text(errors="replace")) or "(no precheck output captured)"
+        if args.l1_infrastructure:
+            result, reason = "error", "L1 infrastructure failed before validation started (fetch/archive)."
+        else:
+            result, reason = "fail", "L1 validation failed: manifest, version or source-inventory errors."
     elif index.get("head_sha") != head:
         result, reason = "error", "the per-file patch index is missing or names another HEAD"
     else:
-        review, reason = parse(structured_output(args.execution_file), head, len(index["files"]))
+        messages = load_messages(args.execution_file) if args.execution_file else []
+        review, reason = parse(structured_output(messages), head, len(index["files"]))
+        unread = unread_patches(messages, index["files"]) if review is not None else []
+        if unread:
+            review, reason = None, (f"coverage is incomplete: the Read calls did not return every line of "
+                                    f"{len(unread)} patches ({flat(', '.join(unread[:20]), 2000)})")
         if review is None:
             result = "error"
             if os.environ.get("CLAUDE_OUTCOME", "") != "success":

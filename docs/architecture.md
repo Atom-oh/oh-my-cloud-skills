@@ -36,8 +36,8 @@ separate inventories: same-name source aliases can share an entry. Specialist
 entries are procedures, not native Codex agent roles.
 The **16 plugin hook commands** exclude repository hooks and project-init's
 separately installed project templates and the Claude Code mods of pr-dash,
-agent-dash and iac-diff-dash (`hooks/hooks.json` `modules`), which run in-process and are not command hooks. These counts do not measure CI review cells:
-the default CI panel has one full-scope prompt and three enabled cells.
+agent-dash and iac-diff-dash (`hooks/hooks.json` `modules`), which run in-process and are not command hooks. These counts do not measure CI review:
+mandatory CI review is one claude-code-action run (see [CI PR review](ci-pr-review.md)).
 
 ## Delivery and execution
 

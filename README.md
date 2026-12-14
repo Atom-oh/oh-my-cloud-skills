@@ -269,7 +269,8 @@ disclosures before enabling
 
 Repository PRs require **latest-HEAD AI Code Review and Codex package validation**.
 One Claude review (the official claude-code-action, read-only tools) reads a
-complete patch for every changed file. Active Critical/Major findings block merge.
+complete patch for every changed file except generated package copies, which the Codex
+package validation job checks. Active Critical/Major findings block merge.
 A review that misses a listed patch or names another HEAD is an error, not an
 implicit pass. Review the HEAD, target branch, and prerequisite PRs immediately
 before merge.
