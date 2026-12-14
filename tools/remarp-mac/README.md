@@ -10,7 +10,13 @@ need it. It uses system fonts and colours and follows light and dark appearance.
 ## What it opens
 
 - A Remarp Markdown file (`.md`, `.remarp.md`) or a block project folder.
-- A built Remarp HTML file. When the file named in its `remarp-source` tag sits in the same
+- PDF or PPTX files, including URLs ending in those extensions. Each page becomes an
+  editable local slide. PDFKit extracts text and a page image, including for scanned pages.
+  PPTX uses presentation order, text, speaker notes and embedded PNG, JPEG and GIF pictures.
+  Layout, transitions, master graphics and charts may need manual adjustment.
+- HTML v1 files or their folders. The editor shows each slide's inner HTML and keeps notes
+  in the local working copy. The app resolves the shared Framework 4.0 assets at build time.
+- A legacy built Remarp HTML file. When the file named in its `remarp-source` tag sits in the same
   folder or the folder above, the app opens that source for editing. Otherwise it opens the
   HTML for presenting only, with the speaker notes the HTML carries, and says why.
 
@@ -30,7 +36,10 @@ other remote resource is refused, so a deck always plays offline.
 
 ### HTML decks not made with Remarp
 
-A single-page HTML deck from another tool, as a file or a URL, opens for presenting only. The
+A single-page HTML deck from another tool, as a file or a URL, opens for presenting.
+Vertically stacked sibling slides also work without a JavaScript runtime. Choose 파일 ▸
+편집 가능한 초안으로 변환 to copy text, readable inline images and notes to a new Remarp
+draft. Browser cross-origin protections can prevent image extraction. The
 original file is only read. The app injects an adapter (`app/compat.js`) that finds the deck's
 slides. A slide group is a set of sibling elements where one fills the page and the rest are
 hidden, for example `.slide` with an `on` or `active` class. The adapter moves through the deck
@@ -203,7 +212,21 @@ Remarp tools** workflow runs the Python and Rust tests, builds both files and cr
 release. Review the draft and publish it when ready. A manual workflow run builds both
 artifacts for testing. Release archives stay outside the plugin packages and Git history.
 
-## Sharing
+## Publish a draft
 
-The earlier key-based sharing service was removed. Sign-in with publishers and external PDF
-links is designed in `docs/superpowers/specs/2026-12-01-remarp-cloud-sharing-design.md`.
+Open a file, choose 보기 ▸ 편집 패널 보기, edit the slide and save with ⌘S. The stage
+previews the saved build. Reopen it from 파일 ▸ 최근 작업본. All of these work offline
+for local decks. The original document and existing live version stay separate.
+
+Choose remarp ▸ 플랫폼에 로그인, then 파일 ▸ 초안 게시. Select 전체 공개 or a customer,
+enter a globally unique slug, and save the destination locally. Check the final address
+before choosing 지금 게시. This is the first step that uploads audience files. The app
+opens the returned destination in the system browser on request. Customer viewers enter
+their password there. The signed-in publisher session stays in native code.
+
+The app publishes the working copy’s public directory. Presentation-only HTML can include
+scripts and notes in the original file. Rebuilding creates an editable draft with separate
+notes. A new destination starts at revision zero. The platform fixes each slug’s customer
+at creation. Choose another slug if the destination has a conflicting revision or audience.
+After a lost response, retry the same saved build and destination to finish the pending
+version with its original request ID. Signing out retains local work.

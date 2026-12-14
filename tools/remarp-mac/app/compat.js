@@ -185,7 +185,7 @@
 
   // Called explicitly by the native editor. Export plain text and pixels only.
   window.__remarpPages = function () {
-    var nodes = remarp() ? Array.from(document.querySelectorAll('.slide[data-remarp-id]')) : slides();
+    var nodes = remarp() ? Array.from(document.querySelectorAll('.slide[data-remarp-id], .rp-block > .slide[data-rp-id]')) : slides();
     return nodes.map(function (node) {
       var copy = node.cloneNode(true);
       copy.querySelectorAll('script,style,template,.notes,aside.notes,button').forEach(function (el) { el.remove(); });

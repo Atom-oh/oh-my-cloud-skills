@@ -119,7 +119,8 @@ def v1(request):
     text = request["html"]
     elements = rp_html.scan(text)
     nodes = rp_html.slides(elements)
-    if rp_html.deck_format(elements) != "1" or not nodes:
+    version = next((el.attrs.get("data-rp-fw") for el in elements if el.tag == "html"), None)
+    if rp_html.deck_format(elements) != "1" or version != "4.0" or not nodes:
         raise ValueError("지원하지 않는 Remarp HTML 형식입니다.")
     if "index" in request:
         start, end = rp_html.content_span(text, nodes[request["index"]])
@@ -152,7 +153,7 @@ def v1(request):
                 body = body[:a-start] + body[b-start:]
         if "index" in request:
             notes = request["notes"][i]
-        rows.append(dict(title=title or f"Slide {i+1}", body=body, notes=notes, file="index.html"))
+        rows.append(dict(id=slide.id, title=title or f"Slide {i+1}", body=body, notes=notes, file="index.html"))
     for a, b in reversed(cuts):
         text = text[:a] + text[b:]
     return {"html": text, "slides": rows}

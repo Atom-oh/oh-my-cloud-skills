@@ -16,6 +16,10 @@ macro_rules! regex {
 
 pub const NOT_REMARP: &str = "Remarp로 만든 HTML이 아닙니다. Remarp 원본(.md)이나 빌드한 Remarp HTML을 선택하세요.";
 
+pub fn is_v1(text: &str) -> bool {
+    regex!(r#"(?i)<html\b[^>]*\bdata-rp-format\s*=\s*["']?1\b"#).is_match(text)
+}
+
 pub fn is_remarp_html(text: &str) -> bool {
     regex!(r#"<meta name="generator" content="remarp""#).is_match(text)
 }
@@ -101,8 +105,16 @@ fn strip_font_stylesheets(html: &str) -> String {
 /// What the app needs to check and show a fetched page: is it Remarp, its slides and notes,
 /// and the files it refers to.
 pub fn read_html(text: &str) -> Result<Value, String> {
-    let remarp = is_remarp_html(text);
-    let slides = if remarp { html_slides(text).unwrap_or_else(|_| json!([])) } else { json!([]) };
+    let v1 = is_v1(text);
+    let remarp = v1 || is_remarp_html(text);
+    let slides = if v1 {
+        let request = json!({"html": text}).to_string();
+        crate::library::Library::from_env().python(&["v1"], Some(&request))?["slides"].take()
+    } else if remarp {
+        html_slides(text).unwrap_or_else(|_| json!([]))
+    } else {
+        json!([])
+    };
     let (local, remote) = page_references(text);
     Ok(json!({"remarp": remarp, "slides": slides, "local": local, "remote": remote}))
 }

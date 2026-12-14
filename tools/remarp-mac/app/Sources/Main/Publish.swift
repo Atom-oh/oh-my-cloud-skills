@@ -109,7 +109,7 @@ struct Publication: Codable {
             if let body {
                 request.httpMethod = "POST"
                 request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                request.httpBody = try JSONSerialization.data(withJSONObject: body)
+                request.httpBody = try JSONSerialization.data(withJSONObject: body, options: .sortedKeys)
             }
             request.setValue(sha256Hex(request.httpBody ?? Data()), forHTTPHeaderField: "x-amz-content-sha256")
             let (data, response) = try await transport.send(request)
@@ -176,12 +176,14 @@ struct Publication: Codable {
             }
         }
         try checkSession()
-        let id = retry ? state.pendingID! : UUID().uuidString.lowercased()
+        let previous = retry ? state.pendingID : nil
+        let id = previous ?? UUID().uuidString.lowercased()
         state.pendingID = id
         state.pendingHash = digest
         try JSONEncoder().encode(state).write(to: stateFile, options: .atomic)
         let result = try await api(path + "/versions", ["baseRev": state.revision, "requestId": id, "files": manifest])
-        guard let rev = result["rev"] as? Int, rev == state.revision + 1 else { throw AuthError.malformed }
+        guard let rev = result["rev"] as? Int, rev == state.revision + 1,
+              let vid = result["vid"] as? String, !vid.isEmpty else { throw AuthError.malformed }
         state = Publication(revision: rev, publishedHash: digest)
         try JSONEncoder().encode(state).write(to: stateFile, options: .atomic)
     }

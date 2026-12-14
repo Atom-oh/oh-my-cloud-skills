@@ -102,7 +102,7 @@ impl Library {
         Ok(folder)
     }
 
-    fn python(&self, args: &[&str], stdin: Option<&str>) -> Result<Value, String> {
+    pub(crate) fn python(&self, args: &[&str], stdin: Option<&str>) -> Result<Value, String> {
         let script = self.compile_py.to_string_lossy().into_owned();
         let mut all = vec!["-B", script.as_str()];
         all.extend_from_slice(args);
@@ -195,7 +195,7 @@ impl Library {
         let path = path.canonicalize().map_err(|_| format!("파일을 찾을 수 없습니다: {}", path.display()))?;
         if path.is_dir() && path.join("index.html").is_file() {
             let index = path.join("index.html");
-            if !index.is_symlink() && fs::read_to_string(&index).map_or(false, |s| s.contains("data-rp-format=")) {
+            if !index.is_symlink() && fs::read_to_string(&index).map_or(false, |s| htmldeck::is_v1(&s)) {
                 return self.import_html(&index, existing);
             }
         }
@@ -242,9 +242,21 @@ impl Library {
 
     fn commit_v1(&self, folder: &Path, meta: Value, source: &Path, parsed: Value, sizes: Value) -> Result<Value, String> {
         let html = parsed["html"].as_str().ok_or("HTML 원본이 없습니다.")?;
-        let styles = build::size_styles(sizes.as_object().ok_or("글자 크기를 확인하세요.")?)?;
+        let mut styles = build::size_styles(sizes.as_object().ok_or("글자 크기를 확인하세요.")?)?;
+        for (index, slide) in parsed["slides"].as_array().ok_or("슬라이드를 확인하세요.")?.iter().enumerate() {
+            let id = slide["id"].as_str().ok_or("슬라이드 ID가 없습니다.")?;
+            if !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+                return Err("슬라이드 ID를 확인하세요.".into());
+            }
+            styles = styles.replace(&format!(r#"[data-remarp-id="s{index}"]"#), &format!(r#"[data-rp-id="{id}"]"#));
+        }
         let page = build::with_policy(html).replacen("</head>", &format!("<style>{styles}</style></head>"), 1);
         let files = build::resource_files(source, source, &page, false)?;
+        for required in ["_fw/4.0/theme.css", "_fw/4.0/remarp.js"] {
+            if !files.contains_key(required) {
+                return Err(format!("프레임워크 파일을 확인하세요: {required}"));
+            }
+        }
         let private = json!({"html": html, "sizes": sizes});
         self.commit_generation(folder, meta, &files, Some(private), parsed["slides"].clone())
     }
@@ -252,7 +264,7 @@ impl Library {
     /// A built deck: edit through its source when found next to it, else present it as built.
     fn import_html(&self, path: &Path, existing: Option<(PathBuf, Value)>) -> Result<Value, String> {
         let text = fs::read_to_string(path).map_err(io)?;
-        if text.contains("data-rp-format=") {
+        if htmldeck::is_v1(&text) {
             let parsed = self.python(&["v1"], Some(&json!({"html": text}).to_string()))?;
             let (folder, meta, fresh) = self.target(path, existing)?;
             let result = self.commit_v1(&folder, meta, path.parent().unwrap(), parsed, json!({}));
