@@ -1,5 +1,9 @@
 # Runbook: AI PR-Review Panel — provider failures and coverage
 
+> **Status: retired.** `.github/workflows/pr-review.yml` no longer runs this panel; it runs one
+> claude-code-action review ([ci-pr-review.md](../ci-pr-review.md)). This runbook applies only to
+> the panel scripts until a follow-up removes them.
+
 The CI panel (`scripts/pr-review/run-panel.sh`, `.github/workflows/pr-review.yml`) has one
 reviewer vendor, Codex, plus the Claude chair (`scripts/pr-review/synthesize.sh`). The
 Kiro cells (`kiro-opus`, `kiro-gpt`, `kiro-glm`) were retired from the CI panel, together

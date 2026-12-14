@@ -19,7 +19,7 @@ commands from the scripts here; do not create dummy application/configuration fi
 | `sync-plugin-cache.sh` | Sync plugin cache for marketplace |
 | `setup.sh` | One-command project setup for new developers |
 | `install-hooks.sh` | Install Git commit-msg hook |
-| `pr-review/` | Trusted-base CI prechecks, panel orchestration and review publication |
+| `pr-review/` | Trusted-base CI prechecks, per-file review patches, verdict and publication (former panel scripts await removal) |
 
 ## Validator scope
 
@@ -64,12 +64,11 @@ success does not substitute for installed runtime and native hook verification.
 grant. A scope item that grants everything (`*`, `*:*`, `:*` — the last has an empty
 prefix) is an **error**: it reads as narrowed while granting everything.
 
-Mandatory CI review validates final Issues for the latest HEAD; the chair, informed
-of any degraded coverage before it decides, is the judgment on whether that gap
-still permits PASS (ADR-026), not a separate mechanical coverage check. The
-semantic acceptance helper is
-`plugins/co-agent/skills/pr-autofix/scripts/review_gate.py`; a lexical PASS or an
-optional local hook skip cannot replace that result or separate Codex package CI.
+Mandatory CI review is one claude-code-action run over complete per-file patches
+(`pr-review/prepare_patches.py`). `pr-review/render_review.py` computes the verdict
+from its structured result: incomplete coverage or another HEAD is ERROR, any
+Critical/Major is BLOCKED. A lexical PASS or an optional local hook skip cannot
+replace that result or separate Codex package CI.
 
 ## Running
 

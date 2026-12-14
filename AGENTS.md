@@ -1,4 +1,4 @@
-<!-- generated-by: co-agent · source: CLAUDE.md · claude-md-sha: c7eb4459e1a3 · generated-at: 2026-11-25 · DO NOT EDIT — edit CLAUDE.md then run /co-agent sync-context -->
+<!-- generated-by: co-agent · source: CLAUDE.md · claude-md-sha: db625180396b · generated-at: 2026-12-14 · DO NOT EDIT — edit CLAUDE.md then run /co-agent sync-context -->
 > You are an external reviewer for this repo — project context below, distilled from
 > CLAUDE.md. This file is shared verbatim by the external review panel (not a per-AI copy).
 
@@ -22,12 +22,11 @@ separates source skills, commands, agents, generated entries and review cells.
 
 ## Distinct workflows
 
-- Required CI runs the configured peer roster over the full diff; a chair verifies
-  findings. Active Critical/Major blocks merge. The chair is informed of any
-  degraded coverage (a failed reviewer, a truncated diff) before it decides, and
-  its resulting verdict governs — a chair judgment call, not a separate mechanical
-  coverage override (ADR-026). Inspect latest-HEAD Issues and inline comments; both
-  AI and Codex checks must pass.
+- Required CI runs one Claude review (claude-code-action, read-only tools) over
+  complete per-file patches, with no line cap. Active Critical/Major blocks merge;
+  a result that misses a listed patch or names another HEAD is ERROR, never PASS.
+  The verdict is computed from the structured result. Inspect latest-HEAD Issues;
+  both AI and Codex checks must pass.
 - Privileged review runs trusted-base code on PR data. Isolated head CI validates
   the head generator/output/context. Branch-protection settings are external facts.
 - Local co-agent excludes its current host. Review/decide/ADR may report solo work;
