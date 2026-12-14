@@ -6,8 +6,12 @@ if [[ "$(uname -s)" != Darwin ]]; then
     exit 1
 fi
 dest="$PWD/build/remarp.app"
+if [[ "${1:-}" == --update-test ]]; then
+    dest="$PWD/build/update-test.app"
+    : "${REMARP_PUBLIC_KEY:?Test builds require a temporary public key}"
+fi
 # Start from an empty bundle so files dropped from the app never linger in it.
-rm -rf "$PWD/build/remarp.app"
+rm -rf "$dest"
 mkdir -p "$dest/Contents/MacOS" "$dest/Contents/Resources/app"
 arch="$(uname -m)"
 sparkle=build/Sparkle-2.11.0

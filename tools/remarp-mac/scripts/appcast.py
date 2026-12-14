@@ -1,5 +1,7 @@
 """Sign one stable Remarp release using the dedicated Sparkle Keychain account."""
 import argparse
+import hashlib
+import json
 from pathlib import Path
 import plistlib
 import re
@@ -10,6 +12,17 @@ SIGN = Path("build/Sparkle-2.11.0/bin/sign_update")
 ASSET = "remarp-macos-arm64.zip"
 PRODUCT = "studio.reactive.presenter"
 ROOT = "https://github.com/Atom-oh/oh-my-cloud-skills/releases/download"
+
+
+def check_published(tag, archive):
+    release = json.loads(subprocess.check_output([
+        "gh", "api", f"repos/Atom-oh/oh-my-cloud-skills/releases/tags/{tag}"
+    ]))
+    if release["draft"] or release["prerelease"] or release["tag_name"] != tag:
+        raise ValueError("Only published stable Remarp releases may enter the feed")
+    digest = "sha256:" + hashlib.sha256(archive.read_bytes()).hexdigest()
+    if not any(asset["name"] == ASSET and asset.get("digest") == digest for asset in release["assets"]):
+        raise ValueError("Published ZIP differs from the finalized local archive")
 
 
 def sign(directory, tag, *, test_url=None, test_key=None):
@@ -31,6 +44,7 @@ def sign(directory, tag, *, test_url=None, test_key=None):
     else:
         if bundle != PRODUCT or info["SUFeedURL"] != ROOT + "/remarp-stable/appcast.xml":
             raise ValueError("Unexpected product or feed")
+        check_published(tag, archive)
         public = subprocess.check_output([SIGN.parent / "generate_keys", "--account", "remarp", "-p"], text=True)
         if info["SUPublicEDKey"] != public.strip():
             raise ValueError("Sparkle key mismatch")

@@ -70,6 +70,7 @@ class Install(unittest.TestCase):
     def test_installs_newest_published_release(self):
         self.publish(self.release("remarp-v0.3.0", "0.3.0", draft=True),
                      self.release("remarp-v0.2.1", "0.2.1", prerelease=True),
+                     self.release("remarp-v9.9.9-beta", "9.9.9"),
                      self.release("v1.17.0", "9.9.9"),
                      self.release("remarp-v0.2.0", "0.2.0"))
         r = self.run_install()
@@ -94,6 +95,13 @@ class Install(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("SHA-256", r.stderr)
         self.assertTrue((self.dest / "remarp.app" / "Contents" / "old").exists())
+
+    def test_unsigned_modern_app_is_refused(self):
+        self.publish(self.release("remarp-v0.3.0", "0.3.0"))
+        result = self.run_install()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Invalid Remarp signature", result.stderr)
+        self.assertIsNone(self.installed_version())
 
     def test_release_without_checksums_is_refused(self):
         self.publish(self.release("remarp-v0.2.0", "0.2.0", sums=False))

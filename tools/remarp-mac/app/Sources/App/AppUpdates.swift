@@ -21,7 +21,13 @@ import Sparkle
                 FileManager.default.createFile(atPath: marker, contents: Data("restarted".utf8))
                 DispatchQueue.main.async { NSApp.terminate(nil) }
             } else {
-                controller.updater.automaticallyDownloadsUpdates = true
+                let option = menu.items[2]
+                controller.updater.automaticallyDownloadsUpdates = false
+                for enabled in [true, false, true] {
+                    menu.performActionForItem(at: 2)
+                    precondition(validateMenuItem(option))
+                    precondition(option.state == (enabled ? .on : .off))
+                }
                 controller.updater.checkForUpdatesInBackground()
             }
         }

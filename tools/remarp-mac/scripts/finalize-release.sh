@@ -1,0 +1,29 @@
+#!/bin/bash
+# On the release Mac, finalize the CI artifact locally. No GitHub writes.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+tag="${1:?Expected remarp-vX.Y.Z}"
+: "${REMARP_IDENTITY:?Set the Developer ID Application identity}"
+[[ "$REMARP_IDENTITY" == "Developer ID Application: "* ]]
+bash scripts/sparkle.sh
+work=$(mktemp -d "$PWD/build/sign.XXXXXXXX")
+trap 'rm -rf "$work"' EXIT
+zip=remarp-macos-arm64.zip
+(cd build/release && shasum -a 256 -c SHA256SUMS)
+ditto -x -k "build/release/$zip" "$work"
+app="$work/remarp.app"
+plist="$app/Contents/Info.plist"
+[[ "$tag" == "remarp-v$(plutil -extract CFBundleShortVersionString raw "$plist")" ]]
+[[ "$(plutil -extract SUPublicEDKey raw "$plist")" == "$(build/Sparkle-2.11.0/bin/generate_keys --account remarp -p)" ]]
+codesign --verify --deep --strict "$app"
+# The upstream Sparkle framework and its helpers already carry Developer ID signatures.
+codesign --force --options runtime --timestamp --sign "$REMARP_IDENTITY" "$app"
+codesign --verify --deep --strict "$app"
+ditto -c -k --keepParent "$app" "$work/submit.zip"
+xcrun notarytool submit "$work/submit.zip" --keychain-profile remarp --wait
+xcrun stapler staple "$app"
+spctl --assess --type execute "$app"
+ditto -c -k --keepParent "$app" "$work/$zip"
+mv "$work/$zip" "build/release/$zip"
+(cd build/release && shasum -a 256 -- *.zip *.vsix > SHA256SUMS)
+echo "Replace the draft ZIP and SHA256SUMS. After stable publication, run python3 -B scripts/appcast.py $tag."

@@ -21,15 +21,19 @@ MainActor.assumeIsolated {
         // (1) Two saves started together: one save, no false conflict, nothing typed is lost.
         main.inspector.notes.string = "첫 편집"
         main.inspector.textDidChange(Notification(name: NSText.didChangeNotification, object: main.inspector.notes))
+        check(!main.canRestartForUpdate, "a pending inspector edit blocks updater restart")
         let a = Task { await main.saveIfNeeded() }
         try? await Task.sleep(nanoseconds: 20_000_000)
         check(!main.inspector.notes.isEditable, "the inspector is read-only while a save runs")
+        check(!main.canRestartForUpdate, "an active save blocks updater restart")
         let b = Task { await main.saveIfNeeded() }
         let (ra, rb) = (await a.value, await b.value)
         check(ra && rb, "both callers see the save succeed")
         check(asked.isEmpty, "no conflict or failure dialog appears (\(asked))")
         check(main.deck?.slides[0].notes == "첫 편집" && main.deck?.generation != first.generation, "the edit is saved")
         check(main.inspector.notes.isEditable && !main.hasUnsavedEdits, "editing resumes with nothing pending")
+
+        check(main.canRestartForUpdate, "a successful save allows updater restart")
 
         // (2) Opening a deck locks editing until the new deck is shown, so nothing typed during
         // the import is lost, and a second open waits instead of racing it.

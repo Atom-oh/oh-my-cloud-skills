@@ -11,7 +11,7 @@ import tempfile
 import threading
 import time
 
-from appcast import ASSET, PRODUCT, sign
+from appcast import ASSET, PRODUCT, SIGN, sign
 
 
 def run(*args, **kwargs):
@@ -29,6 +29,8 @@ print(key.publicKey.rawRepresentation.base64EncodedString())
 """
     public = subprocess.check_output(["swift", "-", key], input=key_code, text=True).strip()
     run("scripts/build.sh", "--update-test", env=dict(os.environ, REMARP_PUBLIC_KEY=public))
+    template = work / "template.app"
+    Path("build/update-test.app").rename(template)
     site = work / "site"
     site.mkdir()
     handler = partial(SimpleHTTPRequestHandler, directory=str(site))
@@ -42,7 +44,7 @@ print(key.publicKey.rawRepresentation.base64EncodedString())
     def prepare(build):
         if app.exists():
             shutil.rmtree(app)
-        run("ditto", "build/remarp.app", app)
+        run("ditto", template, app)
         info = plistlib.loads(plist.read_bytes())
         info["CFBundleIdentifier"] = PRODUCT + ".test"
         info["SUFeedURL"] = url + "/appcast.xml"
@@ -59,22 +61,35 @@ print(key.publicKey.rawRepresentation.base64EncodedString())
     archive = site / ASSET
     run("ditto", "-c", "-k", "--keepParent", app, archive)
     sign(site, "remarp-v0.3.0", test_url=url, test_key=key)
-    key.unlink()
     feed = site / "appcast.xml"
     original = feed.read_bytes()
+    invalid = {}
+    for label, old, new in [
+        ("wrong product", b"studio.reactive.presenter.test", b"studio.reactive.other"),
+        ("prerelease", b"0.3.0", b"0.3.0-beta"),
+        ("older version", b"0.3.0", b"0.1.0"),
+        ("other asset", ASSET.encode(), b"other.zip"),
+    ]:
+        feed.write_bytes(original.replace(old, new))
+        run(SIGN, "--ed-key-file", key, feed)
+        invalid[label] = feed.read_bytes()
+    key.unlink()
+    feed.write_bytes(original)
     if manual:
         prepare(1)
         run("open", "-n", app)
         input(f"Testing {app} against {url}. Quit the updated app and press Return to clean up.")
         return
 
-    expected = {"missing feed": "Code=2001", "bad feed": "Code=3002", "bad archive": "Code=4005",
+    expected = {**dict.fromkeys(invalid, "aborted:"), "missing feed": "Code=2001", "bad feed": "Code=3002", "bad archive": "Code=4005",
                 "upgrade": "restarted"}
     for case, message in expected.items():
         print(case, flush=True)
         prepare(1)
         marker.unlink(missing_ok=True)
-        if case == "missing feed":
+        if case in invalid:
+            feed.write_bytes(invalid[case])
+        elif case == "missing feed":
             feed.unlink()
         elif case == "bad feed":
             feed.write_bytes(original.replace(b"Remarp for", b"Remarp For"))
