@@ -12,7 +12,11 @@ fn v1_edit_preserves_framework_and_customer_logos_without_publishing_notes() {
     for path in ["deck.css", "assets/pixel.svg"] {
         fs::copy(source.join(path), folder.join(path)).unwrap();
     }
-    let logo = r#"<svg xmlns="http://www.w3.org/2000/svg"><text>Example</text></svg>"#;
+    let logo = r##"<svg xmlns="http://www.w3.org/2000/svg" width="240" height="64" viewBox="0 0 240 64">
+      <rect width="240" height="64" rx="10" fill="#112240"/>
+      <circle cx="32" cy="32" r="20" fill="#00e9cb"/>
+      <text x="64" y="44" fill="#ffffff" font-size="34" font-family="sans-serif" font-weight="bold">Example</text>
+    </svg>"##;
     fs::write(folder.join("assets/logo.svg"), logo).unwrap();
     let page = read(&source.join("index.html")).replace("</head>", r#"<meta name="rp:logo" content="assets/logo.svg"></head>"#);
     fs::write(folder.join("index.html"), page).unwrap();

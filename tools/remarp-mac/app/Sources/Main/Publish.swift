@@ -45,20 +45,29 @@ struct AudienceFile {
     let hash: String
 
     static func snapshot(_ root: URL) throws -> [AudienceFile] {
+        guard try root.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == false else {
+            throw CoreError.failed("게시 폴더 경로를 확인하세요.")
+        }
         var files = [AudienceFile]()
+        var remaining = 1 << 30
         var names = Set<String>()
         func visit(_ folder: URL, _ prefix: String) throws {
             for url in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) {
-                let info = try url.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey, .isRegularFileKey])
+                let info = try url.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey, .isRegularFileKey, .fileSizeKey])
                 let name = url.lastPathComponent.precomposedStringWithCanonicalMapping
                 let path = prefix + name
                 guard info.isSymbolicLink == false, !name.hasPrefix("."), !name.contains("\\"),
-                      names.insert(path.lowercased()).inserted else { throw CoreError.failed("게시 파일 경로를 확인하세요.") }
+                      names.insert(path.uppercased().lowercased()).inserted else { throw CoreError.failed("게시 파일 경로를 확인하세요.") }
                 if info.isDirectory == true {
                     try visit(url, path + "/")
                 } else {
                     guard info.isRegularFile == true else { throw CoreError.failed("일반 파일만 게시할 수 있습니다.") }
+                    guard let size = info.fileSize, size <= min(remaining, 100 << 20), files.count < 2000 else {
+                        throw CoreError.failed("게시 가능한 파일 크기 또는 개수를 초과했습니다.")
+                    }
                     let data = try Data(contentsOf: url)
+                    guard data.count == size else { throw CoreError.failed("게시 파일이 변경되었습니다.") }
+                    remaining -= size
                     files.append(AudienceFile(path: path, data: data, hash: sha256Hex(data)))
                 }
             }

@@ -247,8 +247,13 @@ import AppKit
             if items.isEmpty {
                 menu.addItem(NSMenuItem(title: "최근 작업본 없음", action: nil, keyEquivalent: ""))
             }
-            for item in items.prefix(12) {
-                let entry = NSMenuItem(title: item.title, action: #selector(openRecentItem(_:)), keyEquivalent: "")
+            let titles = Dictionary(grouping: items, by: \.title)
+            for item in items {
+                var label = item.title
+                if (titles[item.title]?.count ?? 0) > 1 {
+                    label += " · " + item.touched.formatted(date: .numeric, time: .standard)
+                }
+                let entry = NSMenuItem(title: label, action: #selector(openRecentItem(_:)), keyEquivalent: "")
                 entry.target = self
                 entry.representedObject = item.id
                 menu.addItem(entry)

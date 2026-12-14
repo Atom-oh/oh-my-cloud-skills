@@ -156,4 +156,9 @@ def v1(request):
         rows.append(dict(id=slide.id, title=title or f"Slide {i+1}", body=body, notes=notes, file="index.html"))
     for a, b in reversed(cuts):
         text = text[:a] + text[b:]
-    return {"html": text, "slides": rows}
+    title = next((el for el in elements if el.tag == "title" and not el.excluded), None)
+    label = ""
+    if title:
+        first, last = rp_html.content_span(text, title)
+        label = html.unescape(text[first:last]).strip()
+    return {"html": text, "slides": rows, "title": label}

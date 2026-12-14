@@ -223,19 +223,24 @@ func checkPublishing() async throws {
     check(everyone.address(sessionBase).absoluteString == "https://platform.example.com/demo/", "public URL")
     check((try? PublishTarget(slug: "../demo", customer: nil)) == nil, "unsafe target refused")
     check((try? Publisher(session, transport: network, current: { true })) == nil, "signed out cannot upload")
-    var head = 0, ids = [String](), created = false
+    var head = 0, ids = [String](), created = false, expired = false
     network.handler = platform { request in
         func json(_ body: [String: Any]) throws -> (Int, Data) {
             (200, try JSONSerialization.data(withJSONObject: body))
         }
         let path = request.url!.path
-        if path == "/oauth2/token" { return (200, tokenResponse(exp: Date().timeIntervalSince1970 + 900, refresh: "fake")) }
+        if path == "/oauth2/token" {
+            if expired { return (400, Data(#"{"error":"invalid_grant"}"#.utf8)) }
+            return (200, tokenResponse(exp: Date().timeIntervalSince1970 + 900, refresh: "fake"))
+        }
+        if path == "/oauth2/revoke" { return (200, Data()) }
         if path == "/blob" {
             check(request.value(forHTTPHeaderField: "X-Remarp-Token") == nil && request.httpBody == logo, "token-free logo PUT")
             return (200, Data())
         }
         check(request.value(forHTTPHeaderField: "X-Remarp-Token") != nil, "authenticated API")
         check(request.value(forHTTPHeaderField: "x-amz-content-sha256") == sha256Hex(request.httpBody ?? Data()), "payload hash")
+        if expired { return (401, Data()) }
         let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         switch path {
         case "/api/v1/customers": return try json(["customers": [["name": "example", "decks": 0]]])
@@ -292,6 +297,21 @@ func checkPublishing() async throws {
     network.pending?.resume()
     do { try await task.value; check(false, "stale upload stopped") } catch AccountError.notSignedIn {}
     check(ids.count == 4, "changed draft during upload prevents a commit")
+    network.pending = nil
+    let leaving = Task { try await publisher.publish(files, title: "Demo", target: customer, stateFile: state) }
+    await waitUntil { network.pending != nil }
+    await session.signOut()
+    network.pending?.resume()
+    do { try await leaving.value; check(false, "logout stopped the pending commit") } catch AccountError.notSignedIn {}
+    try await session.signIn()
+    let refreshed = try Publisher(session, transport: network, current: { true })
+    network.holdWhen = nil
+    expired = true
+    do {
+        try await refreshed.publish(files, title: "Demo", target: customer, stateFile: state)
+        check(false, "rejected refresh stopped publishing")
+    } catch AccountError.notSignedIn {}
+    check(ids.count == 4 && FileManager.default.fileExists(atPath: state.path), "logout and expiry preserve state without another commit")
     let document = PDFDocument()
     let image = NSImage(size: NSSize(width: 200, height: 120))
     image.lockFocus()
@@ -301,7 +321,15 @@ func checkPublishing() async throws {
     if let page = PDFPage(image: image) { document.insert(page, at: 0) }
     let file = folder.appendingPathComponent("example.pdf")
     check(document.write(to: file), "synthetic PDF written")
-    check(try DocumentImport.pdfPages(file).count == 1, "scanned PDF has a raster fallback")
+    let pdf = try await DocumentImport.convert(file)
+    check(pdf.editable && pdf.slides.count == 1 && pdf.slides[0].body.contains("images/"), "PDF imports as editable with raster fallback")
+    let store = LocalDeckStore()
+    let edited = try await store.save(pdf, index: 0, body: pdf.slides[0].body + "\n\nEdited", notes: "Private",
+                                      size: "", allSlides: false)
+    let reopened = try await store.open(id: edited.id)
+    let audience = try AudienceFile.snapshot(reopened.entry.deletingLastPathComponent())
+    check(reopened.slides[0].body.contains("Edited") && reopened.slides[0].notes == "Private" &&
+          audience.contains(where: { $0.path.hasSuffix(".jpg") }), "offline PDF edit, save, reopen and audience image")
 }
 
 @MainActor

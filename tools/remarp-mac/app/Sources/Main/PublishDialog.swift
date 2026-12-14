@@ -2,16 +2,19 @@ import AppKit
 
 extension MainWindowController {
     func publish(_ account: AccountSession, transport: HTTPTransport) async {
-        guard let original = deck, original.remote == nil, session == nil,
-              await saveBeforeLeaving(), !hasUnsavedEdits, let draft = deck, draft.id == original.id,
-              case .signedIn(let user) = account.state else { return }
+        guard let draft = deck, draft.remote == nil, session == nil else { return }
+        if hasUnsavedEdits || notesPane.box.isEditing || inspector.busy {
+            Dialogs.alert("초안을 먼저 저장하세요", "저장된 미리보기를 확인한 다음 게시하세요.")
+            return
+        }
+        guard case .signedIn(let user) = account.state else { return }
         let folder = draft.entry.deletingLastPathComponent()
         let metadata = folder.deletingLastPathComponent().deletingLastPathComponent()
         let key = sha256Hex(account.baseURL.absoluteString + "\n" + user.sub)
         let preference = metadata.appendingPathComponent("target-" + key + ".json")
         let current = { [weak self] in
             self?.deck == draft && self?.hasUnsavedEdits == false && self?.session == nil &&
-            self?.notesPane.box.isEditing == false
+            self?.notesPane.box.isEditing == false && self?.inspector.busy == false
         }
         defer { setActivity(nil) }
         do {

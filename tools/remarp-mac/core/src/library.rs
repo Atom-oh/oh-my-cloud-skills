@@ -240,7 +240,10 @@ impl Library {
         result
     }
 
-    fn commit_v1(&self, folder: &Path, meta: Value, source: &Path, parsed: Value, sizes: Value) -> Result<Value, String> {
+    fn commit_v1(&self, folder: &Path, mut meta: Value, source: &Path, parsed: Value, sizes: Value) -> Result<Value, String> {
+        if let Some(title) = parsed["title"].as_str().filter(|t| !t.is_empty()) {
+            meta["title"] = json!(title);
+        }
         let html = parsed["html"].as_str().ok_or("HTML 원본이 없습니다.")?;
         let mut styles = build::size_styles(sizes.as_object().ok_or("글자 크기를 확인하세요.")?)?;
         for (index, slide) in parsed["slides"].as_array().ok_or("슬라이드를 확인하세요.")?.iter().enumerate() {

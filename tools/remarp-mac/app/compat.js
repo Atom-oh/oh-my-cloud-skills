@@ -186,10 +186,17 @@
   // Called explicitly by the native editor. Export plain text and pixels only.
   window.__remarpPages = function () {
     var nodes = remarp() ? Array.from(document.querySelectorAll('.slide[data-remarp-id], .rp-block > .slide[data-rp-id]')) : slides();
-    return nodes.map(function (node) {
+    return nodes.map(function (node, index) {
       var copy = node.cloneNode(true);
       copy.querySelectorAll('script,style,template,.notes,aside.notes,button').forEach(function (el) { el.remove(); });
-      var images = Array.from(node.querySelectorAll('img')).map(function (image) {
+      var pictures = Array.from(node.querySelectorAll('img'));
+      if (index === 0) {
+        document.querySelectorAll('img.slide-logo, img.logo').forEach(function (logo) {
+          if (!logo.closest('.slide')) pictures.push(logo);
+        });
+      }
+      var images = pictures.map(function (image) {
+        if (!image.naturalWidth || !image.naturalHeight) throw new Error('이미지를 읽을 수 없습니다.');
         var canvas = document.createElement('canvas');
         var scale = Math.min(1, 1920 / Math.max(image.naturalWidth, image.naturalHeight));
         canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));

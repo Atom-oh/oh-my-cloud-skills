@@ -203,7 +203,7 @@ import AppKit
                 guard var pages = result as? [[String: Any]], pages.count == deck.slides.count else {
                     throw CoreError.failed("슬라이드 내용을 확인할 수 없습니다.")
                 }
-                for i in pages.indices { pages[i]["notes"] = deck.slides[i].notes }
+                for i in pages.indices { pages[i]["notes"] = NoteOverrides.text(for: deck, at: i) }
                 let draft = try Deck(await CoreBridge.call("rebuild", ["title": deck.title, "pages": pages]))
                 await display(draft)
             } catch {
