@@ -39,6 +39,7 @@ MainActor.assumeIsolated {
         // the import is lost, and a second open waits instead of racing it.
         let reopen = Task { await opener.open(URL(fileURLWithPath: CommandLine.arguments[1])) }
         try? await Task.sleep(nanoseconds: 20_000_000)
+        check(!main.canRestartForUpdate, "an import blocks updater restart")
         check(opener.isOpening && !main.inspector.notes.isEditable, "the inspector is read-only while a deck opens")
         check(!main.notesPane.box.editButton.isEnabled, "and the notes pane cannot start editing")
         // A URL open during the import waits its turn instead of sharing (and later releasing) the lock.

@@ -63,7 +63,7 @@ import AppKit
     /// Unsaved edits, and a note being typed, are saved first; if saving fails the user can cancel quitting.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let main = main,
-              main.hasUnsavedEdits || main.notesPane.box.isEditing || main.session?.box.isEditing == true
+              main.hasPendingSave || main.hasUnsavedEdits || main.notesPane.box.isEditing || main.session?.box.isEditing == true
         else { return .terminateNow }
         // A note being typed in the presenter goes to the main window first, as ending the show does.
         main.session?.box.save()

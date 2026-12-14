@@ -17,7 +17,10 @@ arch="$(uname -m)"
 sparkle=build/Sparkle-2.11.0
 flags=()
 if [[ -n "${REMARP_PUBLIC_KEY:-}" ]]; then
-    [[ "$arch" == arm64 && "$REMARP_PUBLIC_KEY" =~ ^[A-Za-z0-9+/]{43}=$ ]] || exit 1
+    [[ "$arch" == arm64 && "$REMARP_PUBLIC_KEY" =~ ^[A-Za-z0-9+/]{43}=$ ]] || {
+        echo "Sparkle requires arm64 and a base64-encoded 32-byte REMARP_PUBLIC_KEY." >&2
+        exit 1
+    }
     bash scripts/sparkle.sh
     mkdir -p "$dest/Contents/Frameworks"
     ditto "$sparkle/Sparkle.framework" "$dest/Contents/Frameworks/Sparkle.framework"

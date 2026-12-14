@@ -42,6 +42,9 @@ print(key.publicKey.rawRepresentation.base64EncodedString())
     marker = work / "result"
 
     def prepare(build):
+        library = work / "TestLibrary"
+        if library.exists():
+            shutil.rmtree(library)
         if app.exists():
             shutil.rmtree(app)
         run("ditto", template, app)

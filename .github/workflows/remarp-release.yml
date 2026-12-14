@@ -57,8 +57,15 @@ jobs:
         run: |
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
             : "${REMARP_PUBLIC_KEY:?Configure the dedicated Sparkle public key before tagging}"
+            grep -Eq '^team_id="[A-Z0-9]{10}"$' tools/remarp-mac/scripts/install.sh || {
+              echo "Pin the Developer ID team in scripts/install.sh before tagging." >&2
+              exit 1
+            }
             version=$(plutil -extract CFBundleShortVersionString raw tools/remarp-mac/app/Info.plist)
-            [[ "$GITHUB_REF_NAME" == "remarp-v$version" && "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            [[ "$GITHUB_REF_NAME" == "remarp-v$version" && "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+              echo "Tag must match the stable app version remarp-v$version." >&2
+              exit 1
+            }
           fi
           tools/remarp-mac/scripts/package-release.sh
       - if: ${{ !cancelled() }}

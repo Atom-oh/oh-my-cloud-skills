@@ -4,7 +4,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 tag="${1:?Expected remarp-vX.Y.Z}"
 : "${REMARP_IDENTITY:?Set the Developer ID Application identity}"
-[[ "$REMARP_IDENTITY" == "Developer ID Application: "* ]]
+fail() { echo "$1" >&2; exit 1; }
+[[ "$REMARP_IDENTITY" == "Developer ID Application: "* ]] || fail "Expected a Developer ID Application identity."
+team_id=$(sed -n 's/^team_id="\([A-Z0-9]*\)"$/\1/p' scripts/install.sh)
+[[ "$team_id" =~ ^[A-Z0-9]{10}$ ]] || fail "Pin the Developer ID team in scripts/install.sh first."
 bash scripts/sparkle.sh
 work=$(mktemp -d "$PWD/build/sign.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
@@ -13,12 +16,14 @@ zip=remarp-macos-arm64.zip
 ditto -x -k "build/release/$zip" "$work"
 app="$work/remarp.app"
 plist="$app/Contents/Info.plist"
-[[ "$tag" == "remarp-v$(plutil -extract CFBundleShortVersionString raw "$plist")" ]]
-[[ "$(plutil -extract SUPublicEDKey raw "$plist")" == "$(build/Sparkle-2.11.0/bin/generate_keys --account remarp -p)" ]]
+[[ "$tag" == "remarp-v$(plutil -extract CFBundleShortVersionString raw "$plist")" ]] || fail "Tag and bundle version differ."
+[[ "$(plutil -extract SUPublicEDKey raw "$plist")" == "$(build/Sparkle-2.11.0/bin/generate_keys --account remarp -p)" ]] || fail "Sparkle Keychain and bundle public keys differ."
 codesign --verify --deep --strict "$app"
 # The upstream Sparkle framework and its helpers already carry Developer ID signatures.
 codesign --force --options runtime --timestamp --sign "$REMARP_IDENTITY" "$app"
 codesign --verify --deep --strict "$app"
+codesign --verify -R="certificate leaf[subject.OU] = \"$team_id\"" "$app" \
+    || fail "The signing identity does not match the installer team pin."
 ditto -c -k --keepParent "$app" "$work/submit.zip"
 xcrun notarytool submit "$work/submit.zip" --keychain-profile remarp --wait
 xcrun stapler staple "$app"

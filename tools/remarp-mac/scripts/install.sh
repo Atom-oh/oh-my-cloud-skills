@@ -12,6 +12,8 @@ set -euo pipefail
 
 api="${REMARP_API:-https://api.github.com/repos/Atom-oh/oh-my-cloud-skills/releases?per_page=100}"
 asset="remarp-macos-arm64.zip"
+# Pin the public Developer ID team here before the first notarized release.
+team_id=""
 
 fail() { printf 'remarp install: %s\n' "$1" >&2; exit 1; }
 
@@ -74,6 +76,9 @@ case "$tag" in
     app="$work/unpacked/remarp.app"
     codesign --verify --deep --strict -R='identifier "studio.reactive.presenter" and anchor apple generic' "$app" \
       || fail "Invalid Remarp signature."
+    [[ "$team_id" =~ ^[A-Z0-9]{10}$ ]] || fail "Missing Remarp Developer ID team pin."
+    codesign --verify -R="certificate leaf[subject.OU] = \"$team_id\"" "$app" \
+      || fail "Unexpected Remarp signing team."
     spctl --assess --type execute "$app" || fail "Gatekeeper rejected Remarp."
     [ "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "${tag#remarp-v}" ] \
       || fail "Version mismatch."

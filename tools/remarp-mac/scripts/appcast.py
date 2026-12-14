@@ -43,8 +43,10 @@ def sign(directory, tag, *, test_url=None, test_key=None):
         signer = [SIGN, "--ed-key-file", test_key]
         base = test_url
     else:
-        if bundle != PRODUCT or info["SUFeedURL"] != ROOT + "/remarp-stable/appcast.xml":
+        if bundle != PRODUCT or info.get("SUFeedURL") != ROOT + "/remarp-stable/appcast.xml":
             raise ValueError("Unexpected product or feed")
+        if not info.get("SUPublicEDKey"):
+            raise ValueError("Build the release with REMARP_PUBLIC_KEY")
         check_published(tag, archive)
         # A CI candidate has the public key but only an ad hoc signature.
         with tempfile.TemporaryDirectory() as temp:
@@ -54,7 +56,7 @@ def sign(directory, tag, *, test_url=None, test_key=None):
             subprocess.run(["xcrun", "stapler", "validate", app], check=True)
             subprocess.run(["spctl", "--assess", "--type", "execute", app], check=True)
         public = subprocess.check_output([SIGN.parent / "generate_keys", "--account", "remarp", "-p"], text=True)
-        if info["SUPublicEDKey"] != public.strip():
+        if info.get("SUPublicEDKey") != public.strip():
             raise ValueError("Sparkle key mismatch")
         signer = [SIGN, "--account", "remarp"]
         base = f"{ROOT}/{tag}"

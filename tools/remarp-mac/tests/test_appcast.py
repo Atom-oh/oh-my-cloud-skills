@@ -25,6 +25,7 @@ class AppcastTest(unittest.TestCase):
 
     def test_rejects_wrong_product_version_and_feed_before_key_access(self):
         for changes in [
+            {},  # unkeyed developer bundle
             {"CFBundleIdentifier": "studio.other"},
             {"CFBundleVersion": "1"},
             {"CFBundleShortVersionString": "0.3.0-beta"},

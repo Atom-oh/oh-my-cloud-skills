@@ -232,7 +232,9 @@ account initialization. The test library is removed on cleanup.
 ## Stable release procedure
 
 1. On a trusted release Mac, install a Developer ID Application certificate with its private key
-   in Keychain. Run `xcrun notarytool store-credentials remarp` interactively. From
+   in Keychain. Before tagging, commit its public 10-character Team ID as `team_id` in
+   `scripts/install.sh`. The installer and finalizer reject a missing or mismatched team pin.
+   Run `xcrun notarytool store-credentials remarp` interactively. From
    `tools/remarp-mac`, run `bash scripts/sparkle.sh` and, once, run
    `build/Sparkle-2.11.0/bin/generate_keys --account remarp`. Securely back up this dedicated
    Sparkle key. Set the GitHub Actions **variable** `REMARP_PUBLIC_KEY` to the public output of
