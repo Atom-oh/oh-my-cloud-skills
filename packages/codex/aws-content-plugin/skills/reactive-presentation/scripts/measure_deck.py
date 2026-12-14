@@ -31,6 +31,11 @@ UNDERFILL / MIN_FONT / FIT_OVERFLOW / SENTENCE_RUNON are measured once per slide
 after `ReactiveFit.fitSlide(slide, {force:true})` and de-duplicated across
 viewports/themes — the fit engine works on the fixed canvas, so repeats are noise.
 
+On a v1 deck (data-rp-format="1") each slide is entered through the framework (deck.goTo),
+so its Remarp.onSlide `enter` runs, and each Down press its `steps.down` consumes while the
+slide stays current is measured as a further step, up to --max-steps. Old-format decks keep
+the CSS-class activation and `slide.__canvasStep` stepping.
+
 Usage:
     python3 measure_deck.py <deck-dir-or-html> [--json] [--screenshots DIR]
         [--viewports 1920x1080,1280x720,3840x2160] [--themes light,dark]
@@ -44,6 +49,10 @@ import json
 import sys
 import urllib.parse
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import rp_html  # noqa: E402
+import rp_serve  # noqa: E402
 
 # --- page-side helpers -------------------------------------------------------
 
@@ -450,6 +459,42 @@ def _deck_view_findings(box, block, vp):
                           f"({'/'.join(edges)}, {state}) — part of every slide is cut off"))]
 
 
+# v1 decks (data-rp-format="1"): enter slide `idx` through the framework so Remarp.onSlide
+# `enter` runs, then reveal its fragments as _PREPARE_JS does. Counts rp:stepchange events in
+# window.__rpMeasureSteps. Returns whether the slide has onSlide steps (a `steps.down`).
+_V1_ENTER_JS = """
+async (idx) => {
+  const idle = async () => {
+    for (let t = 0; t < 100 && deck.transitioning; t++) await new Promise(r => setTimeout(r, 50));
+  };
+  if (!window.__rpMeasureHooked) {
+    window.__rpMeasureHooked = true;
+    window.__rpMeasureSteps = 0;
+    document.addEventListener('rp:stepchange', () => { window.__rpMeasureSteps++; });
+  }
+  await idle();
+  deck.goTo(idx);
+  await idle();
+  const slide = deck.slides[idx];
+  if (slide) slide.querySelectorAll('.fragment').forEach(el => el.classList.add('visible'));
+  const steps = slide && typeof deck.slideSteps === 'function' ? deck.slideSteps(slide) : null;
+  return deck.currentSlide === idx && !!(steps && typeof steps.down === 'function');
+}
+"""
+
+_V1_STEP_STATE_JS = "() => [deck.currentSlide, window.__rpMeasureSteps || 0, !!deck.transitioning]"
+
+
+def _v1_step_down(page, index):
+    """Press Down on v1 slide `index`; True when a step was consumed and the slide stayed current."""
+    _cur, before, _t = page.evaluate(_V1_STEP_STATE_JS)
+    page.keyboard.press('ArrowDown')
+    page.wait_for_function("() => !deck.transitioning")
+    page.wait_for_timeout(60)
+    cur, after, _t = page.evaluate(_V1_STEP_STATE_JS)
+    return cur == index and after > before
+
+
 _STEP_JS = """
 (dir) => {
   const slide = document.querySelector('.slide-deck .slide.active');
@@ -572,7 +617,10 @@ def discover(target: Path):
         if f.name == 'toc.html':
             continue
         text = f.read_text(encoding='utf-8', errors='ignore')
-        if 'new SlideFramework(' in text:
+        elements = rp_html.scan(text)
+        if rp_html.is_stub(elements):
+            continue  # a redirect left at an old per-block URL
+        if 'new SlideFramework(' in text or rp_html.deck_format(elements) == '1':
             blocks.append(f.name)
     return target, blocks
 
@@ -580,26 +628,23 @@ def discover(target: Path):
 def measure(deck_dir: Path, blocks, viewports, themes, max_steps, shots_dir,
             only_slides=None):
     from playwright.sync_api import sync_playwright
-    import http.server
-    import socketserver
-    import threading
-    import functools
     import os
-
-    class QuietHandler(http.server.SimpleHTTPRequestHandler):
-        def log_message(self, *args):
-            pass
-
-    handler = functools.partial(QuietHandler, directory=str(deck_dir))
-    httpd = socketserver.TCPServer(('127.0.0.1', 0), handler)
-    httpd.allow_reuse_address = True
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    base_url = f"http://127.0.0.1:{httpd.server_address[1]}"
 
     findings = []
     ratio_probes = {}  # (block, slide, theme) -> [(vw, vh, deckW, deckH, headingH)]
+    # v1 files enter slides through the framework and measure each onSlide step;
+    # old-format files keep the CSS-class activation and __canvasStep below.
+    v1_blocks = set()
+    for block in blocks:
+        try:
+            text = (deck_dir / block).read_text(encoding='utf-8', errors='ignore')
+        except OSError:
+            continue
+        if rp_html.deck_format(rp_html.scan(text)) == '1':
+            v1_blocks.add(block)
 
-    try:
+    with rp_serve.DeckServer(deck_dir) as srv:
+        base_url = srv.url.rstrip('/')
         with sync_playwright() as p:
             kw = {}
             if os.environ.get('CHROMIUM_PATH'):
@@ -653,6 +698,9 @@ def measure(deck_dir: Path, blocks, viewports, themes, max_steps, shots_dir,
                         for i in range(n):
                             if only_slides and (i + 1) not in only_slides:
                                 continue
+                            v1_steps = False
+                            if block in v1_blocks:
+                                v1_steps = page.evaluate(_V1_ENTER_JS, i)
                             title = page.evaluate(_SHOW_SLIDE_JS, i)
                             page.evaluate(_FIT_JS, i)
                             page.wait_for_timeout(60)
@@ -683,7 +731,12 @@ def measure(deck_dir: Path, blocks, viewports, themes, max_steps, shots_dir,
                                            f"{Path(block).stem}-s{i+1:02d}-{vw}x{vh}-{theme}.png")
                                     page.locator('.slide-deck').screenshot(path=str(out))
                                 step += 1
-                                if step > max_steps or not page.evaluate(_STEP_JS, 'next'):
+                                if step > max_steps:
+                                    break
+                                if v1_steps:
+                                    if not _v1_step_down(page, i):
+                                        break
+                                elif not page.evaluate(_STEP_JS, 'next'):
                                     break
 
                 for e in console_errs[:10]:
@@ -701,8 +754,6 @@ def measure(deck_dir: Path, blocks, viewports, themes, max_steps, shots_dir,
                                          message=u[:200]))
                 page.close()
             browser.close()
-    finally:
-        httpd.shutdown()
 
     # --- density rules: one finding per (file, slide, rule, severity) ---
     # Geometry is identical across viewports/themes on the fixed canvas, so

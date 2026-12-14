@@ -12,8 +12,12 @@ geometry checks that need a browser.
 
 Contract/wiring/asset breakage is FAIL; design-system drift is WARN and never blocks.
 
+A file whose <html> carries data-rp-format="1" is a v1 deck and is checked by
+check_deck_v1.py instead (V1_RULE_IDS plus the content rules on its slides). A file
+carrying <meta name="rp:stub"> is a redirect left at an old URL and is skipped.
+
 Usage:
-    python3 check_deck.py <deck-dir-or-html> [--json] [--skill-assets DIR]
+    python3 check_deck.py <deck-dir-or-html> [--json] [--skill-assets DIR] [--fw-root DIR]
 
 Exit 0 = no FAIL findings, 1 = FAIL findings, 2 = usage error.
 Stdlib only — no browser, no network, no third-party deps.
@@ -27,6 +31,11 @@ import sys
 from html.parser import HTMLParser
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import check_deck_v1  # noqa: E402
+import rp_html  # noqa: E402
+import rp_serve  # noqa: E402
+
 FRAMEWORK_SCRIPTS = ('animation-utils.js', 'slide-framework.js',
                      'quiz-component.js', 'presenter-view.js')
 
@@ -36,6 +45,8 @@ RULE_IDS = ('NO_THEME_CSS', 'MISSING_SCRIPT', 'FRAMEWORK_COUNT', 'MISSING_NOTES'
             'FRAGMENT_GAPS', 'RAW_HEX', 'RAW_RGBA', 'INLINE_STYLE', 'OFF_SCALE',
             'PX_FONT', 'TITLE_LENGTH', 'BROKEN_REF', 'THEME_DUP', 'STALE_COMMON',
             'MISSING_OVERLAY', 'NOTE_OPERATING_INSTRUCTION', 'NOTE_MARK_IN_META')
+# Format-v1 decks: these plus check_deck_v1.REUSED_RULE_IDS.
+V1_RULE_IDS = check_deck_v1.V1_RULE_IDS
 
 # Speaker notes narrate; the step cue (↓) tells the presenter when to advance, so a
 # note must not tell the presenter to operate the deck. See references/step-guidance.md.
@@ -154,9 +165,10 @@ def discover(target: Path):
     """Return (deck_dir, [deck filenames], [skipped filenames]).
 
     Same detection as measure_deck.py's discover(): top-level *.html only, toc.html
-    excluded by name, and a file without `new SlideFramework(` is a hub/index page
-    rather than a deck. An explicitly named file is always checked so FRAMEWORK_COUNT
-    can legitimately fire on it.
+    excluded by name, an rp:stub file skipped, and a file with neither
+    `new SlideFramework(` nor <html data-rp-format="1"> is a hub/index page rather
+    than a deck. An explicitly named file is always checked so FRAMEWORK_COUNT can
+    legitimately fire on it.
     """
     if target.is_file():
         return target.parent, [target.name], []
@@ -166,8 +178,18 @@ def discover(target: Path):
             skipped.append(f.name)
             continue
         text = f.read_text(encoding='utf-8', errors='ignore')
-        (blocks if 'new SlideFramework(' in text else skipped).append(f.name)
+        elements = rp_html.scan(text)
+        is_deck = (not rp_html.is_stub(elements)
+                   and ('new SlideFramework(' in text or rp_html.deck_format(elements) == '1'))
+        (blocks if is_deck else skipped).append(f.name)
     return target, blocks, skipped
+
+
+def read_v1(path: Path):
+    """The file's text, line endings kept, when it is a format-v1 deck; else None."""
+    with open(path, encoding='utf-8', errors='replace', newline='') as f:
+        text = f.read()
+    return text if rp_html.deck_format(rp_html.scan(text)) == '1' else None
 
 
 class SlideFinder(HTMLParser):
@@ -543,6 +565,8 @@ def main():
     ap.add_argument('--json', action='store_true')
     ap.add_argument('--skill-assets', metavar='DIR',
                     default=str(Path(__file__).resolve().parent.parent / 'assets'))
+    ap.add_argument('--fw-root', metavar='DIR', default=str(rp_serve.DEFAULT_FW_ROOT),
+                    help='framework root that answers _fw/<ver>/ (v1 decks)')
     args = ap.parse_args()
 
     target = Path(args.target)
@@ -564,22 +588,31 @@ def main():
         pass  # THEME_DUP skips silently when the assets theme.css is unreadable
 
     findings = []
+    v1_files = set()
     for name in blocks:
         try:
-            check_file(deck_dir, name, skill_selectors, findings)
+            v1_text = read_v1(deck_dir / name)
+            if v1_text is None:
+                check_file(deck_dir, name, skill_selectors, findings)
+            else:
+                v1_files.add(name)
+                check_deck_v1.check_file(deck_dir, name, v1_text, Path(args.fw_root),
+                                         lint_note_text, findings)
         except Exception as exc:  # a malformed deck degrades, never tracebacks
             findings.append({'file': name, 'slide': None, 'severity': 'FAIL',
                              'rule': 'CHECK_ERROR',
                              'message': f'checker crashed on this file: {exc}'})
 
-    # STALE_COMMON: at most once per deck DIRECTORY, not per html file.
+    # STALE_COMMON: at most once per deck DIRECTORY, not per html file; v1 decks
+    # have no common/ copy (they load _fw/<ver>/).
+    old_blocks = [b for b in blocks if b not in v1_files]
     common_css = deck_dir / 'common' / 'theme.css'
-    if common_css.is_file() and skill_css.is_file():
+    if old_blocks and common_css.is_file() and skill_css.is_file():
         try:
             if (hashlib.sha256(common_css.read_bytes()).hexdigest()
                     != hashlib.sha256(skill_css.read_bytes()).hexdigest()):
                 findings.append({
-                    'file': blocks[0], 'slide': None, 'severity': 'WARN',
+                    'file': old_blocks[0], 'slide': None, 'severity': 'WARN',
                     'rule': 'STALE_COMMON',
                     'message': 'common/theme.css differs from the skill assets '
                                'theme.css (sha256) — the deck carries a forked/'
@@ -599,7 +632,9 @@ def main():
     for name in blocks:
         rows = [f for f in findings if f['file'] == name]
         present = {f['rule'] for f in rows}
-        n_ok = sum(1 for r in RULE_IDS if r not in present)
+        rule_ids = (V1_RULE_IDS + check_deck_v1.REUSED_RULE_IDS if name in v1_files
+                    else RULE_IDS)
+        n_ok = sum(1 for r in rule_ids if r not in present)
         n_warn = sum(1 for f in rows if f['severity'] == 'WARN')
         n_fail = len(rows) - n_warn
         print(f"=== {name} ===")

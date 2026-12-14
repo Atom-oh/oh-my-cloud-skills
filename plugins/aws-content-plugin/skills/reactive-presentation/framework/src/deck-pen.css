@@ -1,0 +1,146 @@
+/**
+ * Reactive Presentation pen mode: ink canvas and mode badge.
+ * Both are body-level overlay roots (.rp-overlay-ui), never inside .slide.
+ * Above the slides, below the detail panel (--z-modal) and tooltip (--z-toast).
+ */
+
+.rp-pen-canvas {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: var(--z-overlay);
+  pointer-events: none;
+  touch-action: none;
+}
+
+.rp-pen-canvas.active {
+  pointer-events: auto;
+}
+
+/* Mode badge: a small, dimmed dot in the corner instead of a text pill, so it never covers the
+   slide title. The mode and size stay in the DOM as a visually hidden label (a live region for
+   assistive technology); the shape of the dot tells the mode: laser = dot with a ring,
+   pen = dot, highlighter = wide bar, eraser = hollow ring, magnifier = neutral dot. */
+.rp-pen-badge {
+  position: fixed;
+  z-index: var(--z-overlay);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 1.5em;
+  height: 1.5em;
+  margin: var(--space-2);
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--surface-1);
+  color: var(--on-surface);
+  font-size: calc(var(--rp-ui-rem, 1rem) * .833);
+  line-height: 1;
+  opacity: .55;
+  pointer-events: none;
+  user-select: none;
+}
+
+.rp-pen-badge[hidden],
+.rp-pen-swatch[hidden] {
+  display: none;
+}
+
+.rp-pen-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.rp-pen-swatch {
+  width: .7em;
+  height: .7em;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+}
+
+.rp-pen-badge[data-mode="laser"] .rp-pen-swatch {
+  box-shadow: 0 0 0 .2em var(--border);
+}
+
+.rp-pen-badge[data-mode="highlighter"] .rp-pen-swatch {
+  width: 1em;
+  height: .45em;
+  border-radius: .15em;
+}
+
+.rp-pen-badge[data-mode="eraser"]::before {
+  content: "";
+  width: .7em;
+  height: .7em;
+  box-sizing: border-box;
+  border: 2px solid var(--on-surface-muted);
+  border-radius: var(--radius-pill);
+}
+
+.rp-pen-swatch-neutral {
+  background: var(--on-surface-muted);
+}
+
+/* Magnifier lens: a circle above the pen canvas and below the detail panel and
+   tooltip. The ring is a box-shadow so the content box (and the clone
+   geometry) is exactly the lens size. */
+.rp-lens {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: calc(var(--z-overlay) + 1);
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--bg-primary);
+  box-shadow: 0 0 0 2px var(--border), var(--shadow-2);
+  pointer-events: none;
+  user-select: none;
+}
+
+.rp-lens[hidden] {
+  display: none;
+}
+
+.rp-lens-view {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+}
+
+/* The cloned deck wrapper: design size, no deck scale or sidebar shift. */
+.rp-lens-view > .slide-deck {
+  position: relative !important;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+  max-height: none !important;
+  margin: 0 !important;
+  overflow: hidden !important;
+  transform: none !important;
+  font-family: var(--font-main);
+  font-size: 1rem;
+}
+
+.rp-lens-view .slide {
+  display: flex !important;
+  opacity: 1 !important;
+  position: absolute !important;
+  inset: 0 !important;
+  animation: none !important;
+  transition: none !important;
+}
+
+.rp-lens-ink {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+}

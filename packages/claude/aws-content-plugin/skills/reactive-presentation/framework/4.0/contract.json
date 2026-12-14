@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "idPattern": "^[a-z][a-z0-9]{3,5}$",
+  "idLengths": [4, 5, 6],
+  "editUnitTags": ["blockquote", "dd", "dt", "figcaption", "h1", "h2", "h3", "h4", "h5", "h6", "li", "p", "td", "th"],
+  "editUnitClasses": ["card"],
+  "editUnitAttrs": ["data-rp-part", "data-rp-list"],
+  "excludedContainers": ["aside.notes", "script", "style", "svg", "canvas", "template", ".rp-detail-store"],
+  "parts": ["card", "item", "row", "slide"],
+  "tokens": {
+    "colour": ["text-blue", "text-green", "text-orange", "text-pink", "text-purple", "text-red"],
+    "size": ["rp-size-sm", "rp-size-lg", "rp-size-xl"],
+    "emphasis": ["rp-em"]
+  },
+  "modules": ["detail", "nav", "pen"],
+  "noteTags": ["p", "br", "em", "strong", "ul", "ol", "li"]
+}
