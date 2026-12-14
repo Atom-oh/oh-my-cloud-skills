@@ -39,7 +39,7 @@ if [[ ! -f "$icon" || scripts/make-icon.swift -nt "$icon" ]]; then
     iconutil -c icns "$iconset" -o "$icon"
 fi
 cp "$icon" "$dest/Contents/Resources/AppIcon.icns"
-cp app/compile.py app/techniques.py app/presenter.js app/compat.js "$dest/Contents/Resources/app/"
+cp app/rebuild.py app/compile.py app/techniques.py app/presenter.js app/compat.js "$dest/Contents/Resources/app/"
 vendor="$dest/Contents/Resources/vendor"
 compiler="../../plugins/aws-content-plugin/skills/reactive-presentation"
 mkdir -p "$vendor/yaml"
@@ -53,7 +53,7 @@ printf '%s  %s\n' "$digest" "$archive" | shasum -a 256 -c
 tar -xzf "$archive" -C "$vendor" --strip-components 2 pyyaml-6.0.3/lib/yaml
 tar -xOf "$archive" pyyaml-6.0.3/LICENSE > "$vendor/yaml/LICENSE"
 mkdir -p "$vendor/remarp/scripts" "$vendor/remarp/assets"
-cp "$compiler"/scripts/{remarp_to_slides,remarp_studio,archify_icons}.py "$vendor/remarp/scripts/"
+cp "$compiler"/scripts/{remarp_to_slides,remarp_studio,archify_icons,rp_html}.py "$vendor/remarp/scripts/"
 cp "$compiler"/assets/*.js "$compiler"/assets/*.css "$vendor/remarp/assets/"
 # The compiler finds these by paths relative to its own file: scene modules three levels up
 # (../../line-art-scene/assets) and the icon library beside its skill folder (icons/).

@@ -171,6 +171,12 @@ def main(argv):
             reply = {"sources": [p.name for p in compiler._discover_sources(Path(argv[1])).values()]}
         elif argv[:1] == ["references"] and len(argv) >= 3:
             reply = references(Path(argv[1]), argv[2:])
+        elif argv == ["v1"]:
+            from rebuild import v1
+            reply = v1(json.load(sys.stdin))
+        elif argv == ["rebuild"]:
+            from rebuild import rebuild
+            reply = rebuild(json.load(sys.stdin))
         elif argv == ["splice-notes"]:
             request = json.loads(sys.stdin.read())
             reply = {"source": splice_notes(request["source"], request["notes"])}

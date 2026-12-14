@@ -46,6 +46,7 @@ fn dispatch(request: &Value) -> Result<Value, String> {
         "ping" => Ok(json!("pong")),
         "recent" => library::Library::from_env().recent(),
         "import" => library::Library::from_env().import_path(std::path::Path::new(&text("path"))),
+        "rebuild" => library::Library::from_env().rebuild(request),
         "open" => library::Library::from_env().open(&text("id")),
         "reload" => library::Library::from_env().reload(&text("id")),
         "save" => library::Library::from_env().save(request),

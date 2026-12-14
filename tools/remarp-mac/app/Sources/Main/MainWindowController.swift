@@ -47,6 +47,8 @@ import AppKit
     /// A save produced a new generation (the coordinator refreshes thumbnails and recent).
     var onSaved: ((Deck) -> Void)?
     var onAgentSettings: (() -> Void)?
+    var onRebuild: (() -> Void)?
+    var onPublish: (() -> Void)?
     var onSignIn: (() -> Void)?
     var hasStoredSession: (() -> Bool)?
     var onSignOut: (() -> Void)?
@@ -245,11 +247,23 @@ import AppKit
             if items.isEmpty {
                 menu.addItem(NSMenuItem(title: "최근 작업본 없음", action: nil, keyEquivalent: ""))
             }
-            for item in items.prefix(12) {
-                let entry = NSMenuItem(title: item.title, action: #selector(openRecentItem(_:)), keyEquivalent: "")
+            let titles = Dictionary(grouping: items, by: \.title)
+            var destination = menu
+            for (index, item) in items.enumerated() {
+                if index == 12 {
+                    let more = NSMenuItem(title: "더 보기", action: nil, keyEquivalent: "")
+                    destination = NSMenu(title: more.title)
+                    more.submenu = destination
+                    menu.addItem(more)
+                }
+                var label = item.title
+                if (titles[item.title]?.count ?? 0) > 1 {
+                    label += " · " + item.touched.formatted(date: .numeric, time: .standard)
+                }
+                let entry = NSMenuItem(title: label, action: #selector(openRecentItem(_:)), keyEquivalent: "")
                 entry.target = self
                 entry.representedObject = item.id
-                menu.addItem(entry)
+                destination.addItem(entry)
             }
         }
     }
@@ -725,6 +739,8 @@ import AppKit
         Settings.setAgentModel(input[1], for: name)
     }
 
+    func rebuildDraft(_ sender: Any?) { onRebuild?() }
+    func publishDraft(_ sender: Any?) { onPublish?() }
     func signIn(_ sender: Any?) { onSignIn?() }
     func signOut(_ sender: Any?) { onSignOut?() }
     func accountInfo(_ sender: Any?) {}
@@ -748,6 +764,9 @@ import AppKit
 
     @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
+        case #selector(rebuildDraft(_:)): return deck?.editable == false && stage.isReady && session == nil
+        case #selector(publishDraft(_:)):
+            return deck != nil && deck?.remote == nil && session == nil && AccountMenu.signedInName(accountState) != nil
         case #selector(signIn(_:)), #selector(signOut(_:)): return AccountMenu.isEnabled(item.action!, state: accountState, hasStoredSession: hasStoredSession?() ?? false)
         case #selector(accountInfo(_:)):
             item.isHidden = AccountMenu.signedInName(accountState) == nil

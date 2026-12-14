@@ -16,6 +16,7 @@ if ! xcrun swiftc -swift-version 5 -target "${arch}-apple-macosx13.0" \
     echo "AuthCheck FAIL compile"
     exit 1
 fi
+export REMARP_LIBRARY="$work/library" REMARP_COMPILE_PY="$PWD/app/compile.py"
 if "$work/auth-check"; then
     echo "AuthCheck PASS"
 else

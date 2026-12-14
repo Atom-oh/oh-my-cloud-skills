@@ -69,6 +69,13 @@ MainActor.assumeIsolated {
         UserDefaults.standard.removeObject(forKey: "recentURLs")
         let main = MainWindowController()
         let opener = ImportController(main: main)
+        await opener.openURL(url("/v1/index.html"))
+        for _ in 0..<50 where !main.stage.isReady { try? await Task.sleep(nanoseconds: 100_000_000) }
+        check(main.deck?.slides.count == 5 && main.stage.isReady, "hosted HTML v1 opens with the pinned framework")
+        main.showSlide(1)
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        let active = try? await main.stage.deckView.evaluateJavaScript("__remarpApi().currentSlide") as? Int
+        check(active == 1, "hosted v1 uses the native deck runtime for navigation")
         await opener.openURL(url("/deck/default.html?theme=dark"))
         check(main.deck?.remote != nil && !main.isShowingEmptyState, "the URL deck opens in the main window")
         for _ in 0..<50 where !main.stage.isReady { try? await Task.sleep(nanoseconds: 100_000_000) }

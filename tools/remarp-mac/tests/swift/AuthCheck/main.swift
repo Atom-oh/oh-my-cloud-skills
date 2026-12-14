@@ -2,6 +2,8 @@
 // Run by scripts/auth-check.sh (no window, no network, no real Keychain).
 import AppKit
 import AuthenticationServices
+import CryptoKit
+import PDFKit
 import Foundation
 
 var failures = 0
@@ -198,6 +200,166 @@ func approve(_ web: FakeWeb, code: String = "CODE") {
 @MainActor
 func waitUntil(_ condition: () -> Bool) async {
     for _ in 0..<500 where !condition() { try? await Task.sleep(nanoseconds: 10_000_000) }
+}
+
+@MainActor
+func checkPublishing() async throws {
+    let network = FakeTransport(), web = FakeWeb(), keychain = FakeKeychain()
+    let session = makeSession(network, web, keychain)
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let root = folder.appendingPathComponent("public")
+    try FileManager.default.createDirectory(at: root.appendingPathComponent("assets"), withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let state = folder.appendingPathComponent("state.json")
+    let logo = Data("<svg>Example</svg>".utf8)
+    try logo.write(to: root.appendingPathComponent("assets/logo.svg"))
+    try Data("Example".utf8).write(to: root.appendingPathComponent("index.html"))
+    try Data("Private".utf8).write(to: folder.appendingPathComponent("data.json"))
+    let files = try AudienceFile.snapshot(root)
+    check(files.map(\.path) == ["assets/logo.svg", "index.html"], "only audience files are uploaded")
+    let customer = try PublishTarget(slug: "demo", customer: "example")
+    let everyone = try PublishTarget(slug: "demo", customer: nil)
+    check(customer.address(sessionBase).absoluteString == "https://platform.example.com/example/demo/", "customer URL")
+    check(everyone.address(sessionBase).absoluteString == "https://platform.example.com/demo/", "public URL")
+    check((try? PublishTarget(slug: "../demo", customer: nil)) == nil, "unsafe target refused")
+    check((try? Publisher(session, transport: network, current: { true })) == nil, "signed out cannot upload")
+    var head = 0, ids = [String](), created = false, expired = false
+    network.handler = platform { request in
+        func json(_ body: [String: Any]) throws -> (Int, Data) {
+            (200, try JSONSerialization.data(withJSONObject: body))
+        }
+        let path = request.url!.path
+        if path == "/oauth2/token" {
+            if expired { return (400, Data(#"{"error":"invalid_grant"}"#.utf8)) }
+            return (200, tokenResponse(exp: Date().timeIntervalSince1970 + 900, refresh: "fake"))
+        }
+        if path == "/oauth2/revoke" { return (200, Data()) }
+        if path == "/blob" {
+            check(request.value(forHTTPHeaderField: "X-Remarp-Token") == nil && request.httpBody == logo, "token-free logo PUT")
+            return (200, Data())
+        }
+        check(request.value(forHTTPHeaderField: "X-Remarp-Token") != nil, "authenticated API")
+        check(request.value(forHTTPHeaderField: "x-amz-content-sha256") == sha256Hex(request.httpBody ?? Data()), "payload hash")
+        if expired { return (401, Data()) }
+        let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        switch path {
+        case "/api/v1/customers": return try json(["customers": [["name": "example", "decks": 0]]])
+        case "/api/v1/decks":
+            check(body?["customer"] as? String == "example", "customer assigned on create")
+            created = true
+            fallthrough
+        case "/api/v1/decks/demo":
+            if !created { return (404, Data()) }
+            return try json(["slug": "demo", "customer": "example", "headRev": head])
+        case "/api/v1/decks/demo/uploads":
+            let headers = ["x-amz-checksum-sha256": Data(SHA256.hash(data: logo)).base64EncodedString()]
+            return try json(["uploads": [["sha256": sha256Hex(logo), "url": "https://storage.example/blob", "headers": headers]]])
+        case "/api/v1/decks/demo/versions":
+            ids.append(body?["requestId"] as? String ?? "")
+            head = (body?["baseRev"] as? Int ?? -1) + 1
+            if ids.count == 1 || ids.count == 4 { throw Unreachable() }
+            if ids.count == 2 { return (500, Data()) }
+            return try json(["rev": head, "vid": "v\(head)-example"])
+        default: throw Unreachable()
+        }
+    }
+    approve(web)
+    try await session.signIn()
+    let publisher = try Publisher(session, transport: network, current: { true })
+    check(try await publisher.customers() == ["example"], "customer selection")
+    do {
+        try await publisher.publish(files, title: "Demo", target: customer, stateFile: state)
+        check(false, "lost response reported")
+    } catch is Unreachable {}
+    do {
+        try await publisher.publish(files, title: "Demo", target: customer, stateFile: state)
+        check(false, "routing failure reported")
+    } catch AccountError.server(500) {}
+    try await publisher.publish(files, title: "Demo", target: customer, stateFile: state)
+    let commits = network.requests(to: "/api/v1/decks/demo/versions")
+    check(ids.count == 3 && Set(ids).count == 1 && UUID(uuidString: ids[0]) != nil &&
+          Set(commits.compactMap(\.httpBody)).count == 1, "lost response and 500 retry identical request bytes")
+    try Data("Changed".utf8).write(to: root.appendingPathComponent("index.html"))
+    let updated = try AudienceFile.snapshot(root)
+    do {
+        try await publisher.publish(updated, title: "Demo", target: customer, stateFile: state)
+        check(false, "second lost response reported")
+    } catch is Unreachable {}
+    try Data("Edited again".utf8).write(to: root.appendingPathComponent("index.html"))
+    let latest = try AudienceFile.snapshot(root)
+    let reopenedPublisher = try Publisher(session, transport: network, current: { true })
+    try await reopenedPublisher.publish(latest, title: "Demo", target: customer, stateFile: state)
+    let retried = network.requests(to: "/api/v1/decks/demo/versions")
+    check(ids.count == 6 && ids[3] == ids[4] && retried[3].httpBody == retried[4].httpBody &&
+          ids[4] != ids[5] && head == 3, "edit after response loss replays saved request before committing a new UUID and base")
+    do {
+        try await publisher.publish(files, title: "Demo", target: everyone, stateFile: state)
+        check(false, "customer cannot become public")
+    } catch is CoreError {}
+    check(ids.count == 6, "no commit after mismatch")
+    let publicState = folder.appendingPathComponent("public.json")
+    let publicNetwork = FakeTransport()
+    var publicHead = 0
+    publicNetwork.handler = { request in
+        switch request.url?.path {
+        case "/api/v1/decks/demo":
+            let detail: [String: Any] = ["slug": "demo", "headRev": publicHead, "customer": NSNull()]
+            return (200, try JSONSerialization.data(withJSONObject: detail))
+        case "/api/v1/decks/demo/uploads": return (200, Data(#"{"uploads":[]}"#.utf8))
+        case "/api/v1/decks/demo/versions": return (201, Data(#"{"rev":1,"vid":"v1-demo"}"#.utf8))
+        default: throw Unreachable()
+        }
+    }
+    let publicPublisher = try Publisher(session, transport: publicNetwork, current: { true })
+    try await publicPublisher.publish(files, title: "Demo", target: everyone, stateFile: publicState)
+    publicHead = 2
+    do {
+        try await publicPublisher.publish(updated, title: "Demo", target: everyone, stateFile: publicState)
+        check(false, "another writer advanced the head")
+    } catch is CoreError {}
+    check(publicNetwork.requests(to: "/api/v1/decks/demo/versions").count == 1, "public upload and stale revision refusal")
+    var valid = true
+    let interrupted = try Publisher(session, transport: network, current: { valid })
+    network.holdWhen = { $0.url?.path == "/blob" }
+    let task = Task { try await interrupted.publish(files, title: "Demo", target: customer, stateFile: state) }
+    await waitUntil { network.pending != nil }
+    valid = false
+    network.pending?.resume()
+    do { try await task.value; check(false, "stale upload stopped") } catch AccountError.notSignedIn {}
+    check(ids.count == 6, "changed draft during upload prevents a commit")
+    network.pending = nil
+    let leaving = Task { try await publisher.publish(files, title: "Demo", target: customer, stateFile: state) }
+    await waitUntil { network.pending != nil }
+    await session.signOut()
+    network.pending?.resume()
+    do { try await leaving.value; check(false, "logout stopped the pending commit") } catch AccountError.notSignedIn {}
+    try await session.signIn()
+    let refreshed = try Publisher(session, transport: network, current: { true })
+    network.holdWhen = nil
+    expired = true
+    do {
+        try await refreshed.publish(files, title: "Demo", target: customer, stateFile: state)
+        check(false, "rejected refresh stopped publishing")
+    } catch AccountError.notSignedIn {}
+    check(ids.count == 6 && FileManager.default.fileExists(atPath: state.path), "logout and expiry preserve state without another commit")
+    let document = PDFDocument()
+    let image = NSImage(size: NSSize(width: 200, height: 120))
+    image.lockFocus()
+    NSColor.blue.setFill()
+    NSBezierPath(rect: NSRect(origin: .zero, size: image.size)).fill()
+    image.unlockFocus()
+    if let page = PDFPage(image: image) { document.insert(page, at: 0) }
+    let file = folder.appendingPathComponent("example.pdf")
+    check(document.write(to: file), "synthetic PDF written")
+    let pdf = try await DocumentImport.convert(file)
+    check(pdf.editable && pdf.slides.count == 1 && pdf.slides[0].body.contains("images/"), "PDF imports as editable with raster fallback")
+    let store = LocalDeckStore()
+    let edited = try await store.save(pdf, index: 0, body: pdf.slides[0].body + "\n\nEdited", notes: "Private",
+                                      size: "", allSlides: false)
+    let reopened = try await store.open(id: edited.id)
+    let audience = try AudienceFile.snapshot(reopened.entry.deletingLastPathComponent())
+    check(reopened.slides[0].body.contains("Edited") && reopened.slides[0].notes == "Private" &&
+          audience.contains(where: { $0.path.hasSuffix(".jpg") }), "offline PDF edit, save, reopen and audience image")
 }
 
 @MainActor
@@ -561,6 +723,7 @@ Task { @MainActor in
 var sessionChecksDone = false
 Task { @MainActor in
     await runSessionChecks()
+    do { try await checkPublishing() } catch { check(false, "publication failed \(error)") }
     sessionChecksDone = true
 }
 let sessionDeadline = Date().addingTimeInterval(60)

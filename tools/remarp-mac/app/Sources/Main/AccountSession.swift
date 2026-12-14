@@ -75,7 +75,7 @@ final class AccountSession {
     }
     var onChange: ((State) -> Void)?
 
-    private let baseURL: URL
+    let baseURL: URL
     private let transport: HTTPTransport
     private let web: WebAuthenticator
     private let keychain: KeychainStoring
@@ -84,7 +84,7 @@ final class AccountSession {
     private var currentClaims: IdClaims?
     private var refreshTask: Task<String, Error>?
     // Bumped by signOut so a refresh already in flight cannot sign the user back in.
-    private var generation = 0
+    private(set) var generation = 0
 
     private var host: String { baseURL.host ?? "" }
 
@@ -183,6 +183,7 @@ final class AccountSession {
         for attempt in 0..<2 {
             var request = URLRequest(url: baseURL.appendingPathComponent("api/v1/me"))
             request.timeoutInterval = 15
+            request.setValue(sha256Hex(Data()), forHTTPHeaderField: "x-amz-content-sha256")
             request.setValue(token, forHTTPHeaderField: "X-Remarp-Token")
             let (data, response) = try await transport.send(request)
             if response.statusCode == 401 && attempt == 0 {
@@ -208,7 +209,7 @@ final class AccountSession {
     }
 
     /// Concurrent callers share one refresh.
-    private func refresh() async throws -> String {
+    func refresh() async throws -> String {
         if let running = refreshTask { return try await running.value }
         let task = Task { try await self.performRefresh() }
         refreshTask = task
@@ -272,7 +273,7 @@ final class AccountSession {
         request.timeoutInterval = 15
         let (data, response) = try await transport.send(request)
         guard response.statusCode == 200 else { throw AccountError.server(response.statusCode) }
-        guard let loaded = try? JSONDecoder().decode(PlatformConfig.self, from: data) else { throw AuthError.malformed }
+        guard let loaded = try? JSONDecoder().decode(PlatformConfig.self, from: data), loaded.apiVersion == 1 else { throw AuthError.malformed }
         config = loaded
         return loaded
     }

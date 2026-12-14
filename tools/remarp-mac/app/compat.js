@@ -11,6 +11,7 @@
 
   var PREFERRED = ['slide', 'sl', 'section'];
   var KEYS = { ArrowRight: 39, ArrowLeft: 37, Home: 36 };
+  var staticGroup = false;
   var group = null;        // the slide elements, in order
   var marker = [];         // class tokens only the shown slide had when found (on, active)
   var settled = 0;         // the last index with exactly one slide shown
@@ -42,6 +43,7 @@
   /* The slide group: siblings sharing a class token (or `section` elements), exactly one of them
    * shown, and the shown one covering at least half of the page's largest visible box. */
   function detect() {
+    staticGroup = false;
     var all = document.body ? document.body.getElementsByTagName('*') : [];
     var largest = 0, i, j, k;
     for (i = 0; i < all.length; i++) {
@@ -72,7 +74,14 @@
         }
       }
     }
-    return best ? best.members : null;
+    if (best) return best.members;
+    // Explicitly structured, vertically stacked slides also work without a JS runtime.
+    var stack = document.querySelectorAll('main > section, body > section, .slides > section, .slide, [data-slide]');
+    if (stack.length < 2 || !Array.prototype.every.call(stack, function (el) {
+      return el.parentNode === stack[0].parentNode && shown(el);
+    })) return null;
+    staticGroup = true;
+    return Array.from(stack);
   }
 
   function slides() {
@@ -95,6 +104,7 @@
   function current() {
     var g = slides();
     if (!g) return -1;
+    if (staticGroup) return settled;
     var on = [], i;
     if (marker.length) {
       for (i = 0; i < g.length; i++) {
@@ -111,6 +121,10 @@
   }
 
   function press(key) {
+    if (staticGroup) {
+      showSlide(key === 'Home' ? 0 : settled + (key === 'ArrowRight' ? 1 : -1));
+      return;
+    }
     var e = new KeyboardEvent('keydown', { key: key, code: key, bubbles: true, cancelable: true });
     try {
       Object.defineProperty(e, 'keyCode', { get: function () { return KEYS[key]; } });
@@ -125,6 +139,12 @@
     var g = slides();
     if (!g) return;
     i = Math.max(0, Math.min(g.length - 1, i | 0));
+    if (staticGroup) {
+      settled = i;
+      g.forEach(function (el, j) { el.style.setProperty('display', j === i ? '' : 'none', 'important'); });
+      window.scrollTo(0, 0);
+      return;
+    }
     if (current() === i) return;
     try { location.hash = '#' + (i + 1); } catch (e) { /* sandboxed */ }
     setTimeout(function () {
@@ -164,6 +184,34 @@
     return t || '슬라이드 ' + (i + 1);
   }
 
+  // Called explicitly by the native editor. Export plain text and pixels only.
+  window.__remarpPages = function () {
+    var nodes = remarp() ? Array.from(document.querySelectorAll('.slide[data-remarp-id], .rp-block > .slide[data-rp-id]')) : slides();
+    return nodes.map(function (node, index) {
+      var copy = node.cloneNode(true);
+      copy.querySelectorAll('script,style,template,.notes,aside.notes,button').forEach(function (el) { el.remove(); });
+      var pictures = Array.from(node.querySelectorAll('img'));
+      if (index === 0) {
+        document.querySelectorAll('img.slide-logo, img.logo').forEach(function (logo) {
+          if (!logo.closest('.slide')) pictures.push(logo);
+        });
+      }
+      var images = [];
+      pictures.forEach(function (image) {
+        if (!image.naturalWidth || !image.naturalHeight) return;
+        try {
+          var canvas = document.createElement('canvas');
+          var scale = Math.min(1, 1920 / Math.max(image.naturalWidth, image.naturalHeight));
+          canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+          canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+          canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+          images.push(canvas.toDataURL('image/png').split(',')[1]);
+        } catch (error) { /* unreadable cross-origin image, reported below */ }
+      });
+      return { lines: tidy(text(copy)).split('\n'), images: images, skipped: images.length !== pictures.length };
+    });
+  };
+
   function makeAdapter() {
     var api = {
       showSlide: function (i) { showSlide(i); },
@@ -192,6 +240,7 @@
     var own = remarp();
     if (own) return own;
     if (!slides()) return null;
+    if (!adapter && staticGroup) showSlide(0);
     return adapter || (adapter = makeAdapter());
   };
 

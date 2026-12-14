@@ -102,7 +102,7 @@ impl Library {
         Ok(folder)
     }
 
-    fn python(&self, args: &[&str], stdin: Option<&str>) -> Result<Value, String> {
+    pub(crate) fn python(&self, args: &[&str], stdin: Option<&str>) -> Result<Value, String> {
         let script = self.compile_py.to_string_lossy().into_owned();
         let mut all = vec!["-B", script.as_str()];
         all.extend_from_slice(args);
@@ -193,6 +193,12 @@ impl Library {
     /// metadata) as a new generation. A failed new import leaves no folder behind.
     fn import_into(&self, path: &Path, existing: Option<(PathBuf, Value)>) -> Result<Value, String> {
         let path = path.canonicalize().map_err(|_| format!("파일을 찾을 수 없습니다: {}", path.display()))?;
+        if path.is_dir() && path.join("index.html").is_file() {
+            let index = path.join("index.html");
+            if !index.is_symlink() && fs::read_to_string(&index).map_or(false, |s| htmldeck::is_v1(&s)) {
+                return self.import_html(&index, existing);
+            }
+        }
         let html = path.extension().map_or(false, |e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm"));
         if path.is_file() && html {
             return self.import_html(&path, existing);
@@ -221,9 +227,57 @@ impl Library {
         Ok((folder, meta, fresh))
     }
 
+    /// Converted documents have no editable source on disk. Start a separate working copy
+    /// with a private source and embedded assets so closing the original is always safe.
+    pub fn rebuild(&self, request: &Value) -> Result<Value, String> {
+        let mut private = self.python(&["rebuild"], Some(&request.to_string()))?;
+        let folder = self.create_folder()?;
+        let meta = json!({"version": 0, "title": request["title"], "origin": "", "edited": false});
+        let result = self.compile_generation(&folder, meta, &mut private, None);
+        if result.is_err() {
+            let _ = fs::remove_dir_all(&folder);
+        }
+        result
+    }
+
+    fn commit_v1(&self, folder: &Path, mut meta: Value, source: &Path, parsed: Value, sizes: Value) -> Result<Value, String> {
+        if let Some(title) = parsed["title"].as_str().filter(|t| !t.is_empty()) {
+            meta["title"] = json!(title);
+        }
+        let html = parsed["html"].as_str().ok_or("HTML 원본이 없습니다.")?;
+        let mut styles = build::size_styles(sizes.as_object().ok_or("글자 크기를 확인하세요.")?)?;
+        for (index, slide) in parsed["slides"].as_array().ok_or("슬라이드를 확인하세요.")?.iter().enumerate() {
+            let id = slide["id"].as_str().ok_or("슬라이드 ID가 없습니다.")?;
+            if !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+                return Err("슬라이드 ID를 확인하세요.".into());
+            }
+            styles = styles.replace(&format!(r#"[data-remarp-id="s{index}"]"#), &format!(r#"[data-rp-id="{id}"]"#));
+        }
+        let page = build::with_policy(html);
+        let end = Regex::new(r"(?i)</head\s*>").unwrap().find(&page).ok_or("HTML head 태그를 닫아 주세요.")?.start();
+        let page = format!("{}<style>{styles}</style>{}", &page[..end], &page[end..]);
+        let files = build::resource_files(source, source, &page, false)?;
+        for required in ["_fw/4.0/theme.css", "_fw/4.0/remarp.js"] {
+            if !files.contains_key(required) {
+                return Err(format!("프레임워크 파일을 확인하세요: {required}"));
+            }
+        }
+        let private = json!({"html": html, "sizes": sizes});
+        self.commit_generation(folder, meta, &files, Some(private), parsed["slides"].clone())
+    }
+
     /// A built deck: edit through its source when found next to it, else present it as built.
     fn import_html(&self, path: &Path, existing: Option<(PathBuf, Value)>) -> Result<Value, String> {
         let text = fs::read_to_string(path).map_err(io)?;
+        if htmldeck::is_v1(&text) {
+            let parsed = self.python(&["v1"], Some(&json!({"html": text}).to_string()))?;
+            let (folder, meta, fresh) = self.target(path, existing)?;
+            let result = self.commit_v1(&folder, meta, path.parent().unwrap(), parsed, json!({}));
+            if fresh && result.is_err() {
+                let _ = fs::remove_dir_all(&folder);
+            }
+            return result;
+        }
         if !htmldeck::is_remarp_html(&text) {
             return self.stage_probe(path, &text, existing);
         }
@@ -436,6 +490,14 @@ impl Library {
         let index = request["index"].as_u64().ok_or("슬라이드를 선택하세요.")? as usize;
         let slide = data["slides"].get(index).ok_or("슬라이드를 찾을 수 없습니다.")?;
         let (new_body, new_notes) = (request["body"].as_str().unwrap_or(""), request["notes"].as_str().unwrap_or(""));
+        if private["html"].is_string() {
+            let mut notes: Vec<Value> = data["slides"].as_array().unwrap().iter().map(|s| s["notes"].clone()).collect();
+            notes[index] = json!(new_notes);
+            let input = json!({"html": private["html"], "index": index, "body": new_body, "notes": notes});
+            let parsed = self.python(&["v1"], Some(&input.to_string()))?;
+            let sizes = update_sizes(&mut private, request, index)?;
+            return self.commit_v1(&folder, meta, &folder.join(generation).join("public"), parsed, sizes);
+        }
         if new_body != slide["body"].as_str().unwrap_or("") || new_notes != slide["notes"].as_str().unwrap_or("") {
             let notes = new_notes.replace("\r\n", "\n").trim().to_string();
             if Regex::new(r"(?m)^:::+|^---[ \t]*$").unwrap().is_match(&notes) {
@@ -466,15 +528,20 @@ impl Library {
             out.extend_from_slice(&units[end..]);
             private["sources"][&file] = json!(String::from_utf16(&out).map_err(|_| "원본을 저장하지 못했습니다.".to_string())?);
         }
-        let scope = if request["all"].as_bool() == Some(true) { "all".to_string() } else { index.to_string() };
-        let size = request["size"].as_str().unwrap_or("").trim();
-        let sizes = private["sizes"].as_object_mut().ok_or("잘못된 작업본입니다.")?;
-        if size.is_empty() {
-            sizes.remove(&scope);
-        } else {
-            let n: i64 = size.parse().map_err(|_| "글자 크기는 10~96px 사이의 정수입니다.".to_string())?;
-            sizes.insert(scope, json!(n));
-        }
+        update_sizes(&mut private, request, index)?;
         self.compile_generation(&folder, meta, &mut private, None)
     }
+}
+
+fn update_sizes(private: &mut Value, request: &Value, index: usize) -> Result<Value, String> {
+    let scope = if request["all"].as_bool() == Some(true) { "all".to_string() } else { index.to_string() };
+    let size = request["size"].as_str().unwrap_or("").trim();
+    let sizes = private["sizes"].as_object_mut().ok_or("잘못된 작업본입니다.")?;
+    if size.is_empty() {
+        sizes.remove(&scope);
+    } else {
+        let n: i64 = size.parse().map_err(|_| "글자 크기는 10~96px 사이의 정수입니다.".to_string())?;
+        sizes.insert(scope, json!(n));
+    }
+    Ok(private["sizes"].clone())
 }

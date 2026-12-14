@@ -3,6 +3,7 @@ import AppKit
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     private var main: MainWindowController?
     private var opener: ImportController?
+    private var publishing: Task<Void, Never>?
     private var account: AccountSession?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -20,7 +21,7 @@ import AppKit
 
     /// One session for the app; restoring never blocks launch or alerts.
     private func startAccount(_ controller: MainWindowController) {
-        let session = AccountSession(baseURL: Settings.platformBaseURL, transport: URLSession(configuration: .ephemeral),
+        let session = AccountSession(baseURL: Settings.platformBaseURL, transport: PlatformNetwork.session(),
                                      web: SystemWebAuthenticator(), keychain: SystemKeychain())
         account = session
         session.onChange = { [weak controller] state in controller?.setAccount(state) }
@@ -32,7 +33,18 @@ import AppKit
             }
         }
         controller.hasStoredSession = { session.hasStoredSession }
-        controller.onSignOut = { Task { await session.signOut() } }
+        let network = PlatformNetwork.session()
+        controller.onPublish = { [weak self, weak controller] in
+            guard let self, let controller, self.publishing == nil else { return }
+            self.publishing = Task {
+                defer { self.publishing = nil }
+                await controller.publish(session, transport: network)
+            }
+        }
+        controller.onSignOut = { [weak self] in
+            self?.publishing?.cancel()
+            Task { await session.signOut() }
+        }
         Task { await session.restore() }
     }
 
