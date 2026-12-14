@@ -24,7 +24,9 @@ import AppKit
             self?.main?.canRestartForUpdate == true && self?.publishing == nil
         }
         #endif
+        #if !UPDATE_TEST
         startAccount(controller)
+        #endif
     }
 
     /// One session for the app; restoring never blocks launch or alerts.

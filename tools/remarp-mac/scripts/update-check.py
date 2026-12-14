@@ -49,6 +49,7 @@ print(key.publicKey.rawRepresentation.base64EncodedString())
         info.pop("CFBundleURLTypes")
         if not manual:
             info["UpdateTestMarker"] = str(marker)
+        info.update(CFBundleVersion="2", CFBundleShortVersionString="0.3.0")
         if build == 1:
             info.update(CFBundleVersion="1", CFBundleShortVersionString="0.2.0")
         plist.write_bytes(plistlib.dumps(info))
@@ -67,7 +68,9 @@ print(key.publicKey.rawRepresentation.base64EncodedString())
         input(f"Testing {app} against {url}. Quit the updated app and press Return to clean up.")
         return
 
-    for case in ("missing feed", "bad feed", "bad archive", "upgrade"):
+    expected = {"missing feed": "Code=2001", "bad feed": "Code=3002", "bad archive": "Code=4005",
+                "upgrade": "restarted"}
+    for case, message in expected.items():
         print(case, flush=True)
         prepare(1)
         marker.unlink(missing_ok=True)
@@ -82,7 +85,8 @@ print(key.publicKey.rawRepresentation.base64EncodedString())
                 stream.write(b"x")
         if case == "upgrade":
             os.truncate(archive, archive.stat().st_size - 1)
-        with subprocess.Popen([app / "Contents/MacOS/remarp"]) as process:
+        env = dict(os.environ, REMARP_LIBRARY=str(work / "forbidden"))
+        with subprocess.Popen([app / "Contents/MacOS/remarp"], env=env) as process:
             try:
                 for _ in range(120):
                     if marker.exists():
@@ -91,7 +95,10 @@ print(key.publicKey.rawRepresentation.base64EncodedString())
                 result = marker.read_text() if marker.exists() else "timeout"
                 print(result, flush=True)
                 success = case == "upgrade"
-                assert result == "restarted" if success else result.startswith("aborted:")
+                assert message in result
+                assert not (work / "forbidden").exists()
+                assert (work / "TestLibrary/launch-1").exists()
+                assert (work / "TestLibrary/launch-2").exists() == success
                 process.wait(timeout=10)
                 assert plistlib.loads(plist.read_bytes())["CFBundleVersion"] == ("2" if success else "1")
                 run("codesign", "--verify", "--deep", "--strict", app)
