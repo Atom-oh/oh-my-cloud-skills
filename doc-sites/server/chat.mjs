@@ -1,5 +1,6 @@
 export const PLUGINS = Object.freeze([
   'aws-content-plugin', 'aws-ops-plugin', 'co-agent', 'project-init', 'pr-dash', 'agent-dash',
+  'iac-diff-dash',
 ]);
 export const CHAT_LIMITS = Object.freeze({messageChars: 2000, historyEntries: 8, historyChars: 2000, plugins: 3});
 // JSON can encode each UTF-16 code unit as six ASCII bytes (\uXXXX).

@@ -1666,5 +1666,65 @@
   },
   "workflows.migrate-hooks.check": {
     "message": "미리보기를 .claude/settings.json 및 거기에 등록된 훅과 비교하세요. 작업 트리에 변경이 생겼는지 확인하세요. Codex에서 호출할 때도 대상은 Claude Code 파일이어야 합니다."
+  },
+  "learn.name.iac": {
+    "message": "IaC 변경 대시보드"
+  },
+  "learn.iac.purpose": {
+    "message": "적용하기 전에 plan이 무엇을 삭제할지 확인합니다."
+  },
+  "learn.iac.title": {
+    "message": "plan에서 가장 위험한 변경부터 읽기"
+  },
+  "learn.iac.description": {
+    "message": "Terraform plan이나 CloudFormation/CDK 변경 세트를 삭제 위험 순으로 봅니다. Claude Code에는 패널이 있고, 다른 호스트에서는 텍스트 보고서를 요청할 수 있습니다."
+  },
+  "learn.iac.prompt": {
+    "message": "iac-diff-dash로 저장한 Terraform plan이 무엇을 바꾸는지 삭제 위험 순으로 보여줘. 위험도 높은 변경을 설명하고 아무것도 적용하지 마."
+  },
+  "learn.iac.result": {
+    "message": "plan의 변경을 위험도 순으로 정리한 목록입니다. Claude Code 패널은 호스트 전용 기능이고, Codex는 읽기 전용 텍스트 절차를 제공합니다."
+  },
+  "learn.iac.check": {
+    "message": "파일 이름과 불러온 시각을 확인합니다. 모든 경고를 읽고, 위험도 높은 변경마다 의도한 변경과 맞는지 검토합니다. 적용 여부는 직접 결정합니다."
+  },
+  "learn.iac.codexPrompt": {
+    "message": "설치된 iac-diff-dash:iac-diff-status 스킬로 저장한 plan 또는 변경 세트 파일의 변경을 삭제 위험 순으로 텍스트로 알려줘. 값은 출력하지 말고 아무것도 적용하지 마."
+  },
+  "learn.iac.codexResult": {
+    "message": "읽기 전용 텍스트 보고서입니다. 요약 줄과 경고, 위험도 높음·중간 변경, 낮은 변경의 개수가 나옵니다. Codex에서 패널을 열지는 않습니다."
+  },
+  "learn.iac.codexCheck": {
+    "message": "보고서가 의도한 파일을 가리키는지 확인합니다. 필터가 실패하면 파일을 출력하지 않고 보고서가 멈춰야 합니다."
+  },
+  "learn.iac.flow.file": {
+    "message": "저장한 plan"
+  },
+  "learn.iac.flow.rows": {
+    "message": "변경되는 리소스"
+  },
+  "learn.iac.flow.risk": {
+    "message": "삭제 위험"
+  },
+  "learn.iac.flow.decide": {
+    "message": "직접 결정"
+  },
+  "workflows.iac-diff-status.output": {
+    "message": "위험도별 plan 변경"
+  },
+  "workflows.iac-diff-status.title": {
+    "message": "적용 전에 plan 검토하기"
+  },
+  "workflows.iac-diff-status.summary": {
+    "message": "값을 출력하지 않고 Terraform plan이나 변경 세트를 삭제 위험 순으로 정리합니다."
+  },
+  "workflows.iac-diff-status.prompt": {
+    "message": "iac-diff-dash로 저장한 plan이 무엇을 바꾸는지 삭제 위험 순으로 보여줘. 위험도 높은 변경을 하나씩 설명하고 아무것도 적용하지 마."
+  },
+  "workflows.iac-diff-status.result": {
+    "message": "plan 변경을 보여 주는 Claude Code 패널 또는 호스트에 맞는 텍스트 보고서입니다."
+  },
+  "workflows.iac-diff-status.check": {
+    "message": "파일 이름과 모든 경고를 확인합니다. 보고서는 참고용이며 적용은 사람이나 CI가 결정합니다."
   }
 }

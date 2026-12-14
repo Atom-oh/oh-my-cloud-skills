@@ -517,4 +517,17 @@ export const workflows: Workflow[] = [
     check: translate({id: "workflows.agent-status.check", message: "Confirm the selected host. Codex reads roster/task files and does not report live waits or delegation history."}),
     guide: "/docs/agent-dash/overview",
   },
+  {
+    id: "iac-diff-status",
+    plugin: "iac-diff-dash",
+    skill: "iac-diff-status",
+    icon: "cloud",
+    output: translate({id: "workflows.iac-diff-status.output", message: "Plan changes by risk"}),
+    title: translate({id: "workflows.iac-diff-status.title", message: "Review a plan before applying it"}),
+    summary: translate({id: "workflows.iac-diff-status.summary", message: "Rank a Terraform plan or change set by destroy risk without printing its values."}),
+    prompt: translate({id: "workflows.iac-diff-status.prompt", message: "Use iac-diff-dash to show what my saved plan would change, ranked by destroy risk. Explain each high-risk change and do not apply anything."}),
+    result: translate({id: "workflows.iac-diff-status.result", message: "A Claude Code pane or a host-appropriate text report of the plan’s changes."}),
+    check: translate({id: "workflows.iac-diff-status.check", message: "Check the file name and every warning. The report is informational; applying stays a human or CI decision."}),
+    guide: "/docs/iac-diff-dash/overview",
+  },
 ];
