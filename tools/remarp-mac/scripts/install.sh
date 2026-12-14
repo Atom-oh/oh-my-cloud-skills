@@ -73,10 +73,10 @@ ditto -x -k "$work/$asset" "$work/unpacked"
 case "$tag" in
   remarp-v0.[012].*) ;;
   *)
+    [[ "$team_id" =~ ^[A-Z0-9]{10}$ ]] || fail "Missing Remarp Developer ID team pin."
     app="$work/unpacked/remarp.app"
     codesign --verify --deep --strict -R='identifier "studio.reactive.presenter" and anchor apple generic' "$app" \
       || fail "Invalid Remarp signature."
-    [[ "$team_id" =~ ^[A-Z0-9]{10}$ ]] || fail "Missing Remarp Developer ID team pin."
     codesign --verify -R="certificate leaf[subject.OU] = \"$team_id\"" "$app" \
       || fail "Unexpected Remarp signing team."
     spctl --assess --type execute "$app" || fail "Gatekeeper rejected Remarp."

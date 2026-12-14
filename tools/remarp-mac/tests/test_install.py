@@ -100,7 +100,9 @@ class Install(unittest.TestCase):
         self.publish(self.release("remarp-v0.3.0", "0.3.0"))
         result = self.run_install()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Invalid Remarp signature", result.stderr)
+        expected = ("Missing Remarp Developer ID team pin" if 'team_id=""' in SCRIPT.read_text()
+                    else "Invalid Remarp signature")
+        self.assertIn(expected, result.stderr)
         self.assertIsNone(self.installed_version())
 
     def test_release_without_checksums_is_refused(self):

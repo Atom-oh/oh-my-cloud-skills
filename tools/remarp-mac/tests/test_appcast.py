@@ -38,6 +38,19 @@ class AppcastTest(unittest.TestCase):
                     appcast.sign(self.directory, self.tag)
                 command.assert_not_called()
 
+    def test_requires_both_versions_to_increase(self):
+        def command(args, check):
+            if args[0] == "gh":
+                (Path(args[-1]) / "appcast.xml").write_text(
+                    "<sparkle:version>3</sparkle:version>"
+                    "<sparkle:shortVersionString>0.4.0</sparkle:shortVersionString>")
+
+        with patch.object(appcast.subprocess, "run", side_effect=command):
+            appcast.check_increase("0.10.0", "4")
+            for version, build in [("0.4.0", "4"), ("0.3.1", "5"), ("0.5.0", "3")]:
+                with self.subTest(version=version, build=build), self.assertRaises(ValueError):
+                    appcast.check_increase(version, build)
+
     def test_only_accepts_matching_published_stable_zip(self):
         self.archive.write_bytes(b"release")
         digest = "sha256:" + hashlib.sha256(b"release").hexdigest()

@@ -26,6 +26,29 @@ def check_published(tag, archive):
         raise ValueError("Published ZIP differs from the finalized local archive")
 
 
+def check_increase(version, build):
+    # The first updater-enabled distribution follows the ad hoc 0.2.0 (1) ZIP.
+    if (version, build) == ("0.3.0", "2"):
+        tags = subprocess.check_output(["gh", "api", "--paginate",
+                                        "repos/Atom-oh/oh-my-cloud-skills/releases?per_page=100",
+                                        "--jq", ".[].tag_name"], text=True)
+        if "remarp-stable" not in tags.splitlines():
+            return
+    with tempfile.TemporaryDirectory() as tmp:
+        feed = Path(tmp) / "appcast.xml"
+        subprocess.run(["gh", "release", "download", "remarp-stable", "--repo",
+                        "Atom-oh/oh-my-cloud-skills", "--pattern", feed.name, "--dir", tmp], check=True)
+        subprocess.run([SIGN, "--account", "remarp", "--verify", feed], check=True)
+        previous = feed.read_text()
+    # Read the two fields emitted by this signer without resolving external XML entities.
+    builds = re.findall(r"<sparkle:version>([0-9]+)</sparkle:version>", previous)
+    versions = re.findall(r"<sparkle:shortVersionString>([0-9]+\.[0-9]+\.[0-9]+)</sparkle:shortVersionString>", previous)
+    if len(builds) != 1 or len(versions) != 1:
+        raise ValueError("Expected one signed Remarp feed item")
+    if int(build) <= int(builds[0]) or tuple(map(int, version.split("."))) <= tuple(map(int, versions[0].split("."))):
+        raise ValueError("Both build and marketing version must increase")
+
+
 def sign(directory, tag, *, test_url=None, test_key=None):
     archive = directory / ASSET
     with zipfile.ZipFile(archive) as z:
@@ -58,6 +81,7 @@ def sign(directory, tag, *, test_url=None, test_key=None):
         public = subprocess.check_output([SIGN.parent / "generate_keys", "--account", "remarp", "-p"], text=True)
         if info.get("SUPublicEDKey") != public.strip():
             raise ValueError("Sparkle key mismatch")
+        check_increase(version, build)
         signer = [SIGN, "--account", "remarp"]
         base = f"{ROOT}/{tag}"
     signature = subprocess.check_output([*signer, "-p", archive], text=True).strip()

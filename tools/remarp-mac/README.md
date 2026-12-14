@@ -193,7 +193,8 @@ skipped), checks `remarp-macos-arm64.zip` against the release's `SHA256SUMS`, an
 `remarp.app` in `/Applications` (or `~/Applications` when `/Applications` is not writable).
 The 0.2.0 ZIP is ad hoc signed and has no updater. Quit it and run the installer once after the
 first notarized 0.3.0 release. For 0.3.0 onward the installer checks the bundle identifier,
-code signature, Gatekeeper assessment and version before replacing the installed copy. `REMARP_VERSION=0.2.0` installs a specific release and `REMARP_DEST`
+code signature, Gatekeeper assessment and version before replacing the installed copy.
+`REMARP_VERSION=0.2.0` installs a specific release and `REMARP_DEST`
 another folder. Opening Markdown decks needs `python3` (Xcode Command Line Tools or Homebrew);
 built HTML decks and URLs open without it.
 
@@ -227,7 +228,8 @@ simulating 0.2.0 (1) → 0.3.0 (2). The original 0.2.0 binary requires the manua
 Use `--manual` for menu testing. Keep the terminal open, import a test deck, edit and present,
 check the disabled menu, save and stop, install and verify About after restart. Quit before
 pressing Return. The test app uses a separate bundle ID, temporary sibling library and disabled
-account initialization. The test library is removed on cleanup.
+account initialization. The test library is removed on cleanup. Sparkle preferences stay in the
+`studio.reactive.presenter.test` defaults domain between runs.
 
 ## Stable release procedure
 
@@ -247,7 +249,7 @@ account initialization. The test library is removed on cleanup.
 3. On the release Mac, check out that tag and download its trusted `remarp-release` workflow
    artifact into an empty `build/release/`. Set `REMARP_IDENTITY` to the certificate display name
    starting with `Developer ID Application: `. Run `bash scripts/finalize-release.sh remarp-vX.Y.Z`.
-   This verifies checksums, signs with hardened runtime, submits for notarization, staples and
+   This verifies checksums, signs Sparkle helpers, framework and app inside out with hardened runtime, submits for notarization, staples and
    verifies the result, then repacks and recomputes checksums. Replace the draft ZIP and
    SHA256SUMS together, retain the VSIX, verify the staged assets and edit the draft notes.
 4. After approval, publish the stable release. Run `python3 -B scripts/appcast.py remarp-vX.Y.Z`
