@@ -35,6 +35,7 @@ Check the [marketplace changelog](https://github.com/Atom-oh/oh-my-cloud-skills/
 | [aws-ops-plugin](/docs/aws-ops-plugin/overview) | Diagnose AWS and EKS incidents across compute, networking, identity, observability, storage, databases, analytics, and cost. |
 | [pr-dash](/docs/pr-dash/overview) | Watch a pull request's CI checks and AI review in a Claude Code pane, or as text in Codex. |
 | [agent-dash](/docs/agent-dash/overview) | See which agents are working, who delegated to whom and who is waiting, in a Claude Code pane, or as a roster in Codex. |
+| [iac-diff-dash](/docs/iac-diff-dash/overview) | See what a Terraform plan or CloudFormation/CDK change set would change, ranked by destroy risk, in a Claude Code pane, or as text in Codex. |
 
 <span id="quick-install" />
 

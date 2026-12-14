@@ -19,6 +19,12 @@ const sidebars: SidebarsConfig = {
     'agent-dash/skills/agent-status',
   ],
 
+  iacDiffDash: [
+    'iac-diff-dash/overview',
+    'iac-diff-dash/installation',
+    'iac-diff-dash/skills/iac-diff-status',
+  ],
+
   awsContent: [
     'aws-content-plugin/overview',
     'aws-content-plugin/usage-guide',

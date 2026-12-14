@@ -50,5 +50,9 @@
   "item.label.agent-dash": {
     "message": "agent-dash",
     "description": "Navbar item with label agent-dash"
+  },
+  "item.label.iac-diff-dash": {
+    "message": "iac-diff-dash",
+    "description": "Navbar item with label iac-diff-dash"
   }
 }
