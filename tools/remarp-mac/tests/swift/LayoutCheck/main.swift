@@ -119,7 +119,8 @@ MainActor.assumeIsolated {
     readOnly.editable = false
     let inspector = InspectorViewController()
     inspector.load(EditBuffer(deck: readOnly, index: 0), editable: false)
-    check(!inspector.saveButton.isEnabled && !inspector.suggestButton.isEnabled, "Save and Suggest are off for a presentation-only deck")
+    check(!inspector.saveButton.isEnabled && !inspector.suggestButton.isEnabled && !inspector.animateButton.isEnabled,
+          "Save, Suggest and Animate are off for a presentation-only deck")
     check(!inspector.source.isEditable && !inspector.notes.isEditable, "its text is read-only")
     let viewer = MainWindowController()
     viewer.show(readOnly)
@@ -159,7 +160,8 @@ MainActor.assumeIsolated {
     writer.revertEdits()
     writer.suggesting = true
     writer.showSlide(0)
-    check(!writer.inspector.suggestButton.isEnabled, "Suggest stays off while a suggestion is running")
+    check(!writer.inspector.suggestButton.isEnabled && !writer.inspector.animateButton.isEnabled,
+          "Suggest and Animate stay off while a suggestion is running")
     writer.suggesting = false
 
     // (5) An invalid text size can be discarded, so quitting is never blocked.

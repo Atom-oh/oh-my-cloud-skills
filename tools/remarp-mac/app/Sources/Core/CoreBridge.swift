@@ -11,7 +11,8 @@ enum CoreError: LocalizedError {
 /// long build never blocks the main thread.
 enum CoreBridge {
     private static let queue = DispatchQueue(label: "remarp.core", qos: .userInitiated)
-    /// AI CLI calls can take minutes; they run beside the library calls, not in front of them.
+    /// AI CLI calls (`agent`, `animate`) can take minutes; they run beside the library calls,
+    /// not in front of them.
     private static let agentQueue = DispatchQueue(label: "remarp.core.agents", qos: .userInitiated, attributes: .concurrent)
 
     static func call(_ op: String, _ args: [String: Any]) async throws -> Any {
@@ -20,7 +21,7 @@ enum CoreBridge {
         let body = try JSONSerialization.data(withJSONObject: request)
         let text = String(decoding: body, as: UTF8.self)
         return try await withCheckedThrowingContinuation { continuation in
-            (op == "agent" ? agentQueue : queue).async {
+            (op == "agent" || op == "animate" ? agentQueue : queue).async {
                 guard let raw = remarp_call(text) else {
                     continuation.resume(throwing: CoreError.failed("코어가 응답하지 않았습니다.")); return
                 }

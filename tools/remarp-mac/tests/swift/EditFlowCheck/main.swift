@@ -58,6 +58,57 @@ MainActor.assumeIsolated {
         check(waited < 1, "ping answers during an AI call (\(String(format: "%.2f", waited)) s)")
         check((await slow.value) as? String == "changed", "the AI call still finishes")
 
+        // (5) An animation request: the reply's body and notes come apart, are reviewed one after
+        // the other and saved. The fake CLI leaves a marker so (6) can tell it did not run.
+        let fake = FileManager.default.temporaryDirectory.appendingPathComponent("animate-cli-\(UUID().uuidString)")
+        let ran = URL(fileURLWithPath: fake.path + ".ran")
+        try? "#!/bin/sh\ntouch \"$0.ran\"\ncat >/dev/null\nprintf '## 제목\\n\\n- a {.click}\\n\\n:::notes\\n하나↓\\n:::\\n'\n"
+            .write(to: fake, atomically: true, encoding: .utf8)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fake.path)
+        UserDefaults.standard.set(fake.path, forKey: "ClaudePath")
+        asked.removeAll()
+        Dialogs.animationAnswer = AnimationRequest(technique: "fragments", label: "순차 공개", instruction: "단계로", handoff: false)
+        Dialogs.answer = { title in
+            asked.append(title)
+            return ["애니메이션으로 표현", "수정 제안 검토", "노트 검토 (↓ 단계 표시)"].contains(title)
+        }
+        await main.animate(with: "Claude")?.value
+        let animated = main.deck?.slides[0]
+        check(animated?.notes == "하나↓", "the revised notes are saved (\(animated?.notes ?? "nil"))")
+        check(animated?.body.contains("{.click}") == true && animated?.body.contains(":::notes") == false,
+              "the body is saved without a notes block")
+        check(asked.contains("노트 검토 (↓ 단계 표시)"), "the notes are reviewed on their own (\(asked))")
+
+        // (6) Handing the slide to Claude Code copies a request naming the original file and asks no CLI.
+        try? FileManager.default.removeItem(at: ran)
+        let board = NSPasteboard(name: NSPasteboard.Name("remarp-check-\(UUID().uuidString)"))
+        main.pasteboard = board
+        Dialogs.animationAnswer = AnimationRequest(technique: "line-art", label: "라인 아트 장면", instruction: "흐름을 단계로", handoff: true)
+        Dialogs.answer = { title in asked.append(title); return ["애니메이션으로 표현", "Claude Code에 붙여 넣으세요"].contains(title) }
+        await main.animate(with: "Claude")?.value
+        let copied = board.string(forType: .string) ?? ""
+        let origin = main.deck?.origin ?? ""
+        check(!origin.isEmpty && copied.contains(origin) && copied.contains("<!-- issue: 애니메이션(라인 아트 장면): 흐름을 단계로 -->"),
+              "the hand-off names the original and carries the issue line (\(copied))")
+        check(!FileManager.default.fileExists(atPath: ran.path), "the hand-off runs no CLI")
+        board.releaseGlobally()
+        Dialogs.answer = { title in asked.append(title); return false }
+
+        // (7) A slow animation request also runs beside other core calls. Its prompt carries a
+        // contract, so this CLI reads stdin before it sleeps.
+        let slowCLI = FileManager.default.temporaryDirectory.appendingPathComponent("slow-animate-\(UUID().uuidString)")
+        try? "#!/bin/sh\ncat >/dev/null\nsleep 3\necho changed\n".write(to: slowCLI, atomically: true, encoding: .utf8)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: slowCLI.path)
+        let slowAnimate = Task { try? await CoreBridge.call("animate", [
+            "provider": "Claude", "executable": slowCLI.path, "model": "", "technique": "fragments",
+            "instruction": "x", "body": "## T", "notes": "", "index": 0]) }
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        let pinged = Date()
+        _ = try? await CoreBridge.call("ping", [:])
+        let pingWait = Date().timeIntervalSince(pinged)
+        check(pingWait < 1, "ping answers during an animation request (\(String(format: "%.2f", pingWait)) s)")
+        check(((await slowAnimate.value) as? [String: Any])?["body"] as? String == "changed", "the animation request still finishes")
+
         print(failures == 0 ? "PASS" : "FAILED \(failures)")
         exit(failures == 0 ? 0 : 1)
     }

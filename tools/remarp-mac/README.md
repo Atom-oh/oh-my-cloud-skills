@@ -52,7 +52,12 @@ Select a slide and open the inspector (Edit, ⌥⌘I) to change its source, its 
 and the body text size for the slide or the whole deck. ⌘S saves; changing slides, importing
 or quitting saves first. The inspector also asks a Claude, Codex or Kiro CLI for a revision of
 the body or the notes and shows it for review before applying it. Set each CLI's absolute path
-and model under remarp ▸ AI 설정. Decks opened from HTML without a source cannot be edited.
+and model under remarp ▸ AI 설정. 애니메이션… picks a technique (reveal order, canvas steps, a
+line-art scene, a sketch diagram, a SMIL flow, or the CLI's choice) and sends the CLI that
+technique's authoring rules from the plugin references; it shows the new body and any revised
+notes, with their `↓` marks, for review one after the other. Claude Code로 넘기기 in the same
+dialog copies a request for `/slide-fix` that names the original file, because edits made in
+the app stay in its working copy. Decks opened from HTML without a source cannot be edited.
 
 Speaker notes can also be edited in place: **노트 편집** in the notes pane under the stage and in
 the presenter window (⌘↩ saves, Esc cancels; keys typed there do not move the slides). A deck
