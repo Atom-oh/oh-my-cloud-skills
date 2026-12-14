@@ -15,6 +15,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      # The compiler parses nested front matter with PyYAML; tests run it from the checkout, so the
+      # runner needs the same pinned version the app bundle vendors (scripts/build.sh).
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install pyyaml==6.0.3
       - run: python3 -B -m unittest discover -s tests -v
         working-directory: tools/remarp-mac
       - run: cargo test --manifest-path core/Cargo.toml
