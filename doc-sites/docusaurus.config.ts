@@ -14,6 +14,9 @@ const config: Config = {
   },
 
   url: 'https://skills.atomai.click',
+  scripts: [
+    {src: 'https://www.atomai.click/assets/rum.js', defer: true, referrerpolicy: 'no-referrer'},
+  ],
   baseUrl,
 
   organizationName: 'Atom-oh',
