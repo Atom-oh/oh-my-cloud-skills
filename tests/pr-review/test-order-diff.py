@@ -40,20 +40,24 @@ class OrderDiffTests(unittest.TestCase):
         fw = "plugins/aws-content-plugin/skills/reactive-presentation/framework"
         diff = "".join(chunk(p) for p in [
             f"{fw}/4.0/remarp.js", f"{fw}/src/slide-framework.js", f"{fw}/4.1/theme.css", f"{fw}/12.3/theme.css",
-            f"{fw}/4.0x/a.js", f"{fw}/4/a.js", "plugins/x/skills/other/framework/4.0/a.js"])
+            f"{fw}/4.0x/a.js", f"{fw}/4/a.js", "plugins/x/skills/other/framework/4.0/a.js",
+            "plugins/x/skills/reactive-presentation/framework/4.0/a.js"])
         code, out, err = order(diff)
         self.assertEqual(code, 0)
         self.assertEqual(paths(out), [
             f"{fw}/src/slide-framework.js", f"{fw}/4.1/theme.css", f"{fw}/12.3/theme.css", f"{fw}/4.0x/a.js",
-            f"{fw}/4/a.js", "plugins/x/skills/other/framework/4.0/a.js", f"{fw}/4.0/remarp.js"])
+            f"{fw}/4/a.js", "plugins/x/skills/other/framework/4.0/a.js",
+            "plugins/x/skills/reactive-presentation/framework/4.0/a.js", f"{fw}/4.0/remarp.js"])
         self.assertIn("generated 1 files", err)
 
     def test_the_generated_framework_version_is_the_one_the_validation_job_checks(self):
-        build = (ROOT / "plugins/aws-content-plugin/skills/reactive-presentation/scripts/build_framework.py").read_text()
+        skill = "plugins/aws-content-plugin/skills/reactive-presentation"
+        build = (ROOT / skill / "scripts/build_framework.py").read_text()
         default = re.search(r'add_argument\("--version", default="([^"]+)"\)', build)
         self.assertIsNotNone(default)
+        self.assertIn('FW = RP / "framework"', build)
         order_diff = SCRIPT.read_text()
-        self.assertIn(f'BUILT_FRAMEWORK = "{default.group(1)}"', order_diff)
+        self.assertIn(f'BUILT_FRAMEWORK = "{skill}/framework/{default.group(1)}/"', order_diff)
         workflow = (ROOT / ".github/workflows/codex-validation.yml").read_text()
         self.assertIn("reactive-presentation/scripts/build_framework.py --check\n", workflow)
 

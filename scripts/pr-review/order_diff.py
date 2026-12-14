@@ -11,9 +11,9 @@ input order inside each class:
   0 maintained source, tests, scripts, configuration (everything else)
   1 documentation: docs/, doc-sites/, results/, CHANGELOG.md, README.md
   2 generated copies: packages/, plugins/<name>/.codex-plugin/, and the built Remarp framework
-    plugins/<name>/skills/reactive-presentation/framework/<BUILT_FRAMEWORK>/, which
-    codex-validation.yml checks with build_framework.py --check. Only the version that check builds
-    is a generated copy; any other framework/<version>/ directory is reviewed.
+    BUILT_FRAMEWORK, which codex-validation.yml checks with build_framework.py --check. Only the
+    directory that check builds is a generated copy; another version, or the same path under another
+    plugin, is reviewed.
 
 Nothing is dropped or edited. Text before the first `diff --git` line stays first. A file is classified
 by its new path. The chunk counts and line counts per class go to stderr. The diff is data: it is read
@@ -30,11 +30,10 @@ HEADER = re.compile(r'^diff --git (?:"a/(?:[^"\\]|\\.)*"|a/.+?) (?:"b/((?:[^"\\]
 LINES = re.compile(r"[^\n]*\n|[^\n]+")
 DOCS_DIRS = ("docs/", "doc-sites/", "results/")
 DOCS_FILES = ("CHANGELOG.md", "README.md")
-# The --version default of build_framework.py, the only version its --check verifies.
-BUILT_FRAMEWORK = "4.0"
+# The one directory build_framework.py --check verifies: its own framework/ at its --version default.
+BUILT_FRAMEWORK = "plugins/aws-content-plugin/skills/reactive-presentation/framework/4.0/"
 GENERATED = (re.compile(r"^packages/"), re.compile(r"^plugins/[^/]+/\.codex-plugin/"),
-             re.compile(r"^plugins/[^/]+/skills/reactive-presentation/framework/"
-                        + re.escape(BUILT_FRAMEWORK) + "/"))
+             re.compile("^" + re.escape(BUILT_FRAMEWORK)))
 NAMES = ("maintained", "documentation", "generated")
 
 
