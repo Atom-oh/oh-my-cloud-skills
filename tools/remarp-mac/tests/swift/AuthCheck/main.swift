@@ -1,0 +1,573 @@
+// Sign-in core (PKCE, authorize URL, callback, claims, base URL) and the account session (fakes only).
+// Run by scripts/auth-check.sh (no window, no network, no real Keychain).
+import AppKit
+import AuthenticationServices
+import Foundation
+
+var failures = 0
+func check(_ ok: Bool, _ what: String) {
+    print(ok ? "ok  " : "FAIL", what)
+    if !ok { failures += 1 }
+}
+func throwsError(_ expected: AuthError, _ body: () throws -> Any) -> Bool {
+    do { _ = try body(); return false } catch let error as AuthError { return error == expected } catch { return false }
+}
+func base64url(_ data: Data) -> String {
+    data.base64EncodedString().replacingOccurrences(of: "+", with: "-")
+        .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+}
+
+// PKCE (RFC 7636 appendix B vector)
+check(PKCE.challenge(for: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk") == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+      "the S256 challenge matches the RFC 7636 vector")
+let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+let v1 = PKCE.verifier(), v2 = PKCE.verifier()
+check((43...128).contains(v1.count) && v1.unicodeScalars.allSatisfy { unreserved.contains($0) },
+      "a verifier is 43-128 unreserved characters (\(v1.count))")
+check(v1 != v2, "two verifiers differ")
+
+// Authorize URL
+let config = PlatformConfig(region: "ap-northeast-2", userPoolId: "ap-northeast-2_abc", clientId: "client123",
+                            authDomain: "pfx.auth.ap-northeast-2.amazoncognito.com", apiVersion: 1)
+let request = AuthRequest(state: "s1", verifier: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk")
+let authorize = try! request.authorizeURL(config)
+let parts = URLComponents(url: authorize, resolvingAgainstBaseURL: false)
+let items = Dictionary(uniqueKeysWithValues: (parts?.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+check(parts?.scheme == "https" && parts?.host == config.authDomain && parts?.path == "/oauth2/authorize",
+      "the authorize URL points at the Cognito hosted UI (\(authorize.host ?? "-")\(authorize.path))")
+check(items == ["response_type": "code", "client_id": "client123", "redirect_uri": "remarp://auth/callback",
+                "scope": "openid email profile", "state": "s1",
+                "code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM", "code_challenge_method": "S256"]
+      && parts?.queryItems?.count == 7, "the authorize query has exactly the seven parameters")
+check(authorize.absoluteString.contains("redirect_uri=remarp%3A%2F%2Fauth%2Fcallback")
+      && authorize.absoluteString.contains("scope=openid%20email%20profile"),
+      "redirect_uri and scope are percent-encoded")
+for bad in ["evil.com/x", "a@b.com", "host#x", "host?x", "", "https://host", "host:8080", "a..b", "-a.com", "a b.com", "é.com"] {
+    let hostile = PlatformConfig(region: "r", userPoolId: "p", clientId: "c", authDomain: bad, apiVersion: 1)
+    check(throwsError(.malformed) { try request.authorizeURL(hostile) } && throwsError(.malformed) { try hostile.endpoint("/oauth2/token") },
+          "authDomain \"\(bad)\" is malformed")
+}
+check((try? config.endpoint("/oauth2/token"))?.absoluteString == "https://pfx.auth.ap-northeast-2.amazoncognito.com/oauth2/token",
+      "endpoint builds a token URL on the validated host")
+check(AuthRequest().state != AuthRequest().state && !AuthRequest().state.isEmpty, "a fresh request has a random state")
+
+// Callback
+func callback(_ query: String) -> URL { URL(string: "remarp://auth/callback" + query)! }
+check((try? parseCallback(callback("?code=abc&state=s1"), expectedState: "s1")) == "abc", "a matching callback returns the code")
+check(throwsError(.stateMismatch) { try parseCallback(callback("?code=abc&state=s2"), expectedState: "s1") },
+      "a different state is rejected")
+check(throwsError(.stateMismatch) { try parseCallback(callback("?code=abc"), expectedState: "s1") },
+      "a missing state is rejected")
+check(throwsError(.denied("access_denied")) { try parseCallback(callback("?error=access_denied&state=s1"), expectedState: "s1") },
+      "error=access_denied is reported as denied")
+check(throwsError(.denied("access_denied")) { try parseCallback(callback("?error=access_denied&code=abc&state=s1"), expectedState: "s1") },
+      "an error wins over a code")
+check(throwsError(.malformed) { try parseCallback(callback("?state=s1"), expectedState: "s1") }, "a missing code is malformed")
+check(throwsError(.malformed) { try parseCallback(callback("?code=&state=s1"), expectedState: "s1") }, "an empty code is malformed")
+check(throwsError(.malformed) { try parseCallback(URL(string: "remarp://auth/signout?code=abc&state=s1")!, expectedState: "s1") },
+      "another remarp:// path is malformed")
+check(throwsError(.malformed) { try parseCallback(URL(string: "https://example.com/callback?code=abc&state=s1")!, expectedState: "s1") },
+      "another scheme is malformed")
+
+// Tokens and claims
+let tokenJSON = #"{"id_token":"i","access_token":"a","refresh_token":"r","expires_in":3600,"token_type":"Bearer"}"#
+let tokens = try? JSONDecoder().decode(TokenSet.self, from: Data(tokenJSON.utf8))
+check(tokens?.idToken == "i" && tokens?.accessToken == "a" && tokens?.refreshToken == "r" && tokens?.expiresIn == 3600,
+      "a token response decodes from snake_case")
+let refreshed = try? JSONDecoder().decode(TokenSet.self, from: Data(#"{"id_token":"i","access_token":"a","expires_in":60}"#.utf8))
+check(refreshed != nil && refreshed?.refreshToken == nil, "a refresh response without a refresh token decodes")
+
+func jwt(_ payload: [String: Any]) -> String {
+    let header = base64url(Data(#"{"alg":"RS256","kid":"k"}"#.utf8))
+    let body = base64url(try! JSONSerialization.data(withJSONObject: payload))
+    return "\(header).\(body).c2ln"
+}
+let claims = try? decodeIdClaims(jwt(["sub": "u-1", "name": "Owner", "email": "owner@example.com",
+                                      "cognito:groups": ["admins"], "exp": 1_900_000_000]))
+check(claims?.sub == "u-1" && claims?.name == "Owner" && claims?.email == "owner@example.com", "claims carry sub, name and email")
+check(claims?.groups == ["admins"] && claims?.exp == Date(timeIntervalSince1970: 1_900_000_000), "claims carry groups and exp")
+let noGroups = try? decodeIdClaims(jwt(["sub": "u-2", "name": "N", "email": "owner@example.com", "exp": 1_900_000_000]))
+check(noGroups?.groups == [], "no cognito:groups means no groups")
+// Payload lengths of every padding residue (base64url drops the "=").
+for pad in 0..<3 {
+    let name = String(repeating: "x", count: 10 + pad)
+    let token = jwt(["sub": "u", "name": name, "email": "owner@example.com", "exp": 1])
+    check(!token.contains("=") && (try? decodeIdClaims(token))?.name == name, "an unpadded payload decodes (case \(pad))")
+}
+check(throwsError(.malformed) { try decodeIdClaims("only.two") }, "a token with two segments is malformed")
+check(throwsError(.malformed) { try decodeIdClaims("a.!!!.c") }, "a payload that is not base64url is malformed")
+check(throwsError(.malformed) { try decodeIdClaims("a.\(base64url(Data([0xff, 0xfe, 0xfd]))).c") }, "a non-UTF-8 payload is malformed")
+check(throwsError(.malformed) { try decodeIdClaims("a.\(base64url(Data("[1]".utf8))).c") }, "a payload that is not an object is malformed")
+check(throwsError(.malformed) { try decodeIdClaims(jwt(["name": "N", "exp": 1])) }, "a payload without sub is malformed")
+
+// Base URL
+let saved = UserDefaults.standard.object(forKey: "platformBaseURL")
+UserDefaults.standard.removeObject(forKey: "platformBaseURL")
+check(Settings.platformBaseURL.absoluteString == "https://presentation.atomai.click", "the default base URL is the platform")
+let good = URL(string: "https://d111.cloudfront.net")!
+check((try? Settings.setPlatformBaseURL(good)) != nil && Settings.platformBaseURL == good, "an https base URL is stored")
+check(throwsError(.insecureBaseURL) { try Settings.setPlatformBaseURL(URL(string: "http://example.com")!) }
+      && Settings.platformBaseURL == good, "http://example.com throws and keeps the old value")
+check(throwsError(.insecureBaseURL) { try Settings.setPlatformBaseURL(URL(string: "ftp://example.com")!) }
+      && throwsError(.insecureBaseURL) { try Settings.setPlatformBaseURL(URL(string: "http://localhost.evil.com")!) }
+      && Settings.platformBaseURL == good, "other schemes and look-alike hosts throw")
+check((try? Settings.setPlatformBaseURL(URL(string: "http://localhost:8080")!)) != nil
+      && (try? Settings.setPlatformBaseURL(URL(string: "http://127.0.0.1:9000")!)) != nil
+      && Settings.platformBaseURL.absoluteString == "http://127.0.0.1:9000", "http on localhost and 127.0.0.1 is allowed")
+UserDefaults.standard.set("http://example.com", forKey: "platformBaseURL")
+check(Settings.platformBaseURL.absoluteString == "https://presentation.atomai.click", "a stored non-https value is ignored on read")
+
+// Account session, driven through fake transport / web authenticator / Keychain
+final class FakeKeychain: KeychainStoring {
+    var items: [String: String] = [:]
+    func load(host: String) -> String? { items[host] }
+    func save(_ refreshToken: String, host: String) throws { items[host] = refreshToken }
+    func delete(host: String) { items[host] = nil }
+}
+
+struct Unreachable: Error {}
+
+final class FakeTransport: HTTPTransport {
+    var requests: [URLRequest] = []
+    var handler: (URLRequest) throws -> (Int, Data) = { _ in throw Unreachable() }
+    var holdWhen: ((URLRequest) -> Bool)?
+    var pending: CheckedContinuation<Void, Never>?
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        requests.append(request)
+        if holdWhen?(request) == true { await withCheckedContinuation { pending = $0 } }
+        let (status, body) = try handler(request)
+        return (body, HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+    }
+    func requests(to path: String) -> [URLRequest] { requests.filter { $0.url?.path == path } }
+}
+
+@MainActor
+final class FakeWeb: WebAuthenticator {
+    var calls: [(url: URL, scheme: String)] = []
+    var respond: (URL) throws -> URL = { _ in throw Unreachable() }
+    var holdNext = false
+    var pending: CheckedContinuation<Void, Never>?
+    func authenticate(url: URL, callbackScheme: String) async throws -> URL {
+        calls.append((url, callbackScheme))
+        if holdNext {
+            holdNext = false
+            await withCheckedContinuation { pending = $0 }
+        }
+        return try respond(url)
+    }
+}
+
+func formFields(_ request: URLRequest) -> [String: String] {
+    let text = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
+    var fields: [String: String] = [:]
+    for pair in text.split(separator: "&") {
+        let kv = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+        if kv.count == 2 { fields[String(kv[0])] = String(kv[1]).removingPercentEncoding ?? "" }
+    }
+    return fields
+}
+
+let platformConfigJSON = Data(#"{"region":"ap-northeast-2","userPoolId":"p","clientId":"client123","authDomain":"pfx.auth.ap-northeast-2.amazoncognito.com","apiVersion":1}"#.utf8)
+let sessionBase = URL(string: "https://platform.example.com")!
+let sessionHost = "platform.example.com"
+
+func tokenResponse(name: String = "Owner", exp: TimeInterval, refresh: String? = nil) -> Data {
+    var object: [String: Any] = ["id_token": jwt(["sub": "u-1", "name": name, "email": "owner@example.com", "exp": exp]),
+                                 "access_token": "access", "expires_in": 3600, "token_type": "Bearer"]
+    if let refresh { object["refresh_token"] = refresh }
+    return try! JSONSerialization.data(withJSONObject: object)
+}
+@MainActor
+func makeSession(_ transport: FakeTransport, _ web: FakeWeb, _ keychain: FakeKeychain) -> AccountSession {
+    AccountSession(baseURL: sessionBase, transport: transport, web: web, keychain: keychain)
+}
+
+/// Serves /config.json and delegates the rest.
+func platform(_ rest: @escaping (URLRequest) throws -> (Int, Data)) -> (URLRequest) throws -> (Int, Data) {
+    { request in request.url?.path == "/config.json" ? (200, platformConfigJSON) : try rest(request) }
+}
+
+@MainActor
+func approve(_ web: FakeWeb, code: String = "CODE") {
+    web.respond = { url in
+        let state = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "state" }?.value ?? ""
+        return URL(string: "remarp://auth/callback?code=\(code)&state=\(state)")!
+    }
+}
+
+@MainActor
+func waitUntil(_ condition: () -> Bool) async {
+    for _ in 0..<500 where !condition() { try? await Task.sleep(nanoseconds: 10_000_000) }
+}
+
+@MainActor
+func runSessionChecks() async {
+    let soon = Date().timeIntervalSince1970 + 240, later = Date().timeIntervalSince1970 + 600
+
+    // Sign-in happy path
+    do {
+        let transport = FakeTransport(), web = FakeWeb(), keychain = FakeKeychain()
+        approve(web)
+        transport.handler = platform { _ in (200, tokenResponse(exp: later, refresh: "refresh-1")) }
+        let session = makeSession(transport, web, keychain)
+        var seen: [String] = []
+        session.onChange = { state in
+            switch state {
+            case .signedOut: seen.append("out")
+            case .signingIn: seen.append("in-progress")
+            case .signedIn(let claims): seen.append("in:\(claims.name)")
+            }
+        }
+        var threw = false
+        do { try await session.signIn() } catch { threw = true }
+        if case .signedIn(let claims) = session.state { check(claims.name == "Owner" && !threw, "sign-in ends signed in as the fixture user") }
+        else { check(false, "sign-in ends signed in as the fixture user") }
+        check(keychain.items == [sessionHost: "refresh-1"], "sign-in saves the refresh token under the base-URL host")
+        check(seen == ["in-progress", "in:Owner"], "state changes are reported in order (\(seen))")
+        check(web.calls.count == 1 && web.calls[0].scheme == "remarp" && web.calls[0].url.host == "pfx.auth.ap-northeast-2.amazoncognito.com",
+              "the sheet opens the hosted UI with the remarp scheme")
+        let exchange = transport.requests(to: "/oauth2/token")
+        let fields = exchange.first.map(formFields) ?? [:]
+        let authorizeItems = URLComponents(url: web.calls[0].url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let challenge = authorizeItems.first { $0.name == "code_challenge" }?.value
+        check(exchange.count == 1 && exchange[0].httpMethod == "POST" && exchange[0].url?.host == "pfx.auth.ap-northeast-2.amazoncognito.com"
+              && exchange[0].value(forHTTPHeaderField: "Content-Type") == "application/x-www-form-urlencoded"
+              && exchange[0].value(forHTTPHeaderField: "Authorization") == nil, "the code exchange is a public-client form POST to the token endpoint")
+        check(fields["grant_type"] == "authorization_code" && fields["client_id"] == "client123" && fields["code"] == "CODE"
+              && fields["redirect_uri"] == "remarp://auth/callback" && fields.count == 5, "the code exchange carries exactly the five parameters")
+        check(fields["code_verifier"].map { PKCE.challenge(for: $0) } == challenge, "the exchanged verifier matches the authorize challenge")
+        check(transport.requests(to: "/config.json").count == 1, "config.json is fetched once")
+    }
+
+    // Cancelled sheet is silent
+    do {
+        let transport = FakeTransport(), web = FakeWeb(), keychain = FakeKeychain()
+        transport.handler = platform { _ in (500, Data()) }
+        web.respond = { _ in
+            throw NSError(domain: ASWebAuthenticationSessionErrorDomain, code: ASWebAuthenticationSessionError.Code.canceledLogin.rawValue)
+        }
+        let session = makeSession(transport, web, keychain)
+        var threw = false
+        do { try await session.signIn() } catch { threw = true }
+        var signedOut = false
+        if case .signedOut = session.state { signedOut = true }
+        check(!threw && signedOut, "canceledLogin returns normally and stays signed out")
+        check(transport.requests(to: "/oauth2/token").isEmpty && keychain.items.isEmpty, "canceledLogin exchanges nothing and stores nothing")
+    }
+
+    // Denied and forged callbacks never reach the token endpoint
+    do {
+        let transport = FakeTransport(), web = FakeWeb(), keychain = FakeKeychain()
+        transport.handler = platform { _ in (200, tokenResponse(exp: later, refresh: "r")) }
+        let session = makeSession(transport, web, keychain)
+        web.respond = { _ in URL(string: "remarp://auth/callback?error=access_denied")! }
+        var denied = false
+        do { try await session.signIn() } catch AuthError.denied("access_denied") { denied = true } catch {}
+        web.respond = { _ in URL(string: "remarp://auth/callback?code=CODE&state=forged")! }
+        var mismatch = false
+        do { try await session.signIn() } catch AuthError.stateMismatch { mismatch = true } catch {}
+        var signedOut = false
+        if case .signedOut = session.state { signedOut = true }
+        check(denied && mismatch && signedOut, "denied and forged-state callbacks throw and stay signed out")
+        check(transport.requests(to: "/oauth2/token").isEmpty && keychain.items.isEmpty, "rejected callbacks never exchange a code")
+    }
+
+    // Restore
+    do {
+        let transport = FakeTransport(), web = FakeWeb(), keychain = FakeKeychain()
+        keychain.items[sessionHost] = "stale"
+        transport.handler = platform { _ in (400, Data(#"{"error":"invalid_grant"}"#.utf8)) }
+        let session = makeSession(transport, web, keychain)
+        await session.restore()
+        await session.restore()
+        var signedOut = false
+        if case .signedOut = session.state { signedOut = true }
+        check(signedOut && keychain.items.isEmpty, "invalid_grant on restore deletes the Keychain item and signs out")
+        check(transport.requests(to: "/oauth2/token").count == 1, "a rejected token is not retried on the next restore")
+        check(formFields(transport.requests(to: "/oauth2/token")[0])["grant_type"] == "refresh_token"
+              && formFields(transport.requests(to: "/oauth2/token")[0])["refresh_token"] == "stale"
+              && transport.requests(to: "/oauth2/token")[0].value(forHTTPHeaderField: "Authorization") == nil,
+              "restore sends the stored refresh token without credentials")
+    }
+    do {
+        let transport = FakeTransport(), web = FakeWeb(), keychain = FakeKeychain()
+        keychain.items[sessionHost] = "refresh-1"
+        let session = makeSession(transport, web, keychain)
+        await session.restore()
+        var signedOut = false
+        if case .signedOut = session.state { signedOut = true }
+        check(signedOut && keychain.items[sessionHost] == "refresh-1", "restore without a network stays signed out and keeps the Keychain item")
+        transport.handler = platform { _ in (200, tokenResponse(exp: later)) }
+        let token = try? await session.idToken()
+        var signedIn = false
+        if case .signedIn(let claims) = session.state { signedIn = claims.name == "Owner" }
+        check(token != nil && signedIn && keychain.items[sessionHost] == "refresh-1", "the next idToken() retries the refresh and keeps the stored refresh token")
+        let serverError = FakeTransport(), other = makeSession(serverError, web, keychain)
+        serverError.handler = platform { _ in (500, Data()) }
+        await other.restore()
+        check(keychain.items[sessionHost] == "refresh-1", "a server error on restore keeps the Keychain item")
+    }
+
+    // signIn retries the stored session first
+    do {
+        let transport = FakeTransport(), web = FakeWeb(), keychain = FakeKeychain()
+        keychain.items[sessionHost] = "refresh-1"
+        let session = makeSession(transport, web, keychain)
+        check(session.hasStoredSession, "a stored refresh token is reported")
+        await session.restore()
+        transport.handler = platform { _ in (200, tokenResponse(exp: later)) }
+        try? await session.signIn()
+        var signedIn = false
+        if case .signedIn(let claims) = session.state { signedIn = claims.name == "Owner" }
+        check(signedIn && web.calls.isEmpty && keychain.items[sessionHost] == "refresh-1",
+              "signIn after a failed restore refreshes the stored session without a sheet")
+    }
+    do {
+        let transport = FakeTransport(), web = FakeWeb(), keychain = FakeKeychain()
+        keychain.items[sessionHost] = "refresh-1"
+        transport.handler = platform { _ in (503, Data()) }
+        let session = makeSession(transport, web, keychain)
+        var threw = false
+        do { try await session.signIn() } catch { threw = true }
+        var signedOut = false
+        if case .signedOut = session.state { signedOut = true }
+        check(threw && signedOut && web.calls.isEmpty && keychain.items[sessionHost] == "refresh-1" && session.hasStoredSession,
+              "signIn with a 5xx refresh throws, opens no sheet and keeps the Keychain item")
+    }
+    do {
+        let transport = FakeTransport(), web = FakeWeb(), keychain = FakeKeychain()
+        keychain.items[sessionHost] = "stale"
+        approve(web)
+        transport.handler = platform { request in
+            let fields = formFields(request)
+            if fields["grant_type"] == "refresh_token" { return (400, Data(#"{"error":"invalid_grant"}"#.utf8)) }
+            return (200, tokenResponse(exp: later, refresh: "refresh-2"))
+        }
+        let session = makeSession(transport, web, keychain)
+        try? await session.signIn()
+        var signedIn = false
+        if case .signedIn = session.state { signedIn = true }
+        check(signedIn && web.calls.count == 1 && keychain.items[sessionHost] == "refresh-2",
+              "invalid_grant during signIn deletes the stale item and opens the sheet")
+    }
+
+    // idToken refresh window
+    do {
+        let transport = FakeTransport(), web = FakeWeb(), keychain = FakeKeychain()
+        approve(web)
+        transport.handler = platform { request in
+            formFields(request)["grant_type"] == "authorization_code"
+                ? (200, tokenResponse(exp: soon, refresh: "refresh-1")) : (200, tokenResponse(name: "Again", exp: later))
+        }
+        let session = makeSession(transport, web, keychain)
+        try? await session.signIn()
+        let refreshed = try? await session.idToken()
+        var refreshedName = ""
+        if case .signedIn(let claims) = session.state { refreshedName = claims.name }
+        check(refreshed != nil && refreshedName == "Again", "an ID token 4 minutes from expiry is refreshed")
+        check(transport.requests(to: "/oauth2/token").count == 2, "exactly one refresh request was sent")
+        check(formFields(transport.requests(to: "/oauth2/token")[1])["grant_type"] == "refresh_token"
+              && formFields(transport.requests(to: "/oauth2/token")[1])["refresh_token"] == "refresh-1"
+              && transport.requests(to: "/oauth2/token")[1].value(forHTTPHeaderField: "Authorization") == nil,
+              "the refresh sends the stored refresh token without credentials")
+        check(keychain.items[sessionHost] == "refresh-1", "a refresh response without a refresh token keeps the stored one")
+        _ = try? await session.idToken()
+        check(transport.requests(to: "/oauth2/token").count == 2, "an ID token 10 minutes from expiry is not refreshed")
+    }
+
+    // One refresh for concurrent callers
+    do {
+        let transport = FakeTransport(), web = FakeWeb(), keychain = FakeKeychain()
+        keychain.items[sessionHost] = "refresh-1"
+        transport.handler = platform { _ in (200, tokenResponse(exp: later)) }
+        let session = makeSession(transport, web, keychain)
+        async let first = session.idToken()
+        async let second = session.idToken()
+        let tokens = try? await [first, second]
+        check(tokens?.count == 2 && tokens?[0] == tokens?[1] && transport.requests(to: "/oauth2/token").count == 1,
+              "two concurrent idToken() calls share one refresh")
+    }
+
+    // me()
+    do {
+        let transport = FakeTransport(), web = FakeWeb(), keychain = FakeKeychain()
+        keychain.items[sessionHost] = "refresh-1"
+        var meCalls = 0
+        transport.handler = platform { request in
+            if request.url?.path == "/oauth2/token" { return (200, tokenResponse(exp: later)) }
+            meCalls += 1
+            return meCalls == 1 ? (401, Data())
+                : (200, Data(#"{"sub":"u-1","name":"Owner","isAdmin":false,"owned":[],"editing":[]}"#.utf8))
+        }
+        let session = makeSession(transport, web, keychain)
+        let profile = try? await session.me()
+        let calls = transport.requests(to: "/api/v1/me")
+        check(profile?["name"] as? String == "Owner" && calls.count == 2 && transport.requests(to: "/oauth2/token").count == 2,
+              "me() refreshes once after a 401 and retries")
+        check(calls.allSatisfy { ($0.value(forHTTPHeaderField: "X-Remarp-Token") ?? "").split(separator: ".").count == 3 }
+              && calls.allSatisfy { $0.httpMethod == nil || $0.httpMethod == "GET" }, "me() sends the ID token in X-Remarp-Token")
+        let alwaysDenied = FakeTransport(), denied = makeSession(alwaysDenied, web, keychain)
+        alwaysDenied.handler = platform { request in request.url?.path == "/oauth2/token" ? (200, tokenResponse(exp: later)) : (401, Data()) }
+        var failed = false
+        do { _ = try await denied.me() } catch AccountError.server(401) { failed = true } catch {}
+        check(failed && alwaysDenied.requests(to: "/api/v1/me").count == 2, "a second 401 fails after exactly one retry")
+    }
+
+    // Sign out
+    do {
+        let transport = FakeTransport(), web = FakeWeb(), keychain = FakeKeychain()
+        approve(web)
+        transport.handler = platform { request in
+            if request.url?.path == "/oauth2/revoke" { throw Unreachable() }
+            return (200, tokenResponse(exp: later, refresh: "refresh-1"))
+        }
+        let session = makeSession(transport, web, keychain)
+        try? await session.signIn()
+        await session.signOut()
+        var signedOut = false
+        if case .signedOut = session.state { signedOut = true }
+        let revoke = transport.requests(to: "/oauth2/revoke").first.map(formFields) ?? [:]
+        check(signedOut && keychain.items.isEmpty, "signOut deletes the Keychain item even when revoke fails")
+        check(revoke["token"] == "refresh-1" && revoke["client_id"] == "client123" && revoke.count == 2, "signOut revokes the refresh token for the client")
+        let afterwards = try? await session.idToken()
+        check(afterwards == nil, "idToken() after signOut fails instead of refreshing")
+        let logoutURL = "https://pfx.auth.ap-northeast-2.amazoncognito.com/logout?client_id=client123&logout_uri=remarp%3A%2F%2Fauth%2Fsignout"
+        check(web.calls.count == 2 && web.calls[1].url.absoluteString == logoutURL && web.calls[1].scheme == "remarp",
+              "signOut ends the hosted-UI session through the web authenticator with exactly the logout URL")
+    }
+    do {
+        let transport = FakeTransport(), web = FakeWeb(), keychain = FakeKeychain()
+        approve(web)
+        transport.handler = platform { _ in (200, tokenResponse(exp: later, refresh: "refresh-1")) }
+        let session = makeSession(transport, web, keychain)
+        try? await session.signIn()
+        web.respond = { _ in throw Unreachable() }
+        await session.signOut()
+        var signedOut = false
+        if case .signedOut = session.state { signedOut = true }
+        check(signedOut && keychain.items.isEmpty && web.calls.count == 2, "a failing logout page still leaves signOut signed out with the Keychain item gone")
+    }
+
+    // Sign-in ordering against stale refreshes
+    do {
+        let transport = FakeTransport(), web = FakeWeb(), keychain = FakeKeychain()
+        keychain.items[sessionHost] = "stale"
+        approve(web)
+        transport.holdWhen = { formFields($0)["grant_type"] == "refresh_token" }
+        transport.handler = platform { request in
+            formFields(request)["grant_type"] == "refresh_token"
+                ? (400, Data(#"{"error":"invalid_grant"}"#.utf8)) : (200, tokenResponse(exp: later, refresh: "fresh"))
+        }
+        let session = makeSession(transport, web, keychain)
+        let restoring = Task { @MainActor in await session.restore() }
+        await waitUntil { transport.pending != nil }
+        try? await session.signIn()
+        transport.pending?.resume()
+        await restoring.value
+        var signedIn = false
+        if case .signedIn = session.state { signedIn = true }
+        check(signedIn && keychain.items[sessionHost] == "fresh", "a stale invalid_grant after sign-in keeps the new Keychain item and stays signed in")
+    }
+    do {
+        let transport = FakeTransport(), web = FakeWeb(), keychain = FakeKeychain()
+        approve(web)
+        web.holdNext = true
+        transport.handler = platform { _ in (200, tokenResponse(exp: later, refresh: "fresh")) }
+        let session = makeSession(transport, web, keychain)
+        let signing = Task { @MainActor in try? await session.signIn() }
+        await waitUntil { web.pending != nil }
+        let duringToken = try? await session.idToken()
+        try? await session.signIn()
+        var stillSigningIn = false
+        if case .signingIn = session.state { stillSigningIn = true }
+        check(duringToken == nil && stillSigningIn, "idToken() during sign-in fails without leaving .signingIn")
+        check(web.calls.count == 1, "a second signIn() during sign-in starts no second sheet")
+        web.pending?.resume()
+        await signing.value
+        var signedIn = false
+        if case .signedIn = session.state { signedIn = true }
+        check(signedIn && keychain.items[sessionHost] == "fresh", "the first sign-in still completes")
+    }
+    do {
+        let transport = FakeTransport(), web = FakeWeb(), keychain = FakeKeychain()
+        approve(web)
+        web.holdNext = true
+        transport.handler = platform { _ in (200, tokenResponse(exp: later, refresh: "fresh")) }
+        let session = makeSession(transport, web, keychain)
+        let signing = Task { @MainActor in try? await session.signIn() }
+        await waitUntil { web.pending != nil }
+        await session.signOut()
+        web.pending?.resume()
+        await signing.value
+        var signedOut = false
+        if case .signedOut = session.state { signedOut = true }
+        check(signedOut && keychain.items.isEmpty && transport.requests(to: "/oauth2/token").isEmpty,
+              "signOut during sign-in wins: the finished sign-in is discarded")
+    }
+}
+
+
+// Account menu: titles and order in the remarp menu, enable rules by state
+var menuChecksDone = false
+_ = NSApplication.shared
+Task { @MainActor in
+    let remarpMenu = MainMenu.build().items.first?.submenu
+    let titles = remarpMenu?.items.map(\.title) ?? []
+    let afterSettings = titles.drop { $0 != "AI 설정…" }.prefix(4).map { $0 }
+    check(afterSettings.count == 4 && afterSettings[1] == "플랫폼에 로그인…" && afterSettings[2] == "로그아웃",
+          "the remarp menu has 플랫폼에 로그인… then 로그아웃 right after AI 설정…")
+    let identity = remarpMenu?.items.first { $0.action == #selector(DeckActions.accountInfo(_:)) }
+    check(identity != nil && afterSettings.count == 4 && afterSettings[3] == identity?.title && identity?.isHidden == true,
+          "the signed-in item follows 로그아웃 and starts hidden")
+    let claims = IdClaims(sub: "u", name: "Owner", email: "o@example.com", groups: [], exp: Date())
+    let signIn = #selector(DeckActions.signIn(_:)), signOut = #selector(DeckActions.signOut(_:))
+    let info = #selector(DeckActions.accountInfo(_:))
+    check(AccountMenu.isEnabled(signIn, state: .signedOut) && !AccountMenu.isEnabled(signOut, state: .signedOut),
+          "signed out enables only sign-in")
+    check(!AccountMenu.isEnabled(signIn, state: .signedIn(claims)) && AccountMenu.isEnabled(signOut, state: .signedIn(claims)),
+          "signed in enables only sign-out")
+    check(!AccountMenu.isEnabled(signIn, state: .signingIn) && !AccountMenu.isEnabled(signOut, state: .signingIn)
+          && !AccountMenu.isEnabled(signOut, state: .signingIn, hasStoredSession: true),
+          "signing in disables both")
+    check(AccountMenu.isEnabled(signOut, state: .signedOut, hasStoredSession: true)
+          && AccountMenu.isEnabled(signIn, state: .signedOut, hasStoredSession: true)
+          && !AccountMenu.isEnabled(signOut, state: .signedOut, hasStoredSession: false),
+          "sign-out is enabled when signed out only while a stored session can be cleared")
+    check(AccountMenu.signedInTitle(name: "김민수", email: "a@b.c") == "김민수로 로그인됨"
+          && AccountMenu.signedInTitle(name: "홍길동", email: "") == "홍길동으로 로그인됨"
+          && AccountMenu.signedInTitle(name: "서울", email: "") == "서울로 로그인됨"
+          && AccountMenu.signedInTitle(name: "Alex", email: "") == "Alex로 로그인됨"
+          && AccountMenu.signedInTitle(name: "", email: "o@example.com") == "o@example.com로 로그인됨"
+          && AccountMenu.signedInTitle(name: "", email: "") == "로그인됨",
+          "the signed-in item picks 로 or 으로 by the name's last character")
+    check(!AccountMenu.isEnabled(info, state: .signedIn(claims)), "the signed-in item is never enabled")
+    check(AccountMenu.signedInName(.signedIn(claims)) == "Owner" && AccountMenu.signedInName(.signedOut) == nil
+          && AccountMenu.signedInName(.signingIn) == nil, "the status name shows only when signed in")
+    func korean(_ text: String?) -> Bool {
+        text?.unicodeScalars.contains { (0xAC00...0xD7A3).contains($0.value) } == true
+    }
+    let authErrors: [AuthError] = [.denied("access_denied"), .stateMismatch, .malformed, .insecureBaseURL]
+    let accountErrors: [AccountError] = [.notSignedIn, .server(500)]
+    check(authErrors.allSatisfy { korean($0.errorDescription) } && accountErrors.allSatisfy { korean($0.errorDescription) },
+          "every AuthError and AccountError case has a Korean description")
+    check(!(AuthError.denied("secret-body").errorDescription ?? "").contains("secret-body"), "a denied error does not echo server text")
+    check(korean(AccountMenu.failureMessage(URLError(.notConnectedToInternet)))
+          && korean(AccountMenu.failureMessage(NSError(domain: "x", code: 7)))
+          && korean(AccountMenu.failureMessage(AuthError.malformed)),
+          "the alert message is Korean for URLError, an arbitrary NSError and an AuthError")
+    menuChecksDone = true
+}
+
+var sessionChecksDone = false
+Task { @MainActor in
+    await runSessionChecks()
+    sessionChecksDone = true
+}
+let sessionDeadline = Date().addingTimeInterval(60)
+while !sessionChecksDone && Date() < sessionDeadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+check(sessionChecksDone, "the session checks finish before the timeout")
+check(menuChecksDone, "the menu checks ran")
+
+if let saved { UserDefaults.standard.set(saved, forKey: "platformBaseURL") } else { UserDefaults.standard.removeObject(forKey: "platformBaseURL") }
+print(failures == 0 ? "AuthCheck: all passed" : "AuthCheck: \(failures) failed")
+exit(failures == 0 ? 0 : 1)

@@ -21,11 +21,23 @@ import AppKit
     private(set) var deck: Deck?
     private(set) var session: PresentationController?
     private var saving: Task<Bool, Never>?
+    /// A running `saveIfNeeded` pass: the inspector, then every pending note.
+    private var savePass: Task<Bool, Never>?
+    /// The latest note save from the notes pane or the presenter; each waits for the one before.
+    private var noteSave: Task<Void, Never>?
+    /// A reload rebuilding the current deck. Note saves wait for it and use the reloaded deck.
+    var reloading: Task<Void, Never>?
     private var startingPresentation = false
     /// A long core call in progress, shown in the status bar.
     private var activity: String?
     var position = 0
-    var hasUnsavedEdits: Bool { inspector.buffer?.isEdited == true }
+    var hasUnsavedEdits: Bool { inspector.buffer?.isEdited == true || !pendingNotes.isEmpty }
+    /// Notes, by slide, for slides other than the one shown (from the presenter) whose save failed
+    /// and the user chose to keep: saved again before leaving, dropped only by a discard, a reload
+    /// that replaced the deck, or a deck change.
+    private var pendingNotes: [Int: String] = [:]
+    /// The slides with a pending note, in order.
+    var pendingNoteSlides: [Int] { pendingNotes.keys.sorted() }
 
     var onImport: (() -> Void)?
     var onRecent: ((String) -> Void)?
@@ -35,6 +47,10 @@ import AppKit
     /// A save produced a new generation (the coordinator refreshes thumbnails and recent).
     var onSaved: ((Deck) -> Void)?
     var onAgentSettings: (() -> Void)?
+    var onSignIn: (() -> Void)?
+    var hasStoredSession: (() -> Bool)?
+    var onSignOut: (() -> Void)?
+    private var accountState: AccountSession.State = .signedOut
 
     init() {
         contentHost.view = NSView()
@@ -155,6 +171,8 @@ import AppKit
 
     /// Switch between the empty state and a deck.
     func show(_ deck: Deck?) {
+        // A note being typed belongs to the deck shown; another deck discards it.
+        if deck?.id != self.deck?.id { notesPane.box.cancel(); pendingNotes = [:] }
         self.deck = deck
         empty.isHidden = deck != nil
         deckArea.isHidden = deck == nil
@@ -180,7 +198,8 @@ import AppKit
         sidebar.select(index)
         stage.show(slide: index)
         inspector.load(EditBuffer(deck: deck, index: index), editable: deck.editable)
-        notesPane.box.cancel()
+        // The same slide shown again (after a save or reload) keeps a note being typed.
+        if !(notesPane.box.isEditing && notesPane.box.editingIndex == index) { notesPane.box.cancel() }
         stage.whenReady { [weak self] in
             guard let self = self, self.position == index else { return }
             self.showNotes(index)
@@ -321,16 +340,24 @@ import AppKit
             if index == position { showNotes(index) }
             return
         }
-        Task {
-            while let running = saving { _ = await running.value }
+        let previous = noteSave
+        noteSave = Task {
+            await previous?.value
+            // Saved against the deck a running reload produces, not the generation it replaces.
+            while let rebuild = reloading { await rebuild.value }
+            // Wait for any save pass or save; the off-slide save below then starts with no await
+            // in between, so no other save can begin against the same deck generation.
+            await awaitIdleSaves()
             guard let current = self.deck, current.slides.indices.contains(index) else { return }
             if index == position, inspector.buffer?.index == index {
                 inspector.apply(text, toNotes: true)
-                _ = await saveIfNeeded()
+                _ = await saveIfNeeded() // a failure keeps the inspector dirty, so leaving asks again
             } else {
                 var buffer = EditBuffer(deck: current, index: index)
                 buffer.notes = text
-                if buffer.isEdited { _ = await save(buffer) }
+                // This buffer is not kept anywhere else: a cancelled save keeps the note pending.
+                if buffer.isEdited, !(await save(buffer)) { pendingNotes[index] = text }
+                else { pendingNotes[index] = nil }
             }
         }
     }
@@ -356,15 +383,100 @@ import AppKit
         refreshStatus()
     }
 
-    /// Save the inspector's edits. True when there was nothing to save, the save worked, or the
-    /// user chose to go on without saving. Callers during a running save wait for that save.
-    func saveIfNeeded() async -> Bool {
-        if let running = saving { return await running.value }
-        guard let buffer = inspector.buffer, buffer.isEdited else { return true }
-        return await save(buffer)
+    /// Wait until no inspector save and no note save is running, without starting one.
+    func waitForSaves() async {
+        while true {
+            // Yield after a finished save so `save` can clear `saving` before the next look.
+            if let pass = savePass { _ = await pass.value; if savePass == pass { savePass = nil }; continue }
+            if let running = saving { _ = await running.value; await Task.yield(); continue }
+            if let note = noteSave {
+                await note.value
+                if noteSave == note { noteSave = nil }
+                continue
+            }
+            return
+        }
     }
 
-    /// Save `buffer` (validated first). Waits for nothing: callers check `saving` themselves.
+    /// Commit a note being typed in the notes pane, then wait for every save to finish.
+    func finishNoteEdits() async {
+        notesPane.box.save()
+        await waitForSaves()
+    }
+
+    /// Before another deck replaces this one, or the app quits: commit a note being typed, then
+    /// save the inspector. False when the user cancelled after a failed save.
+    func saveBeforeLeaving() async -> Bool {
+        await finishNoteEdits()
+        return await saveIfNeeded()
+    }
+
+    /// Save the inspector's edits, then the pending presenter notes. True when there was nothing
+    /// to save, the saves worked, or the user chose to go on without saving. A caller arriving
+    /// during another pass waits for that whole pass, then saves whatever is still unsaved;
+    /// if the user cancelled in a pass it waited for, it returns false without saving, so
+    /// `saveBeforeLeaving` and `selectSlide` stay where they are.
+    func saveIfNeeded() async -> Bool {
+        guard await awaitIdleSaves() else { return false }
+        // Reserved with no await since `awaitIdleSaves` saw nothing running.
+        let pass = Task { @MainActor in await self.saveEverything() }
+        savePass = pass
+        let ok = await pass.value
+        if savePass == pass { savePass = nil }
+        return ok
+    }
+
+    /// Wait until no save pass and no single save is running. Each wait suspends and other
+    /// callers resume in between, so both reservations are looked at again after every wait;
+    /// a caller that reserves right after this returns does so with no await in between.
+    /// False when a pass the caller waited for ended with the user cancelling.
+    @discardableResult
+    private func awaitIdleSaves() async -> Bool {
+        var ok = true
+        while true {
+            if let pass = savePass {
+                if !(await pass.value) { ok = false }
+                if savePass == pass { savePass = nil }
+                continue
+            }
+            // A note save outside a pass (from `editNote`): its outcome is that note's, not ours.
+            if let running = saving { _ = await running.value; await Task.yield(); continue }
+            return ok
+        }
+    }
+
+    private func saveEverything() async -> Bool {
+        // The inspector first: saving the pending note afterwards reloads the inspector, which
+        // must not replace an edit that is still unsaved.
+        if let buffer = inspector.buffer, buffer.isEdited {
+            let ok = await save(buffer)
+            if !ok { return false }
+            // A note typed in the inspector is newer than that slide's pending presenter note.
+            if buffer.notesEdited { pendingNotes[buffer.index] = nil }
+        }
+        for index in pendingNoteSlides {
+            guard let text = pendingNotes[index] else { continue }
+            guard let current = deck, current.slides.indices.contains(index) else {
+                pendingNotes[index] = nil // its slide is gone (a rebuild); nothing to save it into
+                continue
+            }
+            var buffer = EditBuffer(deck: current, index: index)
+            buffer.notes = text
+            // Saved, or the user chose to go on without it: either way it is no longer pending.
+            if buffer.isEdited {
+                let ok = await save(buffer)
+                if !ok { return false }
+            }
+            pendingNotes[index] = nil
+        }
+        return true
+    }
+
+    /// Drop the pending presenter notes: a reload replaced the deck's edits, as the user chose.
+    func dropPendingNotes() { pendingNotes = [:] }
+
+    /// Save `buffer` (validated first). Waits for nothing: every caller first waits in
+    /// `awaitIdleSaves` (`saveIfNeeded` runs it inside its pass, `editNote` before its own save).
     private func save(_ buffer: EditBuffer) async -> Bool {
         guard let deck = deck else { return true }
         if let problem = buffer.validationError() {
@@ -533,6 +645,17 @@ import AppKit
         Settings.setAgentModel(input[1], for: name)
     }
 
+    func signIn(_ sender: Any?) { onSignIn?() }
+    func signOut(_ sender: Any?) { onSignOut?() }
+    func accountInfo(_ sender: Any?) {}
+
+    func setAccount(_ state: AccountSession.State) {
+        accountState = state
+        let name = AccountMenu.signedInName(state) ?? ""
+        status.account.stringValue = name
+        status.account.isHidden = name.isEmpty
+    }
+
     /// Toolbar autovalidation asks here; without it AppKit re-enables Edit for read-only decks.
     func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
         switch item.itemIdentifier {
@@ -545,6 +668,11 @@ import AppKit
 
     @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
+        case #selector(signIn(_:)), #selector(signOut(_:)): return AccountMenu.isEnabled(item.action!, state: accountState, hasStoredSession: hasStoredSession?() ?? false)
+        case #selector(accountInfo(_:)):
+            item.isHidden = AccountMenu.signedInName(accountState) == nil
+            if case .signedIn(let claims) = accountState { item.title = AccountMenu.signedInTitle(name: claims.name, email: claims.email) }
+            return false
         case #selector(present(_:)), #selector(presentFromStart(_:)): return deck != nil
         case #selector(reloadDeck(_:)): return deck != nil && session == nil
         case #selector(toggleEditor(_:)): return deck?.editable == true

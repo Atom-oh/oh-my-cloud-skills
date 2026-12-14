@@ -3,6 +3,7 @@ import hashlib
 import http.server
 import json
 import os
+import platform
 import subprocess
 import tempfile
 import threading
@@ -22,6 +23,13 @@ def app_zip(path: Path, version: str) -> bytes:
     return path.read_bytes()
 
 
+class QuietHandler(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+
+@unittest.skipUnless(platform.system() == "Darwin" and platform.machine() == "arm64",
+                     "install.sh only supports Apple Silicon macOS")
 class Install(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -31,8 +39,7 @@ class Install(unittest.TestCase):
         self.site.mkdir()
         self.dest = self.root / "Applications"
         self.dest.mkdir()
-        handler = lambda *a, **k: http.server.SimpleHTTPRequestHandler(*a, directory=str(self.site), **k)
-        http.server.SimpleHTTPRequestHandler.log_message = lambda *a: None
+        handler = lambda *a, **k: QuietHandler(*a, directory=str(self.site), **k)
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.shutdown)

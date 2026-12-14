@@ -71,6 +71,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fix remarp-mac findings from the post-merge review of #334 and #335 (local review and the CI
+  review of #336 to #339). Import now stages the archify spec files and icon maps a deck names,
+  and the bundle drops the Google Fonts links of rendered Archify pages, so decks with `:::archify`
+  blocks (inline or file-backed) import. Only `<style>` bodies and `style`
+  attributes are scanned for CSS `url()` references, so inline code that shows one no longer
+  fails the build. The core ignores SIGPIPE in the host app, so an agent or compiler child that
+  exits before reading its stdin can no longer terminate the app. It also kills and reaps the
+  child when `try_wait` fails. A reload of a built HTML deck whose source no longer builds now
+  fails and keeps the current generation, instead of committing a presentation-only copy. URL
+  decks no longer double-encode percent-escaped references, and `<link>` `rel` values match by
+  token (`shortcut icon`). In the app, a reload waits for a running save before it checks for
+  edits. A note saved during a reload is applied to the reloaded deck. A note being typed is kept
+  when its slide is shown again after a save, and it is saved before quitting, before
+  another deck opens and when a presentation ends. A late notes render no longer replaces the notes of another slide.
+  `scripts/check.sh` reports a check that did not run (exit 3) as SKIP rather than PASS, and the
+  installer tests skip on hardware other than Apple Silicon macOS.
+- Fix the remaining remarp-mac Minor findings of the CI review of #336 to #339. Import stages
+  the theme folder a deck's front matter names (`theme.source`, `pptx_theme`), not only
+  `common/pptx-theme`. A `.pptx` theme source is staged too, but the bundled app does not yet
+  carry the compiler's PPTX theme extractor, so it still builds without that theme. A `remarp-source` name that resolves back to an HTML file is no longer
+  followed, so it cannot recurse until the stack overflows. Python runs start in their own
+  process group: the timeout covers reading their output and kills anything they started. Bare
+  relative file paths assigned in scripts (`img.src = 'images/logo.png'`) are bundled, resolved
+  against the page as a browser does, and the
+  loopback deck server drops a client that stalls before its headers end. In the app, opening a
+  file or recent copy locks the inspector and the notes pane until the deck is shown. A launch restore no longer replaces
+  a deck the user opened meanwhile. A note being typed in the presenter is saved before quitting.
+  A note edit of a built or URL deck also remembers its slide title, so it no longer moves to
+  another slide that has the same note. URL decks stop downloading past 20 MB, keep their
+  thumbnails per address, and an address ending in `/` is its own navigation folder. The
+  rehearsal preview clears the local pen stroke, and the notes highlight never covers the
+  `[요약]`/`[출처]`/`[약어]` layer, whether it comes first (as the schema puts it) or last. A
+  presenter note for another slide whose save fails and is cancelled stays an unsaved edit,
+  saved again before quitting or opening another deck. The bundled compiler includes `layout_aws.py` for Archify
+  icon stems.
+- Fix the last remarp-mac Minor findings of the #343 review. Each slide keeps its own pending
+  presenter note, so two failed note saves for different slides no longer lose the first. A
+  note saved from the inspector for a slide replaces that slide's older pending note instead of
+  being overwritten by its retry. A reload that fails keeps the pending notes; only a reload
+  that replaced the deck drops them. A script loaded by two pages bundles the bare paths it
+  assigns resolved against each page, not only the first.
+- remarp-mac: a save requested while another is running (Save, leaving the deck, quitting)
+  now waits for that whole save, including its retry of pending presenter notes, and then
+  saves anything still unsaved. Before, it returned as soon as the running inspector save
+  ended, so quitting could go ahead before a pending note was written.
 - Fix Remarp extension 0.2.1 Design Studio remaining blank in code-server: authenticate
   shell-bound host messages independently of `window.parent` and bundle renderer
   resources into an opaque sandbox document, including local CSS imports. Recognize

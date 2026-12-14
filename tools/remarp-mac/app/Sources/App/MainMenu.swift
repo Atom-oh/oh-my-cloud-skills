@@ -11,6 +11,9 @@ import AppKit
     func largerNotes(_ sender: Any?)
     func smallerNotes(_ sender: Any?)
     func showAgentSettings(_ sender: Any?)
+    func signIn(_ sender: Any?)
+    func signOut(_ sender: Any?)
+    func accountInfo(_ sender: Any?)
     func saveSlide(_ sender: Any?)
     func openURL(_ sender: Any?)
     func reloadDeck(_ sender: Any?)
@@ -26,6 +29,9 @@ import AppKit
             item("remarp에 관하여", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
             .separator(),
             item("AI 설정…", #selector(DeckActions.showAgentSettings(_:)), ","),
+            item("플랫폼에 로그인…", #selector(DeckActions.signIn(_:))),
+            item("로그아웃", #selector(DeckActions.signOut(_:))),
+            signedInItem(),
             .separator(),
             item("remarp 가리기", #selector(NSApplication.hide(_:)), "h"),
             item("remarp 종료", #selector(NSApplication.terminate(_:)), "q"),
@@ -72,6 +78,13 @@ import AppKit
         bar.addItem(submenu(help, []))
         NSApp.helpMenu = help
         return bar
+    }
+
+    /// Informational and always disabled; the window controller shows it only while signed in.
+    private static func signedInItem() -> NSMenuItem {
+        let info = item("로그인됨", #selector(DeckActions.accountInfo(_:)))
+        info.isHidden = true
+        return info
     }
 
     private static func item(_ title: String, _ action: Selector, _ key: String = "",

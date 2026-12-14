@@ -66,10 +66,13 @@ import AppKit
         guard !text.isEmpty else {
             notes.show("<p class=\"empty\">이 슬라이드에는 노트가 없습니다.</p>", size: Settings.noteSize); return
         }
+        let index = box.index
         deck.callAsyncJavaScript("return window.__remarpPresenter ? __remarpPresenter.notes(text) : null",
                                  arguments: ["text": text], in: nil, in: .page) { [weak self] result in
+            // A reply for a slide or note no longer shown is dropped.
+            guard let self = self, self.box.index == index, self.box.text == text else { return }
             let rich = (try? result.get()) as? String
-            self?.notes.show(rich ?? NotesView.escape(text), size: Settings.noteSize)
+            self.notes.show(rich ?? NotesView.escape(text), size: Settings.noteSize)
         }
     }
 }

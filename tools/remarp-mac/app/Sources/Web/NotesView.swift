@@ -46,7 +46,7 @@ final class NotesView: WKWebView, WKNavigationDelegate {
     /// Highlight what to say after `step` presses of ↓ on this slide: the text after the
     /// step-th ↓ mark up to the next one, and scroll it to the middle. At the slide's last step
     /// (`last`) everything still unsaid is highlighted, for notes with more ↓ than the slide has
-    /// steps. nil clears it.
+    /// steps. The summary/source layer is never highlighted, wherever it sits. nil clears it.
     func follow(_ step: Int?, last: Bool) {
         self.step = step; self.last = last
         if loaded && shown != key { applyFollow() }
@@ -68,12 +68,33 @@ final class NotesView: WKWebView, WKNavigationDelegate {
       if (k === null || !marks.length) return 0;
       k = Math.max(0, Math.min(k, marks.length));
       var start = k > 0 ? marks[k - 1] : null;
-      var meta = document.querySelector('.fsi-notes-meta');
-      var end = last ? meta : (marks[k] || meta);
+      // The meta layer is skipped below wherever it sits, so it is never an end boundary.
+      var end = last ? null : (marks[k] || null);
       var skip = '.rp-step-mark, .fsi-step-mark, .fsi-notes-lead, .fsi-notes-meta';
-      var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), nodes = [], n;
+      // The meta layer is not script text, wherever it sits (the schema puts it first): a line
+      // with [요약]/[출처]/[약어] and the bullet lines right under it up to a blank line, as the deck
+      // renderer's rule.
+      var tag = /\\[(요약|출처|약어)\\]/, bullet = /^\\s*[-*•]/, breaks = { BR: 1, LI: 1, UL: 1, OL: 1, P: 1, DIV: 1 };
+      var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT), nodes = [], n;
+      var lineStart = true, inMeta = false, metaLine = false;
       while ((n = walker.nextNode())) {
-        if (!n.textContent.trim() || n.parentElement.closest(skip)) continue;
+        if (n.nodeType === 1) {
+          // A <br> right after another line break is a blank line, which ends the meta layer.
+          if (n.tagName === 'BR' && lineStart) inMeta = false;
+          if (breaks[n.tagName]) lineStart = true;
+          continue;
+        }
+        if (!n.textContent.trim()) continue;
+        if (lineStart) {
+          lineStart = false;
+          metaLine = tag.test(n.textContent) || (inMeta && (!!n.parentElement.closest('li') || bullet.test(n.textContent)));
+          inMeta = metaLine;
+        } else if (tag.test(n.textContent)) { metaLine = inMeta = true; }
+        // Text in a classed block (lead, meta) is skipped; the next text starts a fresh line.
+        if (n.parentElement.closest(skip) && !n.parentElement.closest('.rp-step-mark, .fsi-step-mark')) {
+          lineStart = true; inMeta = metaLine = false; continue;
+        }
+        if (metaLine || n.parentElement.closest(skip)) continue;
         if (start && !(start.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
         if (end && !(end.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_PRECEDING)) continue;
         nodes.push(n);

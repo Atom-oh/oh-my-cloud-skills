@@ -2,8 +2,10 @@ import Foundation
 
 /// Speaker-note edits for decks the app cannot write back (a built HTML deck or a URL), kept in
 /// this Mac like the browser presenter keeps them in localStorage. The authored note is never
-/// changed. Each edit remembers the note it replaced and applies only while the deck still has
-/// that note, so a rebuilt deck never shows notes meant for different slides.
+/// changed. Each edit remembers the slide's title and the note it replaced, and applies only while
+/// the slide at that position still has both. A rebuilt deck that moves slides therefore drops
+/// the edit instead of showing it on another slide, unless the slide that moved into the position
+/// has the same title and the same authored note (for example two untitled slides without notes).
 enum NoteOverrides {
     static var store: UserDefaults = .standard
     private static let key = "noteOverrides"
@@ -29,9 +31,12 @@ enum NoteOverrides {
     }
 
     /// The note to show and present: the edit when one applies, else the authored note.
+    /// Entries are [authored note, edit, slide title]; an entry saved before titles were kept has
+    /// only the first two and still matches by note alone.
     static func text(for deck: Deck, at index: Int) -> String {
         guard let original = authored(deck, index) else { return "" }
-        if let entry = entries[deckKey(deck)]?[String(index)], entry.count == 2, entry[0] == original { return entry[1] }
+        if let entry = entries[deckKey(deck)]?[String(index)], entry.count >= 2, entry[0] == original,
+           entry.count == 2 || entry[2] == deck.slides[index].title { return entry[1] }
         return original
     }
 
@@ -44,7 +49,7 @@ enum NoteOverrides {
         guard let original = authored(deck, index) else { return }
         var decks = entries
         var slides = decks[deckKey(deck)] ?? [:]
-        if let text = text, text != original { slides[String(index)] = [original, text] }
+        if let text = text, text != original { slides[String(index)] = [original, text, deck.slides[index].title] }
         else { slides.removeValue(forKey: String(index)) }
         decks[deckKey(deck)] = slides.isEmpty ? nil : slides
         entries = decks

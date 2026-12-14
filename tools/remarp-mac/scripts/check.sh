@@ -27,15 +27,18 @@ swift_check() { # name output sources... -- args...
     [[ $# -gt 0 ]] && shift
     args=("$@")
     if ! xcrun swiftc -swift-version 5 -target "${arch}-apple-macosx13.0" -framework AppKit -framework WebKit \
-            "${core[@]}" "${sources[@]}" -o "$out" >"$work/$name.build.log" 2>&1; then
+            -framework AuthenticationServices -framework Security "${core[@]}" "${sources[@]}" -o "$out" >"$work/$name.build.log" 2>&1; then
         result "$name" FAIL "compile (see $work/$name.build.log)"
         return
     fi
-    if "$out" "${args[@]}" >"$work/$name.log" 2>&1; then
-        result "$name" PASS
-    else
-        result "$name" FAIL "$(tail -5 "$work/$name.log" | tr '\n' ' ')"
-    fi
+    # Exit 3 means the check decided not to run here; its last line says why.
+    local rc=0
+    "$out" "${args[@]}" >"$work/$name.log" 2>&1 || rc=$?
+    case "$rc" in
+        0) result "$name" PASS ;;
+        3) result "$name" SKIP "$(tail -1 "$work/$name.log")" ;;
+        *) result "$name" FAIL "$(tail -5 "$work/$name.log" | tr '\n' ' ')" ;;
+    esac
 }
 
 swift_check CoreCheck core-check app/Sources/Core/*.swift tests/swift/CoreCheck/main.swift -- "$PWD/tests/example.remarp.md"
@@ -51,6 +54,8 @@ swift_check ScreenshotCheck screenshot-check "${app_sources[@]}" tests/swift/Scr
 swift_check StageKeysCheck stage-keys-check "${app_sources[@]}" tests/swift/StageKeysCheck/main.swift -- "$PWD/tests/fixtures/steps.remarp.md"
 swift_check EditFlowCheck edit-flow-check "${app_sources[@]}" tests/swift/EditFlowCheck/main.swift -- "$PWD/tests/fixtures/steps.remarp.md"
 swift_check RehearsalCheck rehearsal-check "${app_sources[@]}" tests/swift/RehearsalCheck/main.swift -- "$PWD/tests/fixtures/steps.remarp.md"
+if scripts/auth-check.sh >"$work/auth-check.log" 2>&1; then result AuthCheck PASS
+else result AuthCheck FAIL "$(tail -5 "$work/auth-check.log" | tr '\n' ' ')"; fi
 # A deck site on 127.0.0.1 for the URL checks.
 site="$work/site"
 mkdir -p "$site"

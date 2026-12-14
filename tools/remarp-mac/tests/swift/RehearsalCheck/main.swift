@@ -16,7 +16,8 @@ MainActor.assumeIsolated {
     let opener = ImportController(main: main)
     main.showWindow(nil)
     Task { @MainActor in
-        if NSScreen.screens.count > 1 { print("PASS (skipped: more than one display)"); exit(0) }
+        // Exit 3: scripts/check.sh reports SKIP, never PASS, for a check that did not run.
+        if NSScreen.screens.count > 1 { print("more than one display"); exit(3) }
         await opener.open(URL(fileURLWithPath: CommandLine.arguments[1]))
         for _ in 0..<80 where !main.stage.isReady { try? await Task.sleep(nanoseconds: 100_000_000) }
         main.showSlide(1) // ▶ starts from the slide on the stage

@@ -7,7 +7,7 @@ English documentation, preserving literal syntax and example content.
 
 | Directory | Purpose |
 |-----------|---------|
-| `remarp-mac/` | Native macOS editor, presenter and sharing service |
+| `remarp-mac/` | Native macOS editor and presenter |
 | `remarp-vscode/` | VSCode extension for Remarp slide preview and visual editing |
 
 ## Remarp VSCode Extension

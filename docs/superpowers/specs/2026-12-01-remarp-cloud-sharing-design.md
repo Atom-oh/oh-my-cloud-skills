@@ -1,6 +1,15 @@
 # Remarp cloud sharing: sign-in, publishers and external PDF links
 
-Date: 2026-12-01. Status: draft for review. Scope: `tools/remarp-mac` and a new AWS service.
+Date: 2026-12-01. Status: superseded by the presentation platform design (`docs/superpowers/specs/2026-12-04-presentation-platform-design.md` in the `Atom-oh/reactive_presentation` repository). Scope: `tools/remarp-mac` and a new AWS service.
+
+## What changed
+
+- All decks are public: no sign-in is needed to view them.
+- No external PDF links.
+- Any user of the pool can publish.
+- A deck has an owner plus editors.
+- The API is a Lambda function URL behind CloudFront with origin access control, instead of API Gateway.
+- The platform, not the Mac app or a repository, is the source of published decks.
 
 ## Goal
 

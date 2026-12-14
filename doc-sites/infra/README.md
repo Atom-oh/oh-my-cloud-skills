@@ -13,8 +13,8 @@ DynamoDB quota: 250 accepted questions per UTC day globally and 30 per account.
 Counters contain hashed subject identifiers, have KMS encryption and a two-day
 TTL. Conversation contents are neither stored nor logged.
 
-`aws-content-plugin`, `aws-ops-plugin`, `co-agent`, `project-init`, `pr-dash` and
-`agent-dash` have separate Haiku specialists. Retrieval chooses at most three
+`aws-content-plugin`, `aws-ops-plugin`, `co-agent`, `project-init`, `pr-dash`,
+`agent-dash` and `iac-diff-dash` have separate Haiku specialists. Retrieval chooses at most three
 specialists and three bounded excerpts each. Luna synthesizes the successful
 specialists' notes. Unavailable specialists are disclosed, and total failure
 returns an error. Provider model IDs stay on the server. The source links are

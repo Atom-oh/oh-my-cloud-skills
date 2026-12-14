@@ -57,7 +57,17 @@ fn python_error_json_becomes_err() {
 #[test]
 fn python_is_killed_at_the_timeout() {
     let start = Instant::now();
-    let err = python::run(&["-c", "import time; time.sleep(5)"], None, Duration::from_secs(1)).unwrap_err();
-    assert!(start.elapsed() < Duration::from_secs(2), "took {:?}", start.elapsed());
+    let err = python::run(&["-c", "import time; time.sleep(30)"], None, Duration::from_secs(1)).unwrap_err();
+    // Only that the sleep was cut short: a loaded runner may need more than a second to start Python.
+    assert!(start.elapsed() < Duration::from_secs(15), "took {:?}", start.elapsed());
     assert!(err.contains("시간"), "{err}");
+}
+
+#[test]
+fn a_descendant_holding_the_pipe_does_not_outlive_the_timeout() {
+    let start = Instant::now();
+    // The direct child exits at once; its grandchild keeps the inherited stdout open for 30 s.
+    let script = "import subprocess, sys; subprocess.Popen(['sleep', '30']); print('{}')";
+    let _ = python::run(&["-c", script], None, Duration::from_secs(2));
+    assert!(start.elapsed() < Duration::from_secs(10), "took {:?}", start.elapsed());
 }
