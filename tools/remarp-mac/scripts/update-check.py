@@ -72,6 +72,7 @@ print(key.publicKey.rawRepresentation.base64EncodedString())
     ]:
         feed.write_bytes(original.replace(old, new))
         run(SIGN, "--ed-key-file", key, feed)
+        run(SIGN, "--ed-key-file", key, "--verify", feed)
         invalid[label] = feed.read_bytes()
     key.unlink()
     feed.write_bytes(original)
@@ -81,8 +82,13 @@ print(key.publicKey.rawRepresentation.base64EncodedString())
         input(f"Testing {app} against {url}. Quit the updated app and press Return to clean up.")
         return
 
-    expected = {**dict.fromkeys(invalid, "aborted:"), "missing feed": "Code=2001", "bad feed": "Code=3002", "bad archive": "Code=4005",
-                "upgrade": "restarted"}
+    expected = {
+        **dict.fromkeys(invalid, "aborted:"),
+        "missing feed": "Code=2001",
+        "bad feed": "Code=3002",
+        "bad archive": "Code=4005",
+        "upgrade": "restarted",
+    }
     for case, message in expected.items():
         print(case, flush=True)
         prepare(1)

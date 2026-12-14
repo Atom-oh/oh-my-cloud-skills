@@ -8,6 +8,10 @@ on:
       - '.github/workflows/remarp-release.yml'
   workflow_dispatch:
 
+concurrency:
+  group: remarp-package-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
@@ -25,7 +29,6 @@ jobs:
           echo "REACTIVE_PYTHON=$(command -v python3)" >> "$GITHUB_ENV"
       - run: python3 -B scripts/update-check.py
         working-directory: tools/remarp-mac
-
       - run: tools/remarp-mac/scripts/check.sh --update-guards
 
   build:

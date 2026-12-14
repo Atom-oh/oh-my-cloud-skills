@@ -6,6 +6,7 @@ from pathlib import Path
 import plistlib
 import re
 import subprocess
+import tempfile
 import zipfile
 
 SIGN = Path("build/Sparkle-2.11.0/bin/sign_update")
@@ -45,6 +46,13 @@ def sign(directory, tag, *, test_url=None, test_key=None):
         if bundle != PRODUCT or info["SUFeedURL"] != ROOT + "/remarp-stable/appcast.xml":
             raise ValueError("Unexpected product or feed")
         check_published(tag, archive)
+        # A CI candidate has the public key but only an ad hoc signature.
+        with tempfile.TemporaryDirectory() as temp:
+            subprocess.run(["ditto", "-x", "-k", archive, temp], check=True)
+            app = Path(temp) / "remarp.app"
+            subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
+            subprocess.run(["xcrun", "stapler", "validate", app], check=True)
+            subprocess.run(["spctl", "--assess", "--type", "execute", app], check=True)
         public = subprocess.check_output([SIGN.parent / "generate_keys", "--account", "remarp", "-p"], text=True)
         if info["SUPublicEDKey"] != public.strip():
             raise ValueError("Sparkle key mismatch")

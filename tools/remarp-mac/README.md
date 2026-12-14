@@ -256,3 +256,22 @@ account initialization. The test library is removed on cleanup.
    The app reads `https://github.com/Atom-oh/oh-my-cloud-skills/releases/download/remarp-stable/appcast.xml`.
    Verify the served bytes and a real upgrade on a second Mac. Retain the previous signed feed
    for recovery. A corrective app release must increase both versions.
+
+## Publish a draft
+
+Open a file, choose 보기 ▸ 편집 패널 보기, edit the slide and save with ⌘S. The stage
+previews the saved build. Reopen it from 파일 ▸ 최근 작업본. All of these work offline
+for local decks. The original document and existing live version stay separate.
+
+Choose remarp ▸ 플랫폼에 로그인, then 파일 ▸ 초안 게시. Select 전체 공개 or a customer,
+enter a globally unique slug, and save the destination locally. Check the final address
+before choosing 지금 게시. This is the first step that uploads audience files. The app
+opens the returned destination in the system browser on request. Customer viewers enter
+their password there. The signed-in publisher session stays in native code.
+
+The app publishes the working copy’s public directory. Presentation-only HTML can include
+scripts and notes in the original file. Rebuilding creates an editable draft with separate
+notes. A new destination starts at revision zero. The platform fixes each slug’s customer
+at creation. Choose another slug if the destination has a conflicting revision or audience.
+After a lost response, retry the destination to finish the pending version using its saved
+manifest and request ID. Subsequent edits get a new version. Signing out retains local work.
