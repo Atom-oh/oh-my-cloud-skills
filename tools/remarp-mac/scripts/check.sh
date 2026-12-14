@@ -37,7 +37,10 @@ swift_check() { # name output sources... -- args...
     case "$rc" in
         0) result "$name" PASS ;;
         3) result "$name" SKIP "$(tail -1 "$work/$name.log")" ;;
-        *) result "$name" FAIL "$(tail -5 "$work/$name.log" | tr '\n' ' ')" ;;
+        *)
+            result "$name" FAIL
+            cat "$work/$name.log"
+            ;;
     esac
 }
 
