@@ -1,4 +1,4 @@
-"""The review diff lists maintained source first, so the diff cap trims generated copies, not source."""
+"""Maintained source, documentation and generated copies are classified apart; the review skips only checked copies."""
 import re
 import subprocess
 import sys
@@ -35,6 +35,29 @@ class OrderDiffTests(unittest.TestCase):
             "plugins/x/run.py", "tools/ext/src/a.ts", "tests/structure/test-x.sh", "scripts/pr-review/lib.sh",
             "CHANGELOG.md", "docs/guide.md", "results/report.md", "doc-sites/docs/x.md",
             "packages/claude/x/run.py", "plugins/x/.codex-plugin/inventory.json"])
+
+    def test_only_the_framework_version_the_check_builds_is_a_generated_copy(self):
+        fw = "plugins/aws-content-plugin/skills/reactive-presentation/framework"
+        diff = "".join(chunk(p) for p in [
+            f"{fw}/4.0/remarp.js", f"{fw}/src/slide-framework.js", f"{fw}/4.1/theme.css", f"{fw}/12.3/theme.css",
+            f"{fw}/4.0x/a.js", f"{fw}/4/a.js", "plugins/x/skills/other/framework/4.0/a.js",
+            "plugins/x/skills/reactive-presentation/framework/4.0/a.js"])
+        code, out, err = order(diff)
+        self.assertEqual(code, 0)
+        self.assertEqual(paths(out), [
+            f"{fw}/src/slide-framework.js", f"{fw}/4.1/theme.css", f"{fw}/12.3/theme.css", f"{fw}/4.0x/a.js",
+            f"{fw}/4/a.js", "plugins/x/skills/other/framework/4.0/a.js",
+            "plugins/x/skills/reactive-presentation/framework/4.0/a.js", f"{fw}/4.0/remarp.js"])
+        self.assertIn("generated 1 files", err)
+
+    def test_the_generated_framework_directory_is_the_one_the_validation_job_checks(self):
+        build = (ROOT / "plugins/aws-content-plugin/skills/reactive-presentation/scripts/build_framework.py").read_text()
+        self.assertIn('FW = RP / "framework"', build)
+        workflow = (ROOT / ".github/workflows/codex-validation.yml").read_text()
+        checked = re.findall(r"(plugins/\S+)/scripts/build_framework\.py --check --version (\S+)\n", workflow)
+        self.assertEqual(len(checked), 1)
+        skill, version = checked[0]
+        self.assertIn(f'BUILT_FRAMEWORK = "{skill}/framework/{version}/"', SCRIPT.read_text())
 
     def test_order_inside_a_class_is_the_input_order(self):
         names = ["tools/z.ts", "plugins/b.py", "scripts/a.sh", "plugins/a.py"]

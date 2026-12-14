@@ -28,8 +28,11 @@ its path. Every job checks out the trusted base without persisted credentials.
      checkout SHA (`github.sha`) and the review HEAD from Git, without the GitHub
      diff API's 300-file limit. `prepare_patches.py` splits it into one complete
      patch per file under `.pr-review/`, maintained source first, then documentation.
-     Generated copies (`packages/`, `plugins/*/.codex-plugin/`) are listed but not
-     written: the Codex package validation job checks them. Lockfiles, binaries and
+     Generated copies (`packages/`, `plugins/*/.codex-plugin/`, and the built Remarp
+     framework `reactive-presentation/framework/4.0/`) are listed but not written: the
+     Codex package validation job checks them, the framework with
+     `build_framework.py --check`. Another `framework/<version>/` directory is
+     reviewed. Lockfiles, binaries and
      build output are listed as filtered. There is no line cap.
    - `anthropics/claude-code-action` (pinned by SHA) runs Claude on Bedrock with an
      explicit prompt, so the action does not check out the PR. Claude gets

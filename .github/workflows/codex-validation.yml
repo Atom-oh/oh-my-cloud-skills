@@ -26,6 +26,11 @@ jobs:
           set -euo pipefail
           python3 scripts/sync-codex-plugins.py --check
 
+      - name: Check the built Remarp framework matches its source
+        run: |
+          set -euo pipefail
+          python3 plugins/aws-content-plugin/skills/reactive-presentation/scripts/build_framework.py --check --version 4.0
+
       - name: Validate plugin manifests and source inventories
         run: |
           set -euo pipefail

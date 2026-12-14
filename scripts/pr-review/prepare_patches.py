@@ -5,7 +5,8 @@ Usage: prepare_patches.py --diff RAW --out DIR --base SHA --head SHA
 
 The review reads every listed patch with its own file tools, so no line cap applies. Maintained
 source comes first, then documentation (the order_diff.py classes). Generated copies (`packages/`,
-`plugins/*/.codex-plugin/`) are listed but not written: the Codex package validation job checks them.
+`plugins/*/.codex-plugin/`, the built Remarp framework) are listed but not written: the Codex package
+validation job checks them.
 Lockfiles, binaries and build output are listed as filtered. The diff is data: it is never executed.
 
 A file's path comes from its `diff --git` header. With `--no-renames` both sides name the same path,
