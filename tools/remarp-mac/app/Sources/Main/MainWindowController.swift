@@ -31,6 +31,13 @@ import AppKit
     /// A long core call in progress, shown in the status bar.
     private var activity: String?
     var position = 0
+    var hasPendingSave: Bool { saving != nil || savePass != nil || noteSave != nil }
+
+    var canRestartForUpdate: Bool {
+        session == nil && !startingPresentation && !hasPendingSave && !hasUnsavedEdits &&
+            !notesPane.box.isEditing && !inspector.busy && !suggesting && reloading == nil
+    }
+
     var hasUnsavedEdits: Bool { inspector.buffer?.isEdited == true || !pendingNotes.isEmpty }
     /// Notes, by slide, for slides other than the one shown (from the presenter) whose save failed
     /// and the user chose to keep: saved again before leaving, dropped only by a discard, a reload
@@ -356,7 +363,7 @@ import AppKit
             return
         }
         let previous = noteSave
-        noteSave = Task {
+        let pending = Task {
             await previous?.value
             // Saved against the deck a running reload produces, not the generation it replaces.
             while let rebuild = reloading { await rebuild.value }
@@ -374,6 +381,12 @@ import AppKit
                 if buffer.isEdited, !(await save(buffer)) { pendingNotes[index] = text }
                 else { pendingNotes[index] = nil }
             }
+        }
+        noteSave = pending
+        // Clear completed saves even if no navigation calls waitForSaves().
+        Task {
+            await pending.value
+            if noteSave == pending { noteSave = nil }
         }
     }
 

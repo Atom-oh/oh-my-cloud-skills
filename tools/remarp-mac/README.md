@@ -191,7 +191,10 @@ curl -fsSL https://raw.githubusercontent.com/Atom-oh/oh-my-cloud-skills/main/too
 The script picks the newest published `remarp-v*` GitHub Release (drafts and pre-releases are
 skipped), checks `remarp-macos-arm64.zip` against the release's `SHA256SUMS`, and replaces
 `remarp.app` in `/Applications` (or `~/Applications` when `/Applications` is not writable).
-Run it again to update. `REMARP_VERSION=0.2.0` installs a specific release and `REMARP_DEST`
+The 0.2.0 ZIP is ad hoc signed and has no updater. Quit it and run the installer once after the
+first notarized 0.3.0 release. For 0.3.0 onward the installer checks the bundle identifier,
+code signature, Gatekeeper assessment and version before replacing the installed copy.
+`REMARP_VERSION=0.2.0` installs a specific release and `REMARP_DEST`
 another folder. Opening Markdown decks needs `python3` (Xcode Command Line Tools or Homebrew);
 built HTML decks and URLs open without it.
 
@@ -208,10 +211,68 @@ both assets and their `SHA256SUMS` under `tools/remarp-mac/build/release/`. The 
 keeps the bundle layout. The VSIX names the extension version from its manifest. Use
 **Extensions: Install from VSIX…** in VS Code to install a downloaded extension.
 
-For a CI-built GitHub Release, push a new `remarp-v*` tag on the tested commit. The **Package
-Remarp tools** workflow runs the Python and Rust tests, builds both files and creates a draft
-release. Review the draft and publish it when ready. A manual workflow run builds both
-artifacts for testing. Release archives stay outside the plugin packages and Git history.
+## In-app updates
+
+The signed Apple Silicon distribution checks the dedicated stable feed every 24 hours while
+running, even when signed out. Use **remarp → 업데이트 확인…** for a manual check.
+**업데이트 자동 설치** opts into background download and installation on quit. Uncheck it
+to stop future automatic downloads. A previously staged update may still install at quit.
+Save drafts and notes, finish publishing and end the presentation before checking or restarting.
+Sparkle verifies the signed feed and the ZIP before extraction.
+See [Sparkle configuration](https://sparkle-project.org/documentation/customization/) and
+[feed signing](https://sparkle-project.org/documentation/#signing-feeds-optional). On a network or signature
+error, continue with the installed app and retry later.
+
+Developer builds without `REMARP_PUBLIC_KEY` omit Sparkle. On an Apple Silicon Mac, from
+`tools/remarp-mac`, run `python3 -B scripts/update-check.py` to exercise the actual Sparkle
+installer with a disposable key and loopback server. Both builds use the current updater code,
+simulating 0.2.0 (1) → 0.3.0 (2). The original 0.2.0 binary requires the manual bootstrap.
+Use `python3 -B scripts/update-check.py --manual` for menu testing. Keep the terminal open.
+Both versions run as **Remarp Update Test.app** with executable `RemarpUpdateTest`.
+The test build opens a bundled copy of the two-slide steps fixture on first launch. Verify
+automatic installation starts off. Edit a note in the inspector, check that the manual update
+item is disabled, save with ⌘S and verify it is enabled. Present with ⌥⌘P, check it is disabled,
+then press Escape and check again. Install and verify About after restart. Quit before pressing
+Return. Each invocation gets a new `studio.reactive.presenter.test.<uuid>` domain for defaults
+and caches. Both versions share it across restarts. Test builds use a temporary library and
+skip account initialization. An interrupted run may leave its own domain behind.
+The unattended run also opens the fixture in a fresh session, verifies the manual menu states
+and checks that the prior session's defaults and cache survive. CI runs
+`python3 -B scripts/update-control.py` on an isolated runner to verify a synthetic same-name app
+keeps its PID through the update and cleanup.
+
+## Stable release procedure
+
+1. On a trusted release Mac, install a Developer ID Application certificate with its private key
+   in Keychain. Before tagging, commit its public 10-character Team ID as `team_id` in
+   `scripts/install.sh`. The installer and finalizer reject a missing or mismatched team pin.
+   Run `xcrun notarytool store-credentials remarp` interactively. From
+   `tools/remarp-mac`, run `bash scripts/sparkle.sh` and, once, run
+   `build/Sparkle-2.11.0/bin/generate_keys --account remarp`. Securely back up this dedicated
+   Sparkle key. Set the GitHub Actions **variable** `REMARP_PUBLIC_KEY` to the public output of
+   `build/Sparkle-2.11.0/bin/generate_keys --account remarp -p`. Keep private keys in Keychain.
+   The pinned Sparkle archive is checked by SHA-256.
+2. Increase both the three-part marketing version and integer build number in `app/Info.plist`.
+   The Rust library has its own crate version. Keep the loopback fixture at 0.2.0 → 0.3.0
+   to cover the original migration scenario across future releases.
+   Require passing tests, review and content-review-agent ≥85 before deployment. Tag the tested
+   commit with the matching stable `remarp-vX.Y.Z`. The workflow builds an ad hoc candidate,
+   VSIX and SHA256SUMS and attaches them to a draft. Manual workflow runs only build artifacts.
+3. On the release Mac, check out that tag and download its trusted `remarp-release` workflow
+   artifact into an empty `build/release/`. Set `REMARP_IDENTITY` to the certificate display name
+   starting with `Developer ID Application: `. Run `bash scripts/finalize-release.sh remarp-vX.Y.Z`.
+   This verifies checksums, signs Sparkle helpers, framework and app inside out with hardened runtime, submits for notarization, staples and
+   verifies the result, then repacks and recomputes checksums. Replace the draft ZIP and
+   SHA256SUMS together, retain the VSIX, verify the staged assets and edit the draft notes.
+4. After approval, publish the stable release. Run `python3 -B scripts/appcast.py remarp-vX.Y.Z`
+   with authenticated GitHub CLI. It checks the published tag, stable status, ZIP digest, product
+   and public key before signing and verifying the ZIP metadata and feed. Generate the first
+   appcast before creating the `remarp-stable` release. Upload the resulting
+   `build/release/appcast.xml` unchanged to the dedicated public GitHub release tagged
+   `remarp-stable` (create once, mark as non-latest). Replace only that asset on later releases.
+   The app reads `https://github.com/Atom-oh/oh-my-cloud-skills/releases/download/remarp-stable/appcast.xml`.
+   Verify the served bytes and a real upgrade on a second Mac. Retain the previous signed feed
+   for recovery. A corrective app release must increase both versions.
 
 ## Publish a draft
 

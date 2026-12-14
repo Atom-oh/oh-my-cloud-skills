@@ -89,7 +89,13 @@ MainActor.assumeIsolated {
     rows.setPosition(520, ofDividerAt: 0)
     one.window?.contentView?.layoutSubtreeIfNeeded()
     check(near(rows.arrangedSubviews[0].frame.height, 520), "the stage/notes divider moves")
-    RunLoop.main.run(until: Date().addingTimeInterval(0.3)) // NSSplitView saves its autosave frames asynchronously
+    // NSSplitView autosaves asynchronously. Wait for the moved frame before restoring it.
+    let deadline = Date().addingTimeInterval(3)
+    while Date() < deadline {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        let frames = UserDefaults.standard.stringArray(forKey: "NSSplitView Subview Frames remarp.main.stage")
+        if frames?.first?.contains("520") == true { break }
+    }
     let two = MainWindowController()
     two.window?.setFrame(NSRect(x: 0, y: 0, width: 1600, height: 1000), display: true)
     two.show(sample)

@@ -6,10 +6,28 @@ if [[ "$(uname -s)" != Darwin ]]; then
     exit 1
 fi
 dest="$PWD/build/remarp.app"
+if [[ "${1:-}" == --update-test ]]; then
+    dest="$PWD/build/update-test.app"
+    : "${REMARP_PUBLIC_KEY:?Test builds require a temporary public key}"
+fi
 # Start from an empty bundle so files dropped from the app never linger in it.
-rm -rf "$PWD/build/remarp.app"
+rm -rf "$dest"
 mkdir -p "$dest/Contents/MacOS" "$dest/Contents/Resources/app"
 arch="$(uname -m)"
+sparkle=build/Sparkle-2.11.0
+flags=()
+if [[ -n "${REMARP_PUBLIC_KEY:-}" ]]; then
+    [[ "$arch" == arm64 && "$REMARP_PUBLIC_KEY" =~ ^[A-Za-z0-9+/]{43}=$ ]] || {
+        echo "Sparkle requires arm64 and a base64-encoded 32-byte REMARP_PUBLIC_KEY." >&2
+        exit 1
+    }
+    bash scripts/sparkle.sh
+    mkdir -p "$dest/Contents/Frameworks"
+    ditto "$sparkle/Sparkle.framework" "$dest/Contents/Frameworks/Sparkle.framework"
+    cp "$sparkle/LICENSE" "$dest/Contents/Resources/Sparkle-LICENSE"
+    flags=(-F "$sparkle" -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks)
+    if [[ "${1:-}" == --update-test ]]; then flags+=(-D UPDATE_TEST tests/swift/UpdateMenuCheck.swift); fi
+fi
 # The Rust core is a static library linked into the app; the app calls it through core/include.
 MACOSX_DEPLOYMENT_TARGET=13.0 cargo build --release --quiet --manifest-path core/Cargo.toml
 core_lib="core/target/release/libremarp_core.a"
@@ -21,7 +39,7 @@ xcrun swiftc -swift-version 5 -Osize -whole-module-optimization -target "${arch}
     -framework AppKit -framework WebKit -framework CoreGraphics \
     -framework AuthenticationServices -framework Security \
     -import-objc-header core/include/remarp_core.h "$core_lib" \
-    "${sources[@]}" -o "$dest/Contents/MacOS/remarp"
+    ${flags[@]+"${flags[@]}"} "${sources[@]}" -o "$dest/Contents/MacOS/remarp"
 strip -x "$dest/Contents/MacOS/remarp"
 # Window layout check: AppKit only, no network. Built from the app sources minus their entry point.
 checked=()
@@ -31,6 +49,9 @@ xcrun swiftc -swift-version 5 -target "${arch}-apple-macosx13.0" -framework AppK
     "${checked[@]}" tests/swift/LayoutCheck/main.swift -o build/layout-check
 build/layout-check
 cp app/Info.plist "$dest/Contents/"
+if [[ -n "${REMARP_PUBLIC_KEY:-}" ]]; then
+    plutil -insert SUPublicEDKey -string "$REMARP_PUBLIC_KEY" "$dest/Contents/Info.plist"
+fi
 # App icon: drawn by scripts/make-icon.swift, rebuilt only when that script changes.
 icon="$PWD/build/AppIcon.icns"
 if [[ ! -f "$icon" || scripts/make-icon.swift -nt "$icon" ]]; then

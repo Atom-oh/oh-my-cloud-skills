@@ -21,9 +21,14 @@ MainActor.assumeIsolated {
         // (1) Two saves started together: one save, no false conflict, nothing typed is lost.
         main.inspector.notes.string = "첫 편집"
         main.inspector.textDidChange(Notification(name: NSText.didChangeNotification, object: main.inspector.notes))
+        check(!main.canRestartForUpdate, "a pending inspector edit blocks updater restart")
         let a = Task { await main.saveIfNeeded() }
-        try? await Task.sleep(nanoseconds: 20_000_000)
+        // Wait for the actor to enter the save before testing the lock on a loaded runner.
+        for _ in 0..<200 where !main.inspector.busy {
+            try? await Task.sleep(nanoseconds: 5_000_000)
+        }
         check(!main.inspector.notes.isEditable, "the inspector is read-only while a save runs")
+        check(!main.canRestartForUpdate, "an active save blocks updater restart")
         let b = Task { await main.saveIfNeeded() }
         let (ra, rb) = (await a.value, await b.value)
         check(ra && rb, "both callers see the save succeed")
@@ -31,10 +36,15 @@ MainActor.assumeIsolated {
         check(main.deck?.slides[0].notes == "첫 편집" && main.deck?.generation != first.generation, "the edit is saved")
         check(main.inspector.notes.isEditable && !main.hasUnsavedEdits, "editing resumes with nothing pending")
 
+        check(main.canRestartForUpdate, "a successful save allows updater restart")
+
         // (2) Opening a deck locks editing until the new deck is shown, so nothing typed during
         // the import is lost, and a second open waits instead of racing it.
         let reopen = Task { await opener.open(URL(fileURLWithPath: CommandLine.arguments[1])) }
-        try? await Task.sleep(nanoseconds: 20_000_000)
+        for _ in 0..<200 where !opener.isOpening {
+            try? await Task.sleep(nanoseconds: 5_000_000)
+        }
+        check(!main.canRestartForUpdate, "an import blocks updater restart")
         check(opener.isOpening && !main.inspector.notes.isEditable, "the inspector is read-only while a deck opens")
         check(!main.notesPane.box.editButton.isEnabled, "and the notes pane cannot start editing")
         // A URL open during the import waits its turn instead of sharing (and later releasing) the lock.

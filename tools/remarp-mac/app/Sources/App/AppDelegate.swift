@@ -4,6 +4,9 @@ import AppKit
     private var main: MainWindowController?
     private var opener: ImportController?
     private var publishing: Task<Void, Never>?
+    #if canImport(Sparkle)
+    private var updates: AppUpdates?
+    #endif
     private var account: AccountSession?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -15,8 +18,31 @@ import AppKit
         controller.setRecent([])
         controller.showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
+        #if UPDATE_TEST
+        if Bundle.main.object(forInfoDictionaryKey: "UpdateTestMarker") == nil {
+            Task {
+                if Settings.lastDeckID == nil {
+                    let fixture = Bundle.main.resourceURL!.appendingPathComponent("UpdateFixture/steps.remarp.md")
+                    await opener?.open(fixture)
+                    if Bundle.main.object(forInfoDictionaryKey: "UpdateTestMenu") as? Bool == true {
+                        await checkUpdateMenu(controller)
+                    }
+                } else {
+                    await opener?.restoreLast()
+                }
+            }
+        }
+        #else
         Task { await opener?.restoreLast() }
+        #endif
+        #if canImport(Sparkle)
+        updates = AppUpdates { [weak self] in
+            self?.main?.canRestartForUpdate == true && self?.publishing == nil
+        }
+        #endif
+        #if !UPDATE_TEST
         startAccount(controller)
+        #endif
     }
 
     /// One session for the app; restoring never blocks launch or alerts.
@@ -53,7 +79,7 @@ import AppKit
     /// Unsaved edits, and a note being typed, are saved first; if saving fails the user can cancel quitting.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let main = main,
-              main.hasUnsavedEdits || main.notesPane.box.isEditing || main.session?.box.isEditing == true
+              main.hasPendingSave || main.hasUnsavedEdits || main.notesPane.box.isEditing || main.session?.box.isEditing == true
         else { return .terminateNow }
         // A note being typed in the presenter goes to the main window first, as ending the show does.
         main.session?.box.save()

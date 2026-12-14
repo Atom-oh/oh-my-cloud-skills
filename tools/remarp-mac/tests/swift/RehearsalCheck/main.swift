@@ -27,6 +27,7 @@ MainActor.assumeIsolated {
         try? await Task.sleep(nanoseconds: 3_000_000_000)
         guard let s = main.session else { check(false, "the session starts"); exit(1) }
 
+        check(!main.canRestartForUpdate, "a presentation blocks updater restart")
         check(s.presenter.isVisible && !s.audience.isVisible, "only the presenter window is on screen")
         check(s.current.liveView === s.player && s.player.window === s.presenter,
               "the live audience slide sits in the current-slide preview")

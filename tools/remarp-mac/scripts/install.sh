@@ -12,6 +12,8 @@ set -euo pipefail
 
 api="${REMARP_API:-https://api.github.com/repos/Atom-oh/oh-my-cloud-skills/releases?per_page=100}"
 asset="remarp-macos-arm64.zip"
+# Pin the public Developer ID team here before the first notarized release.
+team_id=""
 
 fail() { printf 'remarp install: %s\n' "$1" >&2; exit 1; }
 
@@ -40,7 +42,7 @@ function run(argv) {
   const text = $.NSString.stringWithContentsOfFileEncodingError(argv[0], $.NSUTF8StringEncoding, null).js;
   const wanted = argv[1] ? "remarp-v" + argv[1] : null;
   const release = JSON.parse(text).find(r => !r.draft && !r.prerelease &&
-    (wanted ? r.tag_name === wanted : r.tag_name.startsWith("remarp-v")));
+    /^remarp-v[0-9]+\.[0-9]+\.[0-9]+$/.test(r.tag_name) && (!wanted || r.tag_name === wanted));
   if (!release) return "";
   const url = name => (release.assets.find(a => a.name === name) || {}).browser_download_url || "";
   return [release.tag_name, url(argv[2]), url("SHA256SUMS")].join("\n");
@@ -67,6 +69,22 @@ mkdir "$work/unpacked"
 ditto -x -k "$work/$asset" "$work/unpacked"
 [ -d "$work/unpacked/remarp.app/Contents" ] || fail "$asset does not contain remarp.app."
 
+# Older releases were ad hoc signed. Require the notarized distribution from 0.3.0 onward.
+case "$tag" in
+  remarp-v0.[012].*) ;;
+  *)
+    [[ "$team_id" =~ ^[A-Z0-9]{10}$ ]] || fail "Missing Remarp Developer ID team pin."
+    app="$work/unpacked/remarp.app"
+    codesign --verify --deep --strict -R='identifier "studio.reactive.presenter" and anchor apple generic' "$app" \
+      || fail "Invalid Remarp signature."
+    codesign --verify -R="certificate leaf[subject.OU] = \"$team_id\"" "$app" \
+      || fail "Unexpected Remarp signing team."
+    spctl --assess --type execute "$app" || fail "Gatekeeper rejected Remarp."
+    [ "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "${tag#remarp-v}" ] \
+      || fail "Version mismatch."
+    ;;
+esac
+
 if pgrep -xq remarp 2>/dev/null && [ -z "${REMARP_DEST:-}" ]; then
   fail "remarp is running. Quit it and run the installer again."
 fi
@@ -79,7 +97,9 @@ if ! mv "$work/unpacked/remarp.app" "$dest/remarp.app"; then
   [ -e "$work/previous.app" ] && mv "$work/previous.app" "$dest/remarp.app"
   fail "could not write $dest/remarp.app."
 fi
-xattr -dr com.apple.quarantine "$dest/remarp.app" 2>/dev/null || true
+case "$tag" in
+  remarp-v0.[012].*) xattr -dr com.apple.quarantine "$dest/remarp.app" 2>/dev/null || true ;;
+esac
 
 printf 'Installed remarp %s in %s\n' "${tag#remarp-v}" "$dest/remarp.app"
 if ! xcode-select -p >/dev/null 2>&1 && ! [ -x /opt/homebrew/bin/python3 ]; then
