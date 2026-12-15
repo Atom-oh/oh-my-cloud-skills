@@ -29,6 +29,8 @@ import Network
     var maxDevices = 4
     /// Seconds without any frame (pongs included) before a socket counts as gone.
     var idleLimit: TimeInterval = 25
+    /// Seconds a connection may take to send its request head.
+    var headLimit: TimeInterval = 10
     var page: String = RemotePage.html
     /// A command from a connected device.
     var onCommand: ((RemoteProtocol.Command) -> Void)?
@@ -240,7 +242,7 @@ import Network
         case .page(let token):
             guard credential(token) != nil else { respond(link, refused); return }
             respond(link, RemoteProtocol.response(200, "OK", type: "text/html; charset=utf-8", body: Array(page.utf8),
-                                                  extra: [RemoteProtocol.pagePolicy]))
+                                                  extra: [RemoteProtocol.pagePolicy(host: request.header("host") ?? "")]))
         case .ping(let token):
             respond(link, credential(token) != nil ? RemoteProtocol.response(204, "No Content") : refused)
         case .thumbnail(let token):
@@ -295,6 +297,11 @@ import Network
 
     private func keepAlive() {
         let now = Date()
+        // A connection that never finishes its request (an idle preconnect) holds a slot; drop it.
+        for link in links.values where !link.upgraded && !link.closing && now.timeIntervalSince(link.lastSeen) > headLimit {
+            link.closing = true
+            link.connection.cancel()
+        }
         for link in links.values where link.upgraded && !link.closing {
             if now.timeIntervalSince(link.lastSeen) > idleLimit { close(link, code: 1001, reason: "idle") }
             else {

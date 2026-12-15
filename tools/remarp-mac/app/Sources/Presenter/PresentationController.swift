@@ -262,7 +262,8 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
     }
     /// Presenter shortcuts. Keys typed into the note editor stay there.
     func handlesKey(_ event: NSEvent) -> Bool {
-            if event.windowNumber == presenter.windowNumber, presenter.firstResponder is NSText { return false }
+            // Keys typed into a text field (the note editor, in any window) stay there.
+            if let window = NSApp.window(withWindowNumber: event.windowNumber), window.firstResponder is NSText { return false }
             let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
             switch (event.keyCode, mods) {
             case (3, []), (3, [.command]): self.toggleStage()                       // F, ⌘F

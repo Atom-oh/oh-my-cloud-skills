@@ -177,9 +177,13 @@ enum RemoteProtocol {
     }
 
     /// Content-Security-Policy for the phone page: its own inline script and style, images and
-    /// a socket back to this server, nothing else.
-    static let pagePolicy = "Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; " +
-        "style-src 'unsafe-inline'; img-src 'self'; media-src data:; connect-src 'self' ws:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    /// a socket back to this server, nothing else. `host` has passed `acceptableHost` (an address
+    /// literal with its port), so it names the socket's origin exactly; older Safari does not let
+    /// 'self' cover ws:.
+    static func pagePolicy(host: String) -> String {
+        "Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
+            "img-src 'self'; media-src data:; connect-src 'self' ws://\(host); base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    }
 
     // MARK: WebSocket
 

@@ -213,7 +213,9 @@ Tapping the time pauses the timer. 처음부터 goes to the first slide at its f
 
 - `app/Sources/` — the Swift (AppKit) app: `App` (entry point, menus), `Core` (the bridge to
   the Rust core, models, the deck store, settings), `Web` (deck and notes views), `Main` (the
-  main window), `Presenter` (presenter mode, pen pad, session clock).
+  main window), `Presenter` (presenter mode, pen pad, session clock, the phone remote's session
+  glue and the display-sleep assertion in `PhoneRemote.swift`), `Remote` (the phone remote's
+  protocol, server, page and QR panel).
 - `core/` — a Rust library linked into the app. It keeps the working copies, applies the
   resource rules, imports built HTML, runs the AI CLIs and serves deck files on a loopback port
   with a random path, so ES modules have a real origin. Swift calls it with one JSON request

@@ -94,6 +94,8 @@ func pure() {
     let decoded = (try? JSONSerialization.jsonObject(with: Data(message.utf8))) as? [String: Any]
     check(decoded?["type"] as? String == "state" && decoded?["index"] as? Int == 2 && decoded?["notes"] as? String == "<b>x</b>\n↓",
           "the state message carries the card as JSON text")
+    let policy = P.pagePolicy(host: "192.168.0.5:5000")
+    check(policy.contains("connect-src 'self' ws://192.168.0.5:5000;") && !policy.contains("ws:;"), "the page may open a socket only to its own server")
     check(P.response(401, "Unauthorized").starts(with: Array("HTTP/1.1 401 Unauthorized\r\n".utf8)) &&
           String(decoding: P.response(200, "OK"), as: UTF8.self).contains("Cache-Control: no-store"), "responses are not cached")
 }
