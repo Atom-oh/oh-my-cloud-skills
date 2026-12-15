@@ -7,6 +7,8 @@ argument-hint: "[project-dir]  (defaults to the repo root / cwd)"
 # co-agent: sync-context
 
 Maintain one concise, reviewed `AGENTS.md` as the shared project context.
+Use the optional project directory in `$ARGUMENTS` as a single path. If omitted,
+use the repository root or the current directory outside a repository.
 
 1. Collect the current `AGENTS.md`, applicable repository policies, and verified
    build and test commands. Use legacy `CLAUDE.md` as migration evidence. Preserve
@@ -27,7 +29,7 @@ Maintain one concise, reviewed `AGENTS.md` as the shared project context.
    Use the first line
    `<!-- generated-by: co-agent · source: reviewed AGENTS.md -->`.
 5. Validate the candidate before replacing `AGENTS.md`. Run
-   `python3 "${CLAUDE_PLUGIN_ROOT}/skills/co-agent/scripts/check_ai_context.py" <project-dir> --check-candidate <candidate-path>`.
+   `python3 "${CLAUDE_PLUGIN_ROOT}/skills/co-agent/scripts/check_ai_context.py" "<project-dir>" --check-candidate "<candidate-path>"`.
    After publishing, run the same script with only `<project-dir>` to repeat those
    checks and the residual context-file secret audit. Preserve `AGENTS.override.md` and require
    approval before replacing a hand-written `AGENTS.md`. Report reviewers, size,
