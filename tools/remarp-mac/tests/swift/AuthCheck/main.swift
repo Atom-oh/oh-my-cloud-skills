@@ -237,7 +237,7 @@ func checkConfirmation(_ draft: Deck, targets: [PublishTarget]) throws {
     }
     let base = URL(string: "https://remarp.example.net")!
     for original in targets {
-        for kind in ["remarp-html", "page", "markdown"] {
+        for kind in ["remarp-html", "page", "html", "markdown"] {
             var sample = draft
             sample.kind = kind
             sample.editable = kind != "remarp-html"
@@ -264,6 +264,7 @@ func checkConfirmation(_ draft: Deck, targets: [PublishTarget]) throws {
                 check((alert.alertStyle == .critical) == exposesNotes &&
                       alert.messageText.contains("발표자 노트") == exposesNotes &&
                       alert.informativeText.hasPrefix("⚠️") == exposesNotes &&
+                      alert.informativeText.contains("원본 HTML 스크립트") == exposesNotes &&
                       publish.title.contains("노트 노출") == exposesNotes,
                       "warning follows source type \(kind) even for editable HTML")
                 let cancelRect = buttonRect(cancel)

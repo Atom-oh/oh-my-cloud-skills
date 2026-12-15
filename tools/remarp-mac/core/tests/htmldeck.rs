@@ -158,7 +158,7 @@ fn commit_probe_makes_a_presenting_only_deck() {
     let lib = library("foreign-commit");
     let staged = lib.import_path(&foreign_page("foreign-commit", "")).unwrap();
     let (id, generation) = (staged["probe"]["id"].as_str().unwrap(), staged["probe"]["generation"].as_str().unwrap());
-    let deck = lib.commit_probe(id, generation, &slides()).unwrap();
+    let deck = lib.commit_probe(id, generation, &slides(), &serde_json::Value::Null).unwrap();
     assert_eq!(deck["editable"], false);
     assert_eq!(deck["slides"][0]["title"], "One");
     assert_eq!(deck["slides"][0]["notes"], "n1");
@@ -184,7 +184,7 @@ fn reload_of_a_foreign_copy_keeps_the_current_generation_until_commit() {
     let lib = library("foreign-reload");
     let staged = lib.import_path(&foreign_page("foreign-reload", "")).unwrap();
     let id = staged["probe"]["id"].as_str().unwrap().to_string();
-    let first = lib.commit_probe(&id, staged["probe"]["generation"].as_str().unwrap(), &slides()).unwrap();
+    let first = lib.commit_probe(&id, staged["probe"]["generation"].as_str().unwrap(), &slides(), &serde_json::Value::Null).unwrap();
     let again = lib.reload(&id).unwrap();
     assert_eq!(again["probe"]["id"], id.as_str());
     assert_ne!(again["probe"]["generation"], first["generation"]);

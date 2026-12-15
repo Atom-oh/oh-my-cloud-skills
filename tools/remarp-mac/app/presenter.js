@@ -135,7 +135,8 @@
   }
   function pen(action, a, b) {
     var c = penController();
-    if (!c) return null;
+    // No deck pen once the page has loaded: the app uses its own. Still loading: try again.
+    if (!c) return document.readyState === 'complete' ? { none: true } : null;
     var m = c.model, slide = c.currentSlide();
     switch (action) {
       case 'mode':

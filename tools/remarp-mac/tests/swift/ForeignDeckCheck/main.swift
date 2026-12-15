@@ -142,7 +142,8 @@ MainActor.assumeIsolated {
         view = await load("/deck/default.html")
         check(await js(view, "return __remarpApi() === deck") as? Bool == true, "a Remarp deck is reached as itself")
 
-        // Opening: a local file imports presenting-only and the original is only read.
+        // Opening: a local file imports as it is, its safe text editable in place (htmlpage.rs),
+        // and the original is only read.
         let suite = "remarp.foreign-deck-check.\(UUID().uuidString)"
         NoteOverrides.store = UserDefaults(suiteName: suite)!
         var asked: [String] = []
@@ -159,8 +160,11 @@ MainActor.assumeIsolated {
         let bytes = try? Data(contentsOf: original)
         let before = (try? await main.store.recent().count) ?? -1
         await opener.open(original)
-        check(main.deck?.slides.count == 3 && main.deck?.editable == false, "a foreign file opens presenting-only with its slides (\(main.deck?.slides.count ?? -1))")
-        check(asked.contains("발표 전용으로 열었습니다"), "the notice says it opened presenting-only (\(asked))")
+        check(main.deck?.slides.count == 3 && main.deck?.kind == "html" && main.deck?.editable == true,
+              "a foreign file opens as the original HTML with its slides (\(main.deck?.slides.count ?? -1), \(main.deck?.kind ?? ""))")
+        check(asked.contains("가져오기 안내") && main.deck?.slides[0].texts.first?.text == "첫 장",
+              "the notice says it opened as it is, and its text is listed (\(asked))")
+        check(main.deck?.slides.flatMap(\.texts).contains { $0.text.contains("노트") } == false, "notes are not listed as slide text")
         check((try? Data(contentsOf: original)) == bytes, "the original file is unchanged")
         let opened = main.deck?.id
         asked.removeAll()
@@ -229,7 +233,8 @@ MainActor.assumeIsolated {
             }
             check(upcoming == 2, "the next-slide view shows slide 3 (\(upcoming))")
             let pen = try? await session.player.evaluateJavaScript("window.__remarpPresenter ? __remarpPresenter.pen('mode', 'pen') : 'none'")
-            check(pen == nil || pen is NSNull, "the pen is unavailable (\(String(describing: pen)))")
+            // No deck pen: the page says so and the app's native pen takes over.
+            check((pen as? [String: Any])?["none"] as? Bool == true, "the deck has no pen of its own (\(String(describing: pen)))")
             session.stop()
         } else { check(false, "the presentation starts (\(asked))") }
 

@@ -16,6 +16,7 @@ use crate::build::{self, encode, Files, Scratch, COMPILE_TIMEOUT};
 use crate::htmldeck;
 use crate::filemeta;
 use crate::htmledit;
+use crate::htmlpage;
 use crate::python;
 
 pub const STALE: &str = "작업본이 변경되었습니다. 다시 열어 확인하세요.";
@@ -478,6 +479,9 @@ impl Library {
                 fs::write(&file, data).map_err(io)?;
             }
             meta["hash"] = json!(digest(&files));
+            meta["base"] = json!(sha256_hex(text.as_bytes()));
+            // The original page, read only: the text the app may edit in place after the probe.
+            fs::write(stage.join("source.html"), text).map_err(io)?;
             write_json(&stage.join("pending.json"), &meta)
         })();
         if let Err(e) = written {
@@ -489,29 +493,93 @@ impl Library {
                             "generation": generation, "entry": entry.to_string_lossy()}}))
     }
 
-    /// Make a probed generation current, presenting-only, with the slides the app found.
-    pub fn commit_probe(&self, id: &str, generation: &str, slides: &Value) -> Result<Value, String> {
+    /// Make a probed generation current with the slides the app found. When the app also sent
+    /// the text nodes WebKit showed (`texts`), the page's static text that lines up with them is
+    /// edited in place (kind "html"); without any, the deck is presenting-only (kind "foreign").
+    pub fn commit_probe(&self, id: &str, generation: &str, slides: &Value, texts: &Value) -> Result<Value, String> {
         let folder = self.probe_folder(id, generation)?;
         let _lock = Lock::exclusive(&folder.join("lock"))?;
         let stage = folder.join(generation);
         let mut meta = read_json(&stage.join("pending.json"))?;
         let previous = read_json(&folder.join("head.json")).ok().and_then(|m| m["gen"].as_str().map(String::from));
-        let rows: Vec<Value> = slides.as_array().cloned().unwrap_or_default().into_iter().map(|s| json!({
+        let mut rows: Vec<Value> = slides.as_array().cloned().unwrap_or_default().into_iter().map(|s| json!({
             "title": s["title"].as_str().unwrap_or(""), "body": "", "notes": s["notes"].as_str().unwrap_or(""),
             "file": "", "span": null, "eol": "\n"})).collect();
         if rows.is_empty() {
             return Err("발표할 슬라이드가 없습니다.".into());
         }
         let count = rows.len();
-        write_json(&stage.join("data.json"), &json!({"private": null, "slides": rows}))?;
+        let source = fs::read_to_string(stage.join("source.html")).ok();
+        let mut notice = format!("Remarp로 만든 HTML이 아니라 발표 전용으로 열었습니다. 슬라이드 {count}장을 찾았습니다.");
+        let mut private = Value::Null;
+        if let (Some(page), true) = (source, texts.is_array()) {
+            match htmlpage::nodes(&page) {
+                Ok(list) => {
+                    let layout = htmlpage::align(&list, &htmlpage::shown_from(texts), count);
+                    let editable = layout.editable();
+                    if editable > 0 {
+                        for (row, t) in rows.iter_mut().zip(htmlpage::texts(&layout, &list)) {
+                            row["texts"] = t;
+                        }
+                        private = json!({"page": page, "sizes": {}, "layout": layout.to_json()});
+                        let fixed = layout.slides.iter().flatten().count() - editable;
+                        notice = format!("HTML을 원본 그대로 열었습니다. 슬라이드 {count}장에서 텍스트 {editable}개를 편집 패널(⌥⌘I)에서 고칠 수 있습니다.");
+                        if fixed > 0 {
+                            notice.push_str(&format!(" 스크립트가 만들거나 바꾸는 텍스트 등 {fixed}개는 이유와 함께 읽기 전용으로 표시합니다."));
+                        }
+                        if layout.outside > 0 {
+                            notice.push_str(&format!(" 슬라이드 밖의 텍스트 {}개(메뉴, 머리글 등)는 목록에 없습니다.", layout.outside));
+                        }
+                    } else {
+                        notice.push_str(" 앱이 파일에서 안전하게 고칠 수 있는 텍스트가 없습니다(모두 스크립트가 만들거나 바꿉니다).");
+                    }
+                }
+                Err(reason) => notice.push_str(&format!(" 이 HTML은 편집할 수 없습니다. 이유: {reason}")),
+            }
+        }
+        write_json(&stage.join("data.json"), &json!({"private": private, "slides": rows}))?;
         fs::remove_file(stage.join("pending.json")).map_err(io)?;
+        let _ = fs::remove_file(stage.join("source.html"));
         meta["gen"] = json!(generation);
-        meta["kind"] = json!("foreign");
+        if private.is_null() {
+            meta["kind"] = json!("foreign");
+            if let Some(m) = meta.as_object_mut() {
+                m.remove("base");
+            }
+        } else {
+            meta["kind"] = json!("html");
+            meta["edited"] = json!(false);
+        }
         write_json(&folder.join("head.json"), &meta)?;
         self.prune(&folder, generation, previous.as_deref())?;
         let mut deck = self.view(&folder)?;
-        deck["notice"] = json!(format!("Remarp로 만든 HTML이 아니라 발표 전용으로 열었습니다. 슬라이드 {count}장을 찾았습니다."));
+        deck["notice"] = json!(notice);
         Ok(deck)
+    }
+
+    /// A page Remarp did not build, edited in place: the slide rows keep their titles and notes
+    /// and take the edited text; the bundle is the page with the offline policy.
+    fn commit_html(&self, folder: &Path, meta: Value, resources: &Path, page: &str, layout_json: &Value, previous: &Value,
+                   index: usize, edits: &[Value]) -> Result<Value, String> {
+        let layout = htmlpage::Layout::from_json(layout_json)?;
+        let list = htmlpage::nodes(page)?;
+        let files = htmldeck::foreign_page_package(resources, page)?;
+        let mut rows = previous.as_array().cloned().ok_or("슬라이드를 확인하세요.")?;
+        let fresh = htmlpage::texts(&layout, &list);
+        for (k, (row, t)) in rows.iter_mut().zip(fresh).enumerate() {
+            // A title that was the edited text follows it. The adapter tidies titles (runs of
+            // white space, line breaks), so both sides are compared with white space collapsed.
+            if k == index {
+                let flat = |v: &Value| v.as_str().map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "));
+                for edit in edits {
+                    if flat(&row["title"]).is_some() && flat(&row["title"]) == flat(&edit["was"]) && edit["text"].is_string() {
+                        row["title"] = json!(flat(&edit["text"]).unwrap_or_default());
+                    }
+                }
+            }
+            row["texts"] = t;
+        }
+        self.commit_generation(folder, meta, &files, Some(json!({"page": page, "sizes": {}, "layout": layout_json})), Value::Array(rows))
     }
 
     /// Drop a probed generation; a fresh import (no working copy yet) leaves no folder behind.
@@ -703,6 +771,16 @@ impl Library {
         let index = request["index"].as_u64().ok_or("슬라이드를 선택하세요.")? as usize;
         let slide = data["slides"].get(index).ok_or("슬라이드를 찾을 수 없습니다.")?;
         let (new_body, new_notes) = (request["body"].as_str().unwrap_or(""), request["notes"].as_str().unwrap_or(""));
+        if let (Some(page), true) = (private["page"].as_str(), private["layout"].is_object()) {
+            let edits = request["texts"].as_array().cloned().unwrap_or_default();
+            let layout = htmlpage::Layout::from_json(&private["layout"])?;
+            let edited = htmlpage::apply(page, &layout, index, &edits)?;
+            if edited == page {
+                return self.view(&folder);
+            }
+            let resources = folder.join(&generation).join("public");
+            return self.commit_html(&folder, meta, &resources, &edited, &private["layout"], &data["slides"], index, &edits);
+        }
         if let Some(page) = private["page"].as_str() {
             let edits = request["texts"].as_array().cloned().unwrap_or_default();
             let edited = htmledit::apply(page, index, &edits)?;

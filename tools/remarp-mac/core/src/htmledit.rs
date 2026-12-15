@@ -20,11 +20,11 @@ macro_rules! regex {
 }
 
 /// Elements whose content is not markup: their text is never offered for editing.
-const RAW_TEXT: [&str; 9] = ["script", "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes", "noscript"];
-const VOID: [&str; 14] = ["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"];
+pub(crate) const RAW_TEXT: [&str; 9] = ["script", "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes", "noscript"];
+pub(crate) const VOID: [&str; 14] = ["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"];
 
 #[derive(Debug, Clone, PartialEq)]
-enum Kind {
+pub(crate) enum Kind {
     Text,
     Start { name: String, self_closing: bool },
     End { name: String },
@@ -33,10 +33,10 @@ enum Kind {
 }
 
 #[derive(Debug, Clone)]
-struct Token {
-    kind: Kind,
-    start: usize,
-    end: usize,
+pub(crate) struct Token {
+    pub(crate) kind: Kind,
+    pub(crate) start: usize,
+    pub(crate) end: usize,
 }
 
 fn tag_name(bytes: &[u8], from: usize) -> (String, usize) {
@@ -95,7 +95,7 @@ const BREAKOUT: [&str; 45] = [
     "ul", "var",
 ];
 
-fn tokenize(text: &str) -> Result<Vec<Token>, String> {
+pub(crate) fn tokenize(text: &str) -> Result<Vec<Token>, String> {
     let bytes = text.as_bytes();
     let mut tokens = Vec::new();
     let mut i = 0;
@@ -217,7 +217,7 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
     Ok(tokens)
 }
 
-fn classes(tag: &str) -> Vec<String> {
+pub(crate) fn classes(tag: &str) -> Vec<String> {
     regex!(r#"(?is)\sclass\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#)
         .captures(tag)
         .and_then(|c| c.get(1).or(c.get(2)).or(c.get(3)))
@@ -420,7 +420,7 @@ pub fn texts(slides: &[PageSlide]) -> Vec<Value> {
 
 /// The line ending a node at `start..end` uses: its own breaks, else the end of its line (or of
 /// the line before, at the end of the file), else LF.
-fn eol(page: &str, start: usize, end: usize) -> &'static str {
+pub(crate) fn eol(page: &str, start: usize, end: usize) -> &'static str {
     let bytes = page.as_bytes();
     let crlf_at = |n: usize| n > 0 && bytes[n - 1] == b'\r';
     if let Some(n) = bytes[start..end].iter().position(|&b| b == b'\n') {

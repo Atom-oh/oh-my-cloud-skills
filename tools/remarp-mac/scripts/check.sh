@@ -103,6 +103,19 @@ page="$work/page"
 cp -R tests/fixtures/page "$page"
 REMARP_LIBRARY="$work/page-library" swift_check PageEditCheck page-edit-check "${app_sources[@]}" tests/swift/PageEditCheck/main.swift -- "$page"
 swift_check RehearsalCheck rehearsal-check "${app_sources[@]}" tests/swift/RehearsalCheck/main.swift -- "$PWD/tests/fixtures/steps.remarp.md"
+# HTML pages Remarp did not build: edited in place (render and bytes before and after), and the
+# app's own pen, from a test bundle so its mouse events reach its own windows only.
+# REMARP_EVIDENCE=<dir> keeps their snapshots and measurements.
+general="$work/general"
+cp -R tests/fixtures/general "$general"
+REMARP_LIBRARY="$work/general-library" swift_check GeneralHTMLCheck general-html-check "${app_sources[@]}" \
+    tests/swift/GeneralHTMLCheck/main.swift -- "$general" ${REMARP_EVIDENCE:+"$REMARP_EVIDENCE"}
+mkdir -p "$work/PenCheck.app/Contents/MacOS"
+cp tests/swift/PenCheck/Info.plist "$work/PenCheck.app/Contents/Info.plist"
+rm -rf "$general" && cp -R tests/fixtures/general "$general"
+REMARP_LIBRARY="$work/pen-library" swift_check PenCheck PenCheck.app/Contents/MacOS/pen-check "${app_sources[@]}" \
+    tests/swift/PenCheck/main.swift -- "$general" ${REMARP_EVIDENCE:+"$REMARP_EVIDENCE"}
+
 if [[ "${1:-}" == --update-guards ]]; then
     echo "logs: $work"
     exit "$failed"

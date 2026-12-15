@@ -130,7 +130,7 @@ import SwiftUI
         let target = choice.target
         let scope = target.customer == nil ? "전체 공개" : "고객 전용"
         let action = retry ? "이전 요청 재확인" : choice.existing == nil ? "새 게시" : "기존 덱 갱신"
-        let warning = draft.editable && !draft.isRemarpHTML ? "" : "⚠️ 열람자가 내장 발표자 노트를 볼 수 있습니다. 원본 HTML 스크립트도 포함됩니다.\n\n"
+        let warning = draft.editable && !draft.isRemarpHTML && !draft.isForeignPage ? "" : "⚠️ 열람자가 내장 발표자 노트를 볼 수 있습니다. 원본 HTML 스크립트도 포함됩니다.\n\n"
         let audience = target.customer == nil ? target.scope : target.scope + " (고객 비밀번호 보유자 열람)"
         let remote = choice.existing.map { "기존 덱 · \($0.title) (현재 버전 \($0.headRev))\n" } ?? ""
         let recovery = retry ? "이전 요청이 이미 반영되었는지 확인합니다. 파일이 변경되었다면 새 버전으로 게시합니다.\n\n" : ""

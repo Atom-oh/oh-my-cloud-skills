@@ -13,6 +13,7 @@ pub mod build;
 pub mod filemeta;
 pub mod htmldeck;
 pub mod htmledit;
+pub mod htmlpage;
 pub mod library;
 pub mod python;
 pub mod server;
@@ -56,7 +57,7 @@ fn dispatch(request: &Value) -> Result<Value, String> {
         "write_copy" => library::Library::from_env().write_copy(request),
         "delete" => library::Library::from_env().delete(&text("id")),
         "read_html" => htmldeck::read_html(&text("text")),
-        "commit_probe" => library::Library::from_env().commit_probe(&text("id"), &text("generation"), &request["slides"]),
+        "commit_probe" => library::Library::from_env().commit_probe(&text("id"), &text("generation"), &request["slides"], &request["texts"]),
         "discard_probe" => library::Library::from_env().discard_probe(&text("id"), &text("generation")),
         "serve" => Ok(json!(server::shared(library::Library::from_env().root)?.base)),
         "address" => Ok(json!(server::shared(library::Library::from_env().root)?.address(std::path::Path::new(&text("entry")))?)),

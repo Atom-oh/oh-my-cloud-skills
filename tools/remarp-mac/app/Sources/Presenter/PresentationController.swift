@@ -34,7 +34,7 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
     private(set) var awake: DisplayAwake?
     /// The audience screen is black (B, or the phone's 화면 가리기).
     private(set) var blackout = false
-    private let blank = NSView()
+    let blank = NSView()
     private let remoteLabel = label("")
     var deckTitle = ""
     private var total = 0, cueInfo: [String: Any]?
@@ -45,6 +45,10 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
                     ("지우개", "eraser"), ("돋보기", "magnifier")]
     let penTool = NSSegmentedControl(), penColor = NSSegmentedControl()
     var penPalette = ["#e53935", "#fdd835", "#43a047", "#1e88e5", "#ffffff", "#000000"]
+    // The app's own pen (InkLayer.swift), for a deck without the Remarp deck pen.
+    var usesNativePen = false, framesBusy = false, nativeColor = 0
+    var nativeInk: InkModel?, inkView: InkView?, inkTimer: Timer?, inkTick = 0
+    var cueHeld: Date?
     init(entry: URL, address: URL, slides: [Slide], finish: @escaping () -> Void) {
         self.entry = entry; self.address = address; self.slides = slides; self.finish = finish
         super.init()
@@ -159,12 +163,22 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
     }
     /// Call the deck's pen through app/presenter.js and mirror its state in the toolbar.
     func pen(_ action: String, _ a: Any = NSNull(), _ b: Any = NSNull()) {
+        if usesNativePen { nativePen(action, a, b); return }
         player.callAsyncJavaScript("return window.__remarpPresenter ? __remarpPresenter.pen(action, a, b) : null",
                                    arguments: ["action": action, "a": a, "b": b], in: nil, in: .page) { [weak self] result in
             guard let self = self, !self.ended else { return }
-            guard let state = (try? result.get()) as? [String: Any] else {
-                if action == "mode" { Dialogs.alert("이 덱에는 펜 기능이 없습니다.", "Remarp 덱의 deck-pen.js가 필요합니다.") }
-                self.showPen(active: false, mode: "", color: 0); return
+            let reply = (try? result.get()) as? [String: Any]
+            // The loaded deck has no deck pen (an HTML page made by another tool): the app draws the
+            // ink itself from now on.
+            if reply?["none"] as? Bool == true {
+                if ["mode", "color", "clear", "off"].contains(action) { self.usesNativePen = true; self.nativePen(action, a, b) }
+                return
+            }
+            // No answer: the deck is still loading. The next press asks again.
+            guard let state = reply else {
+                if action == "mode" { self.flashCue("덱이 아직 열리는 중이라 펜을 켜지 못했습니다. 잠시 후 다시 누르세요.") }
+                self.showPen(active: false, mode: "", color: 0)
+                return
             }
             if let palette = state["palette"] as? [String], !palette.isEmpty, palette != self.penPalette {
                 self.penPalette = palette; self.penColor.segmentCount = palette.count; self.paintSwatches()
@@ -403,6 +417,7 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
         }
     }
     func showCue(_ value: Any?) {
+        if let held = cueHeld, Date() < held { return }
         guard let info = value as? [String: Any], let text = info["text"] as? String else { cue.isHidden = true; return }
         cue.isHidden = false
         if cue.stringValue != text { cue.stringValue = text }
@@ -542,6 +557,7 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
         // A note being typed is handed to the main window, as moving to another slide does.
         box.save()
         ended = true
+        stopNativePen()
         timer?.invalidate()
         if let monitor = monitor { NSEvent.removeMonitor(monitor) }
         NotificationCenter.default.removeObserver(self)

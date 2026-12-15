@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Quarterly Business Review</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; font-family: Helvetica, Arial, sans-serif; }
+  main { height: 100vh; overflow-y: scroll; scroll-snap-type: y mandatory; }
+  main > section { height: 100vh; scroll-snap-align: start; display: flex; flex-direction: column; justify-content: center; padding: 0 10vw; box-sizing: border-box; }
+  section:nth-child(1) { background: #0f1b2d; color: #fff; }
+  section:nth-child(2) { background: #f4f1ea; }
+  section:nth-child(3) { background: #e8f4f0; }
+  section:nth-child(4) { background: #fff; }
+  h1 { font-size: 64px; margin: 0; } h2 { font-size: 44px; margin: 0 0 24px; }
+  .kpi { font-size: 96px; font-weight: 700; color: #ff9900; }
+  .notes { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <section>
+    <h1>Quarterly Business Review</h1>
+    <p>Q3 results &mdash; Platform Engineering</p>
+    <aside class="notes">Open with the headline number.</aside>
+  </section>
+  <section>
+    <h2>Availability</h2>
+    <div class="kpi">99.98%</div>
+    <p>Across 42 production services.</p>
+  </section>
+  <section>
+    <h2>Cost per request</h2>
+    <p>Down <em>18%</em> quarter over quarter.</p>
+    <ul><li>Graviton migration</li><li>Right-sized caches</li></ul>
+  </section>
+  <section>
+    <h2>Asks</h2>
+    <p>Two headcount for the data platform.</p>
+  </section>
+</main>
+</body>
+</html>
