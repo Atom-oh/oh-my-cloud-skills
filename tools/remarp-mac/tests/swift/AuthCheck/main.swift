@@ -364,13 +364,16 @@ func checkPublishing() async throws {
     table.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
     table.table.deselectAll(nil)
     check(browser.update == nil && (try? browser.choice()) == nil, "native deselection disarms update")
-    if let rows = table.table.accessibilityRows(), rows.count == 3 {
+    // AppKit returns private NSTableRow proxies. Keep them opaque across the
+    // Objective-C AX boundary instead of forcing a Swift [NSAccessibilityRow] cast.
+    if let rows = table.table.value(forKey: "accessibilityRows") as? NSArray, rows.count == 3 {
         for unavailable in [1, 2] {
-            table.table.setAccessibilitySelectedRows([rows[0]])
+            table.table.setValue([rows[0]], forKey: "accessibilitySelectedRows")
             check(try browser.choice().target == customer && table.table.selectedRow == 0,
                   "AX selection sets the actual target")
-            table.table.setAccessibilitySelectedRows([rows[unavailable]])
-            check(table.table.selectedRowIndexes.isEmpty && table.table.accessibilitySelectedRows()?.isEmpty == true
+            table.table.setValue([rows[unavailable]], forKey: "accessibilitySelectedRows")
+            let selected = table.table.value(forKey: "accessibilitySelectedRows") as? NSArray
+            check(table.table.selectedRowIndexes.isEmpty && selected?.count == 0
                   && browser.update == nil && (try? browser.choice()) == nil,
                   "AX selection of unavailable row disarms publishing and clears AXSelectedRows")
         }
