@@ -113,8 +113,9 @@ mixes CRLF and LF keeps both. CDATA sections inside inline SVG or MathML are lef
 in HTML content `<![CDATA[` is, as in a browser, a comment that ends at the first `>`. When a
 CDATA is anywhere else inside SVG or MathML than directly in `<svg>`, `<math>` or a plain SVG
 container (`g`, `defs`, `text`, `tspan`, `textPath`), for example under `<foreignObject>`,
-`<desc>` or `<mtext>`, after an HTML tag such as `<p>`, or in mismatched tags, a browser's
-reading of it depends on rules the app does not model, so the page opens as built, with the reason.
+`<desc>` or `<mtext>`, after an HTML tag such as `<p>`, or after an end tag that closed several
+elements while HTML may have been open among them, a browser's reading of it depends on rules the
+app does not model, so the page opens as built, with the reason.
 If the Markdown named in `remarp-source` sits beside the HTML, the app says so: it does not follow
 these edits, and building from it again overwrites them. Before
 the write the app copies the current file into the working copy's `backups/` folder (one copy per
