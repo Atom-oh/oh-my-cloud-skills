@@ -83,7 +83,7 @@ fn find_ci(bytes: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
 
 /// Elements whose content is foreign (SVG, MathML), where `<![CDATA[ ... ]]>` is a CDATA section.
 const FOREIGN: [&str; 2] = ["svg", "math"];
-/// An SVG element whose content is HTML again.
+/// An SVG element whose content may be HTML again; a CDATA under it is not read (see below).
 const HTML_IN_SVG: &str = "foreignobject";
 
 fn tokenize(text: &str) -> Result<Vec<Token>, String> {
@@ -93,7 +93,9 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
     let mut text_start = 0;
     // Open <svg>/<math> (true) and <foreignObject> inside them (false): only foreign content has
     // CDATA sections. An <svg> left unclosed keeps the rest foreign; a CDATA there that never
-    // closes is then refused, so the page opens as built rather than being misread.
+    // closes is then refused, so the page opens as built rather than being misread. Under
+    // <foreignObject> a browser reads a CDATA section directly in it but a comment inside an HTML
+    // element there; that is not tracked, so a CDATA anywhere under it is refused the same way.
     let mut context: Vec<bool> = Vec::new();
     let flush = |tokens: &mut Vec<Token>, a: usize, b: usize| {
         if b > a {
@@ -119,6 +121,8 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
             tokens.push(Token { kind: Kind::Opaque, start: i, end });
             i = end;
             text_start = i;
+        } else if context.last() == Some(&false) && bytes[i..].starts_with(b"<![CDATA[") {
+            return Err("<foreignObject> 안의 CDATA 구간은 앱에서 읽지 않습니다.".into());
         } else if context.last() == Some(&true) && bytes[i..].starts_with(b"<![CDATA[") {
             // CDATA inside inline SVG or MathML runs to `]]>`; a `>` inside it is not its end.
             // In HTML content the browser reads `<![CDATA[` as a bogus comment ending at the first
@@ -478,9 +482,11 @@ mod tests {
         // In HTML content, after </svg>, it ends at the first `>` as in a browser.
         let page = r#"<div class="slide" data-remarp-id="s0"><p>a<svg></svg><![CDATA[x > y]]></p></div>"#;
         assert_eq!(texts(page), ["a", "y]]>"]);
-        // Inside <foreignObject> the content is HTML again; after it, SVG again.
-        let page = r#"<div class="slide" data-remarp-id="s0"><p>a<svg><foreignObject><![CDATA[x > y]]></foreignObject><![CDATA[q > r]]></svg>b</p></div>"#;
-        assert_eq!(texts(page), ["a", "y]]>", "b"]);
+        // A CDATA under <foreignObject> is refused; after </foreignObject> it is SVG again.
+        let page = r#"<div class="slide" data-remarp-id="s0"><p>a<svg><foreignObject><div><![CDATA[x > y]]></div></foreignObject></svg>b</p></div>"#;
+        assert_eq!(analyze(page).unwrap_err(), "<foreignObject> 안의 CDATA 구간은 앱에서 읽지 않습니다.");
+        let page = r#"<div class="slide" data-remarp-id="s0"><p>a<svg><foreignObject><div>c</div></foreignObject><![CDATA[q > r]]></svg>b</p></div>"#;
+        assert_eq!(texts(page), ["a", "c", "b"]);
         let unclosed = r#"<div class="slide" data-remarp-id="s0"><p>a<svg><![CDATA[x > y</svg></p></div>"#;
         assert_eq!(analyze(unclosed).unwrap_err(), "닫히지 않은 CDATA 구간이 있습니다.");
     }

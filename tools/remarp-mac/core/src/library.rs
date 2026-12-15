@@ -781,11 +781,14 @@ pub struct Replaced {
 }
 
 /// Replace `path` with `bytes` atomically while it still holds `expected`, keeping its
-/// permissions, extended attributes (quarantine, Finder tags) and ACL. `copy_meta` copies the
-/// metadata onto the new file, given the attributes the system stamped on it by itself; the copy
-/// is checked before the rename and again after it. When the metadata cannot be kept, nothing is
-/// replaced and the error starts with `ORIGIN_METADATA`; when the file changed since it was read,
-/// the error is `ORIGIN_CHANGED`.
+/// permissions, group, user-settable flags (such as hidden), extended attributes (quarantine,
+/// Finder tags) and ACL. An original owned by someone other than the owner a new file there gets,
+/// locked (immutable or append-only) or carrying a flag only the system sets is refused before
+/// anything is written; the owner is never changed and nothing is unlocked. `copy_meta` copies the
+/// extended attributes and ACL onto the new file, given the attributes the system stamped on it by
+/// itself; the copy is checked before the rename and again after it. When the metadata cannot be
+/// kept, nothing is replaced and the error starts with `ORIGIN_METADATA`; when the file changed
+/// since it was read, the error is `ORIGIN_CHANGED`.
 pub fn replace_file(path: &Path, bytes: &[u8], expected: &[u8],
                     copy_meta: impl Fn(&Path, &Path, &BTreeSet<String>) -> Result<(), String>) -> Result<Replaced, String> {
     let refused = |reason: String| format!("{ORIGIN_METADATA} {reason}");
