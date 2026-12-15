@@ -10,9 +10,9 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 extract = runpy.run_path(str(ROOT / "tests/structure/test-pr-review-template.py"))["template_steps"]
 STEPS = extract((ROOT / ".github/workflows/pr-review.yml").read_text())
-# review_gate.py ships with pr-autofix's CI template (references/pr-review-workflow.yml); this is
-# the command a consumer workflow runs. This repository's own CI computes its verdict in
-# scripts/pr-review/render_review.py instead.
+# review_gate.py ships with pr-autofix's CI template (references/pr-review-workflow.yml, which
+# runs its `json` form). These tests exercise its `markdown` form and coverage flags. This
+# repository's own CI computes its verdict in scripts/pr-review/render_review.py instead.
 GATE = """set -euo pipefail
 python3 plugins/co-agent/skills/pr-autofix/scripts/review_gate.py markdown "$pr_work_dir/review.md" \\
   --work-dir "$pr_work_dir" --chair-error "$chair_error" --l1-failed "$l1_failed" \\

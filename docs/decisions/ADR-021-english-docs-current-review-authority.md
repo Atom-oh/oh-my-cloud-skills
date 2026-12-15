@@ -71,6 +71,7 @@ roster, required tests and security/acceptance thresholds.
 - [Semantic review gate](../../plugins/co-agent/skills/pr-autofix/scripts/review_gate.py),
   [CI review workflow](../../.github/workflows/pr-review.yml),
   [Codex validation workflow](../../.github/workflows/codex-validation.yml)
-- [PR panel defaults](../../scripts/pr-review/pr-review.defaults.json),
+- [Former PR panel defaults](https://github.com/Atom-oh/oh-my-cloud-skills/blob/e129063fe5ba3fc720c9aafaa1ab368d58a91995/scripts/pr-review/pr-review.defaults.json)
+  (removed by ADR-031),
   [co-agent defaults](../../plugins/co-agent/skills/co-agent/co-agent.defaults.json)
 - [Project-init upstream boundary](../reference/project-init-upstream-sync.md)

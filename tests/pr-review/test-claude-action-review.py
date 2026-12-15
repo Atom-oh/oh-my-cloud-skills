@@ -240,7 +240,6 @@ class RenderReviewTests(unittest.TestCase):
         self.assert_contract(body, "BLOCKED")
         self.assertLessEqual(len(body.encode()), 60000)
         self.assertIn("_800 more major findings omitted for length", body)
-        (self.tmp / "fallback.md").write_text(body)
 
 
 class PublisherTests(unittest.TestCase):

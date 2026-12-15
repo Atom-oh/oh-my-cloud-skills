@@ -9,8 +9,9 @@ the CI review panel and its roster file; this roster history no longer describes
 
 **Current scope (2026-09-13):** the rationale for replacing `kimi-k2.5` and removing
 CI's `--v3` is historical evidence. Models and per-lens counts below are not the live
-roster; consult `scripts/pr-review/pr-review.defaults.json`. The dated false-positive
-preference does not waive Critical/Major or configured-coverage requirements
+roster; the former roster file, `scripts/pr-review/pr-review.defaults.json`, was removed
+by ADR-031. The dated false-positive preference does not waive Critical/Major or
+configured-coverage requirements
 ([ADR-021](ADR-021-english-docs-current-review-authority.md)). Co-agent has separate
 defaults; review/decide/ADR may report solo operation, while consensus/harness require
 READY raw-CLI peers.
