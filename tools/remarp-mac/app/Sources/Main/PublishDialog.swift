@@ -1,6 +1,27 @@
 import AppKit
 import SwiftUI
 
+@MainActor enum PublishConfirmation {
+    static func alert(_ title: String, _ message: String) -> NSAlert {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = title
+        alert.informativeText = message
+        let cancel = alert.addButton(withTitle: "취소")
+        let publish = alert.addButton(withTitle: "지금 게시")
+        cancel.keyEquivalent = "\u{1b}"
+        publish.keyEquivalent = ""
+        alert.window.defaultButtonCell = nil
+        alert.window.initialFirstResponder = cancel
+        return alert
+    }
+
+    static func confirm(_ title: String, _ message: String) -> Bool {
+        if let answer = Dialogs.answer { return answer(title) }
+        return alert(title, message).runModal() == .alertSecondButtonReturn
+    }
+}
+
 extension MainWindowController {
     func publish(_ account: AccountSession, transport: HTTPTransport) async {
         guard let draft = deck, draft.remote == nil, session == nil else { return }
@@ -27,12 +48,11 @@ extension MainWindowController {
             let target = choice.target
             let address = target.address(account.baseURL)
             let snapshot = try await Task.detached { try AudienceFile.snapshot(folder) }.value
-            let scope = target.customer.map { "고객 전용 · " + $0 } ?? PublishFolder.everyone.name
             let warning = draft.editable ? "" : "\n원본 HTML의 스크립트와 내장 노트도 포함됩니다."
             let action = choice.revision.map { "기존 덱 갱신 (현재 버전 \($0))" } ?? "새 게시"
             guard current(), !Task.isCancelled,
-                  Dialogs.alert("\(scope) · \(action)", "\(draft.title) · 파일 \(snapshot.count)개\n\(address.absoluteString)\(warning)",
-                                ok: "지금 게시", cancel: "취소", style: .warning) else { return }
+                  PublishConfirmation.confirm("\(target.scope) · \(action)",
+                                              "\(draft.title) · 파일 \(snapshot.count)개\n\(address.absoluteString)\(warning)") else { return }
             setActivity("게시 중…")
             let state = metadata.appendingPathComponent("publish-" + sha256Hex(key + address.absoluteString) + ".json")
             do {
@@ -40,7 +60,7 @@ extension MainWindowController {
                                             stateFile: state, preference: preference)
             } catch _ where publisher.outcomeUnknown {
                 Dialogs.alert("게시 결과를 확인하지 못했습니다",
-                              "서버에 게시가 완료되었을 수 있습니다.\n같은 계정으로 파일 ▸ 초안 게시를 다시 열고 같은 주소의 기존 덱을 선택해 재시도하세요.",
+                              "서버에 이전 초안이 이미 게시되었을 수 있습니다. 요청 후 로컬에서 편집한 내용은 해당 요청에 포함되지 않습니다.\n현재 초안을 저장한 다음 같은 계정으로 파일 ▸ 초안 게시를 다시 열고 같은 주소의 기존 덱과 현재 버전을 확인해 재시도하세요.",
                               style: .warning)
                 return
             }
@@ -54,7 +74,7 @@ extension MainWindowController {
             if case AccountError.server(let code) = error {
                 switch code {
                 case 400, 409: reason = "파일 ▸ 초안 게시를 다시 열어 경로와 최신 버전을 확인하세요."
-                case 403: reason = "게시 권한이 없습니다."
+                case 403: reason = "이 대상에 게시할 권한이 없습니다. 관리자에게 권한을 요청하거나 파일 ▸ 초안 게시에서 권한이 있는 다른 폴더를 선택하세요."
                 case 404: reason = "게시 대상을 찾을 수 없습니다. 파일 ▸ 초안 게시를 다시 열어 폴더와 경로를 확인하세요."
                 default: reason += " (HTTP \(code))"
                 }

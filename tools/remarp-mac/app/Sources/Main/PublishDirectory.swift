@@ -63,6 +63,7 @@ struct PublishSelection {
     }
 
     mutating func navigate(_ destination: PublishFolder) {
+        if destination != folder { slug = "" }
         folder = destination
         update = nil
         selectionNotice = nil
@@ -75,18 +76,30 @@ struct PublishSelection {
             folder = PublishFolder(restore.customer)
             update = listing.decks.first { $0.slug == restore.slug && $0.customer == restore.customer && $0.available }
         }
+        if let slug = restore?.slug ?? update?.slug {
+            let latest = listing.decks.first { $0.slug == slug }
+            if latest == nil {
+                clearUnavailableTarget("이전 덱을 찾을 수 없습니다.")
+            } else if PublishFolder(latest?.customer) != folder {
+                clearUnavailableTarget("이전 덱의 공개 범위가 다릅니다.")
+            } else if latest?.takenDown == true {
+                clearUnavailableTarget("이전 덱은 게시가 중단되었습니다.")
+            } else if latest?.editable != true {
+                clearUnavailableTarget("이전 덱을 편집할 권한이 없습니다.")
+            } else if latest?.headRev != update?.headRev {
+                clearUnavailableTarget("이전 덱의 버전이 변경되었습니다.")
+            } else {
+                update = latest
+            }
+        }
         if case .customer(let name) = folder, listing.customerFailure == nil, !listing.customers.contains(name) {
-            clearUnavailableTarget()
-        } else if let update, !decks.contains(update) {
-            clearUnavailableTarget()
-        } else if restore != nil && update == nil {
-            clearUnavailableTarget()
+            clearUnavailableTarget("이전 고객 폴더를 찾을 수 없습니다.")
         }
     }
 
-    private mutating func clearUnavailableTarget() {
+    private mutating func clearUnavailableTarget(_ reason: String) {
         navigate(.all)
-        selectionNotice = "이전 게시 대상이 변경되었거나 사용할 수 없습니다. 폴더와 덱을 다시 선택하세요."
+        selectionNotice = reason + " 폴더와 덱을 다시 선택하세요."
     }
 
     func choice() throws -> PublishChoice {
@@ -108,8 +121,11 @@ struct PublishSelection {
             return try PublishChoice(target: PublishTarget(slug: update.slug, customer: customer), revision: update.headRev)
         }
         let target = try PublishTarget(slug: slug, customer: customer)
-        guard !directory.customers.contains(slug), !directory.decks.contains(where: { $0.slug == slug }) else {
-            throw CoreError.failed("이미 사용 중인 경로입니다. 기존 덱을 선택하거나 다른 경로를 입력하세요.")
+        if decks.contains(where: { $0.slug == slug && $0.available }) {
+            throw CoreError.failed("이 폴더의 기존 덱을 선택하거나 다른 경로를 입력하세요.")
+        }
+        if directory.customers.contains(slug) || directory.decks.contains(where: { $0.slug == slug }) {
+            throw CoreError.failed("이미 사용 중인 경로입니다. 다른 경로를 입력하세요. 기존 덱을 갱신하려면 모든 폴더에서 원래 폴더를 여세요.")
         }
         return PublishChoice(target: target, revision: nil)
     }

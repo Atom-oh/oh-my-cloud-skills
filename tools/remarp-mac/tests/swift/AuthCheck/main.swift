@@ -216,19 +216,25 @@ func checkPublishing() async throws {
     try Data("Example".utf8).write(to: root.appendingPathComponent("index.html"))
     try Data("Private".utf8).write(to: folder.appendingPathComponent("data.json"))
     let files = try AudienceFile.snapshot(root)
-    let hidden = root.appendingPathComponent("assets/.DS_Store")
+    try Data("Finder".utf8).write(to: root.appendingPathComponent("assets/.DS_Store"))
+    check(try AudienceFile.snapshot(root).map(\.path) == files.map(\.path), "Finder metadata excluded from manifest")
+    let hidden = root.appendingPathComponent("assets/.private")
     try Data().write(to: hidden)
     do {
         _ = try AudienceFile.snapshot(root)
         check(false, "hidden file refused")
     } catch let error as CoreError {
-        check(error.localizedDescription.contains("숨김") && error.localizedDescription.contains("assets/.DS_Store"),
+        check(error.localizedDescription.contains("숨김") && error.localizedDescription.contains("assets/.private"),
               "hidden file refusal explains the cause and location")
     }
     try FileManager.default.removeItem(at: hidden)
     check(files.map(\.path) == ["assets/logo.svg", "index.html"], "only audience files are uploaded")
     let customer = try PublishTarget(slug: "demo", customer: "example")
     let everyone = try PublishTarget(slug: "demo", customer: nil)
+    let confirmation = PublishConfirmation.alert(everyone.scope, "demo")
+    check(confirmation.buttons.first?.keyEquivalent == "\u{1b}" && confirmation.buttons.last?.keyEquivalent == ""
+          && confirmation.window.defaultButtonCell !== confirmation.buttons.last?.cell,
+          "Escape cancels and Return never defaults to publish")
     check(customer.address(sessionBase).absoluteString == "https://platform.example.com/example/demo/", "customer URL")
     check(everyone.address(sessionBase).absoluteString == "https://platform.example.com/demo/", "public URL")
     check((try? PublishTarget(slug: "../demo", customer: nil)) == nil, "unsafe target refused")
@@ -238,6 +244,7 @@ func checkPublishing() async throws {
     check((try? Publisher(session, transport: network, current: { true })) == nil, "signed out cannot upload")
     var canPublish = true, customerNames = [String]()
     var customerStatus = 200
+    var uploadStatus = 200
     var head = 0, ids = [String](), created = false, expired = false
     network.handler = platform { request in
         func json(_ body: [String: Any]) throws -> (Int, Data) {
@@ -251,7 +258,7 @@ func checkPublishing() async throws {
         if path == "/oauth2/revoke" { return (200, Data()) }
         if path == "/blob" {
             check(request.value(forHTTPHeaderField: "X-Remarp-Token") == nil && request.httpBody == logo, "token-free logo PUT")
-            return (200, Data())
+            return (uploadStatus, Data())
         }
         check(request.value(forHTTPHeaderField: "X-Remarp-Token") != nil, "authenticated API")
         check(request.value(forHTTPHeaderField: "x-amz-content-sha256") == sha256Hex(request.httpBody ?? Data()), "payload hash")
@@ -331,7 +338,18 @@ func checkPublishing() async throws {
     browser.navigate(.customer("example"))
     check(browser.decks.map(\.slug) == ["demo"], "exact folder only")
     browser.slug = "other"
-    check((try? browser.choice()) == nil, "other customer slug cannot be created")
+    do {
+        _ = try browser.choice()
+        check(false, "other customer slug cannot be created")
+    } catch let error as CoreError {
+        check(error.localizedDescription.contains("원래 폴더") && !error.localizedDescription.contains("second"),
+              "cross-folder conflict offers recovery without naming another customer")
+    }
+    browser.slug = "customer-only"
+    browser.navigate(.all)
+    browser.navigate(.everyone)
+    check(browser.slug.isEmpty && (try? browser.choice()) == nil, "customer slug never carries over to public")
+    browser.navigate(.customer("example"))
     browser.update = browser.decks.first
     browser.refresh(listing, previous: nil)
     let choice = try browser.choice()
@@ -339,6 +357,9 @@ func checkPublishing() async throws {
     for code in [403, 500] {
         customerStatus = code
         let partial = try await publisher.directory()
+        if code == 403 {
+            check(partial.customerFailure?.contains("관리자") == true, "customer permission denial suggests asking an admin")
+        }
         browser.refresh(partial, previous: nil)
         check(partial.customerFailure != nil && browser.folder == .customer("example") && (try? browser.choice()) == nil,
               "failed customer lookup preserves selection without making it public")
@@ -381,8 +402,31 @@ func checkPublishing() async throws {
         check(try JSONDecoder().decode(PublishTarget.self, from: Data(contentsOf: preference)) == everyone,
               "failed create leaves previous target intact")
     }
+    let rejectedTargets: [(String, String)] = [
+        (#"{"slug":"demo","customer":"example","headRev":0,"takenDown":true}"#, "중단"),
+        (#"{"slug":"demo","customer":"another","headRev":0}"#, "공개 범위"),
+        (#"{"slug":"demo","customer":"example","headRev":2}"#, "버전")
+    ]
+    for (response, reason) in rejectedTargets {
+        deleted.handler = { _ in (200, Data(response.utf8)) }
+        do {
+            try await creator.publish(files, title: "Demo", target: customer, revision: 0, stateFile: state)
+            check(false, "changed target stops update")
+        } catch let error as CoreError {
+            check(error.localizedDescription.contains(reason) && !error.localizedDescription.contains("another"),
+                  "changed target identifies the cause without exposing another customer")
+        }
+    }
+    uploadStatus = 403
     do {
         try await publisher.publish(files, title: "Demo", target: customer, revision: nil, stateFile: state, preference: preference)
+        check(false, "upload rejection stops publishing")
+    } catch let error as CoreError {
+        check(error.localizedDescription.contains("업로드") && ids.isEmpty, "storage 403 is a retryable upload error")
+    }
+    uploadStatus = 200
+    do {
+        try await publisher.publish(files, title: "Demo", target: customer, revision: 0, stateFile: state, preference: preference)
         check(false, "lost response reported")
     } catch is Unreachable {}
     check(publisher.outcomeUnknown, "lost commit response requires same-target retry")

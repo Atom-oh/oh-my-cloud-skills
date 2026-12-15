@@ -280,23 +280,27 @@ Open a file, choose 보기 ▸ 편집 패널 보기, edit the slide and save wit
 previews the saved build. Reopen it from 파일 ▸ 최근 작업본. All of these work offline
 for local decks. The original document and existing live version stay separate.
 
-Before publishing, save the draft and check the preview. The public directory needs
-an index.html and up to 2,000 regular files (100 MiB each, 1 GiB total). Move hidden
-items, including .DS_Store, and symbolic links outside that directory. In Finder,
-press Command-Shift-period to reveal hidden items. Deck paths use 2–63 lowercase
-letters, digits and hyphens, starting with a letter or digit. The platform reserves
-customer names and system paths such as login, api, assets and admin.
+Before publishing, save the draft and check the preview. The local public directory
+needs an index.html and allows up to 2,000 regular files (100 MiB each, 1 GiB total).
+The app skips regular .DS_Store files. Move other hidden items and symbolic links
+outside that directory. In Finder, press Command-Shift-period to reveal hidden items.
+The deck path (slug, 새 덱 경로) uses 2–63 lowercase letters, digits and hyphens,
+starting with a letter or digit. The platform reserves customer names and system
+paths such as login, api, assets and admin.
 
 Choose remarp ▸ 플랫폼에 로그인, then 파일 ▸ 초안 게시. In the publish sheet, start at
 모든 폴더 and open 전체 공개 (누구나 열람) or search for a customer folder. Type a
 globally unique slug under 새 게시 or select an editable deck to update. 현재 버전
 shows its current server version. Use 기존 덱 선택 해제 to return to 새 게시.
+Changing folders clears the typed slug and the selected deck.
 Choose 게시 내용 확인, check the audience, action, file count and URL, then choose
-지금 게시 to save the destination and upload the files. 취소 stops before upload.
+지금 게시 to validate or create the destination, remember it and upload the files.
+Use 취소 or Escape to cancel before upload.
 Customer viewers enter their password in the web browser.
 
-Admins (the platform's admins group) can open 고객 설정 및 추가 even when the customer list is empty. The app opens
-the HTTPS dashboardUrl origin from /config.json at /#customers. Older configurations
+Admins (the platform's admins group) can open 고객 설정 및 추가 even when the
+customer list is empty. The app opens the HTTPS dashboardUrl origin from
+/config.json at /#customers. Older configurations
 use the platform's /login/ redirect. Sign in there and open 고객 관리. Returning to the
 app after switching away refreshes the folders and retains valid selections. Use
 새로고침 if the web browser opened in the background or the lookup failed.
@@ -314,3 +318,5 @@ at creation. Reopen 파일 ▸ 초안 게시 and review the latest version after
 Choose a new slug to change the audience.
 After a lost response, retry the destination to finish the pending version using its saved
 manifest and request ID. Subsequent edits get a new version. Signing out retains local work.
+If you sign out or edit during a commit, the earlier version may already be live.
+Sign back in to the same account and check the current version before retrying.
