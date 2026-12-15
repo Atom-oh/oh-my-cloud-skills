@@ -71,6 +71,9 @@ import AppKit
             item("현재 슬라이드부터 발표", #selector(DeckActions.present(_:)), "p", [.command, .option]),
             item("처음부터 발표", #selector(DeckActions.presentFromStart(_:)), "p", [.command, .option, .shift]),
             item("발표자 화면 사용", #selector(DeckActions.togglePresenterView(_:))),
+            .separator(),
+            item("휴대폰 리모컨…", #selector(AppDelegate.showPhoneRemote(_:))),
+            item("휴대폰 리모컨 (인터넷 중계)…", #selector(AppDelegate.showPhoneRelay(_:))),
         ]))
         let window = NSMenu(title: "윈도우")
         bar.addItem(submenu(window, [
