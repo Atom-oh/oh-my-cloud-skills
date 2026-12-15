@@ -21,11 +21,12 @@ import CoreImage
         didSet { help.stringValue = relay ? Self.relayHelp : Self.localHelp; title = relay ? "휴대폰 리모컨 (인터넷 중계)" : "휴대폰 리모컨" }
     }
 
-    static let localHelp = "휴대폰과 이 Mac이 같은 Wi‑Fi에 있어야 합니다. 주소는 이번 발표에서만 쓸 수 있고, 발표를 끝내거나 " +
-        "이 창을 닫으면 닫힙니다. 처음 켜면 macOS가 로컬 네트워크나 수신 연결을 허용할지 물을 수 있습니다. " +
+    static let localHelp = "휴대폰과 이 Mac이 같은 Wi‑Fi에 있어야 합니다. QR 코드를 본 사람은 누구나 연결할 수 있으니 청중에게 " +
+        "보여 주지 마세요. 주소는 이번 발표에서만 쓸 수 있습니다. 발표를 끝내거나 이 창을 닫으면 리모컨이 꺼집니다. 처음 켜면 macOS가 로컬 네트워크나 수신 연결을 허용할지 물을 수 있습니다. " +
         "허용해야 휴대폰이 연결됩니다."
-    static let relayHelp = "휴대폰이 다른 네트워크에 있어도 됩니다. QR 코드에는 이 발표 전용 암호화 키가 들어 있어 중계 서버는 " +
-        "노트와 미리보기를 읽을 수 없습니다. QR 코드는 2분 동안 한 대만 쓸 수 있고, 다른 사람에게 보여 주지 마세요. " +
+    static let relayHelp = "휴대폰이 다른 네트워크에 있어도 됩니다. QR 코드마다 그 휴대폰 전용 암호화 키가 들어 있어, 메시지를 " +
+        "전달만 하는 중계 서버는 노트와 미리보기를 읽을 수 없습니다. 휴대폰은 연결할 때 일회용 초대를 중계 서버에 한 번 보내고, " +
+        "키는 보내지 않습니다. QR 코드는 2분 동안 한 대만 쓸 수 있고, 다른 사람에게 보여 주지 마세요. " +
         "발표를 끝내거나 이 창을 닫으면 중계도 끝납니다."
     var onTurnOff: (() -> Void)?
 
@@ -46,12 +47,13 @@ import CoreImage
         address.isSelectable = true
         address.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
         address.lineBreakMode = .byTruncatingMiddle
-        help.font = .systemFont(ofSize: 11)
-        help.textColor = .secondaryLabelColor
+        // labelColor: the help carries the security guidance, and secondaryLabelColor is below 4.5:1 in light mode.
+        help.font = .systemFont(ofSize: 12)
+        help.textColor = .labelColor
         status.font = .systemFont(ofSize: 12)
         status.textColor = .systemRed
         status.isHidden = true
-        let devicesTitle = NSTextField(labelWithString: "연결된 기기")
+        let devicesTitle = NSTextField(labelWithString: "등록된 기기")
         devicesTitle.font = .boldSystemFont(ofSize: 12)
         list.orientation = .vertical; list.alignment = .leading; list.spacing = 6
         empty.textColor = .secondaryLabelColor

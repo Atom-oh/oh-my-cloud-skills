@@ -564,7 +564,7 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
         presenter.orderOut(nil); audience.orderOut(nil)
         player.stopLoading(); next.stopLoading()
         try? lease?.close(); lease = nil
-        remote?.end(); remote = nil
+        remote?.end(presentationEnded: true); remote = nil
         awake?.release(); awake = nil
         finish?(); finish = nil
     }

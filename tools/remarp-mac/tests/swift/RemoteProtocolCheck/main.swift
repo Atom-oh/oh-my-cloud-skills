@@ -263,6 +263,17 @@ func status(_ url: URL, headers: [String: String] = [:]) async -> Int {
     _ = await tabletAgain.next("none", timeout: 1.5)
     check(tabletAgain.task.closeCode.rawValue == Int(RemoteServer.endedCode), "stopping tells the device the session ended")
     check(await status(URL(string: "\(base)/ping/\(server.pairing)")!) == -1, "nothing listens after stop")
+
+    // Turning only the remote off (리모컨 끄기, the panel closed) says so, not that the talk ended.
+    let off = RemoteServer()
+    do { try off.start(.loopback) } catch { check(false, "a second server starts (\(error))"); return }
+    for _ in 0..<50 where off.port == nil { try? await Task.sleep(nanoseconds: 50_000_000) }
+    guard let offPort = off.port else { check(false, "the second server listens"); return }
+    let offPhone = Client(URL(string: "ws://127.0.0.1:\(offPort)/ws/\(off.pairing)")!)
+    check(await offPhone.next("welcome", timeout: 1.5) != nil, "a device joins the second server")
+    off.stop(ended: false)
+    _ = await offPhone.next("none", timeout: 1.5)
+    check(offPhone.task.closeCode.rawValue == Int(RemoteServer.offCode), "turning the remote off tells the device the remote is off")
 }
 
 MainActor.assumeIsolated {

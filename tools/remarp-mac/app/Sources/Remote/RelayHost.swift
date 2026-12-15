@@ -6,9 +6,10 @@ import Foundation
 /// local listener stays local. Everything a phone sees or sends is sealed end to end
 /// (`RelayProtocol`); the relay forwards boxes it cannot read.
 ///
-/// Pairing: each QR code carries a fresh device id, a one-time invite and a key. The relay only
-/// gets the invite's hash, so it can admit one phone within 120 seconds, but it never sees the
-/// key. A device counts as connected only after its sealed hello opens, which proves the phone
+/// Pairing: each QR code carries a fresh device id, a one-time invite and a key. The Mac gives
+/// the relay only the invite's hash; the phone presents the invite itself once to pair, so the
+/// relay can admit one phone within 120 seconds, but it never sees the key. A device counts as
+/// connected only after its sealed hello opens, which proves the phone
 /// holds the key: the relay alone cannot add a device to the list.
 @MainActor final class RelayHost: RemoteLink {
     struct Config {
@@ -93,7 +94,8 @@ import Foundation
     /// Write completions in the last second and writes not yet completed: the relay counts
     /// frames when they arrive, so a frame queued in URLSession still counts.
     private var sentTimes: [TimeInterval] = [], inFlight = 0, pumpScheduled = false
-    /// Busy answers to the current invite; after a few the invite waits for its renewal.
+    /// Busy answers since the last `invited`. The first four delay the next resend with a backoff;
+    /// later ones do not, and the 10 s resend in housekeep() goes on. Not reset on renewal.
     private var inviteBusy = 0
     private var thumbGeneration = 0
     /// Frames the Mac refused, by reason, and relay error codes: what the checks count.
@@ -277,6 +279,9 @@ import Foundation
     func reconnect() { lost() }
 
     /// Turn the relay off: the relay is told to end, phones get `ended`, keys are forgotten.
+    /// The relay protocol has one `end`, so turning only the remote off looks the same to a phone.
+    func stop(ended: Bool) { stop() }
+
     func stop() {
         guard running else { return }
         let wasReady = phase == .ready
@@ -445,7 +450,8 @@ import Foundation
 
     /// `{op:"error",code,request,reason,device?,seq?}`: handled by what it answers. An error
     /// about another device, an old invite or a late frame never ends the session or changes
-    /// the QR code; an error without request and reason (an older relay) is only recorded.
+    /// the QR code; an error without request and reason (an older relay) reopens the socket while
+    /// logging in and is only recorded once ready.
     private func failure(_ object: [String: Any]) {
         let code = object["code"] as? String ?? ""
         let request = object["request"] as? String, reason = object["reason"] as? String
