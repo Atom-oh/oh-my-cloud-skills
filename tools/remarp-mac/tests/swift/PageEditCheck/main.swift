@@ -127,6 +127,8 @@ MainActor.assumeIsolated {
         asked.removeAll()
         var secondDone = false
         clickDuringConfirmation = {
+            // The second click runs as a main-actor task while this answer is pending, as it would
+            // under a modal alert's run loop: spinning the run loop lets the main queue run it.
             Task { @MainActor in await main.writeOrigin(); secondDone = true }
             let until = Date().addingTimeInterval(5)
             while !secondDone && Date() < until { RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01)) }

@@ -110,8 +110,9 @@ nodes differ from the file as imported; `<`, `>` and `&` you type are written as
 other references in an edited node (such as `&nbsp;`) are written as the characters they stand for.
 Line breaks typed into a text follow that text's own line ending (or its line's), so a page that
 mixes CRLF and LF keeps both. CDATA sections inside inline SVG or MathML are left as they are;
-in HTML content `<![CDATA[` is, as in a browser, a comment that ends at the first `>`. A page with
-a CDATA section under an SVG `<foreignObject>` opens as built, with the reason.
+in HTML content `<![CDATA[` is, as in a browser, a comment that ends at the first `>`. Where a
+browser's reading is uncertain (a CDATA under `<foreignObject>`, after an HTML tag such as `<p>`
+inside `<svg>`, or in mismatched SVG/MathML tags), the page opens as built, with the reason.
 If the Markdown named in `remarp-source` sits beside the HTML, the app says so: it does not follow
 these edits, and building from it again overwrites them. Before
 the write the app copies the current file into the working copy's `backups/` folder (one copy per

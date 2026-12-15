@@ -238,7 +238,8 @@ pub fn copy_owner(original: &Owner, to: &Path) -> Result<(), String> {
     let flags = original.flags & libc::UF_SETTABLE & !SYSTEM_FLAGS;
     if (now.flags & !SYSTEM_FLAGS) != flags {
         // SAFETY: a NUL-terminated path; the flags are ones the owner may set.
-        if unsafe { libc::chflags(p.as_ptr(), flags | (now.flags & SYSTEM_FLAGS)) } != 0 {
+        // Only the user flags: the system's own bits are left to it and masked in the comparison.
+        if unsafe { libc::chflags(p.as_ptr(), flags) } != 0 {
             return Err(format!("원본 HTML의 파일 플래그를 보존하지 못했습니다: {}", last_error()));
         }
     }

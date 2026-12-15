@@ -783,8 +783,9 @@ pub struct Replaced {
 /// Replace `path` with `bytes` atomically while it still holds `expected`, keeping its
 /// permissions, group, user-settable flags (such as hidden), extended attributes (quarantine,
 /// Finder tags) and ACL. An original owned by someone other than the owner a new file there gets,
-/// locked (immutable or append-only) or carrying a flag only the system sets is refused before
-/// anything is written; the owner is never changed and nothing is unlocked. `copy_meta` copies the
+/// locked (immutable or append-only) or carrying a flag only the system sets is refused before the
+/// original is touched (an empty temporary file beside it is made, to learn its owner, and
+/// removed); the owner is never changed and nothing is unlocked. `copy_meta` copies the
 /// extended attributes and ACL onto the new file, given the attributes the system stamped on it by
 /// itself; the copy is checked before the rename and again after it. When the metadata cannot be
 /// kept, nothing is replaced and the error starts with `ORIGIN_METADATA`; when the file changed
