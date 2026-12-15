@@ -107,6 +107,10 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
     // keeps the rest foreign; a CDATA there that never closes is refused too.
     let mut context: Vec<String> = Vec::new();
     let mut uncertain = false;
+    // Set by an end tag that closes several foreign elements at once: whether a browser closed
+    // them or ignored the tag (an HTML element was open) is not modelled, so no later CDATA in
+    // the page is trusted.
+    let mut tainted = false;
     let flush = |tokens: &mut Vec<Token>, a: usize, b: usize| {
         if b > a {
             tokens.push(Token { kind: Kind::Text, start: a, end: b });
@@ -131,8 +135,8 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
             tokens.push(Token { kind: Kind::Opaque, start: i, end });
             i = end;
             text_start = i;
-        } else if !context.is_empty()
-            && (uncertain || !context.last().is_some_and(|c| CDATA_PARENTS.contains(&c.as_str())))
+        } else if (tainted || !context.is_empty()
+            && (uncertain || !context.last().is_some_and(|c| CDATA_PARENTS.contains(&c.as_str()))))
             && bytes[i..].starts_with(b"<![CDATA[") {
             return Err("SVG나 MathML 안의 이 CDATA 구간은 브라우저가 어떻게 읽을지 확실하지 않아 앱에서 읽지 않습니다.".into());
         } else if !context.is_empty() && bytes[i..].starts_with(b"<![CDATA[") {
@@ -157,9 +161,10 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
                 if context.last() == Some(&name) {
                     context.pop();
                 } else if context.contains(&name) {
-                    // Mismatched nesting: close up to it, but stop trusting CDATA here.
+                    // Mismatched nesting: close up to it, but stop trusting CDATA in the page.
                     while context.pop().is_some_and(|c| c != name) {}
                     uncertain = true;
+                    tainted = true;
                 } else {
                     uncertain = true;
                 }
@@ -512,10 +517,13 @@ mod tests {
             let page = format!(r#"<div class="slide" data-remarp-id="s0"><p>a<svg>{inner}</svg>b</p></div>"#);
             assert_eq!(analyze(&page).unwrap_err(), refused, "{inner}");
         }
-        // After the foreign element closes, HTML rules apply again, also when an inner end tag
-        // closes it, as in a browser.
-        let page = r#"<div class="slide" data-remarp-id="s0"><p>a<svg><math></svg><![CDATA[x > y]]></p></div>"#;
-        assert_eq!(texts(page), ["a", "y]]>"]);
+        // An end tag closing several foreign elements at once (a browser may close them, or ignore
+        // it when an HTML element is open) leaves any later CDATA in the page refused.
+        for page in [r#"<div class="slide" data-remarp-id="s0"><p>a<svg><math></svg><![CDATA[x > y]]></p></div>"#,
+                     r#"<div class="slide" data-remarp-id="s0"><p>a<svg><foreignObject><div></svg></div><![CDATA[x > y]]></p></div>"#] {
+            assert_eq!(analyze(page).unwrap_err(), refused, "{page}");
+        }
+        // After the foreign element closes, HTML rules apply again.
         let page = r#"<div class="slide" data-remarp-id="s0"><p>a<svg><p>c</p></svg><![CDATA[x > y]]></p></div>"#;
         assert_eq!(texts(page), ["a", "c", "y]]>"]);
         // HTML inside an <svg> makes the rest of that <svg> uncertain, even after </foreignObject>;

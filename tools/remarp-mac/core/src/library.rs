@@ -24,7 +24,7 @@ pub const READ_ONLY: &str = "발표 전용 덱입니다. 원본을 가져오면 
 pub const ORIGIN_CHANGED: &str = "원본 HTML이 가져온 뒤 다른 곳에서 바뀌었습니다.";
 /// The original's ACL or extended attributes could not be kept on a replacement, so it was not
 /// replaced; the app offers to save the page under another name instead.
-pub const ORIGIN_METADATA: &str = "원본 HTML의 파일 속성(ACL, 확장 속성)을 보존할 수 없어 원본에 쓰지 않았습니다.";
+pub const ORIGIN_METADATA: &str = "원본 HTML의 파일 속성을 그대로 보존할 수 없어 원본에 쓰지 않았습니다.";
 pub const NO_ORIGIN: &str = "원본 위치가 기록되지 않은 작업본입니다. 원본 파일을 다시 가져오세요.";
 
 pub struct Library {
