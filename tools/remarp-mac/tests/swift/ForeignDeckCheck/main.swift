@@ -233,7 +233,8 @@ MainActor.assumeIsolated {
             }
             check(upcoming == 2, "the next-slide view shows slide 3 (\(upcoming))")
             let pen = try? await session.player.evaluateJavaScript("window.__remarpPresenter ? __remarpPresenter.pen('mode', 'pen') : 'none'")
-            check(pen == nil || pen is NSNull, "the pen is unavailable (\(String(describing: pen)))")
+            // No deck pen: the page says so and the app's native pen takes over.
+            check((pen as? [String: Any])?["none"] as? Bool == true, "the deck has no pen of its own (\(String(describing: pen)))")
             session.stop()
         } else { check(false, "the presentation starts (\(asked))") }
 
