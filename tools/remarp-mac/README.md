@@ -265,13 +265,16 @@ Tapping the time pauses the timer. 처음부터 goes to the first slide at its f
 - The panel lists the devices, each with the time it joined (`HH:mm 등록`). In local mode the
   heading is 연결된 기기 and lists the connected phones; a phone whose screen locked drops out of
   the list until it reconnects by itself, and its key keeps working. In relay mode the heading
-  is 등록된 기기 and also lists paired phones that are offline, marked 오프라인. 끊기 disconnects one: its key stops
-  working and the QR code changes, while the other devices stay connected.
+  is 등록된 기기 and also lists paired phones that are offline, marked 오프라인. 끊기 disconnects
+  one: its key stops working and the QR code changes, while the other devices stay connected.
 - 리모컨 끄기 or closing the panel turns the remote off, and ending the presentation does too.
   In local mode the phone then stops reconnecting and says which happened: "Mac에서 리모컨을
   껐습니다" when only the remote was turned off (close code 4003), "발표가 끝났습니다" when the
   presentation ended (4000). The relay has a single `end`, so a relay phone cannot tell the two
-  apart. After a dropped connection (Wi‑Fi roaming or the phone locking) it reconnects by itself.
+  apart. Only a phone connected at that moment gets the message. A phone that was locked or off
+  the network keeps showing "다시 연결하는 중…" and retrying every few seconds when it wakes,
+  until its page is closed. After a dropped connection (Wi‑Fi roaming or the phone locking)
+  while the remote is on, it reconnects by itself.
 - Anyone who sees the QR code can join, and the panel's help says so. With a second display the
   panel opens on a display other than the audience's, also in 전체 화면만. With a single display,
   which includes a mirrored projector, it opens on that display, where the audience may see it.
@@ -324,10 +327,10 @@ local mode above is unchanged.
   | `offline` | `data` | any | Drops that phone's queued frames and marks it offline. The other phones, the session and the QR code stay. |
   | `denied` | `invite` | `collision` | Makes a new QR code, only when the device is the one waiting. |
   | `denied` | `host` | any | Turns the relay off with a sign-in message. Not retried. |
-  | `limit` | `invite` | `capacity` | Says all four places are taken. |
+  | `limit` | `invite` | `capacity` | Says all four places are taken, only when the device is the one waiting (or none is named); otherwise only counted. |
   | `limit` | `host` | any (`rate`, `contention`, `service`) | While logging in, opens a new socket after a backoff (see below). Once ready, only counted. |
   | `limit` | `invite` | any other (busy) | Resends the invite after a backoff for the first four; later ones wait for the 10 s resend. |
-  | any | (missing) | (missing) | An older relay. While logging in, opens a new socket after a backoff; once ready, only counted. |
+  | any | either or both missing | | An older relay, whatever the code. While logging in, opens a new socket after a backoff; once ready, only counted. |
   | `invalid`, or anything else | any | any | Only counted. Nothing is resent, no invite changes and the session continues. |
 
 - Login retries. A login with no `ready` within 10 s, a busy login and a dropped socket open a

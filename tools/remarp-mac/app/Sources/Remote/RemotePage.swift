@@ -27,7 +27,7 @@ enum RemotePage {
            border-radius: 10px; padding: 4px 10px; }
   #timer.paused { color: var(--accent); }
   #timer.paused::before { content: "⏸ "; }
-  main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 4px 16px 10px; }
+  main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 4px 16px 10px; overflow-y: auto; }
   .top { display: flex; align-items: baseline; gap: 12px; }
   #pos { font: 700 34px/1.1 -apple-system, system-ui, sans-serif; letter-spacing: -0.5px; }
   #pos small { font-size: 18px; color: var(--dim); font-weight: 600; }
@@ -62,6 +62,12 @@ enum RemotePage {
   button:disabled { opacity: .4; }
   /* White on #c62f35 is 5.4:1, enough for the 15 px label (--warn is 3.9:1). */
   #black.on { background: #c62f35; border-color: #c62f35; color: #fff; }
+  /* Short screens (landscape, large text): the card scrolls and the buttons shrink instead of overlapping. */
+  @media (max-height: 560px) {
+    #notes { min-height: 48px; }
+    .nav button { height: 64px; font-size: 20px; }
+    .aux button { height: 40px; }
+  }
   #wake { position: fixed; width: 1px; height: 1px; opacity: .01; pointer-events: none; left: 0; bottom: 0; }
 </style>
 </head>

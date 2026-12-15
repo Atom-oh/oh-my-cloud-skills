@@ -27,6 +27,8 @@ import CoreImage
         }
     }
     private let devicesTitle = NSTextField(labelWithString: "연결된 기기")
+    private let heading = NSTextField(labelWithString: RemotePanel.scanHeading)
+    static let scanHeading = "휴대폰 카메라로 QR 코드를 스캔하세요"
 
     static let localHelp = "휴대폰과 이 Mac이 같은 Wi‑Fi에 있어야 합니다. QR 코드를 본 사람은 누구나 연결할 수 있으니 청중에게 " +
         "보여 주지 마세요. 주소는 이번 발표에서만 쓸 수 있습니다. 발표를 끝내거나 이 창을 닫으면 리모컨이 꺼집니다. 처음 켜면 macOS가 로컬 네트워크나 수신 연결을 허용할지 물을 수 있습니다. " +
@@ -46,7 +48,6 @@ import CoreImage
         hidesOnDeactivate = false
         // Above the audience window (screen-saver level), so 전체 화면만 does not hide it.
         level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
-        let heading = NSTextField(labelWithString: "휴대폰 카메라로 QR 코드를 스캔하세요")
         heading.font = .boldSystemFont(ofSize: 14)
         qr.imageScaling = .scaleProportionallyUpOrDown
         qr.setAccessibilityLabel("휴대폰 리모컨 연결 QR 코드")
@@ -58,7 +59,7 @@ import CoreImage
         // labelColor: the help carries the security guidance, and secondaryLabelColor is below 4.5:1 in light mode.
         help.font = .systemFont(ofSize: 12)
         help.textColor = .labelColor
-        status.font = .systemFont(ofSize: 12)
+        status.font = .boldSystemFont(ofSize: 12)
         // labelColor: systemRed text is about 3:1 in light mode.
         status.textColor = .labelColor
         status.isHidden = true
@@ -71,13 +72,14 @@ import CoreImage
         others.textColor = .labelColor
         others.isSelectable = true
         others.isHidden = true
-        let column = NSStackView(views: [heading, qr, address, others, help, status, devicesTitle, list, off])
+        // The problem, when there is one, comes before the help: it says what to do now.
+        let column = NSStackView(views: [heading, qr, address, others, status, help, devicesTitle, list, off])
         column.orientation = .vertical; column.alignment = .centerX; column.spacing = 10
         column.edgeInsets = NSEdgeInsets(top: 16, left: 18, bottom: 16, right: 18)
         for view in [others, help, status, devicesTitle, list] as [NSView] {
             view.widthAnchor.constraint(equalTo: column.widthAnchor, constant: -36).isActive = true
         }
-        column.setCustomSpacing(16, after: status)
+        column.setCustomSpacing(16, after: help)
         contentView = column
         column.widthAnchor.constraint(equalToConstant: 360).isActive = true
         fit()
@@ -100,9 +102,14 @@ import CoreImage
         if let url = url {
             address.stringValue = shown ?? url.absoluteString
             qr.image = Self.code(url.absoluteString)
+            heading.stringValue = Self.scanHeading
+            qr.isHidden = false
         } else {
             address.stringValue = ""
             qr.image = nil
+            // No QR code to scan: no empty square under a "scan" heading.
+            heading.stringValue = "아직 QR 코드가 없습니다"
+            qr.isHidden = true
         }
         status.stringValue = problem ?? ""
         status.isHidden = problem == nil

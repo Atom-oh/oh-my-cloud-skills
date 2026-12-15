@@ -96,7 +96,8 @@ import Network
             onChange?()
         case .waiting(let error), .failed(let error):
             onFail?(Self.explain(error))
-            if case .failed = state { stop() }
+            // The listener failed: only the remote stops, the presentation goes on.
+            if case .failed = state { stop(ended: false) }
         default: break
         }
     }
