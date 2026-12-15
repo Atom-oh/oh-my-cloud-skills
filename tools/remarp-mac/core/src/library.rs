@@ -565,11 +565,13 @@ impl Library {
         let mut rows = previous.as_array().cloned().ok_or("슬라이드를 확인하세요.")?;
         let fresh = htmlpage::texts(&layout, &list);
         for (k, (row, t)) in rows.iter_mut().zip(fresh).enumerate() {
-            // A title that was the edited text follows it.
+            // A title that was the edited text follows it. The adapter tidies titles (runs of
+            // white space, line breaks), so both sides are compared with white space collapsed.
             if k == index {
+                let flat = |v: &Value| v.as_str().map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "));
                 for edit in edits {
-                    if row["title"].as_str() == edit["was"].as_str() && edit["text"].is_string() {
-                        row["title"] = json!(edit["text"].as_str().unwrap_or("").trim());
+                    if flat(&row["title"]).is_some() && flat(&row["title"]) == flat(&edit["was"]) && edit["text"].is_string() {
+                        row["title"] = json!(flat(&edit["text"]).unwrap_or_default());
                     }
                 }
             }

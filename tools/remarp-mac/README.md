@@ -56,15 +56,15 @@ that finds the slides:
   one is shown at a time. So are the bare sections of `body` or `main` on a page that fits on one
   screen and does not scroll.
 - Otherwise, a page that scrolls (the window, or an inner scroll-snap column) is presented in
-  scroll mode. Its slides are the blocks of its main column at least 160 points high, or a
-  quarter of the screen on a small window (stepping through single-child wrappers; fixed or
-  sticky bars, `nav` and `aside` are skipped), or else its outermost `section` and `article` elements. Moving scrolls the block to
-  the top; the current slide is the last block whose top is above a third of the screen, or the
-  last block once the page is scrolled to its end. Nothing on the page is hidden or restyled.
-  The 160-point threshold does not depend on the window, so the probe and the audience screen
-  find the same blocks, except blocks sized by the window (`vh`) near 160 points: those can count
-  differently on another screen. The slide list keeps the probe's count, so titles and notes
-  can then be one block off, and a draft conversion is refused.
+  scroll mode. Its slides are the blocks of its main column at least 160 points high, or a quarter
+  of the screen on a small window (stepping through single-child wrappers; fixed or sticky bars,
+  `nav` and `aside` are skipped), or else its outermost `section` and `article` elements. Moving
+  scrolls the block to the top; the current slide is the last block whose top is above a third of
+  the scrolling view (the window or the column), or the last block once the page is scrolled to its end. Nothing on the page is
+  hidden or restyled. The 160-point threshold does not depend on the window, so the probe and the
+  audience screen find the same blocks, except blocks sized by the window (`vh`) near 160 points:
+  those can count differently on another screen. The slide list keeps the probe's count, so titles
+  and notes can then be one block off, and a draft conversion is refused.
 
 Titles come from `data-title` or the first heading. Notes come from `aside.notes`,
 `template.notes-src`, `data-notes` or `.notes`, read once in the language the page opens in.
@@ -97,7 +97,8 @@ still available for these pages. A URL is never edited.
 Limits: text a script replaces only later (after a click, or on a timer that has not fired during
 the check) is offered for editing, and the page then shows what its script writes. Slides that a
 script builds entirely, and text inside SVG, are read-only. Pages that change the order of their
-text nodes at load can leave a repeated text read-only.
+text nodes at load can leave a repeated text read-only. Text written in `<head>` (which WebKit
+moves into the body) is listed as text a script made, and is read-only.
 
 ## Present from a URL
 
@@ -199,17 +200,17 @@ the audience screen behind it; P or 화면 맞바꾸기 switches to the audience
   its colours. Draw on the current-slide preview and the ink appears on the audience slide.
   O, I, U and Y pick the pen, highlighter, eraser and magnifier, and C clears the slide.
 - A deck without the Remarp deck pen (an HTML page made by another tool, or a Remarp deck whose
-  `deck-pen.js` did not load) gets the app's own
-  pen: laser, pen, highlighter and eraser, with the same keys and colours; the magnifier says it
-  is not available. Nothing is added to the page. If the page is still loading when you turn the
-  pen on, the cue says so and the pen stays off; press it again once the page has loaded. A native view over the audience deck draws the
-  ink, and the presenter preview draws it over its snapshot. Each stroke belongs to one slide
-  and is kept in 0..1 of that slide's box, which the adapter reports (`__remarpFrames()`): the
-  current slide element of a deck, or each block on screen of a scrolling page. The ink follows
-  the box when the window is resized, the deck scales itself, the screens are swapped, the deck
-  moves into the rehearsal preview, the page scrolls or the slide changes. On the audience screen
-  you can draw on the deck directly while the pen is on; with the pen off the view takes no
-  mouse, so clicks reach the page again. Ink is not saved with the deck.
+  `deck-pen.js` did not load) gets the app's own pen: laser, pen, highlighter and eraser, with the
+  same keys and colours; the magnifier says it is not available. Nothing is added to the page. If
+  the page is still loading when you turn the pen on, the cue says so and the pen stays off; press
+  it again once the page has loaded. A native view over the audience deck draws the ink, and the
+  presenter preview draws it over its snapshot. Each stroke belongs to one slide and is kept in
+  0..1 of that slide's box, which the adapter reports (`__remarpFrames()`): the current slide
+  element of a deck, or each block on screen of a scrolling page. The ink follows the box when the
+  window is resized, the deck scales itself, the screens are swapped, the deck moves into the
+  rehearsal preview, the page scrolls or the slide changes. On the audience screen you can draw on
+  the deck directly while the pen is on; with the pen off the view takes no mouse, so clicks reach
+  the page again. Ink is not saved with the deck.
 - Keys: → Space PgDn next, ← PgUp previous, ↑ ↓ steps, P presenter view on or off, Esc turns
   the pen off or ends the session. In the main window the notes follow the slide however it
   moves, including clicks inside the deck. 발표 방식 ▸ 전체 화면만 presents without the presenter
@@ -260,16 +261,16 @@ the window on screen for a few seconds. Set `REMARP_EXTRA_DECK` to a real deck t
 presenter check on it too. ForeignDeckCheck covers HTML decks not made with Remarp with the pages
 in `tests/fixtures/foreign/`. Set `REMARP_FOREIGN_DECKS` to a colon-separated list of real deck
 files or `https` addresses to open them too and print their slide and note counts.
-GeneralHTMLCheck opens the pages in `tests/fixtures/general/` (a scrolling page, one whose last block is
-shorter than the screen, scroll-snap sections, a deck driven by its own script, relative CSS, JS and images, canvas and CSS animation,
-and script-built text), edits one text in each through the inspector and writes it back. It
-compares the slide in WebKit before and after outside the edited element, checks that only the
-node's bytes changed, that the page's other files and the backup match the original, and that
-the page's own scripts and animations still run. PenCheck runs from a test bundle
-(`dev.remarp.check.pen`) and sends mouse events to its own windows only: ink alignment after a
-resize, a screen swap and slide moves, on a scrolling page, the eraser and clear, and clicks
-reaching the page with the pen off. Set `REMARP_EVIDENCE` to a folder to keep their snapshots
-and measurements.
+GeneralHTMLCheck opens the pages in `tests/fixtures/general/` (a scrolling page, one whose last
+block is shorter than the screen, sections that fit on one screen, scroll-snap sections, a deck
+driven by its own script, relative CSS, JS and images, canvas and CSS animation, and script-built
+text), edits one text in each through the inspector and writes it back. It compares the slide in
+WebKit before and after outside the edited element, checks that only the node's bytes changed,
+that the page's other files and the backup match the original, and that the page's own scripts and
+animations still run. PenCheck runs from a test bundle (`dev.remarp.check.pen`) and sends mouse
+events to its own windows only: ink alignment after a resize, a screen swap and slide moves, on a
+scrolling page, the eraser and clear, and clicks reaching the page with the pen off. Set
+`REMARP_EVIDENCE` to a folder to keep their snapshots and measurements.
 
 ## Platform sign-in
 

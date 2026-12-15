@@ -110,10 +110,9 @@ MainActor.assumeIsolated {
     NSApplication.shared.setActivationPolicy(.accessory)
     NoteOverrides.store = UserDefaults(suiteName: "remarp.general-html-check.\(UUID().uuidString)")!
     ForeignSlides.probe = { await ForeignProbe.slides(at: $0) }
-    var answers: [String: Bool] = ["원본 HTML에 쓰기": true, "앱에서 고친 내용이 사라집니다": true]
+    let answers: [String: Bool] = ["원본 HTML에 쓰기": true, "앱에서 고친 내용이 사라집니다": true]
     var asked: [String] = []
     Dialogs.answer = { title in asked.append(title); return answers[title] ?? false }
-    _ = answers
     let root = URL(fileURLWithPath: CommandLine.arguments[1])
     let evidence = CommandLine.arguments.count > 2 ? URL(fileURLWithPath: CommandLine.arguments[2]) : nil
     if let evidence = evidence { try? FileManager.default.createDirectory(at: evidence, withIntermediateDirectories: true) }

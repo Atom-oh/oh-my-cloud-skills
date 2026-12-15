@@ -176,3 +176,22 @@ fn a_changed_original_is_a_conflict() {
     assert_eq!(err, remarp_core::library::ORIGIN_CHANGED);
     assert_eq!(fs::read_to_string(&html).unwrap(), theirs, "the other change is kept");
 }
+
+#[test]
+fn a_title_tidied_by_the_adapter_follows_its_edited_heading() {
+    let lib = library("general-title");
+    let dir = temp_dir("general-title");
+    let html = dir.join("title.html");
+    fs::write(&html, "<body><section><h1>Quarterly\n   review</h1><p>Body text.</p></section>\
+        <section><h2>Next</h2><p>More.</p></section></body>").unwrap();
+    let page = fs::read_to_string(&html).unwrap();
+    let shown = shown_static(&page, |k, _| (k / 2) as i64);
+    let staged = lib.import_path(&html).unwrap();
+    let probe = &staged["probe"];
+    // The adapter collapses the heading's line break and spaces into one space.
+    let rows = json!([{"title": "Quarterly review", "notes": ""}, {"title": "Next", "notes": ""}]);
+    let deck = lib.commit_probe(probe["id"].as_str().unwrap(), probe["generation"].as_str().unwrap(), &rows, &shown).unwrap();
+    assert_eq!(deck["kind"], "html");
+    let saved = edit(&lib, &deck, 0, 0, "Annual review").unwrap();
+    assert_eq!(saved["slides"][0]["title"], "Annual review");
+}

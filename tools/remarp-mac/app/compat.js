@@ -174,18 +174,26 @@
   /* The block at the top of the view: the last one whose top is above a third of the screen,
    * or the last block once its column is scrolled to the end (a short last block never reaches
    * the top). */
-  function scrolledToEnd() {
+  // The inner column that scrolls the blocks, or null for the window.
+  function scrollerOf() {
     for (var n = group[0].parentElement; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
-      if (scrolls(n)) return n.scrollTop > 0 && n.scrollTop + n.clientHeight >= n.scrollHeight - 2;
+      if (scrolls(n)) return n;
     }
+    return null;
+  }
+  function scrolledToEnd(n) {
+    if (n) return n.scrollTop > 0 && n.scrollTop + n.clientHeight >= n.scrollHeight - 2;
     var doc = document.scrollingElement || document.documentElement;
     return doc.scrollTop > 0 && doc.scrollTop + innerHeight >= doc.scrollHeight - 2;
   }
   function scrollIndex() {
-    if (scrolledToEnd()) return group.length - 1;
+    var n = scrollerOf();
+    if (scrolledToEnd(n)) return group.length - 1;
+    // A third of the way down the scroller's own view: an inner column need not start at the top.
+    var line = n ? n.getBoundingClientRect().top + n.clientHeight / 3 : innerHeight / 3;
     var at = 0;
     for (var i = 0; i < group.length; i++) {
-      if (group[i].getBoundingClientRect().top <= innerHeight / 3) at = i;
+      if (group[i].getBoundingClientRect().top <= line) at = i;
     }
     return at;
   }

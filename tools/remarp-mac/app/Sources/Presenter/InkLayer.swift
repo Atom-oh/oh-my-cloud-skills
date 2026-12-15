@@ -230,11 +230,12 @@ extension PresentationController {
         }
         // Boxes move with resizing, scaling, scrolling and slide changes: follow them at 30 Hz
         // while the pen is on, and at 5 Hz while ink is only shown.
-        var tick = 0
+        inkTick = 0
         let t = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
-            tick += 1
             MainActor.assumeIsolated {
-                guard let self = self, self.nativeInk?.active == true || tick % 6 == 0 else { return }
+                guard let self = self else { return }
+                self.inkTick += 1
+                guard self.nativeInk?.active == true || self.inkTick % 6 == 0 else { return }
                 self.refreshFrames()
             }
         }

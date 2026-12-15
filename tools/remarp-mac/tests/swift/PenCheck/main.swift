@@ -153,7 +153,9 @@ MainActor.assumeIsolated {
 
         // Screen swap: the deck moves into the rehearsal preview, with its ink.
         s.togglePresenterView(); await wait(900)
-        let live = s.current.liveView === s.player || NSScreen.screens.count > 1
+        // One display: the deck moves into the rehearsal preview. Two: the audience window moves
+        // to the other screen and stays shown.
+        let live = s.current.liveView === s.player || (NSScreen.screens.count > 1 && s.audience.isVisible)
         check(live, "the swap moves the deck (rehearsal preview or the other screen)")
         d = await offset(s, expected: 0.45, 0.5)
         log["swapped"] = d ?? -1

@@ -37,7 +37,7 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
     var penPalette = ["#e53935", "#fdd835", "#43a047", "#1e88e5", "#ffffff", "#000000"]
     // The app's own pen (InkLayer.swift), for a deck without the Remarp deck pen.
     var usesNativePen = false, framesBusy = false, nativeColor = 0
-    var nativeInk: InkModel?, inkView: InkView?, inkTimer: Timer?
+    var nativeInk: InkModel?, inkView: InkView?, inkTimer: Timer?, inkTick = 0
     var cueHeld: Date?
     init(entry: URL, address: URL, slides: [Slide], finish: @escaping () -> Void) {
         self.entry = entry; self.address = address; self.slides = slides; self.finish = finish
@@ -152,7 +152,7 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
             // The loaded deck has no deck pen (an HTML page made by another tool): the app draws the
             // ink itself from now on.
             if reply?["none"] as? Bool == true {
-                if ["mode", "color", "clear"].contains(action) { self.usesNativePen = true; self.nativePen(action, a, b) }
+                if ["mode", "color", "clear", "off"].contains(action) { self.usesNativePen = true; self.nativePen(action, a, b) }
                 return
             }
             // No answer: the deck is still loading. The next press asks again.
