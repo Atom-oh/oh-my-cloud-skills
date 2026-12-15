@@ -53,7 +53,8 @@ that finds the slides:
   adapter moves through the deck by pressing the keys the page already handles (→, ←, Home) and
   jumps through its `#n` address, so the deck's own click steps, counter and scaling keep working.
 - Explicit stacked slides (`.slide`, `[data-slide]`, `.slides > section`) that are all shown:
-  one is shown at a time.
+  one is shown at a time. So are the bare sections of `body` or `main` on a page that fits on one
+  screen and does not scroll.
 - Otherwise, a page that scrolls (the window, or an inner scroll-snap column) is presented in
   scroll mode. Its slides are the blocks of its main column at least 160 points high, or a
   quarter of the screen on a small window (stepping through single-child wrappers; fixed or

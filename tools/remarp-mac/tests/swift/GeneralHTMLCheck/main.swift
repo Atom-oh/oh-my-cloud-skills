@@ -28,6 +28,9 @@ let cases = [
          const last = api.currentSlide; api.showSlide(0); await new Promise(r => setTimeout(r, 300));
          return api.totalSlides === 3 && last === 2 && api.currentSlide === 0;
          """),
+    Case(name: "sections-on-one-screen", file: "fits.html", old: "The failover drill runs on Friday.",
+         new: "The failover drill runs on Monday.",
+         alive: "return __remarpApi().totalSlides === 2"),
     Case(name: "section-snap", file: "snap.html", old: "Across 42 production services.", new: "Across 43 production services."),
     Case(name: "js-deck", file: "jsdeck.html", old: "롤백 기준", new: "롤백 조건",
          alive: "return document.querySelector('.counter').textContent.trim() === (__remarpApi().currentSlide + 1) + ' / 4'"),

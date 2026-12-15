@@ -246,9 +246,11 @@ pub fn align(nodes: &[Node], shown: &[Shown], count: usize) -> Layout {
     let place_pending = |pending: &mut Vec<usize>, before: Option<Option<usize>>, after: Option<Option<usize>>,
                              slides: &mut Vec<Vec<Row>>, outside: &mut usize| {
         for node in pending.drain(..) {
-            // Shown only between two matched nodes of the same slide; read-only either way.
+            // Between two matched nodes on slides it belongs to the slide before (at a boundary
+            // too, so text a script removed there is listed); read-only either way. Before the
+            // first match or after the last it is outside the slides (menus, footers).
             match (before, after) {
-                (Some(Some(x)), Some(Some(y))) if x == y => {
+                (Some(Some(x)), Some(Some(_))) => {
                     let reason = if nodes[node].text.is_none() { REFERENCE } else { HIDDEN };
                     slides[x].push(Row::Node { node, editable: false, reason: reason.into() });
                 }
@@ -471,5 +473,17 @@ mod tests {
         assert_eq!(order, ["Clock", "--:--", "12:00", "End"]);
         assert_eq!(rows[0][1]["reason"], HIDDEN);
         assert_eq!(rows[0][2]["reason"], GENERATED);
+    }
+
+    #[test]
+    fn removed_text_at_a_slide_boundary_is_listed_on_the_slide_before() {
+        let page = "<body><section><h2>One</h2><p>Gone</p></section><section><h2>Two</h2></section></body>";
+        let list = nodes(page).unwrap();
+        let screen = shown(&[(0, "One", false), (1, "Two", false)]);
+        let layout = align(&list, &screen, 2);
+        let rows = texts(&layout, &list);
+        assert_eq!(rows[0][1]["text"], "Gone");
+        assert_eq!(rows[0][1]["reason"], HIDDEN);
+        assert_eq!(layout.outside, 0);
     }
 }

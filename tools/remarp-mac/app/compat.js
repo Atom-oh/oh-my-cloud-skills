@@ -137,17 +137,20 @@
     if (best) return best.members;
     // Explicitly structured, vertically stacked slides also work without a JS runtime.
     // Bare sections of a page are blocks of a scrolling page, presented in scroll mode below.
-    var stack = document.querySelectorAll('.slides > section, .slide, [data-slide]');
-    if (stack.length >= 2 && Array.prototype.every.call(stack, function (el) {
-      return el.parentNode === stack[0].parentNode && shown(el);
-    })) {
-      staticGroup = true;
-      return Array.from(stack);
+    function stacked(selector) {
+      var stack = document.querySelectorAll(selector);
+      return stack.length >= 2 && Array.prototype.every.call(stack, function (el) {
+        return el.parentNode === stack[0].parentNode && shown(el);
+      }) ? Array.from(stack) : null;
     }
+    var stack = stacked('.slides > section, .slide, [data-slide]');
+    if (stack) { staticGroup = true; return stack; }
     var blocks = scrollBlocks();
-    if (!blocks) return null;
-    scrollMode = true;
-    return blocks;
+    if (blocks) { scrollMode = true; return blocks; }
+    // A page of bare sections that fits on one screen does not scroll: one is shown at a time.
+    stack = stacked('main > section, body > section');
+    if (stack) { staticGroup = true; return stack; }
+    return null;
   }
 
   function slides() {

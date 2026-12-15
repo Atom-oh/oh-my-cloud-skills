@@ -12,6 +12,8 @@ import WebKit
 /// deck, or every block of a scrolling page that is on screen.
 @MainActor final class InkModel {
     struct Stroke {
+        /// Unique for the session, so a delayed laser fade finds its own stroke.
+        var id: Int
         var mode: String
         var color: NSColor
         var points: [CGPoint]
@@ -30,7 +32,8 @@ import WebKit
     var active = false { didSet { changed() } }
     var mode = "pen" { didSet { changed() } }
     var color: NSColor = .systemRed
-    private var drawing: (slide: Int, index: Int)?
+    private var drawing: (slide: Int, id: Int)?
+    private var nextID = 0
     /// Redraw whatever shows the ink.
     var onChange: (() -> Void)?
 
@@ -77,18 +80,19 @@ import WebKit
         case ("eraser", _):
             break
         case (_, "down"):
-            strokes[slide, default: []].append(Stroke(mode: mode, color: color, points: [point]))
-            drawing = (slide, strokes[slide]!.count - 1)
+            nextID += 1
+            strokes[slide, default: []].append(Stroke(id: nextID, mode: mode, color: color, points: [point]))
+            drawing = (slide, nextID)
             changed()
         case (_, "move"):
-            guard let d = drawing, var list = strokes[d.slide], list.indices.contains(d.index) else { return }
+            guard let d = drawing, var list = strokes[d.slide], let index = list.firstIndex(where: { $0.id == d.id }) else { return }
             // A stroke stays on the slide it began on, in that slide's coordinates.
             let p = d.slide == slide ? point : project(fx, fy, onto: d.slide) ?? point
-            list[d.index].points.append(p)
+            list[index].points.append(p)
             strokes[d.slide] = list
             changed()
         case (_, "up"):
-            if let d = drawing, strokes[d.slide]?[d.index].mode == "laser" { fadeLaser(d) }
+            if let d = drawing, strokes[d.slide]?.first(where: { $0.id == d.id })?.mode == "laser" { fadeLaser(d) }
             drawing = nil
         default:
             break
@@ -101,15 +105,14 @@ import WebKit
     }
 
     /// A laser trace disappears shortly after the button comes up.
-    private func fadeLaser(_ d: (slide: Int, index: Int)) {
-        let points = strokes[d.slide]?[d.index].points.count ?? 0
+    private func fadeLaser(_ d: (slide: Int, id: Int)) {
+        let points = strokes[d.slide]?.first(where: { $0.id == d.id })?.points.count ?? 0
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
             MainActor.assumeIsolated {
-                guard let self = self, var list = self.strokes[d.slide], list.indices.contains(d.index),
-                      list[d.index].mode == "laser", list[d.index].points.count == points else { return }
-                list.remove(at: d.index)
+                guard let self = self, var list = self.strokes[d.slide],
+                      let index = list.firstIndex(where: { $0.id == d.id }), list[index].points.count == points else { return }
+                list.remove(at: index)
                 self.strokes[d.slide] = list
-                if let drawing = self.drawing, drawing.slide == d.slide, drawing.index > d.index { self.drawing = (d.slide, drawing.index - 1) }
                 self.changed()
             }
         }
@@ -225,10 +228,15 @@ extension PresentationController {
             }
             self?.current.needsDisplay = true
         }
-        // Boxes move with resizing, scaling, scrolling and slide changes: follow them while the
-        // pen is on or ink is shown.
+        // Boxes move with resizing, scaling, scrolling and slide changes: follow them at 30 Hz
+        // while the pen is on, and at 5 Hz while ink is only shown.
+        var tick = 0
         let t = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refreshFrames() }
+            tick += 1
+            MainActor.assumeIsolated {
+                guard let self = self, self.nativeInk?.active == true || tick % 6 == 0 else { return }
+                self.refreshFrames()
+            }
         }
         RunLoop.main.add(t, forMode: .common)
         inkTimer = t
