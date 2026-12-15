@@ -231,6 +231,12 @@ impl Library {
         meta["title"] = json!(title);
         meta["origin"] = json!(origin.to_string_lossy());
         meta["edited"] = json!(false);
+        // Each import path records its own kind (and a page its base hash): a reload that falls
+        // back from a page to its source must not keep the page's.
+        if let Some(fields) = meta.as_object_mut() {
+            fields.remove("kind");
+            fields.remove("base");
+        }
         Ok((folder, meta, fresh))
     }
 

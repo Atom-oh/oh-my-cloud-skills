@@ -196,7 +196,8 @@ pub fn decode(raw: &str) -> Option<String> {
                 } else {
                     named(body)
                 };
-                out.push(ch.filter(|c| *c != '\0')?);
+                // NUL and the C1 range (browsers show Windows-1252 there) are not decoded.
+                out.push(ch.filter(|c| *c != '\0' && !('\u{80}'..='\u{9f}').contains(c))?);
                 rest = &rest[m.end()..];
             }
             None => {
@@ -356,7 +357,12 @@ pub fn apply(page: &str, index: usize, edits: &[Value]) -> Result<String, String
     let mut changes: HashMap<usize, String> = HashMap::new();
     for edit in edits {
         let node = edit["node"].as_u64().ok_or("바꿀 텍스트를 확인하세요.")? as usize;
-        let new = edit["text"].as_str().ok_or("바꿀 텍스트를 확인하세요.")?;
+        // The node's range excludes its surrounding whitespace, which stays as written; so does
+        // the edit's. An empty node would vanish from the page and from the list for good.
+        let new = edit["text"].as_str().ok_or("바꿀 텍스트를 확인하세요.")?.trim_matches(|c: char| c.is_ascii_whitespace());
+        if new.is_empty() {
+            return Err("텍스트를 비울 수 없습니다. 빈 칸이 필요하면 다른 글자를 남기세요.".into());
+        }
         let target = slide.nodes.get(node).ok_or("바꿀 텍스트를 찾을 수 없습니다.")?;
         let current = target.text.as_ref().ok_or("이 텍스트는 문자 참조 때문에 앱에서 고칠 수 없습니다.")?;
         if edit["was"].as_str() != Some(current.as_str()) {
@@ -398,6 +404,7 @@ mod tests {
         assert_eq!(decode("&copy 2026"), None);
         assert_eq!(decode("A & B").as_deref(), Some("A & B"));
         assert_eq!(decode("&unknownthing;"), None);
+        assert_eq!(decode("&#150;"), None);
     }
 
     #[test]

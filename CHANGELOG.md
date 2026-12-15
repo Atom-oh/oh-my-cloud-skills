@@ -22,6 +22,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- remarp-mac: a built Remarp HTML opens with the page itself as the original, whether or not its
+  `remarp-source` Markdown is present. The inspector lists each slide's text nodes; only the
+  changed nodes are replaced, so markup, nested tags, layout, CSS, scripts, assets, notes and
+  animations keep every byte. 원본 HTML에 쓰기 writes the saved text back after confirmation: the
+  current file is backed up into the working copy, the page replaces it atomically, and a file
+  changed elsewhere is replaced only when the user chooses to. A page the app cannot read with
+  certainty opens as before, with the reason. 편집 가능한 초안으로 변환 is refused for Remarp
+  decks, because rebuilding them from plain text dropped their layout and scripts.
+
 - remarp-mac: present single-page HTML decks not made with Remarp, from a file or an `https`
   address, for presenting only. An injected adapter (`app/compat.js`) finds the slide group,
   moves with the deck's own keys and `#n` address, and reads titles and notes (`aside.notes`,

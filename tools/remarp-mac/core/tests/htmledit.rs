@@ -99,7 +99,8 @@ fn a_multiline_edit_on_a_crlf_slide_keeps_the_rest() {
     let html = fixture("page-crlf");
     let original = read(&html);
     let deck = lib.import_path(&html).unwrap();
-    let saved = edit(&lib, &deck, 1, 2, "Text\none").unwrap();
+    // Whitespace typed around the text is dropped; the node's own surroundings stay.
+    let saved = edit(&lib, &deck, 1, 2, " Text\none \n").unwrap();
     write(&lib, &saved, false).unwrap();
     assert_eq!(read(&html), replaced(&original, ">Text one<", ">Text\none<"));
 }
@@ -127,6 +128,8 @@ fn edits_against_other_text_or_a_read_only_node_are_refused() {
     let legacy = edit(&lib, &deck, 0, 9, "(c) 2026").unwrap_err();
     assert!(legacy.contains("문자 참조"), "{legacy}");
     assert!(edit(&lib, &deck, 0, 99, "x").is_err());
+    let empty = edit(&lib, &deck, 0, 3, "  \n ").unwrap_err();
+    assert!(empty.contains("비울 수 없습니다"), "{empty}");
     let saved = edit(&lib, &deck, 0, 3, "Hi").unwrap();
     // The old generation can no longer be saved or written.
     assert_eq!(edit(&lib, &deck, 0, 3, "Hey").unwrap_err(), STALE);

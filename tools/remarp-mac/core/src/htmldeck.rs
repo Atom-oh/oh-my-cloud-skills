@@ -122,5 +122,5 @@ pub fn read_html(text: &str) -> Result<Value, String> {
         json!([])
     };
     let (local, remote) = page_references(text);
-    Ok(json!({"remarp": remarp, "slides": slides, "local": local, "remote": remote}))
+    Ok(json!({"remarp": remarp, "v1": v1, "slides": slides, "local": local, "remote": remote}))
 }

@@ -305,3 +305,21 @@ fn a_source_name_that_leads_back_to_the_html_opens_for_presenting_only() {
     assert_eq!(deck["editable"], false);
     assert!(deck["notice"].as_str().is_some_and(|n| !n.is_empty()));
 }
+
+#[test]
+fn reload_of_a_page_that_falls_back_to_its_source_is_a_markdown_deck() {
+    let lib = library("html-page-fallback");
+    let dir = project("html-page-fallback");
+    let html = compile(&dir.join("deck.md"), &dir);
+    let page = lib.import_path(&html).unwrap();
+    assert_eq!(page["kind"], "page");
+    // The page can no longer be edited in place; its source sits beside it.
+    not_editable(&html);
+    let reloaded = lib.reload(page["id"].as_str().unwrap()).unwrap();
+    assert_eq!(reloaded["id"], page["id"]);
+    assert_eq!(reloaded["kind"], "", "the page's kind does not survive the fallback");
+    assert_eq!(reloaded["editable"], true);
+    assert!(reloaded["slides"][0]["body"].as_str().is_some_and(|b| !b.is_empty()), "a Markdown body to edit");
+    let err = lib.write_origin(&json!({"id": reloaded["id"], "generation": reloaded["generation"], "force": false})).unwrap_err();
+    assert!(err.contains("원본 HTML에 쓸 수 있는 덱이 아닙니다"), "{err}");
+}

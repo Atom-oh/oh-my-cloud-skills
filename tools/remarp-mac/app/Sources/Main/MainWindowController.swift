@@ -573,8 +573,12 @@ import AppKit
                                         "\(name)이(가) 가져온 뒤 다른 곳에서 바뀌었습니다. 덮어쓰면 그 변경이 사라집니다(지금 파일은 백업합니다). 취소하면 원본과 작업본 모두 그대로 둡니다. 원본의 변경을 가져오려면 원본에서 새로고침하세요.",
                                         ok: "덮어쓰기", cancel: "취소", style: .warning)
             guard replace else { return }
-            result = try? await store.writeOrigin(deck, force: true)
-            if result == nil { Dialogs.alert("원본 HTML에 쓰지 못했습니다", "원본은 바뀌지 않았습니다.", style: .warning); return }
+            do {
+                result = try await store.writeOrigin(deck, force: true)
+            } catch {
+                Dialogs.alert("원본 HTML에 쓰지 못했습니다", error.localizedDescription, style: .warning)
+                return
+            }
         } catch {
             Dialogs.alert("원본 HTML에 쓰지 못했습니다", error.localizedDescription, style: .warning)
             return
