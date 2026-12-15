@@ -95,6 +95,15 @@ inspect their definitions, and grant hook trust. Installing project-init alone
 does not activate those project hooks. See
 [runtime verification and evidence scope](docs/reference/codex-runtime-verification.md).
 
+If Codex reports `plugin contents changed; hook approval required`, review the
+installed plugin update, including scripts and references outside `hooks.json`.
+For example, a marketplace update can replace co-agent files under the same
+version. Codex 0.177.4 checks the bundle before each hook runs and ignores
+Python bytecode caches. Open `/hooks` and approve each affected hook only after
+you verify the changes. If the warning returns, compare the installed files
+with the reviewed revision before approving again.
+[Codex bundle fingerprint](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/hooks/src/engine/plugin_fingerprint.rs)
+
 <a id="workflows"></a>
 
 ## Quick Start
