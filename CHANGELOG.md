@@ -29,7 +29,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   current file is backed up into the working copy, the page replaces it atomically, and a file
   changed elsewhere is replaced only when the user chooses to. A page the app cannot read with
   certainty opens as before, with the reason. 편집 가능한 초안으로 변환 is refused for Remarp
-  decks, because rebuilding them from plain text dropped their layout and scripts.
+  decks, because rebuilding them from plain text dropped their layout and scripts. Writing back keeps the file's
+  permissions, ACL and extended attributes (quarantine, Finder tags); when they cannot be kept
+  the original is left and the app offers to save under another name. Presenting-only copies made
+  before this change become page decks when opened, if their original is unchanged.
 
 - remarp-mac: present single-page HTML decks not made with Remarp, from a file or an `https`
   address, for presenting only. An injected adapter (`app/compat.js`) finds the slide group,

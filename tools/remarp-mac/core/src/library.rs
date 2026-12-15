@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 
 use crate::build::{self, encode, Files, Scratch, COMPILE_TIMEOUT};
 use crate::htmldeck;
+use crate::filemeta;
 use crate::htmledit;
 use crate::python;
 
@@ -20,6 +21,9 @@ pub const STALE: &str = "작업본이 변경되었습니다. 다시 열어 확�
 pub const READ_ONLY: &str = "발표 전용 덱입니다. 원본을 가져오면 편집할 수 있습니다.";
 /// The original HTML changed since it was imported or last written; the app asks before replacing it.
 pub const ORIGIN_CHANGED: &str = "원본 HTML이 가져온 뒤 다른 곳에서 바뀌었습니다.";
+/// The original's ACL or extended attributes could not be kept on a replacement, so it was not
+/// replaced; the app offers to save the page under another name instead.
+pub const ORIGIN_METADATA: &str = "원본 HTML의 파일 속성(ACL, 확장 속성)을 보존할 수 없어 원본에 쓰지 않았습니다.";
 pub const NO_ORIGIN: &str = "원본 위치가 기록되지 않은 작업본입니다. 원본 파일을 다시 가져오세요.";
 
 pub struct Library {
@@ -236,6 +240,7 @@ impl Library {
         if let Some(fields) = meta.as_object_mut() {
             fields.remove("kind");
             fields.remove("base");
+            fields.remove("reason");
         }
         Ok((folder, meta, fresh))
     }
@@ -329,25 +334,44 @@ impl Library {
         let stamp = std::time::SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis());
         let backup = backups.join(format!("{stamp}-{name}"));
         fs::write(&backup, &current).map_err(io)?;
-        let dir = origin.parent().ok_or("폴더를 찾을 수 없습니다.")?;
+        let rewritten = replace_file(&origin, page.as_bytes(), filemeta::copy)
+            .map_err(|e| format!("{e}\n이전 파일의 백업: {}", backup.display()))?;
+        meta["base"] = json!(sha256_hex(page.as_bytes()));
+        meta["edited"] = json!(false);
+        write_json(&folder.join("head.json"), &meta)?;
+        Ok(json!({"written": true, "backup": backup.to_string_lossy(), "system_attributes": rewritten, "deck": self.view(&folder)?}))
+    }
+
+    /// Save the working copy's page as a new file (`path`), leaving the original HTML alone: the
+    /// way out when the original cannot be replaced with its metadata kept.
+    pub fn write_copy(&self, request: &Value) -> Result<Value, String> {
+        let folder = self.folder(request["id"].as_str().unwrap_or(""))?;
+        let _lock = Lock::exclusive(&folder.join("lock"))?;
+        let meta = read_json(&folder.join("head.json"))?;
+        let generation = meta["gen"].as_str().unwrap_or("").to_string();
+        if request["generation"].as_str() != Some(generation.as_str()) {
+            return Err(STALE.into());
+        }
+        let data = read_json(&folder.join(&generation).join("data.json"))?;
+        let page = data["private"]["page"].as_str().ok_or("원본 HTML에 쓸 수 있는 덱이 아닙니다.")?;
+        let target = PathBuf::from(request["path"].as_str().filter(|p| p.starts_with('/')).ok_or("저장할 위치를 확인하세요.")?);
+        if meta["origin"].as_str().map_or(false, |o| Path::new(o) == target || fs::canonicalize(&target).ok().as_deref() == Some(Path::new(o))) {
+            return Err("다른 이름으로 저장할 때는 원본 HTML과 다른 파일을 고르세요.".into());
+        }
+        let dir = target.parent().ok_or("폴더를 찾을 수 없습니다.")?;
+        let name = target.file_name().ok_or("파일 이름을 확인하세요.")?.to_string_lossy().into_owned();
         let temp = dir.join(format!(".{name}.remarp-{}.tmp", uuid::Uuid::new_v4().simple()));
         let written = (|| -> Result<(), String> {
             let mut file = OpenOptions::new().write(true).create_new(true).open(&temp).map_err(io)?;
             std::io::Write::write_all(&mut file, page.as_bytes()).map_err(io)?;
             file.sync_all().map_err(io)?;
-            if let Ok(permissions) = fs::metadata(&origin).map(|m| m.permissions()) {
-                fs::set_permissions(&temp, permissions).map_err(io)?;
-            }
-            fs::rename(&temp, &origin).map_err(io)
+            fs::rename(&temp, &target).map_err(io)
         })();
         if let Err(e) = written {
             let _ = fs::remove_file(&temp);
-            return Err(format!("원본 HTML에 쓰지 못했습니다. 원본은 바뀌지 않았습니다. {e}"));
+            return Err(format!("저장하지 못했습니다. {e}"));
         }
-        meta["base"] = json!(sha256_hex(page.as_bytes()));
-        meta["edited"] = json!(false);
-        write_json(&folder.join("head.json"), &meta)?;
-        Ok(json!({"written": true, "backup": backup.to_string_lossy(), "deck": self.view(&folder)?}))
+        Ok(json!({"path": target.to_string_lossy()}))
     }
 
     /// A built deck: edit the page itself when it can be read safely; else edit through its
@@ -409,6 +433,7 @@ impl Library {
         let (files, slides) = htmldeck::static_package(path, &text)?;
         let (folder, mut meta, fresh) = self.target(path, existing)?;
         meta["kind"] = json!("remarp-html");
+        meta["reason"] = json!(notice);
         match self.commit_generation(&folder, meta, &files, None, slides) {
             Ok(mut deck) => {
                 deck["notice"] = json!(notice);
@@ -465,6 +490,7 @@ impl Library {
         write_json(&stage.join("data.json"), &json!({"private": null, "slides": rows}))?;
         fs::remove_file(stage.join("pending.json")).map_err(io)?;
         meta["gen"] = json!(generation);
+        meta["kind"] = json!("foreign");
         write_json(&folder.join("head.json"), &meta)?;
         self.prune(&folder, generation, previous.as_deref())?;
         let mut deck = self.view(&folder)?;
@@ -548,6 +574,7 @@ impl Library {
             "slides": data["slides"], "sizes": private["sizes"].clone(), "editable": !private.is_null(),
             "origin": meta["origin"].as_str().unwrap_or(""), "edited": meta["edited"].as_bool() == Some(true),
             "kind": meta["kind"].as_str().unwrap_or(""),
+            "reason": meta["reason"].as_str().unwrap_or(""),
         });
         if deck["sizes"].is_null() {
             deck["sizes"] = json!({});
@@ -556,7 +583,57 @@ impl Library {
     }
 
     pub fn open(&self, id: &str) -> Result<Value, String> {
-        self.view(&self.folder(id)?)
+        let folder = self.folder(id)?;
+        self.upgrade_legacy(&folder)?;
+        self.view(&folder)
+    }
+
+    /// A presenting-only copy of a built Remarp HTML made before page editing has no recorded
+    /// kind. When its original is still the page it was made from and can be read safely, it
+    /// becomes a page deck in place (same id; notes kept on this Mac still apply). Otherwise it is
+    /// marked as a Remarp HTML with the reason, so it is never rebuilt from plain text. A copy
+    /// that already has a kind, an editable source or another kind of page is left as it is.
+    fn upgrade_legacy(&self, folder: &Path) -> Result<(), String> {
+        let head = folder.join("head.json");
+        let Ok(meta) = read_json(&head) else { return Ok(()) };
+        if meta.get("kind").is_some() {
+            return Ok(());
+        }
+        let origin = PathBuf::from(meta["origin"].as_str().unwrap_or(""));
+        let html = origin.extension().map_or(false, |e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm"));
+        let Some(generation) = meta["gen"].as_str().map(String::from) else { return Ok(()) };
+        if !html || !read_json(&folder.join(&generation).join("data.json")).map_or(false, |d| d["private"].is_null()) {
+            return Ok(());
+        }
+        let Ok(public) = fs::read_to_string(folder.join(&generation).join("public/index.html")) else { return Ok(()) };
+        if !htmldeck::is_remarp_html(&public) || htmldeck::is_v1(&public) {
+            return Ok(());
+        }
+        let _lock = Lock::exclusive(&folder.join("lock"))?;
+        let mut meta = read_json(&head)?;
+        if meta.get("kind").is_some() || meta["gen"].as_str() != Some(generation.as_str()) {
+            return Ok(());
+        }
+        let page = (|| -> Result<String, String> {
+            let text = fs::read_to_string(&origin).map_err(|_| format!("원본 HTML({})을 찾을 수 없습니다.", origin.display()))?;
+            if build::with_policy(&build::strip_remote_imports(&text)) != public {
+                return Err("이 작업본을 만든 뒤 원본 HTML이 바뀌었습니다.".into());
+            }
+            htmledit::analyze(&text)?;
+            Ok(text)
+        })();
+        match page {
+            Ok(text) => {
+                meta["base"] = json!(sha256_hex(text.as_bytes()));
+                let source = origin.parent().ok_or("폴더를 찾을 수 없습니다.")?.to_path_buf();
+                self.commit_page(folder, meta, &source, &text).map(|_| ())
+            }
+            Err(reason) => {
+                meta["kind"] = json!("remarp-html");
+                meta["reason"] = json!(reason);
+                write_json(&head, &meta)
+            }
+        }
     }
 
     pub fn recent(&self) -> Result<Value, String> {
@@ -655,6 +732,45 @@ impl Library {
         update_sizes(&mut private, request, index)?;
         self.compile_generation(&folder, meta, &mut private, None)
     }
+}
+
+/// Replace `path` with `bytes` atomically, keeping its permissions, extended attributes
+/// (quarantine, Finder tags) and ACL. `copy_meta` copies the metadata onto the new file; the copy
+/// is checked before the rename and again after it. When the metadata cannot be kept, nothing is
+/// replaced and the error starts with `ORIGIN_METADATA`.
+pub fn replace_file(path: &Path, bytes: &[u8], copy_meta: impl Fn(&Path, &Path) -> Result<(), String>) -> Result<Vec<String>, String> {
+    let refused = |reason: String| format!("{ORIGIN_METADATA} {reason}");
+    let before = filemeta::read(path).map_err(refused)?;
+    let name = path.file_name().ok_or("원본 파일 이름을 확인하세요.")?.to_string_lossy().into_owned();
+    let dir = path.parent().ok_or("폴더를 찾을 수 없습니다.")?;
+    let temp = dir.join(format!(".{name}.remarp-{}.tmp", uuid::Uuid::new_v4().simple()));
+    let mut managed = std::collections::BTreeSet::new();
+    let mut staged = || -> Result<(), String> {
+        let mut file = OpenOptions::new().write(true).create_new(true).open(&temp).map_err(io)?;
+        std::io::Write::write_all(&mut file, bytes).map_err(io)?;
+        file.sync_all().map_err(io)?;
+        fs::set_permissions(&temp, fs::metadata(path).map_err(io)?.permissions()).map_err(io)?;
+        // What the system stamped on the new file by itself is not the owner's metadata.
+        managed = filemeta::read(&temp).map_err(refused)?.xattrs.into_keys().collect();
+        copy_meta(path, &temp).map_err(refused)?;
+        filemeta::same(&before, &filemeta::read(&temp).map_err(refused)?, &managed).map(|_| ()).map_err(refused)
+    };
+    let staged = staged();
+    let discard = |temp: &Path| {
+        // The copy may carry the original's ACL, which can forbid deleting it.
+        let _ = filemeta::clear_acl(temp);
+        let _ = fs::remove_file(temp);
+    };
+    if let Err(e) = staged {
+        discard(&temp);
+        return Err(if e.starts_with(ORIGIN_METADATA) { e } else { format!("원본 HTML에 쓰지 못했습니다. 원본은 바뀌지 않았습니다. {e}") });
+    }
+    if let Err(e) = fs::rename(&temp, path) {
+        discard(&temp);
+        return Err(format!("원본 HTML에 쓰지 못했습니다. 원본은 바뀌지 않았습니다. {e}"));
+    }
+    let after = filemeta::read(path).and_then(|m| filemeta::kept(&before, &m, &managed));
+    after.map_err(|e| format!("원본 HTML에 썼지만 파일 속성을 확인하지 못했습니다. {e}"))
 }
 
 fn update_sizes(private: &mut Value, request: &Value, index: usize) -> Result<Value, String> {

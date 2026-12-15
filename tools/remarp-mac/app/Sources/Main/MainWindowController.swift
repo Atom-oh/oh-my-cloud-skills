@@ -576,19 +576,47 @@ import AppKit
             do {
                 result = try await store.writeOrigin(deck, force: true)
             } catch {
-                Dialogs.alert("원본 HTML에 쓰지 못했습니다", error.localizedDescription, style: .warning)
+                await offerCopy(deck, after: error)
                 return
             }
         } catch {
-            Dialogs.alert("원본 HTML에 쓰지 못했습니다", error.localizedDescription, style: .warning)
+            await offerCopy(deck, after: error)
             return
         }
         guard let done = result else { return }
         if self.deck?.id == done.deck.id { self.deck = done.deck; refreshStatus() }
         if done.written {
-            Dialogs.alert("원본 HTML에 썼습니다", "\(name)을(를) 바꿨습니다. 이전 파일은 여기에 백업했습니다:\n\(done.backup ?? "")")
+            let system = done.systemAttributes.isEmpty ? ""
+                : "\n시스템이 파일마다 다시 기록하는 속성(\(done.systemAttributes.joined(separator: ", ")))은 시스템이 새로 정했습니다."
+            Dialogs.alert("원본 HTML에 썼습니다", "\(name)을(를) 바꿨습니다. 권한, ACL, 확장 속성(격리 정보, 태그 포함)은 그대로입니다. 이전 파일은 여기에 백업했습니다:\n\(done.backup ?? "")\(system)")
         } else {
             Dialogs.alert("바꿀 내용이 없습니다", "\(name)은(는) 이미 저장한 텍스트와 같습니다.")
+        }
+    }
+
+    /// The original was not replaced (its metadata could not be kept, or the write failed): say why
+    /// and offer to save the page as another file, leaving the original as it is.
+    private func offerCopy(_ deck: Deck, after error: Error) async {
+        let name = (deck.origin as NSString).lastPathComponent
+        guard Dialogs.alert("원본 HTML에 쓰지 못했습니다", error.localizedDescription + "\n\n편집한 내용은 작업본에 저장되어 있습니다. 다른 이름으로 저장할 수 있습니다.",
+                            ok: "다른 이름으로 저장…", cancel: "닫기", style: .warning) else { return }
+        let suggested = ((name as NSString).deletingPathExtension) + " (편집됨).html"
+        var target: URL?
+        if let pick = Dialogs.savePath {
+            target = pick(suggested)
+        } else {
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = suggested
+            panel.allowedContentTypes = [.html]
+            panel.directoryURL = URL(fileURLWithPath: (deck.origin as NSString).deletingLastPathComponent)
+            if let window = window, await panel.beginSheetModal(for: window) == .OK { target = panel.url }
+        }
+        guard let url = target else { return }
+        do {
+            try await store.writeCopy(deck, to: url)
+            Dialogs.alert("다른 이름으로 저장했습니다", url.path + "\n원본 HTML(\(name))은 바뀌지 않았습니다.")
+        } catch {
+            Dialogs.alert("저장하지 못했습니다", error.localizedDescription, style: .warning)
         }
     }
 

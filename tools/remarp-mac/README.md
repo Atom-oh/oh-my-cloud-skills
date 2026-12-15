@@ -112,11 +112,22 @@ If the Markdown named in `remarp-source` sits beside the HTML, the app says so: 
 these edits, and building from it again overwrites them. Before
 the write the app copies the current file into the working copy's `backups/` folder (one copy per
 write, deleted together with the working copy), and it
-replaces the file atomically (a temporary file in the same folder, then a rename). When the file
+replaces the file atomically (a temporary file in the same folder, then a rename). The new file
+gets the original's permissions, ACL and extended attributes, including the download quarantine
+and Finder tags, and they are compared before and after the rename. Attributes the system records
+for each file itself (`com.apple.provenance`, a security agent's file id) are left to the system
+and named in the result. When the owner's metadata cannot be kept, or the ACL forbids replacing
+the file, the original is not replaced and the app offers 다른 이름으로 저장… instead. When the file
 changed elsewhere since the import or the last write, the app asks before replacing it; cancel
 leaves both the file and the working copy as they are, and 원본에서 새로고침 picks up the other
 change instead. 편집 가능한 초안으로 변환 is refused for Remarp decks, because rebuilding them from
 plain text would drop their layout and scripts.
+
+A presenting-only working copy of a built Remarp HTML made before this feature becomes a page
+deck in place when it is opened, if its original is still the page it was made from and can be
+read safely; note edits kept on this Mac still apply. Otherwise it stays presenting-only with the
+reason, its draft conversion is refused, and the refusal offers 원본에서 새로고침 to read the
+original again.
 
 Speaker notes can also be edited in place: **노트 편집** in the notes pane under the stage and in
 the presenter window (⌘↩ saves, Esc cancels; keys typed there do not move the slides). A deck

@@ -18,6 +18,9 @@ struct OriginWrite {
     var written: Bool
     /// The copy of the file as it was before the write, inside the working copy.
     var backup: String?
+    /// Attributes the system records per file (provenance, a security agent's file id) that it
+    /// set anew on the replacement; the owner's attributes and the ACL were kept as they were.
+    var systemAttributes: [String] = []
     var deck: Deck
 }
 
@@ -120,6 +123,12 @@ extension DeckStore {
             throw DeckStoreError.conflict
         }
         guard let reply = value as? [String: Any], let deck = reply["deck"] else { throw CoreError.failed("코어 응답을 읽지 못했습니다.") }
-        return OriginWrite(written: reply["written"] as? Bool == true, backup: reply["backup"] as? String, deck: try Deck(deck))
+        return OriginWrite(written: reply["written"] as? Bool == true, backup: reply["backup"] as? String,
+                           systemAttributes: reply["system_attributes"] as? [String] ?? [], deck: try Deck(deck))
+    }
+
+    /// Save the page under another name; the original HTML is not touched.
+    func writeCopy(_ deck: Deck, to url: URL) async throws {
+        _ = try await CoreBridge.call("write_copy", ["id": deck.id, "generation": deck.generation, "path": url.path])
     }
 }

@@ -205,3 +205,87 @@ fn a_file_changed_elsewhere_to_the_saved_page_needs_no_write() {
     assert_eq!(reply["written"], false);
     assert_eq!(reply["deck"]["edited"], false);
 }
+
+/// Turn a page working copy into one made before page editing: a presenting-only copy of the
+/// built page, with no recorded kind or base and no text rows.
+fn make_legacy(lib: &Library, deck: &Value) -> PathBuf {
+    let folder = lib.folder(deck["id"].as_str().unwrap()).unwrap();
+    let head = folder.join("head.json");
+    let mut meta: Value = serde_json::from_str(&read(&head)).unwrap();
+    let fields = meta.as_object_mut().unwrap();
+    fields.remove("kind");
+    fields.remove("base");
+    fs::write(&head, meta.to_string()).unwrap();
+    let data = folder.join(meta["gen"].as_str().unwrap()).join("data.json");
+    let mut stored: Value = serde_json::from_str(&read(&data)).unwrap();
+    stored["private"] = Value::Null;
+    for slide in stored["slides"].as_array_mut().unwrap() {
+        slide.as_object_mut().unwrap().remove("texts");
+    }
+    fs::write(&data, stored.to_string()).unwrap();
+    folder
+}
+
+#[test]
+fn a_legacy_presenting_copy_of_an_unchanged_page_becomes_editable_in_place() {
+    let lib = library("page-legacy");
+    let html = fixture("page-legacy");
+    let original = read(&html);
+    let deck = lib.import_path(&html).unwrap();
+    make_legacy(&lib, &deck);
+    let old = lib.view(&lib.folder(deck["id"].as_str().unwrap()).unwrap()).unwrap();
+    assert_eq!((old["kind"].as_str(), old["editable"].as_bool()), (Some(""), Some(false)), "the legacy shape");
+    let opened = lib.open(deck["id"].as_str().unwrap()).unwrap();
+    assert_eq!(opened["id"], deck["id"], "the same working copy");
+    assert_eq!(opened["kind"], "page");
+    assert_eq!(opened["editable"], true);
+    assert_eq!(opened["slides"][0]["notes"], "First slide note", "the authored notes, so notes kept on this Mac still apply");
+    assert_eq!(opened["slides"][0]["title"], deck["slides"][0]["title"]);
+    assert_eq!(texts(&opened, 1), texts(&deck, 1));
+    assert_eq!(read(&html), original, "upgrading reads the original only");
+    // It edits and writes back like a fresh import.
+    let saved = edit(&lib, &opened, 1, 0, "Upgraded").unwrap();
+    assert_eq!(write(&lib, &saved, false).unwrap()["written"], true);
+    assert_eq!(read(&html), replaced(&original, "<h2>Second slide</h2>", "<h2>Upgraded</h2>"));
+}
+
+#[test]
+fn a_legacy_copy_whose_original_changed_or_went_away_stays_presenting_with_the_reason() {
+    for (label, change) in [("page-legacy-changed", true), ("page-legacy-gone", false)] {
+        let lib = library(label);
+        let html = fixture(label);
+        let deck = lib.import_path(&html).unwrap();
+        make_legacy(&lib, &deck);
+        if change {
+            fs::write(&html, read(&html).replace("Text one", "Changed since")).unwrap();
+        } else {
+            fs::remove_file(&html).unwrap();
+        }
+        let opened = lib.open(deck["id"].as_str().unwrap()).unwrap();
+        assert_eq!(opened["kind"], "remarp-html", "{label}: never rebuilt from plain text");
+        assert_eq!(opened["editable"], false, "{label}");
+        let reason = opened["reason"].as_str().unwrap();
+        assert!(if change { reason.contains("바뀌었습니다") } else { reason.contains("찾을 수 없습니다") }, "{label}: {reason}");
+        assert_eq!(opened["generation"], deck["generation"], "{label}: the copy itself is unchanged");
+        if change {
+            // Reading the original again is the way back to editing.
+            let reloaded = lib.reload(deck["id"].as_str().unwrap()).unwrap();
+            assert_eq!(reloaded["kind"], "page");
+            assert!(texts(&reloaded, 1).contains(&"Changed since".to_string()));
+        }
+    }
+}
+
+#[test]
+fn a_legacy_copy_of_a_page_not_made_with_remarp_is_left_alone() {
+    let lib = library("page-legacy-foreign");
+    let html = fixture("page-legacy-foreign");
+    let deck = lib.import_path(&html).unwrap();
+    let folder = make_legacy(&lib, &deck);
+    let meta: Value = serde_json::from_str(&read(&folder.join("head.json"))).unwrap();
+    let public = folder.join(meta["gen"].as_str().unwrap()).join("public/index.html");
+    fs::write(&public, read(&public).replace(r#"<meta name="generator" content="remarp">"#, "")).unwrap();
+    let opened = lib.open(deck["id"].as_str().unwrap()).unwrap();
+    assert_eq!(opened["kind"], "");
+    assert_eq!(opened["generation"], deck["generation"]);
+}

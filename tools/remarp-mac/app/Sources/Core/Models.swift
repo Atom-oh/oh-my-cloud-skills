@@ -44,6 +44,8 @@ struct Deck: Equatable {
     /// built Remarp HTML presented as it is), "remarp-url" (one presented from its address), or
     /// empty (a Markdown source, a converted document or an HTML deck not made with Remarp).
     var kind = ""
+    /// Why a built Remarp HTML is presented as built instead of edited in place.
+    var reason = ""
 
     /// The HTML page is the original: its text nodes are edited and written back.
     var isPage: Bool { kind == "page" }
@@ -88,6 +90,7 @@ struct Deck: Equatable {
         self.origin = d["origin"] as? String ?? ""
         self.edited = d["edited"] as? Bool == true
         self.kind = d["kind"] as? String ?? ""
+        self.reason = d["reason"] as? String ?? ""
     }
 }
 

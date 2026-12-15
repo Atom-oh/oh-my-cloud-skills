@@ -69,6 +69,62 @@ MainActor.assumeIsolated {
         await main.waitForSaves()
         check(NoteOverrides.text(for: main.deck!, at: 0) == "이 Mac의 노트" && file() == before, "a note edit stays on this Mac")
 
+        // A write the original's ACL forbids leaves it, and offers to save under another name.
+        type(3, "Saved elsewhere")
+        check(await main.saveIfNeeded(), "an edit to save elsewhere saves")
+        let locked = file()
+        func acl(_ args: [String]) {
+            let task = Process()
+            task.executableURL = URL(fileURLWithPath: "/bin/chmod")
+            task.arguments = args + [html.path]
+            try? task.run(); task.waitUntilExit()
+        }
+        acl(["+a", "everyone deny delete"])
+        let copy = html.deletingLastPathComponent().appendingPathComponent("copy.html")
+        Dialogs.savePath = { _ in copy }
+        answers["원본 HTML에 쓰지 못했습니다"] = true
+        await main.writeOrigin()
+        acl(["-N"])
+        check(file() == locked, "a refused replacement leaves the original")
+        check(asked.contains("원본 HTML에 쓰지 못했습니다") && asked.last == "다른 이름으로 저장했습니다", "the user is offered another name")
+        check(((try? String(contentsOf: copy, encoding: .utf8)) ?? "").contains("Saved elsewhere"), "the copy holds the edited page")
+
+        // A working copy made before page editing (no kind, presenting only) opens editable in place,
+        // with the note kept on this Mac; its original is written back first so they match.
+        answers["원본 HTML이 바뀌었습니다"] = true
+        await main.writeOrigin()
+        let env = ProcessInfo.processInfo.environment["REMARP_LIBRARY"] ?? ""
+        @MainActor func legacy(_ id: String) {
+            let folder = URL(fileURLWithPath: env).appendingPathComponent(id)
+            let headURL = folder.appendingPathComponent("head.json")
+            var head = (try? JSONSerialization.jsonObject(with: Data(contentsOf: headURL))) as? [String: Any] ?? [:]
+            head["kind"] = nil; head["base"] = nil
+            try? JSONSerialization.data(withJSONObject: head).write(to: headURL)
+            let dataURL = folder.appendingPathComponent(head["gen"] as? String ?? "").appendingPathComponent("data.json")
+            var data = (try? JSONSerialization.jsonObject(with: Data(contentsOf: dataURL))) as? [String: Any] ?? [:]
+            data["private"] = NSNull()
+            try? JSONSerialization.data(withJSONObject: data).write(to: dataURL)
+        }
+        guard let legacyID = main.deck?.id else { check(false, "a deck to age"); exit(1) }
+        legacy(legacyID)
+        await opener.openRecent(id: legacyID)
+        check(main.deck?.id == legacyID && main.deck?.isPage == true && main.deck?.editable == true, "a legacy copy of an unchanged page opens editable")
+        check(NoteOverrides.text(for: main.deck!, at: 0) == "이 Mac의 노트", "the note kept on this Mac still applies")
+        // One whose original changed since stays presenting, and its draft conversion is refused.
+        legacy(legacyID)
+        try? file().replacingOccurrences(of: "K1", with: "K9").write(to: html, atomically: true, encoding: .utf8)
+        await opener.openRecent(id: legacyID)
+        check(main.deck?.kind == "remarp-html" && main.deck?.editable == false && main.deck?.reason.contains("바뀌었습니다") == true,
+              "a legacy copy whose original changed stays presenting, with the reason")
+        await opener.rebuild()
+        check(asked.last == "Remarp가 만든 HTML은 초안으로 바꾸지 않습니다" && main.deck?.id == legacyID, "its draft conversion is refused")
+        answers["Remarp가 만든 HTML은 초안으로 바꾸지 않습니다"] = true
+        answers["앱에서 고친 내용이 사라집니다"] = true
+        await opener.rebuild()
+        check(main.deck?.id == legacyID && main.deck?.isPage == true && main.deck?.slides[1].texts.contains { $0.text == "K9" } == true,
+              "reading the original again from the refusal makes it editable")
+        answers["Remarp가 만든 HTML은 초안으로 바꾸지 않습니다"] = false
+
         // The draft conversion is refused with the reason; no new working copy replaces it.
         let id = main.deck?.id
         await opener.rebuild()

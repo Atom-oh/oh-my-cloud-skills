@@ -13,6 +13,8 @@ struct AnimationRequest {
     /// When set, dialogs are answered by this closure (given the title) instead of shown.
     /// Used by the window checks; nil in the app.
     static var answer: ((String) -> Bool)?
+    /// When set, a save panel is answered by this closure (given the suggested name). Checks only.
+    static var savePath: ((String) -> URL?)?
     /// What `animation(...)` returns while `answer` is set and answers its title with true.
     static var animationAnswer: AnimationRequest?
 
