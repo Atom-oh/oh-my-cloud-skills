@@ -95,6 +95,9 @@ inspect their definitions, and grant hook trust. Installing project-init alone
 does not activate those project hooks. See
 [runtime verification and evidence scope](docs/reference/codex-runtime-verification.md).
 
+If Codex reports `plugin contents changed; hook approval required`, follow the
+[hook reapproval steps](docs/reference/plugin-runtime-readiness.md#hook-trust-and-execution).
+
 <a id="workflows"></a>
 
 ## Quick Start

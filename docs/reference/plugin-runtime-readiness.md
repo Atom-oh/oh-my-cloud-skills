@@ -62,6 +62,16 @@ trust. Project-init consumers first install/merge native project templates and
 establish project trust, then review/trust each current hook definition. Preserve
 existing definitions and user settings; definition changes require renewed review.
 
+As of Codex 0.177.4, the host checks the installed bundle before each plugin
+hook runs and ignores Python bytecode caches. A marketplace update can change
+co-agent scripts or references under the same version, even when `hooks.json`
+is identical. If you see `plugin contents changed; hook approval required`,
+compare the installed bundle with the revision you reviewed. Verify the changes
+before approving each affected hook in `/hooks`. If the warning returns, check
+which files changed since approval.
+[Execution check](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/hooks/src/engine/plugin_trust.rs)
+and [bundle fingerprint](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/hooks/src/engine/plugin_fingerprint.rs).
+
 Local opt-in review hooks keep their own documented failure policies. They do not
 replace mandatory latest-HEAD CI review. PostToolUse feedback cannot undo an action,
 and hook coverage is not a complete security boundary.
