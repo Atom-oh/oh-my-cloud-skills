@@ -81,11 +81,16 @@ fn find_ci(bytes: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
     (from..=bytes.len() - needle.len()).find(|&i| bytes[i..i + needle.len()].eq_ignore_ascii_case(needle))
 }
 
+/// Elements whose content is foreign (SVG, MathML), where `<![CDATA[ ... ]]>` is a CDATA section.
+const FOREIGN: [&str; 2] = ["svg", "math"];
+
 fn tokenize(text: &str) -> Result<Vec<Token>, String> {
     let bytes = text.as_bytes();
     let mut tokens = Vec::new();
     let mut i = 0;
     let mut text_start = 0;
+    // Open <svg>/<math> elements: only foreign content has CDATA sections.
+    let mut foreign = 0usize;
     let flush = |tokens: &mut Vec<Token>, a: usize, b: usize| {
         if b > a {
             tokens.push(Token { kind: Kind::Text, start: a, end: b });
@@ -110,8 +115,10 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
             tokens.push(Token { kind: Kind::Opaque, start: i, end });
             i = end;
             text_start = i;
-        } else if bytes[i..].starts_with(b"<![CDATA[") {
-            // CDATA (inline SVG or MathML) runs to `]]>`; a `>` inside it is not its end.
+        } else if foreign > 0 && bytes[i..].starts_with(b"<![CDATA[") {
+            // CDATA inside inline SVG or MathML runs to `]]>`; a `>` inside it is not its end.
+            // In HTML content the browser reads `<![CDATA[` as a bogus comment ending at the first
+            // `>`, which the declaration branch below does the same way.
             flush(&mut tokens, text_start, i);
             let end = find_ci(bytes, i + 9, b"]]>").ok_or("닫히지 않은 CDATA 구간이 있습니다.")? + 3;
             tokens.push(Token { kind: Kind::Opaque, start: i, end });
@@ -126,6 +133,9 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
         } else if next == b'/' && bytes.get(i + 2).map_or(false, |b| b.is_ascii_alphabetic()) {
             flush(&mut tokens, text_start, i);
             let (name, _) = tag_name(bytes, i + 2);
+            if FOREIGN.contains(&name.as_str()) {
+                foreign = foreign.saturating_sub(1);
+            }
             let close = bytes[i..].iter().position(|&b| b == b'>').ok_or("닫히지 않은 HTML 태그가 있습니다.")? + i;
             tokens.push(Token { kind: Kind::End { name }, start: i, end: close + 1 });
             i = close + 1;
@@ -134,6 +144,9 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
             flush(&mut tokens, text_start, i);
             let (name, _) = tag_name(bytes, i + 1);
             let (end, self_closing) = start_tag_end(bytes, i + 1).ok_or("닫히지 않은 HTML 태그가 있습니다.")?;
+            if FOREIGN.contains(&name.as_str()) && !self_closing {
+                foreign += 1;
+            }
             tokens.push(Token { kind: Kind::Start { name: name.clone(), self_closing }, start: i, end });
             i = end;
             text_start = i;

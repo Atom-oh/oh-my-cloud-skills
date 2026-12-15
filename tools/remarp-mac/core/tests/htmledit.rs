@@ -347,6 +347,24 @@ fn a_cdata_section_is_neither_text_nor_markup_and_keeps_its_bytes() {
 }
 
 #[test]
+fn cdata_markup_in_html_content_is_a_bogus_comment_ending_at_the_first_gt() {
+    // Outside <svg>/<math> the browser ends `<![CDATA[` at the first `>` and shows the rest as text,
+    // so a missing `]]>` is no error and the text after the `>` stays editable.
+    let lib = library("page-cdata-html");
+    let html = fixture("page-cdata-html");
+    let page = read(&html).replacen(" tail</p>", " tail<![CDATA[a > shown]]><![CDATA[never closed ></p>", 1);
+    fs::write(&html, &page).unwrap();
+    let deck = lib.import_path(&html).unwrap();
+    assert_eq!(deck["kind"], "page", "{deck}");
+    let shown = texts(&deck, 0);
+    assert!(shown.iter().any(|t| t == "shown]]>"), "{shown:?}");
+    assert!(!shown.iter().any(|t| t.contains("a >") || t.contains("never closed")), "{shown:?}");
+    let saved = edit(&lib, &deck, 0, 3, "Hi").unwrap();
+    write(&lib, &saved, false).unwrap();
+    assert_eq!(fs::read(&html).unwrap(), replaced(&page, ">Hello <", ">Hi <").as_bytes());
+}
+
+#[test]
 fn write_copy_saves_the_page_elsewhere_and_never_over_the_original() {
     let lib = library("page-copy");
     let html = fixture("page-copy");

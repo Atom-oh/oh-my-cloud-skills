@@ -150,9 +150,13 @@ import AppKit
     }
 
     /// One field per text node. Only the text changes; the markup around it stays as written.
-    private func fillTexts(_ buffer: EditBuffer) {
+    private func clearTexts() {
         textList.arrangedSubviews.forEach { $0.removeFromSuperview() }
         textFields = []
+    }
+
+    private func fillTexts(_ buffer: EditBuffer) {
+        clearTexts()
         if buffer.textNodes.isEmpty {
             textList.addArrangedSubview(NSTextField(wrappingLabelWithString: "이 슬라이드에는 편집할 텍스트가 없습니다."))
         }
@@ -229,8 +233,7 @@ import AppKit
             fillTexts(buffer)
         } else {
             // No fields of an earlier page deck linger behind the source.
-            textList.arrangedSubviews.forEach { $0.removeFromSuperview() }
-            textFields = []
+            clearTexts()
         }
         sizeField.stringValue = buffer.size
         scope.selectItem(at: buffer.allSlides ? 1 : 0)

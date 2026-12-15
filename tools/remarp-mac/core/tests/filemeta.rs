@@ -217,13 +217,20 @@ fn a_locked_original_is_not_replaced_or_unlocked() {
     let file = dir.join("deck.html");
     fs::write(&file, "old").unwrap();
     run("/usr/bin/chflags", &["uchg", file.to_str().unwrap()]);
+    /// Unlocks the test's own file however the test ends, so the temp folder can be removed.
+    struct Unlock<'a>(&'a Path);
+    impl Drop for Unlock<'_> {
+        fn drop(&mut self) {
+            let _ = Command::new("/usr/bin/chflags").arg("nouchg").arg(self.0).status();
+        }
+    }
+    let _unlock = Unlock(&file);
     let before = filemeta::owner(&file).unwrap();
     let err = replace_file(&file, b"new", b"old", filemeta::copy).unwrap_err();
     assert!(err.starts_with(ORIGIN_METADATA) && err.contains("잠겨"), "{err}");
     assert_eq!(fs::read(&file).unwrap(), b"old");
     assert_eq!(filemeta::owner(&file).unwrap(), before, "still locked");
     assert!(no_temp_files(&dir));
-    run("/usr/bin/chflags", &["nouchg", file.to_str().unwrap()]);
 }
 
 #[test]

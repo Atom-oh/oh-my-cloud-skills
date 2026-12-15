@@ -109,7 +109,7 @@ which live in the page's script, are edited in the notes pane and kept on this M
 nodes differ from the file as imported; `<`, `>` and `&` you type are written as references, and
 other references in an edited node (such as `&nbsp;`) are written as the characters they stand for.
 Line breaks typed into a text follow that text's own line ending (or its line's), so a page that
-mixes CRLF and LF keeps both. CDATA sections (in inline SVG or MathML) are left as they are.
+mixes CRLF and LF keeps both. CDATA sections inside inline SVG or MathML are left as they are; elsewhere `<![CDATA[` is, as in a browser, a comment that ends at the first `>`.
 If the Markdown named in `remarp-source` sits beside the HTML, the app says so: it does not follow
 these edits, and building from it again overwrites them. Before
 the write the app copies the current file into the working copy's `backups/` folder (one copy per
