@@ -8,8 +8,9 @@ The structured output is read from the action's execution file (its last `result
 from the `structured_output` step output: a long review exceeds the 128 KiB limit on one
 environment string, which would fail the step that receives it.
 
-The verdict is computed here, not taken from the model: ERROR unless the review names REVIEW_HEAD
-and the execution file shows successful Read calls that returned every line of every listed patch, BLOCKED for any CRITICAL or MAJOR finding (or an L1 failure),
+The verdict is computed here, not taken from the model: ERROR unless the review names REVIEW_HEAD,
+the review step and its result message both report success, and the execution file shows a successful result for Read calls covering every
+line of every listed patch; BLOCKED for any CRITICAL or MAJOR finding (or an L1 failure);
 PASSED otherwise. The comment keeps the contract pr-autofix and pr-dash parse: the marker first,
 one `**Status: ...**` line, `### CRITICAL|MAJOR|MINOR` sections and the `Triggered by commit` footer.
 Model text is scrubbed of credential-shaped strings and this job's credential values, and flattened
@@ -83,10 +84,10 @@ def load_messages(path):
     return [m for m in messages if isinstance(m, dict)] if isinstance(messages, list) else []
 
 
-def structured_output(messages):
-    """The last result message's structured output, or None."""
+def result_message(messages):
+    """The last result message, or an empty dict."""
     results = [m for m in messages if m.get("type") == "result"]
-    return results[-1].get("structured_output") if results else None
+    return results[-1] if results else {}
 
 
 def blocks(messages, role):
@@ -97,13 +98,17 @@ def blocks(messages, role):
 
 
 def unread_patches(messages, files):
-    """Listed files whose patch lines were not all returned by successful Read calls."""
-    failed = {b.get("tool_use_id") for b in blocks(messages, "user")
-              if b.get("type") == "tool_result" and b.get("is_error")}
+    """Listed files whose patch lines were not all returned by successful Read calls.
+
+    A Read counts only when a tool_result answers its id without is_error: a request with no
+    recorded result, a failed one, or a block without an id covers nothing.
+    """
+    succeeded = {b.get("tool_use_id") for b in blocks(messages, "user")
+                 if b.get("type") == "tool_result" and b.get("is_error") is not True} - {None}
     ranges = {}
     for b in blocks(messages, "assistant"):
         arguments = b.get("input") or {}
-        if b.get("type") != "tool_use" or b.get("name") != "Read" or b.get("id") in failed:
+        if b.get("type") != "tool_use" or b.get("name") != "Read" or b.get("id") not in succeeded:
             continue
         path = str(arguments.get("file_path", ""))
         offset, limit = arguments.get("offset") or 1, arguments.get("limit") or READ_DEFAULT_LIMIT
@@ -141,17 +146,31 @@ def parse(data, head, expected):
     return data, ""
 
 
-def section(name, items, limit=ITEM_LIMIT):
+def section(name, items, limit=ITEM_LIMIT, count=None):
+    """A severity section with at most `count` items of at most `limit` characters each."""
+    shown = items if count is None else items[:count]
     lines = [f"### {name}"]
-    lines += [f"{n}. {flat(item, limit)}" for n, item in enumerate(items, 1)] or ["None."]
+    lines += [f"{n}. {flat(item, limit)}" for n, item in enumerate(shown, 1)] or (
+        ["None."] if not items else [])
+    if len(items) > len(shown):
+        lines.append(f"_{len(items) - len(shown)} more {name.lower()} findings omitted for length; "
+                     "the workflow run log has the gate result._")
     return "\n".join(lines)
+
+
+# Progressively shorter layouts: (summary chars, blocker item chars, blocker count, minor item chars,
+# minor count); None keeps every item. Blockers keep one line each for as long as possible, so
+# pr-dash's per-section counts stay right; the last layout lists no items, only counts, and always fits.
+LAYOUTS = [(8000, ITEM_LIMIT, None, ITEM_LIMIT, None), (8000, ITEM_LIMIT, None, 500, 20),
+           (8000, ITEM_LIMIT, None, 500, 5), (2000, 1000, None, 300, 0), (1000, 300, None, 0, 0),
+           (0, 80, None, 0, 0), (0, 0, 0, 0, 0)]
 
 
 def build(result, reason, review, cells, index, head, l1_text):
     footer = f"_Triggered by commit `{head}` · workflow: `.github/workflows/pr-review.yml`_"
     files, generated = len(index.get("files", [])), len(index.get("generated", []))
 
-    def compose(minor_limit):
+    def compose(summary_limit, blocker_limit, blocker_count, minor_limit, minor_count):
         parts = [MARKER, "## AI Code Review (Claude Code Action)", "",
                  f"_Cells (model): {cells}_",
                  f"_Coverage: {files} per-file patches; {generated} generated copies left to Codex package validation._",
@@ -160,24 +179,19 @@ def build(result, reason, review, cells, index, head, l1_text):
             parts += ["## L1 pre-check", "", "The model review did not run.", "",
                       "\n".join("    " + line for line in l1_text.splitlines()[:200]), ""]
         if review is not None:
-            minor = review["minor"]
-            parts += ["## Summary", flat(review.get("summary", ""), 8000), "", "## Issues",
-                      section("CRITICAL", review["critical"]), section("MAJOR", review["major"])]
-            if minor_limit is None:
-                parts.append(section("MINOR", minor))
-            else:
-                parts.append(section("MINOR", minor[:minor_limit], 500)
-                             + (f"\n\n_{len(minor) - minor_limit} more minor findings omitted for length._"
-                                if len(minor) > minor_limit else ""))
-            parts.append("")
+            summary = flat(review.get("summary", ""), summary_limit) if summary_limit else \
+                "_Omitted for length._"
+            parts += ["## Summary", summary, "", "## Issues",
+                      section("CRITICAL", review["critical"], blocker_limit, blocker_count),
+                      section("MAJOR", review["major"], blocker_limit, blocker_count),
+                      section("MINOR", review["minor"], minor_limit, minor_count), ""]
         parts += ["---", footer]
         return "\n".join(parts) + "\n"
 
-    body = compose(None)
-    for limit in (20, 5, 0):
+    for layout in LAYOUTS:
+        body = compose(*layout)
         if len(body.encode()) <= LIMIT:
             break
-        body = compose(limit)
     return body
 
 
@@ -209,15 +223,21 @@ def main():
         result, reason = "error", "the per-file patch index is missing or names another HEAD"
     else:
         messages = load_messages(args.execution_file) if args.execution_file else []
-        review, reason = parse(structured_output(messages), head, len(index["files"]))
+        final = result_message(messages)
+        review, reason = parse(final.get("structured_output"), head, len(index["files"]))
         unread = unread_patches(messages, index["files"]) if review is not None else []
-        if unread:
+        outcome = os.environ.get("CLAUDE_OUTCOME", "") or "unknown"
+        if review is not None and unread:
             review, reason = None, (f"coverage is incomplete: the Read calls did not return every line of "
                                     f"{len(unread)} patches ({flat(', '.join(unread[:20]), 2000)})")
+        elif review is not None and (outcome != "success" or final.get("subtype") != "success"
+                                     or final.get("is_error") is True):
+            review, reason = None, ("the review run did not finish successfully, so its output is not "
+                                    f"trusted (result: {flat(final.get('subtype') or 'none', 100)})")
         if review is None:
             result = "error"
-            if os.environ.get("CLAUDE_OUTCOME", "") != "success":
-                reason += f" (review step outcome: {os.environ.get('CLAUDE_OUTCOME') or 'unknown'})"
+            if outcome != "success":
+                reason += f" (review step outcome: {flat(outcome, 100)})"
         elif review["critical"] or review["major"]:
             result, reason = "fail", (f"{len(review['critical'])} CRITICAL and {len(review['major'])} "
                                       "MAJOR findings")

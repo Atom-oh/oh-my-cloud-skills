@@ -46,7 +46,7 @@ Source modes, command files and generated Codex entry skills are different inven
 | Advisory review / decide / ADR | May run solo; explicitly report which peers ran or were skipped |
 | consensus / harness | Require a READY peer with raw CLI access; no peer means stop and point to setup |
 | Optional local PR/push hooks | Apply their configured block rules; unsupported scope or unavailable review fails open with an advisory |
-| Mandatory repository PR CI | The chair, informed of any degraded coverage before deciding, judges whether it still permits PASS (ADR-026); local solo/hook behavior is not an exemption |
+| Mandatory repository PR CI | One Claude review must read every listed patch; missing coverage is ERROR, not a judgment call (ADR-031); local solo/hook behavior is not an exemption |
 
 Use `skills/co-agent/scripts/co_agent_config.py host` and `panel --host <host>` for
 host/peer selection. `check_panel.py` records actual usability, not just installation.
@@ -59,12 +59,12 @@ user/project settings, hooks and configured MCP servers. See `commands/setup.md`
 
 Mandatory PR acceptance requires latest-HEAD review, no unresolved Critical/Major
 findings and all required checks, including separate PR-head Codex package CI. The
-chair's own verdict, informed of any degraded coverage before it decides, governs
-whether that gap still permits PASS (ADR-026) — not a separate mechanical check. A
+verdict is computed from the review's structured result: a review that misses a listed
+patch or names another HEAD is ERROR, and any Critical/Major blocks (ADR-031). A
 lexical PASS, failed invocation or absent review cannot satisfy this; a local hook
 skip is not evidence of it either. Source code proves implementation, not permission
 to violate security or other stated requirements. ADR-021 records this repo's
-authority; ADR-026 amends its coverage requirement.
+authority; ADR-031 replaces its CI panel rules.
 
 ## Host procedures and specialist boundaries
 
@@ -124,8 +124,7 @@ intercept the same push.
   receive stdin; Kiro reads a temporary context file through `fs_read`. Isolated cwd
   and filtered credentials reduce exposure but do not prevent every absolute-path
   read; tool restrictions are not a complete filesystem sandbox. Do not enable these
-  read-capable gates where sensitive data outside the diff could be exposed. The CI
-  Kiro path has a separate no-tool-grant contract (ADR-013).
+  read-capable gates where sensitive data outside the diff could be exposed.
   Untrusted diff text can also forge a verdict without executing tools; a returned
   PASS token does not replace host verification.
 - **Overrides:** the PR hook reads session `CO_AGENT_PR_GATE=off`; an inline prefix
@@ -148,7 +147,7 @@ Harness implementer overrides are stored per implementer and affect only its wri
 `skills/co-agent/scripts/check_ai_context.py` validates the reviewed format (marker,
 line and byte caps, secrets) and the legacy sha-bearing format distilled from
 `CLAUDE.md` (marker, size, staleness, secrets); default mode also audits a residual
-`GEMINI.md` (ADR-022). Review CI forwards either format through the same
+`GEMINI.md` (ADR-022). Codex package validation CI forwards either format through the same
 `_file_problems()` helper under `AGENTS_CAP` in `scripts/pr-review/context.py`.
 Preserve handwritten context files; never overwrite them merely to
 satisfy a check. Autosync is opt-in. The current authorized host owns review-memory

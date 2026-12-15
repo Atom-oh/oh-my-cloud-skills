@@ -1,6 +1,0 @@
-{
-  "_comment": "Validated PR-review peer defaults. Only Codex is a CI reviewer; it uses the runner’s configured model. Disabled cells are omitted; every enabled role is required.",
-  "panel": {
-    "codex": { "enabled": true }
-  }
-}

@@ -19,7 +19,7 @@ commands from the scripts here; do not create dummy application/configuration fi
 | `sync-plugin-cache.sh` | Sync plugin cache for marketplace |
 | `setup.sh` | One-command project setup for new developers |
 | `install-hooks.sh` | Install Git commit-msg hook |
-| `pr-review/` | Trusted-base CI prechecks, per-file review patches, verdict and publication (former panel scripts await removal) |
+| `pr-review/` | Trusted-base CI prechecks, per-file review patches, verdict and publication; `context.py` validates review context for Codex package CI |
 
 ## Validator scope
 

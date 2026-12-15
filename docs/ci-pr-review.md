@@ -2,7 +2,8 @@
 
 This repository has two separate checks. Both must pass for the latest PR HEAD
 before an authorized merge. The workflow files and validators are executable truth
-about their implementation; ADR-021 records the current review/documentation policy.
+about their implementation; ADR-031 records the review decision and ADR-021 the
+documentation policy.
 
 | Check | Execution boundary | Required result |
 |---|---|---|
@@ -63,19 +64,23 @@ runner's service account would remove the remaining exposure.
 - `PASSED`: the review names this HEAD, read every listed patch, and lists no
   Critical or Major finding.
 - `BLOCKED`: a Critical or Major finding, or an L1 validation failure.
-- `ERROR`: no structured result, a result for another HEAD, or incomplete coverage.
-  Coverage is not taken from the model's own count: `render_review.py` checks the
-  action's execution file and requires successful Read calls that returned every line
-  of every listed patch. This is not proof of a code defect and is never
-  an implicit approval.
+- `ERROR`: no structured result, a result for another HEAD, a review step or result
+  message that did not report success, or incomplete coverage. Coverage is not taken
+  from the model's own count: `render_review.py` checks the action's execution file and
+  credits a Read call only when a tool result answers it without an error. Those Read
+  ranges must cover every line of every listed patch. This is not proof of a code
+  defect and is never an implicit approval.
 
 The comment keeps the contract that pr-autofix (`review_verdict.py`) and pr-dash
 parse: the `<!-- oh-my-cloud-skills-pr-review -->` marker posted by
 `github-actions[bot]`, one `**Status: PASSED|BLOCKED|ERROR**` line, `### CRITICAL`,
 `### MAJOR`, `### MINOR` sections and the ``Triggered by commit `<sha>` `` footer.
 Model text is flattened to one line per finding, so it cannot open fences or
-headings or forge a status line. The comment stays under 60,000 bytes; Minor findings
-are shortened first.
+headings or forge a status line. The comment stays under 60,000 bytes. Minor findings
+are shortened first, then the summary and the Critical/Major text; Critical/Major
+findings keep one line each for as long as possible. The last layout lists only how
+many findings each section omitted, so pr-dash then shows a BLOCKED status with zero
+counted items; the status line and the job result still block.
 
 A claim needs a concrete trigger, affected path and verified consequence. The prompt
 asks Claude to read base files before calling behavior missing and to label an
@@ -93,9 +98,11 @@ are set in the workflow.
 The former Codex panel with a Claude chair (ADR-009, ADR-016, ADR-026) cut the diff
 at 3,000 lines. That cap dates from the Kiro cells, which first received the diff as one
 command-line argument (ADR-009, "Diff delivery"; ADR-011 later moved Kiro to a file
-reference); it was kept after Kiro was retired (#329). The panel scripts (`run-panel.sh`, `synthesize.sh`,
-`panel_config.py`, `lib.sh`'s `review_gate`, `context.py`, `publish_chair.py`) and their tests stay until a follow-up removes them. The workflow no
-longer calls them, except `order_diff.py`'s classifier, which `prepare_patches.py` reuses.
+reference); it was kept after Kiro was retired (#329). ADR-031 replaced the panel, and
+its scripts and tests were removed. `order_diff.py`'s classifier remains for
+`prepare_patches.py`, `lib.sh` keeps only `scrub_secrets`, and `context.py` serves Codex
+package validation. pr-autofix's `review_gate.py` remains the gate of its consumer
+workflow template.
 
 ## Provider data boundary
 
@@ -117,4 +124,5 @@ scripts.
 - [Patch preparation](../scripts/pr-review/prepare_patches.py)
 - [Verdict and comment](../scripts/pr-review/render_review.py)
 - [Operational runbook](ci-pr-review-runbook.md)
-- [ADR-021](decisions/ADR-021-english-docs-current-review-authority.md)
+- [ADR-031](decisions/ADR-031-single-claude-ci-review.md),
+  [ADR-021](decisions/ADR-021-english-docs-current-review-authority.md)
