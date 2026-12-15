@@ -334,7 +334,8 @@ fn a_cdata_section_is_neither_text_nor_markup_and_keeps_its_bytes() {
     let lib = library("page-cdata");
     let html = fixture("page-cdata");
     let cdata = "<svg><text><![CDATA[a > b <i>not markup</i> c]]></text></svg>";
-    let page = read(&html).replacen("</p>", &format!("</p>{cdata}"), 1);
+    // In slide content (the first `</p>` of the fixture sits inside a comment).
+    let page = replaced(&read(&html), " tail</p>", &format!(" tail{cdata}</p>"));
     fs::write(&html, &page).unwrap();
     let plain = lib.import_path(&fixture("page-cdata-plain")).unwrap();
     let deck = lib.import_path(&html).unwrap();

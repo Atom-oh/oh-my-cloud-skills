@@ -454,6 +454,26 @@ mod tests {
     }
 
     #[test]
+    fn cdata_runs_to_its_close_only_in_svg_or_math() {
+        let texts = |page: &str| -> Vec<String> {
+            analyze(page).unwrap()[0].nodes.iter().map(|n| n.text.clone().unwrap()).collect()
+        };
+        // Inside <svg> and <math> a `>` does not end the section; text after the element is text again.
+        for (open, close) in [("<svg><text>", "</text></svg>"), ("<math><mi>", "</mi></math>")] {
+            let page = format!(r#"<div class="slide" data-remarp-id="s0"><p>a{open}<![CDATA[x > y <b>z</b>]]>{close}b</p></div>"#);
+            assert_eq!(texts(&page), ["a", "b"], "{open}");
+        }
+        // A self-closing <svg/> opens no foreign content.
+        let page = r#"<div class="slide" data-remarp-id="s0"><p>a<svg/><![CDATA[x > y]]></p></div>"#;
+        assert_eq!(texts(page), ["a", "y]]>"]);
+        // In HTML content, after </svg>, it ends at the first `>` as in a browser.
+        let page = r#"<div class="slide" data-remarp-id="s0"><p>a<svg></svg><![CDATA[x > y]]></p></div>"#;
+        assert_eq!(texts(page), ["a", "y]]>"]);
+        let unclosed = r#"<div class="slide" data-remarp-id="s0"><p>a<svg><![CDATA[x > y</svg></p></div>"#;
+        assert_eq!(analyze(unclosed).unwrap_err(), "닫히지 않은 CDATA 구간이 있습니다.");
+    }
+
+    #[test]
     fn quoted_greater_than_does_not_end_a_tag() {
         let page = r#"<div class="slide" data-remarp-id="s0"><p title="a > b">x</p></div>"#;
         let s = analyze(page).unwrap();

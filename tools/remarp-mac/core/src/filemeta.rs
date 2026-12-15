@@ -205,12 +205,14 @@ pub fn owner(path: &Path) -> Result<Owner, String> {
     Ok(Owner { uid: meta.st_uid(), gid: meta.st_gid(), flags: meta.st_flags() })
 }
 
-/// Why `original`'s owner and flags cannot be carried onto a new file made by user `euid`, if
-/// they cannot: another owner (changing it needs administrator rights, which the app never asks
-/// for), a locked file (the app never unlocks it), or a flag only the system can set.
-pub fn owner_refusal(original: &Owner, euid: u32) -> Option<String> {
-    if original.uid != euid {
-        return Some(format!("원본 HTML의 소유자(uid {})가 지금 사용자(uid {euid})와 다릅니다. 소유자를 바꾸려면 관리자 권한이 필요하므로 쓰지 않았습니다.", original.uid));
+/// Why `original`'s owner and flags cannot be carried onto a new file, if they cannot. `uid` is
+/// the owner a file newly made beside the original gets, so a volume that ignores ownership
+/// reports both the same way. Refused: another owner (changing it needs administrator rights,
+/// which the app never asks for), a locked file (the app never unlocks it), or a flag only the
+/// system can set.
+pub fn owner_refusal(original: &Owner, uid: u32) -> Option<String> {
+    if original.uid != uid {
+        return Some(format!("원본 HTML의 소유자(uid {})가 이 폴더에 새로 만든 파일의 소유자(uid {uid})와 다릅니다. 소유자를 바꾸려면 관리자 권한이 필요하므로 쓰지 않았습니다.", original.uid));
     }
     if original.flags & LOCK_FLAGS != 0 {
         return Some("원본 HTML이 잠겨 있습니다(변경 불가 또는 추가 전용 플래그). 앱은 잠금을 풀지 않으므로 쓰지 않았습니다.".into());

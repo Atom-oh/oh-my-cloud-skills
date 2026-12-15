@@ -791,15 +791,16 @@ pub fn replace_file(path: &Path, bytes: &[u8], expected: &[u8],
     let refused = |reason: String| format!("{ORIGIN_METADATA} {reason}");
     let before = filemeta::read(path).map_err(refused)?;
     let owner = filemeta::owner(path).map_err(refused)?;
-    if let Some(reason) = filemeta::owner_refusal(&owner, filemeta::euid()) {
-        return Err(refused(reason));
-    }
     let name = path.file_name().ok_or("원본 파일 이름을 확인하세요.")?.to_string_lossy().into_owned();
     let dir = path.parent().ok_or("폴더를 찾을 수 없습니다.")?;
     let temp = dir.join(format!(".{name}.remarp-{}.tmp", uuid::Uuid::new_v4().simple()));
     let mut managed = BTreeSet::new();
     let mut staged = || -> Result<(), String> {
         let mut file = OpenOptions::new().write(true).create_new(true).open(&temp).map_err(io)?;
+        // Compared with the owner a new file here gets, before anything is written to it.
+        if let Some(reason) = filemeta::owner_refusal(&owner, filemeta::owner(&temp).map_err(refused)?.uid) {
+            return Err(refused(reason));
+        }
         std::io::Write::write_all(&mut file, bytes).map_err(io)?;
         file.sync_all().map_err(io)?;
         // What the system stamped on the new file by itself is not the owner's metadata.
