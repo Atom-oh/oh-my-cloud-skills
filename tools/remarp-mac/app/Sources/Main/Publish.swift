@@ -270,7 +270,12 @@ struct Publication: Codable {
 
     private func upload(_ files: [AudienceFile], path: String) async throws {
         let entries: [[String: Any]] = files.map { ["path": $0.path, "sha256": $0.hash, "size": $0.data.count] }
-        let response = try await api(path + "/uploads", ["files": entries])
+        let response: [String: Any]
+        do {
+            response = try await api(path + "/uploads", ["files": entries])
+        } catch AccountError.server(409) {
+            throw CoreError.failed("파일 업로드를 준비하지 못했습니다 (HTTP 409). 같은 게시 대상으로 다시 시도하세요.")
+        }
         guard let uploads = response["uploads"] as? [[String: Any]] else { throw AuthError.malformed }
         for upload in uploads {
             try checkSession()

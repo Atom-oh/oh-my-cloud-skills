@@ -211,7 +211,9 @@ func checkConfirmation(_ draft: Deck, targets: [PublishTarget]) {
         let rect = button.alignmentRect(forFrame: button.frame)
         return button.superview?.convert(rect, to: nil) ?? .zero
     }
-    var cancelOnLeft: Bool?
+    func cancelAboveAction(_ cancel: NSRect, _ action: NSRect) -> Bool {
+        !cancel.isEmpty && !action.isEmpty && cancel.minY >= action.maxY && abs(cancel.midX - action.midX) < 1
+    }
     for target in targets {
         for kind in ["remarp-html", "page", "markdown"] {
             var sample = draft
@@ -232,9 +234,7 @@ func checkConfirmation(_ draft: Deck, targets: [PublishTarget]) {
                       "warning follows source type \(kind) even for editable HTML")
                 let cancelRect = buttonRect(cancel)
                 let publishRect = buttonRect(publish)
-                let left = cancelRect.midX < publishRect.midX
-                if cancelOnLeft == nil { cancelOnLeft = left }
-                check(cancelOnLeft == left && !cancelRect.isEmpty && !publishRect.isEmpty && !cancelRect.intersects(publishRect),
+                check(cancelAboveAction(cancelRect, publishRect),
                       "button order and alignment after layout: \(cancelRect), \(publishRect)")
                 check(alert.window.initialFirstResponder === cancel && publish.keyEquivalent.isEmpty,
                       "cancel has initial focus after layout")
@@ -247,7 +247,7 @@ func checkConfirmation(_ draft: Deck, targets: [PublishTarget]) {
                         check(alert.window.initialFirstResponder === cancel && alert.window.firstResponder !== publish,
                               "modal entry cannot focus publish")
                         let first = buttonRect(cancel), second = buttonRect(publish)
-                        check((first.midX < second.midX) == left && !first.intersects(second),
+                        check(cancelAboveAction(first, second),
                               "modal button order and alignment: \(first), \(second)")
                         if mode == "explicit" {
                             publish.performClick(nil)

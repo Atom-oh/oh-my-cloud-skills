@@ -341,9 +341,10 @@ Changing folders clears the typed slug and the selected deck.
 Arrow keys skip read-only and suspended rows. If an accessibility action forces
 an unavailable row into the selection, the app clears the target for safety.
 Choose 게시 내용 확인, check the audience, action, file count and URL, then choose
-전체 공개 게시 or 고객 전용 게시 to validate or create the destination, remember
-it and upload the files. For HTML that may expose speaker notes, the title and
-button also warn about 노트 노출 가능. Check that viewers may read the notes.
+확인한 주소로 전체 공개 게시 or 확인한 주소로 고객 전용 게시. The app validates or
+creates the destination, remembers it and uploads the files. For HTML that may
+expose speaker notes, the title and button also warn about 노트 노출 가능.
+Check that viewers may read the notes.
 Use 취소 or Escape to cancel before upload. The confirmation ignores Return
 and the initial Space press. Choose the publish button explicitly to proceed.
 Customer viewers enter their password in the web browser.
@@ -366,11 +367,12 @@ The app publishes the working copy’s public directory. Presentation-only HTML 
 directly edited Remarp HTML can include scripts and notes in the original file.
 Review the embedded notes before making either available to viewers.
 A new destination starts at revision zero. The platform fixes each slug’s customer
-at creation. After a version conflict, use 목록 갱신 및 다시 선택 to reload the
-folders and review the latest version before choosing a destination again.
+at creation. If the version changed before upload, reopen 파일 ▸ 초안 게시 and
+check the latest version. A conflict during commit offers 목록 갱신 및 다시 선택
+to reload the folders and choose a destination again.
 Choose a new slug to change the audience.
 After a lost response, select the same deck. 이전 요청 재확인 identifies a pending
-commit. Choose 전체 공개 재시도 or 고객 전용 재시도 to check the earlier request
+commit. Choose the matching 전체 공개 재시도 or 고객 전용 재시도 action to check the earlier request
 using the saved manifest and request ID. Subsequent edits get a new version.
 Signing out retains local work.
 If you sign out or edit during a commit, the earlier version may already be live.

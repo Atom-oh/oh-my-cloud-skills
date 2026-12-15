@@ -14,12 +14,11 @@ import SwiftUI
         alert.alertStyle = exposesNotes ? .critical : .warning
         alert.messageText = title
         alert.informativeText = message
-        // A full-width address keeps the same two-button layout even with the
-        // longer notes warning. AppKit otherwise swaps positions at compact widths.
+        // Reserve enough height for the full address at AppKit's compact width.
         let url = NSTextField(wrappingLabelWithString: address.absoluteString)
         url.lineBreakMode = .byCharWrapping
-        url.preferredMaxLayoutWidth = 420
-        url.frame.size = NSSize(width: 420, height: ceil(url.fittingSize.height))
+        url.preferredMaxLayoutWidth = 228
+        url.frame.size = NSSize(width: 228, height: ceil(url.fittingSize.height))
         url.setAccessibilityLabel("최종 게시 주소")
         alert.accessoryView = url
         alert.addButton(withTitle: "취소")
@@ -80,7 +79,9 @@ import SwiftUI
         let message = "\(warning)\(audience)\n\n\(recovery)\(remote)게시할 초안 · \(draft.title)\n파일 \(count)개"
         let button = scope + (retry ? " 재시도" : " 게시")
         let title = warning.isEmpty ? "\(scope) · \(action)" : "\(scope) · 발표자 노트 노출 주의\n\(action)"
-        return alert(title, message, address: address, button: warning.isEmpty ? button : "노트 노출 가능 · " + button,
+        // Both labels describe the action and use the same stacked layout, with Cancel above it.
+        let label = warning.isEmpty ? "확인한 주소로 " + button : "노트 노출 가능 · " + button
+        return alert(title, message, address: address, button: label,
                      exposesNotes: !warning.isEmpty)
     }
 }
