@@ -1,4 +1,147 @@
 import AppKit
+import SwiftUI
+
+/// NSAlert changes the order of its standard buttons according to title length.
+/// Keep the explicit action with its destination, always above the native Cancel.
+@MainActor final class PublishActions: NSView {
+    let address: NSTextField
+    let publish: NSButton
+    private(set) var confirmed = false
+
+    init(url: URL, title: String) {
+        let width: CGFloat = 340
+        let label = NSTextField(wrappingLabelWithString: url.absoluteString)
+        label.lineBreakMode = .byCharWrapping
+        label.maximumNumberOfLines = 0
+        label.preferredMaxLayoutWidth = width
+        label.setAccessibilityLabel("최종 게시 주소")
+        label.cell?.setAccessibilityLabel("최종 게시 주소")
+        label.cell?.setAccessibilityValue(url.absoluteString)
+        let height = Self.addressHeight(label, width: width)
+        address = label
+        publish = NSButton(title: title, target: nil, action: nil)
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: height + 48))
+        address.frame = NSRect(x: 0, y: 48, width: width, height: height)
+        publish.frame = NSRect(x: 0, y: 4, width: width, height: 34)
+        publish.target = self
+        publish.action = #selector(confirm)
+        for control in [address as NSView, publish] {
+            control.autoresizingMask = .width
+            addSubview(control)
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    // The intrinsic size can undercount the last fragment of an unbroken URL.
+    // Measure the cell and the actual glyph layout inside its drawing margins.
+    private static func addressHeight(_ label: NSTextField, width: CGFloat) -> CGFloat {
+        let bounds = NSRect(x: 0, y: 0, width: width, height: 10_000)
+        let cell = label.cell
+        let drawingWidth = cell?.drawingRect(forBounds: bounds).width ?? width
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = label.lineBreakMode
+        let font = label.font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        let text = NSTextStorage(string: label.stringValue, attributes: [.font: font, .paragraphStyle: paragraph])
+        let layout = NSLayoutManager()
+        let container = NSTextContainer(size: NSSize(width: drawingWidth, height: bounds.height))
+        layout.addTextContainer(container)
+        text.addLayoutManager(layout)
+        layout.ensureLayout(for: container)
+        let glyphHeight = layout.usedRect(for: container).height
+        let cellHeight = cell?.cellSize(forBounds: bounds).height ?? 0
+        return ceil(max(glyphHeight, cellHeight, label.fittingSize.height)) + 4
+    }
+
+    @objc private func confirm() {
+        guard let window, NSApp.modalWindow === window else { return }
+        confirmed = true
+        NSApp.stopModal()
+    }
+}
+
+@MainActor enum PublishConfirmation {
+    static func uncertainMessage(_ target: PublishTarget, baseURL: URL, hasLocalEdits: Bool = false) -> String {
+        let edits = hasLocalEdits ? " 요청 후 로컬에서 편집한 내용은 해당 요청에 포함되지 않습니다. 현재 초안을 저장하세요." : ""
+        return "\(target.scope)\n\(target.address(baseURL).absoluteString)\n\n" +
+        "요청한 버전이 서버에 이미 게시되었을 수 있습니다.\(edits)\n" +
+        "같은 계정으로 파일 ▸ 초안 게시를 다시 열고 위 주소의 기존 덱과 현재 버전을 확인해 재시도하세요."
+    }
+
+    private static func alert(_ title: String, _ message: String, address: URL, button: String, exposesNotes: Bool) -> NSAlert {
+        let alert = NSAlert()
+        alert.alertStyle = exposesNotes ? .critical : .warning
+        alert.messageText = title
+        alert.informativeText = message
+        alert.accessoryView = PublishActions(url: address, title: button)
+        alert.addButton(withTitle: "취소")
+        alert.layout()
+        alert.window.layoutIfNeeded()
+        focusCancel(alert)
+        return alert
+    }
+
+    private static func focusCancel(_ alert: NSAlert) {
+        let cancel = alert.buttons[0]
+        cancel.keyEquivalent = "\u{1b}"
+        alert.window.defaultButtonCell = nil
+        alert.window.makeFirstResponder(cancel)
+        alert.window.initialFirstResponder = cancel
+    }
+
+    static func present(_ alert: NSAlert) -> NSApplication.ModalResponse {
+        guard let actions = alert.accessoryView as? PublishActions, !actions.confirmed else { return .abort }
+        // runModal can lay the alert out again. Reassert focus inside its run loop
+        // and guard the opening keystroke even with Full Keyboard Access disabled.
+        RunLoop.main.perform(inModes: [.modalPanel]) {
+            MainActor.assumeIsolated {
+                if NSApp.modalWindow === alert.window { focusCancel(alert) }
+            }
+        }
+        var navigated = false
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard NSApp.modalWindow === alert.window else { return event }
+            switch event.keyCode {
+            case 53:
+                alert.buttons[0].performClick(nil)
+                return nil
+            case 36, 76:
+                return nil
+            case 49:
+                guard navigated, !event.isARepeat else { return nil }
+            case 48, 123...126:
+                navigated = true
+            default: break
+            }
+            return event
+        }
+        defer {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            alert.window.orderOut(nil)
+        }
+        let response = alert.runModal()
+        guard actions.confirmed else {
+            return response == .alertFirstButtonReturn ? .alertFirstButtonReturn : .abort
+        }
+        return .alertSecondButtonReturn
+    }
+
+    static func confirmation(_ choice: PublishChoice, address: URL, draft: Deck, count: Int, retry: Bool) -> NSAlert {
+        let target = choice.target
+        let scope = target.customer == nil ? "전체 공개" : "고객 전용"
+        let action = retry ? "이전 요청 재확인" : choice.existing == nil ? "새 게시" : "기존 덱 갱신"
+        let warning = draft.editable && !draft.isRemarpHTML ? "" : "⚠️ 열람자가 내장 발표자 노트를 볼 수 있습니다. 원본 HTML 스크립트도 포함됩니다.\n\n"
+        let audience = target.customer == nil ? target.scope : target.scope + " (고객 비밀번호 보유자 열람)"
+        let remote = choice.existing.map { "기존 덱 · \($0.title) (현재 버전 \($0.headRev))\n" } ?? ""
+        let recovery = retry ? "이전 요청이 이미 반영되었는지 확인합니다. 파일이 변경되었다면 새 버전으로 게시합니다.\n\n" : ""
+        let message = "\(warning)\(audience)\n\n\(recovery)\(remote)게시할 초안 · \(draft.title)\n파일 \(count)개"
+        let button = scope + (retry ? " 재시도" : " 게시")
+        let title = warning.isEmpty ? "\(scope) · \(action)" : "\(scope) · 발표자 노트 노출 주의\n\(action)"
+        let label = warning.isEmpty ? "확인한 주소로 " + button : "노트 노출 가능 · " + button
+        return alert(title, message, address: address, button: label,
+                     exposesNotes: !warning.isEmpty)
+    }
+}
 
 extension MainWindowController {
     func publish(_ account: AccountSession, transport: HTTPTransport) async {
@@ -19,58 +162,85 @@ extension MainWindowController {
         defer { setActivity(nil) }
         do {
             let publisher = try Publisher(account, transport: transport, current: current)
-            setActivity("게시 경로 확인 중…")
-            let customers = try await publisher.customers()
-            let previous = try? JSONDecoder().decode(PublishTarget.self, from: Data(contentsOf: preference))
-            guard let target = try destination(customers, previous: previous), current() else { return }
-            let encoded = try JSONEncoder().encode(target)
-            try encoded.write(to: preference, options: .atomic)
-            let address = target.address(account.baseURL)
-            let snapshot = try await Task.detached { try AudienceFile.snapshot(folder) }.value
-            let scope = target.customer.map { "고객 전용 · " + $0 } ?? "전체 공개"
-            let warning = draft.editable && !draft.isRemarpHTML ? "" : "\n원본 HTML의 스크립트와 내장 노트도 포함됩니다."
-            guard current(), !Task.isCancelled,
-                  Dialogs.alert("\(scope) 게시", "\(draft.title) · 파일 \(snapshot.count)개\n\(address.absoluteString)\(warning)",
-                                ok: "지금 게시", cancel: "취소", style: .warning) else { return }
-            setActivity("게시 중…")
-            let state = metadata.appendingPathComponent("publish-" + sha256Hex(key + address.absoluteString) + ".json")
-            try await publisher.publish(snapshot, title: draft.title, target: target, stateFile: state)
-            if Dialogs.alert("게시 완료", address.absoluteString, ok: "브라우저에서 열기", cancel: "닫기") {
-                NSWorkspace.shared.open(address)
+            var previous = try? JSONDecoder().decode(PublishTarget.self, from: Data(contentsOf: preference))
+            while current(), !Task.isCancelled, let window,
+                  let choice = await destination(window, publisher, account, previous) {
+                guard current(), !Task.isCancelled else { return }
+                let target = choice.target
+                let address = target.address(account.baseURL)
+                setActivity("로컬 파일 확인 중…")
+                let snapshot = try await Task.detached { try AudienceFile.snapshot(folder) }.value
+                let state = metadata.appendingPathComponent("publish-" + sha256Hex(key + address.absoluteString) + ".json")
+                let record = try Publication.load(state, revision: choice.revision)
+                let retry = choice.revision.map { record.hasPendingRequest(at: $0) } ?? false
+                guard current(), !Task.isCancelled else { return }
+                let alert = PublishConfirmation.confirmation(choice, address: address, draft: draft, count: snapshot.count, retry: retry)
+                guard Dialogs.answer?(alert.messageText) ?? (PublishConfirmation.present(alert) == .alertSecondButtonReturn) else { return }
+                setActivity("게시 중…")
+                let revision: Int
+                do {
+                    revision = try await publisher.publish(snapshot, title: draft.title, target: target, revision: choice.revision,
+                                                           stateFile: state, preference: preference)
+                } catch AccountError.server(409) {
+                    setActivity(nil)
+                    guard Dialogs.alert("게시 버전 충돌", "서버와 게시 요청이 충돌했습니다. 목록을 다시 불러와 대상과 최신 버전을 확인하세요.",
+                                        ok: "목록 갱신 및 다시 선택", cancel: "취소", style: .warning) else { return }
+                    previous = nil
+                    continue
+                } catch _ where publisher.outcomeUnknown {
+                    Dialogs.alert("게시 결과를 확인하지 못했습니다",
+                                  PublishConfirmation.uncertainMessage(target, baseURL: account.baseURL,
+                                                                       hasLocalEdits: hasUnsavedEdits || notesPane.box.isEditing),
+                                  style: .warning)
+                    return
+                }
+                let completion = retry ? "이전 요청 재확인 완료" : "게시 완료"
+                let prior = publisher.confirmedPriorRevision.map { "이전 요청은 버전 \($0)에 이미 반영되었습니다.\n" } ?? ""
+                if Dialogs.alert(completion, "\(prior)\(target.scope) · 버전 \(revision)\n\(address.absoluteString)", ok: "브라우저에서 열기", cancel: "닫기") {
+                    NSWorkspace.shared.open(address)
+                }
+                return
             }
+        } catch is CancellationError {
+            return
         } catch {
             var reason = (error as? CoreError)?.localizedDescription ?? AccountMenu.failureMessage(error)
-            if case AccountError.server(let code) = error { reason += " (HTTP \(code))" }
-            Dialogs.alert("게시 결과를 확인하지 못했습니다", reason + "\n초안은 이 Mac에 저장되어 있습니다. 같은 경로로 다시 시도하세요.", style: .warning)
+            if case AccountError.server(let code) = error {
+                switch code {
+                case 400: reason = "게시 요청을 처리할 수 없습니다. 파일과 덱 경로를 확인하세요."
+                case 403: reason = "이 대상에 게시할 권한이 없습니다. 관리자에게 권한을 요청하거나 파일 ▸ 초안 게시에서 권한이 있는 다른 폴더를 선택하세요."
+                case 404: reason = "게시 대상을 찾을 수 없습니다. 파일 ▸ 초안 게시를 다시 열어 폴더와 경로를 확인하세요."
+                default: reason += " (HTTP \(code))"
+                }
+            }
+            Dialogs.alert("게시하지 못했습니다", reason, style: .warning)
         }
     }
 
-    private func destination(_ customers: [String], previous: PublishTarget?) throws -> PublishTarget? {
-        let alert = NSAlert()
-        alert.messageText = "초안 게시 경로"
-        alert.informativeText = "경로를 이 Mac에 저장한 뒤 게시할 주소를 확인합니다."
-        let scope = NSPopUpButton()
-        scope.addItems(withTitles: ["게시 대상 선택", "전체 공개"] + customers.map { "고객 전용 · " + $0 })
-        if let previous {
-            if let customer = previous.customer {
-                if let index = customers.firstIndex(of: customer) { scope.selectItem(at: index + 2) }
-            } else {
-                scope.selectItem(at: 1)
-            }
+    private func destination(_ parent: NSWindow, _ publisher: Publisher, _ account: AccountSession,
+                             _ previous: PublishTarget?) async -> PublishChoice? {
+        let sheet = NSPanel(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+        sheet.isReleasedWhenClosed = false
+        var result: PublishChoice?
+        let browser = PublishBrowser(publisher: publisher, account: account, previous: previous) { [weak sheet] choice in
+            guard let sheet else { return }
+            result = choice
+            parent.endSheet(sheet)
         }
-        let slug = NSTextField(string: previous?.slug ?? "")
-        slug.placeholderString = "덱 경로 (예: demo-deck)"
-        slug.widthAnchor.constraint(equalToConstant: 340).isActive = true
-        let stack = NSStackView(views: [scope, slug])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.frame.size = stack.fittingSize
-        alert.accessoryView = stack
-        alert.addButton(withTitle: "경로 저장 및 확인")
-        alert.addButton(withTitle: "취소")
-        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
-        let index = scope.indexOfSelectedItem
-        guard index > 0 else { throw CoreError.failed("게시 대상을 선택하세요.") }
-        return try PublishTarget(slug: slug.stringValue, customer: index == 1 ? nil : customers[index - 2])
+        sheet.contentViewController = NSHostingController(rootView: browser)
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                guard !Task.isCancelled else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                parent.beginSheet(sheet) { _ in
+                    sheet.contentViewController = nil
+                    continuation.resume(returning: result)
+                }
+            }
+        } onCancel: {
+            Task { @MainActor in sheet.sheetParent?.endSheet(sheet) }
+        }
     }
 }
