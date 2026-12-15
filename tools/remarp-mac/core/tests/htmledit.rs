@@ -102,7 +102,8 @@ fn a_multiline_edit_on_a_crlf_slide_keeps_the_rest() {
     // Whitespace typed around the text is dropped; the node's own surroundings stay.
     let saved = edit(&lib, &deck, 1, 2, " Text\none \n").unwrap();
     write(&lib, &saved, false).unwrap();
-    assert_eq!(read(&html), replaced(&original, ">Text one<", ">Text\none<"));
+    // The typed line break follows the file's CRLF.
+    assert_eq!(read(&html), replaced(&original, ">Text one<", ">Text\r\none<"));
 }
 
 #[test]
@@ -251,23 +252,25 @@ fn a_legacy_presenting_copy_of_an_unchanged_page_becomes_editable_in_place() {
 
 #[test]
 fn a_legacy_copy_whose_original_changed_or_went_away_stays_presenting_with_the_reason() {
-    for (label, change) in [("page-legacy-changed", true), ("page-legacy-gone", false)] {
+    for (label, change) in [("page-legacy-changed", "changed"), ("page-legacy-gone", "gone"), ("page-legacy-asset", "asset")] {
         let lib = library(label);
         let html = fixture(label);
         let deck = lib.import_path(&html).unwrap();
         make_legacy(&lib, &deck);
-        if change {
-            fs::write(&html, read(&html).replace("Text one", "Changed since")).unwrap();
-        } else {
-            fs::remove_file(&html).unwrap();
+        match change {
+            "changed" => fs::write(&html, read(&html).replace("Text one", "Changed since")).unwrap(),
+            "gone" => fs::remove_file(&html).unwrap(),
+            // The page is unchanged but a file it links has gone: it still opens, as built.
+            _ => fs::remove_file(html.parent().unwrap().join("css/look.css")).unwrap(),
         }
         let opened = lib.open(deck["id"].as_str().unwrap()).unwrap();
         assert_eq!(opened["kind"], "remarp-html", "{label}: never rebuilt from plain text");
         assert_eq!(opened["editable"], false, "{label}");
         let reason = opened["reason"].as_str().unwrap();
-        assert!(if change { reason.contains("바뀌었습니다") } else { reason.contains("찾을 수 없습니다") }, "{label}: {reason}");
+        let expected = if change == "changed" { "바뀌었습니다" } else { "찾을 수 없습니다" };
+        assert!(reason.contains(expected), "{label}: {reason}");
         assert_eq!(opened["generation"], deck["generation"], "{label}: the copy itself is unchanged");
-        if change {
+        if change == "changed" {
             // Reading the original again is the way back to editing.
             let reloaded = lib.reload(deck["id"].as_str().unwrap()).unwrap();
             assert_eq!(reloaded["kind"], "page");

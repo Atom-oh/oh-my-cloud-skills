@@ -108,13 +108,16 @@ which live in the page's script, are edited in the notes pane and kept on this M
 원본 HTML에 쓰기… in the inspector writes the saved text back to the file. Only the changed text
 nodes differ from the file as imported; `<`, `>` and `&` you type are written as references, and
 other references in an edited node (such as `&nbsp;`) are written as the characters they stand for.
+Line breaks typed into a page with CRLF line endings are written as CRLF.
 If the Markdown named in `remarp-source` sits beside the HTML, the app says so: it does not follow
 these edits, and building from it again overwrites them. Before
 the write the app copies the current file into the working copy's `backups/` folder (one copy per
 write, deleted together with the working copy), and it
 replaces the file atomically (a temporary file in the same folder, then a rename). The new file
 gets the original's permissions, ACL and extended attributes, including the download quarantine
-and Finder tags, and they are compared before and after the rename. Attributes the system records
+and Finder tags, and they are compared before the rename; the file is read again just before it,
+and a change made elsewhere in the meantime is treated as a conflict. If the check after the
+rename cannot confirm the metadata, the write is reported as done with that warning. Attributes the system records
 for each file itself (`com.apple.provenance`, a security agent's file id) are left to the system
 and named in the result. When the owner's metadata cannot be kept, or the ACL forbids replacing
 the file, the original is not replaced and the app offers 다른 이름으로 저장… instead. When the file
@@ -125,7 +128,8 @@ plain text would drop their layout and scripts.
 
 A presenting-only working copy of a built Remarp HTML made before this feature becomes a page
 deck in place when it is opened, if its original is still the page it was made from and can be
-read safely; note edits kept on this Mac still apply. Otherwise it stays presenting-only with the
+read safely and every file it links is still there; note edits kept on this Mac still apply.
+Otherwise it stays presenting-only with the
 reason, its draft conversion is refused, and the refusal offers 원본에서 새로고침 to read the
 original again.
 

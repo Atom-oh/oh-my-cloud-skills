@@ -585,7 +585,9 @@ import AppKit
         }
         guard let done = result else { return }
         if self.deck?.id == done.deck.id { self.deck = done.deck; refreshStatus() }
-        if done.written {
+        if done.written, let warning = done.warning {
+            Dialogs.alert("원본 HTML에 썼습니다", "\(name)을(를) 바꿨지만 파일 속성은 확인하지 못했습니다. Finder 정보 가져오기에서 태그와 권한을 확인하세요.\n\(warning)\n이전 파일은 여기에 백업했습니다:\n\(done.backup ?? "")", style: .warning)
+        } else if done.written {
             let system = done.systemAttributes.isEmpty ? ""
                 : "\n시스템이 파일마다 다시 기록하는 속성(\(done.systemAttributes.joined(separator: ", ")))은 시스템이 새로 정했습니다."
             Dialogs.alert("원본 HTML에 썼습니다", "\(name)을(를) 바꿨습니다. 권한, ACL, 확장 속성(격리 정보, 태그 포함)은 그대로입니다. 이전 파일은 여기에 백업했습니다:\n\(done.backup ?? "")\(system)")

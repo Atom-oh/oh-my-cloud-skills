@@ -371,8 +371,11 @@ pub fn apply(page: &str, index: usize, edits: &[Value]) -> Result<String, String
         if new.contains('\0') {
             return Err("텍스트에 NUL 문자를 넣을 수 없습니다.".into());
         }
-        if new != current {
-            changes.insert(node, new.to_string());
+        // Line breaks typed into a CRLF page are written as CRLF, like the rest of the file.
+        let new = new.replace("\r\n", "\n").replace('\r', "\n");
+        let new = if page.contains("\r\n") { new.replace('\n', "\r\n") } else { new };
+        if &new != current {
+            changes.insert(node, new);
         }
     }
     let mut out = String::with_capacity(page.len());

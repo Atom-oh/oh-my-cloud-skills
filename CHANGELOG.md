@@ -32,7 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   decks, because rebuilding them from plain text dropped their layout and scripts. Writing back keeps the file's
   permissions, ACL and extended attributes (quarantine, Finder tags); when they cannot be kept
   the original is left and the app offers to save under another name. Presenting-only copies made
-  before this change become page decks when opened, if their original is unchanged.
+  before this change become page decks when opened, if their original is unchanged and the files
+  it links are present; otherwise they still open as built, with the reason.
 
 - remarp-mac: present single-page HTML decks not made with Remarp, from a file or an `https`
   address, for presenting only. An injected adapter (`app/compat.js`) finds the slide group,

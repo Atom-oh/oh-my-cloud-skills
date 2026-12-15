@@ -206,7 +206,6 @@ import AppKit
                             ok: "변환", cancel: "취소"), await main.saveBeforeLeaving(),
               isIdle, main.deck == deck else { return }
         var refused = false
-        defer { if refused { Task { await self.refuseDraft(deck) } } }
         await reserving {
             do {
                 // Any page Remarp built (a working copy whose kind is not recorded included) keeps its
@@ -244,6 +243,8 @@ import AppKit
                 Dialogs.alert("변환하지 못했습니다", error.localizedDescription, style: .warning)
             }
         }
+        // Outside the reservation, so its reload can run; awaited, so rebuild() returns after it.
+        if refused { await refuseDraft(deck) }
     }
 
     /// Say why a Remarp deck is not converted to a draft, and offer the way to edit it: the

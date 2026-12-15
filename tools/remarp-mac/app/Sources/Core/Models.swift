@@ -41,8 +41,9 @@ struct Deck: Equatable {
     /// Saved in the app since the last import or reload, so a reload replaces those edits.
     var edited = false
     /// What the core imported: "page" (a built Remarp HTML edited in place), "remarp-html" (a
-    /// built Remarp HTML presented as it is), "remarp-url" (one presented from its address), or
-    /// empty (a Markdown source, a converted document or an HTML deck not made with Remarp).
+    /// built Remarp HTML presented as it is), "remarp-url" (one presented from its address),
+    /// "foreign" (an HTML deck not made with Remarp), or empty (a Markdown source, a converted
+    /// document, or a copy made before kinds were recorded). Test the flags below, not the literal.
     var kind = ""
     /// Why a built Remarp HTML is presented as built instead of edited in place.
     var reason = ""

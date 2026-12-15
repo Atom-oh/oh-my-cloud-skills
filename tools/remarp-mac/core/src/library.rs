@@ -334,12 +334,20 @@ impl Library {
         let stamp = std::time::SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis());
         let backup = backups.join(format!("{stamp}-{name}"));
         fs::write(&backup, &current).map_err(io)?;
-        let rewritten = replace_file(&origin, page.as_bytes(), filemeta::copy)
-            .map_err(|e| format!("{e}\n이전 파일의 백업: {}", backup.display()))?;
+        let replaced = replace_file(&origin, page.as_bytes(), &current, filemeta::copy)
+            .map_err(|e| {
+                if e != ORIGIN_CHANGED {
+                    return format!("{e}\n이전 파일의 백업: {}", backup.display());
+                }
+                // Changed elsewhere just now: this backup no longer holds what the file had.
+                let _ = fs::remove_file(&backup);
+                e
+            })?;
         meta["base"] = json!(sha256_hex(page.as_bytes()));
         meta["edited"] = json!(false);
         write_json(&folder.join("head.json"), &meta)?;
-        Ok(json!({"written": true, "backup": backup.to_string_lossy(), "system_attributes": rewritten, "deck": self.view(&folder)?}))
+        Ok(json!({"written": true, "backup": backup.to_string_lossy(), "system_attributes": replaced.system_attributes,
+                  "warning": replaced.unverified, "deck": self.view(&folder)?}))
     }
 
     /// Save the working copy's page as a new file (`path`), leaving the original HTML alone: the
@@ -622,12 +630,16 @@ impl Library {
             htmledit::analyze(&text)?;
             Ok(text)
         })();
-        match page {
-            Ok(text) => {
-                meta["base"] = json!(sha256_hex(text.as_bytes()));
-                let source = origin.parent().ok_or("폴더를 찾을 수 없습니다.")?.to_path_buf();
-                self.commit_page(folder, meta, &source, &text).map(|_| ())
-            }
+        // A copy that cannot become a page (its original changed, is gone, or now misses a file it
+        // links) stays presenting-only with the reason, and still opens.
+        let committed = page.and_then(|text| {
+            let mut upgraded = meta.clone();
+            upgraded["base"] = json!(sha256_hex(text.as_bytes()));
+            let source = origin.parent().ok_or("폴더를 찾을 수 없습니다.")?.to_path_buf();
+            self.commit_page(folder, upgraded, &source, &text).map(|_| ())
+        });
+        match committed {
+            Ok(()) => Ok(()),
             Err(reason) => {
                 meta["kind"] = json!("remarp-html");
                 meta["reason"] = json!(reason);
@@ -738,7 +750,19 @@ impl Library {
 /// (quarantine, Finder tags) and ACL. `copy_meta` copies the metadata onto the new file; the copy
 /// is checked before the rename and again after it. When the metadata cannot be kept, nothing is
 /// replaced and the error starts with `ORIGIN_METADATA`.
-pub fn replace_file(path: &Path, bytes: &[u8], copy_meta: impl Fn(&Path, &Path) -> Result<(), String>) -> Result<Vec<String>, String> {
+/// What [`replace_file`] did once the new content is in place: the attributes the system rewrote on
+/// its own, and why the metadata could not be confirmed after the rename (the file was written).
+#[derive(Debug)]
+pub struct Replaced {
+    pub system_attributes: Vec<String>,
+    pub unverified: Option<String>,
+}
+
+/// Replace `path` with `bytes` while it still holds `expected`, keeping its ACL and extended
+/// attributes. Refused (the original left as it was) when the metadata cannot be copied onto the
+/// new file, or the file changed since it was read.
+pub fn replace_file(path: &Path, bytes: &[u8], expected: &[u8],
+                    copy_meta: impl Fn(&Path, &Path) -> Result<(), String>) -> Result<Replaced, String> {
     let refused = |reason: String| format!("{ORIGIN_METADATA} {reason}");
     let before = filemeta::read(path).map_err(refused)?;
     let name = path.file_name().ok_or("원본 파일 이름을 확인하세요.")?.to_string_lossy().into_owned();
@@ -765,12 +789,20 @@ pub fn replace_file(path: &Path, bytes: &[u8], copy_meta: impl Fn(&Path, &Path) 
         discard(&temp);
         return Err(if e.starts_with(ORIGIN_METADATA) { e } else { format!("원본 HTML에 쓰지 못했습니다. 원본은 바뀌지 않았습니다. {e}") });
     }
+    // Narrow the window for a change made elsewhere since the conflict check to this rename.
+    if fs::read(path).map_or(true, |now| now != expected) {
+        discard(&temp);
+        return Err(ORIGIN_CHANGED.into());
+    }
     if let Err(e) = fs::rename(&temp, path) {
         discard(&temp);
         return Err(format!("원본 HTML에 쓰지 못했습니다. 원본은 바뀌지 않았습니다. {e}"));
     }
-    let after = filemeta::read(path).and_then(|m| filemeta::kept(&before, &m, &managed));
-    after.map_err(|e| format!("원본 HTML에 썼지만 파일 속성을 확인하지 못했습니다. {e}"))
+    // The file is replaced by now: a failed check afterwards is a warning, not a failed write.
+    Ok(match filemeta::read(path).and_then(|m| filemeta::kept(&before, &m, &managed)) {
+        Ok(system_attributes) => Replaced { system_attributes, unverified: None },
+        Err(e) => Replaced { system_attributes: Vec::new(), unverified: Some(format!("원본 HTML에 썼지만 파일 속성을 확인하지 못했습니다. {e}")) },
+    })
 }
 
 fn update_sizes(private: &mut Value, request: &Value, index: usize) -> Result<Value, String> {

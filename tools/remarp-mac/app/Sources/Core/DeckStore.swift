@@ -21,6 +21,8 @@ struct OriginWrite {
     /// Attributes the system records per file (provenance, a security agent's file id) that it
     /// set anew on the replacement; the owner's attributes and the ACL were kept as they were.
     var systemAttributes: [String] = []
+    /// Set when the file was replaced but its metadata could not be confirmed afterwards.
+    var warning: String?
     var deck: Deck
 }
 
@@ -124,7 +126,8 @@ extension DeckStore {
         }
         guard let reply = value as? [String: Any], let deck = reply["deck"] else { throw CoreError.failed("코어 응답을 읽지 못했습니다.") }
         return OriginWrite(written: reply["written"] as? Bool == true, backup: reply["backup"] as? String,
-                           systemAttributes: reply["system_attributes"] as? [String] ?? [], deck: try Deck(deck))
+                           systemAttributes: reply["system_attributes"] as? [String] ?? [],
+                           warning: reply["warning"] as? String, deck: try Deck(deck))
     }
 
     /// Save the page under another name; the original HTML is not touched.

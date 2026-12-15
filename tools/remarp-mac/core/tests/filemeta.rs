@@ -7,7 +7,7 @@ use std::process::Command;
 
 use common::*;
 use remarp_core::filemeta;
-use remarp_core::library::{replace_file, ORIGIN_METADATA};
+use remarp_core::library::{replace_file, ORIGIN_CHANGED, ORIGIN_METADATA};
 use serde_json::json;
 
 const QUARANTINE: &str = "0083;6759a1b2;Safari;0E3C3C3C-0000-4000-8000-000000000000";
@@ -41,7 +41,7 @@ fn a_replacement_keeps_quarantine_tags_attributes_and_acl() {
     let before = filemeta::read(&file).unwrap();
     assert!(before.xattrs.contains_key("com.apple.quarantine") && before.xattrs.contains_key("com.apple.metadata:_kMDItemUserTags"));
     assert!(before.acl.as_deref().is_some_and(|a| a.contains("everyone") && a.contains("readextattr")), "{:?}", before.acl);
-    replace_file(&file, b"new", filemeta::copy).unwrap();
+    replace_file(&file, b"new", b"old", filemeta::copy).unwrap();
     assert_eq!(fs::read(&file).unwrap(), b"new");
     let after = filemeta::read(&file).unwrap();
     let rewritten = filemeta::same(&before, &after, &Default::default()).unwrap();
@@ -60,8 +60,8 @@ fn metadata_that_cannot_be_kept_leaves_the_original() {
     decorated(&file);
     let before = filemeta::read(&file).unwrap();
     // A copier that copies nothing, and one that fails: both refuse the replacement.
-    let skipped = replace_file(&file, b"new", |_, _| Ok(())).unwrap_err();
-    let failed = replace_file(&file, b"new", |_, _| Err("copyfile refused".into())).unwrap_err();
+    let skipped = replace_file(&file, b"new", b"old", |_, _| Ok(())).unwrap_err();
+    let failed = replace_file(&file, b"new", b"old", |_, _| Err("copyfile refused".into())).unwrap_err();
     for err in [skipped, failed] {
         assert!(err.starts_with(ORIGIN_METADATA), "{err}");
     }
@@ -129,10 +129,21 @@ fn an_acl_that_forbids_replacing_the_file_leaves_it() {
     decorated(&file);
     run("/bin/chmod", &["+a", "everyone deny delete", file.to_str().unwrap()]);
     let before = filemeta::read(&file).unwrap();
-    let err = replace_file(&file, b"new", filemeta::copy).unwrap_err();
+    let err = replace_file(&file, b"new", b"old", filemeta::copy).unwrap_err();
     assert!(err.contains("원본은 바뀌지 않았습니다"), "{err}");
     assert_eq!(fs::read(&file).unwrap(), b"old");
     assert_eq!(filemeta::read(&file).unwrap().acl, before.acl);
     assert!(no_temp_files(&dir));
     run("/bin/chmod", &["-N", file.to_str().unwrap()]);
+}
+
+#[test]
+fn a_file_changed_since_it_was_read_is_not_replaced() {
+    let dir = temp_dir("meta-changed");
+    let file = dir.join("deck.html");
+    fs::write(&file, "theirs").unwrap();
+    let err = replace_file(&file, b"new", b"old", filemeta::copy).unwrap_err();
+    assert_eq!(err, ORIGIN_CHANGED);
+    assert_eq!(fs::read(&file).unwrap(), b"theirs");
+    assert!(no_temp_files(&dir));
 }

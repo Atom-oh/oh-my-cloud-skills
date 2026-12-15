@@ -91,9 +91,15 @@ pub fn read(path: &Path) -> Result<Metadata, String> {
         }
         meta.xattrs.insert(String::from_utf8_lossy(name).into_owned(), value);
     }
-    // SAFETY: acl_get_file returns an ACL we free, or null when the file has none.
+    // SAFETY: acl_get_file returns an ACL we free, or null with errno set. Only "no ACL" (ENOENT,
+    // or ENOATTR on some file systems) means none; any other error means it could not be read.
     let acl = unsafe { acl_get_file(p.as_ptr(), ACL_TYPE_EXTENDED) };
-    if !acl.is_null() {
+    if acl.is_null() {
+        let error = std::io::Error::last_os_error();
+        if !matches!(error.raw_os_error(), Some(libc::ENOENT) | Some(libc::ENOATTR)) {
+            return Err(format!("접근 제어 목록(ACL)을 읽지 못했습니다: {error}"));
+        }
+    } else {
         let mut len: isize = 0;
         let text = unsafe { acl_to_text(acl, &mut len) };
         if text.is_null() {
