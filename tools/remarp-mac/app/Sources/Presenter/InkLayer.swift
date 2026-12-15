@@ -218,7 +218,12 @@ extension PresentationController {
             guard let self = self else { return false }
             return self.current.liveView == nil && self.audience.isVisible
         }
-        player.addSubview(view)
+        // The phone can black out the audience before the first pen action.
+        if blank.superview === player {
+            player.addSubview(view, positioned: .below, relativeTo: blank)
+        } else {
+            player.addSubview(view)
+        }
         inkView = view
         current.ink = model
         model.onChange = { [weak self, weak view] in

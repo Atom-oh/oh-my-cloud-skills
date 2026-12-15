@@ -118,12 +118,16 @@ MainActor.assumeIsolated {
         // 1. A deck driven by its own script (jsdeck.html), scaled to the window.
         guard let s = await present("jsdeck.html") else { check(false, "the session starts"); exit(1) }
         check(s.audience.isVisible, "the deck is on the audience screen")
+        s.toggleBlackout()
         s.pen("mode", "pen")
         await wait(500)
         check(s.usesNativePen && s.nativeInk?.active == true, "a deck without the deck pen gets the app's own pen")
         check(s.nativeInk?.frames?.rects.isEmpty == false, "the adapter reports the slide box")
         guard let ink = s.inkView, let box = slideBox(s) else { check(false, "the ink view and slide box"); exit(1) }
         check(ink.superview === s.player && ink.frame == s.player.bounds, "the ink view lies over the deck, filling it")
+        check(s.player.subviews.last === s.blank, "starting the pen keeps the blackout above the ink")
+        s.toggleBlackout()
+        await wait(200)
         let domBefore = try? await s.player.evaluateJavaScript("document.body.innerHTML.length") as? Int
         await drag(at(box, 0.3, 0.5), at(box, 0.6, 0.5), in: ink)
         let stroke = s.nativeInk?.strokes[0]?.first
@@ -244,6 +248,7 @@ MainActor.assumeIsolated {
         if let evidence = evidence { await savePNG(pink, under: p.player, evidence.appendingPathComponent("pen-scrolled.png")) }
         p.pen("off")
         p.stop()
+        check(p.awake == nil && p.inkTimer == nil && p.inkView == nil, "stop releases display and pen resources")
         if let evidence = evidence, let data = try? JSONSerialization.data(withJSONObject: log, options: [.prettyPrinted, .sortedKeys]) {
             try? data.write(to: evidence.appendingPathComponent("pen.json"))
         }

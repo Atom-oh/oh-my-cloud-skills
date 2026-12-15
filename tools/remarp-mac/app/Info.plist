@@ -19,6 +19,7 @@
 <key>SUScheduledCheckInterval</key><integer>86400</integer>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSLocalNetworkUsageDescription</key><string>휴대폰 리모컨이 같은 Wi‑Fi의 휴대폰과 연결합니다.</string>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 <key>NSPrincipalClass</key><string>NSApplication</string>
 <key>CFBundleURLTypes</key><array><dict>
