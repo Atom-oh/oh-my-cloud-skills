@@ -296,7 +296,8 @@ Changing folders clears the typed slug and the selected deck.
 Selecting a read-only or suspended row clears the current target. Select an
 editable row or type a new slug before continuing.
 Choose 게시 내용 확인, check the audience, action, file count and URL, then choose
-지금 게시 to validate or create the destination, remember it and upload the files.
+전체 공개 게시 or 고객 전용 게시 to validate or create the destination, remember
+it and upload the files.
 Use 취소 or Escape to cancel before upload.
 Customer viewers enter their password in the web browser.
 
@@ -316,9 +317,12 @@ Public publishing still requires an explicitly chosen public destination.
 The app publishes the working copy’s public directory. Presentation-only HTML can include
 scripts and notes in the original file. Rebuilding creates an editable draft with separate
 notes. A new destination starts at revision zero. The platform fixes each slug’s customer
-at creation. Reopen 파일 ▸ 초안 게시 and review the latest version after a conflict.
+at creation. After a version conflict, use 목록 갱신 및 다시 선택 to reload the
+folders and review the latest version before choosing a destination again.
 Choose a new slug to change the audience.
-After a lost response, retry the destination to finish the pending version using its saved
-manifest and request ID. Subsequent edits get a new version. Signing out retains local work.
+After a lost response, select the same deck. 이전 요청 재확인 identifies a pending
+commit. Choose 전체 공개 재시도 or 고객 전용 재시도 to check the earlier request
+using the saved manifest and request ID. Subsequent edits get a new version.
+Signing out retains local work.
 If you sign out or edit during a commit, the earlier version may already be live.
 Sign back in to the same account and check the current version before retrying.

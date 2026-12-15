@@ -106,6 +106,18 @@ struct Publication: Codable {
     var pendingHash: String?
     var pendingFiles: [[String: String]]?
     var publishedHash: String?
+
+    static func load(_ url: URL, revision: Int?) throws -> Publication {
+        guard let revision, FileManager.default.fileExists(atPath: url.path) else {
+            return Publication(revision: revision ?? 0)
+        }
+        return try JSONDecoder().decode(Publication.self, from: Data(contentsOf: url))
+    }
+
+    func hasPendingRequest(at head: Int) -> Bool {
+        pendingID != nil && pendingFiles != nil && pendingHash != nil &&
+            (revision == head || (head > 0 && revision == head - 1))
+    }
 }
 
 @MainActor final class Publisher {
@@ -179,9 +191,14 @@ struct Publication: Codable {
                 try checkSession()
                 if let accountError = error as? AccountError,
                    accountError == .notSignedIn || accountError == .server(401) { throw error }
-                listing.customerFailure = error as? AccountError == .server(403)
-                    ? "고객 목록을 볼 권한이 없습니다. 관리자에게 권한을 요청하거나 모든 폴더에서 권한이 있는 대상을 선택하세요."
-                    : "고객 목록을 불러오지 못했습니다. 새로고침하세요."
+                if error as? AccountError == .server(403) {
+                    listing.customerFailure = "고객 목록을 볼 권한이 없습니다. 관리자에게 권한을 요청하세요." +
+                        (listing.canPublish ? " 누구나 열람해도 되는 자료만 모든 폴더에서 전체 공개를 직접 선택하세요." : "")
+                } else if error is CoreError || error as? AuthError == .malformed {
+                    listing.customerFailure = "고객 목록 형식에 문제가 있습니다. 관리자에게 문의하세요."
+                } else {
+                    listing.customerFailure = "고객 목록을 불러오지 못했습니다. 새로고침하세요."
+                }
             }
         }
         return listing
@@ -194,10 +211,7 @@ struct Publication: Codable {
         let path = "decks/" + target.slug
         let manifest = files.map { ["path": $0.path, "sha256": $0.hash] }
         let digest = sha256Hex(try JSONSerialization.data(withJSONObject: manifest, options: .sortedKeys))
-        var state = Publication(revision: revision ?? 0)
-        if revision != nil, FileManager.default.fileExists(atPath: stateFile.path) {
-            state = try JSONDecoder().decode(Publication.self, from: Data(contentsOf: stateFile))
-        }
+        var state = try Publication.load(stateFile, revision: revision)
         let detail: [String: Any]
         if revision != nil {
             detail = try await api(path)
@@ -233,7 +247,7 @@ struct Publication: Codable {
         }
         if let preference { try JSONEncoder().encode(target).write(to: preference, options: .atomic) }
         // Only the next revision can be our pending commit. Replay it even after a local edit.
-        if head > 0, state.revision == head - 1, state.pendingID != nil, state.pendingFiles != nil, state.pendingHash != nil {
+        if head != state.revision, state.hasPendingRequest(at: head) {
             state = try await commit(path, state, stateFile, confirmedHead: head)
         } else if head != state.revision {
             // The confirmed head supersedes both stale pending requests and cached hashes.
@@ -269,7 +283,7 @@ struct Publication: Codable {
             put.httpBody = file.data
             let (_, response) = try await transport.send(put)
             guard response.statusCode == 200 else {
-                throw CoreError.failed("파일 업로드가 완료되지 않았습니다. 파일 ▸ 초안 게시에서 같은 대상에 다시 게시하세요.")
+                throw CoreError.failed("파일 업로드가 완료되지 않았습니다 (HTTP \(response.statusCode)). 파일 ▸ 초안 게시에서 같은 대상에 다시 게시하세요.")
             }
         }
     }

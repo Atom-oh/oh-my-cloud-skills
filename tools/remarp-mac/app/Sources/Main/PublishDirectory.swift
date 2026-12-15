@@ -75,8 +75,9 @@ struct PublishSelection {
         update = nil
         selectionNotice = nil
         guard let deck else { return }
-        guard deck.available, decks.contains(deck), directory?.canPublish == true,
-              folder == .everyone || directory?.customerFailure == nil else {
+        // The sheet already explains directory and account failures above the table.
+        guard directory?.canPublish == true, folder == .everyone || directory?.customerFailure == nil else { return }
+        guard deck.available, decks.contains(deck) else {
             selectionNotice = deck.takenDown == true
                 ? "게시가 중단된 덱입니다. 다른 덱을 선택하세요."
                 : "갱신할 수 없는 덱입니다. 편집 권한이 있는 다른 덱을 선택하세요."
@@ -88,6 +89,7 @@ struct PublishSelection {
     mutating func refresh(_ listing: PublishDirectory, previous: PublishTarget?) {
         let restore = directory == nil ? previous : nil
         directory = listing
+        selectionNotice = nil
         if let restore {
             folder = PublishFolder(restore.customer)
             update = listing.decks.first { $0.slug == restore.slug && $0.customer == restore.customer && $0.available }

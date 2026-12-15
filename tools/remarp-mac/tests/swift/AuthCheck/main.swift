@@ -232,7 +232,14 @@ func checkPublishing() async throws {
     check(files.map(\.path) == ["assets/logo.svg", "index.html"], "only audience files are uploaded")
     let customer = try PublishTarget(slug: "demo", customer: "example")
     let everyone = try PublishTarget(slug: "demo", customer: nil)
-    let confirmation = PublishConfirmation.alert(everyone.scope, "demo")
+    let sampleDraft = try Deck(["id": "local", "generation": "one", "entry": root.appendingPathComponent("index.html").path,
+                                "title": "Demo", "editable": false] as [String: Any])
+    let confirmation = PublishConfirmation.confirmation(PublishChoice(target: everyone, existing: nil),
+                                                       address: everyone.address(sessionBase), draft: sampleDraft,
+                                                       count: files.count, retry: false)
+    check(confirmation.messageText.contains("전체 공개") && confirmation.buttons.last?.title.contains("전체 공개") == true
+          && confirmation.informativeText.hasPrefix("⚠️") && confirmation.informativeText.contains("발표자 노트"),
+          "audience in title and action, embedded notes warning first")
     for target in [everyone, customer] {
         let message = PublishConfirmation.uncertainMessage(target, baseURL: sessionBase)
         check(message.contains(target.scope) && message.contains(target.address(sessionBase).absoluteString),
@@ -276,6 +283,7 @@ func checkPublishing() async throws {
                 ["slug": "demo", "customer": "example", "title": "Demo", "headRev": 3, "editable": true],
                 ["slug": "offline", "customer": "example", "title": "Offline", "headRev": 5, "editable": true, "takenDown": true],
                 ["slug": "reader", "customer": "example", "title": "Read only", "headRev": 1, "editable": false],
+                ["slug": "next", "customer": "example", "title": "Next deck", "headRev": 1, "editable": true],
                 ["slug": "other", "customer": "second", "title": "Other", "headRev": 2, "editable": true],
                 ["slug": "locked", "title": "Read only", "headRev": 4, "editable": false],
                 ["slug": "unknown", "title": "Unknown", "headRev": 4],
@@ -344,12 +352,38 @@ func checkPublishing() async throws {
     browser.query = "EXA"
     check(browser.customers == ["example"] && (try? browser.choice()) == nil, "customer search and root cannot publish")
     browser.navigate(.customer("example"))
-    check(browser.decks.map(\.slug) == ["demo", "offline", "reader"], "exact folder only")
+    check(browser.decks.map(\.slug) == ["demo", "offline", "reader", "next"], "exact folder only")
     let table = PublishDeckTable()
     let binding = Binding(get: { browser }, set: { browser = $0 })
     let listWindow = NSWindow(contentViewController: table)
+    listWindow.setContentSize(NSSize(width: 540, height: 240))
     table.display(binding)
     listWindow.layoutIfNeeded()
+    for row in browser.decks.indices {
+        guard let cell = table.table.view(atColumn: 0, row: row, makeIfNecessary: true) as? PublishDeckCell else {
+            check(false, "publish table provides a native cell")
+            continue
+        }
+        cell.layoutSubtreeIfNeeded()
+        let rowRect = table.table.rect(ofRow: row)
+        for label in [cell.title, cell.slug, cell.status] {
+            let rect = label.convert(label.bounds, to: table.table)
+            check(rowRect.insetBy(dx: -1, dy: -1).contains(rect) && rect.width >= label.intrinsicContentSize.width,
+                  "row \(row) contains its complete title, slug and status")
+        }
+    }
+    func pressArrow(_ code: UInt16) {
+        let key = code == 125 ? "\u{f701}" : "\u{f700}"
+        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                     windowNumber: listWindow.windowNumber, context: nil, characters: key,
+                                     charactersIgnoringModifiers: key, isARepeat: false, keyCode: code)!
+        table.table.keyDown(with: event)
+    }
+    pressArrow(125)
+    pressArrow(125)
+    check(table.table.selectedRow == 3 && browser.update?.slug == "next", "down arrow skips suspended and read-only rows")
+    pressArrow(126)
+    check(table.table.selectedRow == 0 && browser.update?.slug == "demo", "up arrow returns to editable deck")
     for unavailable in [1, 2] {
         table.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
         check(try browser.choice().target == customer && table.table.selectedRow == 0,
@@ -366,7 +400,7 @@ func checkPublishing() async throws {
     check(browser.update == nil && (try? browser.choice()) == nil, "native deselection disarms update")
     // AppKit returns private NSTableRow proxies. Keep them opaque across the
     // Objective-C AX boundary instead of forcing a Swift [NSAccessibilityRow] cast.
-    if let rows = table.table.value(forKey: "accessibilityRows") as? NSArray, rows.count == 3 {
+    if let rows = table.table.value(forKey: "accessibilityRows") as? NSArray, rows.count == 4 {
         for unavailable in [1, 2] {
             table.table.setValue([rows[0]], forKey: "accessibilitySelectedRows")
             check(try browser.choice().target == customer && table.table.selectedRow == 0,
@@ -398,6 +432,10 @@ func checkPublishing() async throws {
     browser.refresh(listing, previous: nil)
     let choice = try browser.choice()
     check(choice.target == customer && choice.revision == 3, "refresh retains immutable update")
+    let retryAlert = PublishConfirmation.confirmation(choice, address: customer.address(sessionBase),
+                                                     draft: sampleDraft, count: files.count, retry: true)
+    check(retryAlert.messageText.contains("고객 전용") && retryAlert.buttons.last?.title == "고객 전용 재시도"
+          && retryAlert.informativeText.contains("이미 반영"), "retry confirms audience and previous commit status")
     for code in [403, 500] {
         customerStatus = code
         let partial = try await publisher.directory()
@@ -413,6 +451,10 @@ func checkPublishing() async throws {
                 check(error.localizedDescription.contains("권한") && !error.localizedDescription.contains("새로고침"),
                       "403 validation explains access instead of retrying the lookup")
             }
+            var denied = browser
+            denied.selectRow(denied.decks.first)
+            check(denied.update == nil && denied.selectionNotice == nil && (try? denied.choice()) == nil,
+                  "customer directory failure never blames the selected deck")
         }
         check(partial.customerFailure != nil && browser.folder == .customer("example") && (try? browser.choice()) == nil,
               "failed customer lookup preserves selection without making it public")

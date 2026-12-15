@@ -14,7 +14,7 @@ import SwiftUI
 }
 
 @MainActor final class PublishDeckTable: NSViewController, NSTableViewDataSource, NSTableViewDelegate {
-    let table = NSTableView()
+    let table = PublishTableView()
     private var rows: [PublishDirectory.Deck] = []
     private var selection: Binding<PublishSelection>?
     private var syncing = false
@@ -23,16 +23,24 @@ import SwiftUI
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 520, height: 160))
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
+        table.frame = scroll.contentView.bounds
+        table.autoresizingMask = [.width]
         table.headerView = nil
         table.style = .inset
-        table.rowHeight = 40
+        table.rowHeight = 46
+        table.focusRingType = .exterior
+        table.canChoose = { [weak self] index in
+            guard let self, self.rows.indices.contains(index) else { return false }
+            return self.rows[index].available
+        }
         table.allowsEmptySelection = true
         table.allowsMultipleSelection = false
         table.setAccessibilityLabel("기존 덱 갱신")
         let column = NSTableColumn(identifier: .init("deck"))
+        column.width = scroll.contentView.bounds.width
         column.resizingMask = .autoresizingMask
         table.addTableColumn(column)
-        table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
         table.dataSource = self
         table.delegate = self
         scroll.documentView = table
@@ -45,9 +53,10 @@ import SwiftUI
         let state = binding.wrappedValue
         syncing = true
         defer { syncing = false }
-        table.isEnabled = state.directory?.canPublish == true &&
+        let enabled = state.directory?.canPublish == true &&
             (state.folder == .everyone || state.directory?.customerFailure == nil)
-        if state.decks != rows {
+        if state.decks != rows || table.isEnabled != enabled {
+            table.isEnabled = enabled
             rows = state.decks
             table.reloadData()
         }
@@ -79,24 +88,78 @@ import SwiftUI
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        let deck = rows[row]
-        let status = deck.takenDown == true ? "게시 중단" : deck.editable == true ? "현재 버전 \(deck.headRev)" : "읽기 전용"
-        let title = NSTextField(labelWithString: deck.title)
-        title.lineBreakMode = .byTruncatingTail
-        title.maximumNumberOfLines = 1
-        let slug = NSTextField(labelWithString: deck.slug)
-        slug.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        slug.lineBreakMode = .byTruncatingMiddle
-        let labels = NSStackView(views: [title, slug])
-        labels.orientation = .vertical
-        labels.alignment = .leading
-        labels.spacing = 1
-        let state = NSTextField(labelWithString: status)
-        state.setContentCompressionResistancePriority(.required, for: .horizontal)
-        let cell = NSStackView(views: [labels, NSView(), state])
-        cell.setAccessibilityElement(true)
-        cell.setAccessibilityLabel("\(deck.title), \(deck.slug), \(status)")
-        cell.setAccessibilityValue(status)
+        let cell = tableView.makeView(withIdentifier: PublishDeckCell.id, owner: self) as? PublishDeckCell ?? PublishDeckCell()
+        cell.configure(rows[row], enabled: tableView.isEnabled)
         return cell
+    }
+}
+
+@MainActor final class PublishTableView: NSTableView {
+    var canChoose: (Int) -> Bool = { _ in false }
+
+    override func keyDown(with event: NSEvent) {
+        guard isEnabled, event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+              event.keyCode == 125 || event.keyCode == 126 else {
+            super.keyDown(with: event)
+            return
+        }
+        // Deselecting an unavailable row resets selectedRow to -1. Skip such rows
+        // before selecting so a keyboard user can move beyond them in either direction.
+        let step = event.keyCode == 125 ? 1 : -1
+        var index = selectedRow < 0 ? (step > 0 ? 0 : numberOfRows - 1) : selectedRow + step
+        while (0..<numberOfRows).contains(index) {
+            if canChoose(index) {
+                selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
+                scrollRowToVisible(index)
+                return
+            }
+            index += step
+        }
+    }
+}
+
+@MainActor final class PublishDeckCell: NSTableCellView {
+    static let id = NSUserInterfaceItemIdentifier("publish-deck")
+    let title = NSTextField(labelWithString: "")
+    let slug = NSTextField(labelWithString: "")
+    let status = NSTextField(labelWithString: "")
+
+    init() {
+        super.init(frame: .zero)
+        identifier = Self.id
+        slug.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        status.alignment = .right
+        for field in [title, slug, status] {
+            field.maximumNumberOfLines = 1
+            field.lineBreakMode = field === title ? .byTruncatingTail : .byTruncatingMiddle
+            addSubview(field)
+        }
+        setAccessibilityElement(true)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override var isFlipped: Bool { true }
+
+    override func layout() {
+        super.layout()
+        let width = bounds.width
+        let stateWidth = min(150, width * 0.36)
+        let textWidth = max(0, width - stateWidth - 24)
+        let halfHeight = bounds.height / 2
+        title.frame = NSRect(x: 6, y: 2, width: textWidth, height: max(0, halfHeight - 2))
+        slug.frame = NSRect(x: 6, y: halfHeight, width: textWidth, height: halfHeight)
+        status.frame = NSRect(x: width - stateWidth - 6, y: max(0, halfHeight - 9), width: stateWidth, height: 18)
+    }
+
+    func configure(_ deck: PublishDirectory.Deck, enabled: Bool) {
+        title.stringValue = deck.title
+        slug.stringValue = deck.slug
+        status.stringValue = deck.takenDown == true ? "게시 중단" : deck.editable == true ? "현재 버전 \(deck.headRev)" : "읽기 전용"
+        status.font = .systemFont(ofSize: 12, weight: deck.available ? .regular : .semibold)
+        setAccessibilityLabel("\(deck.title), \(deck.slug), \(status.stringValue)")
+        setAccessibilityValue(status.stringValue)
+        setAccessibilityEnabled(enabled && deck.available)
+        toolTip = "\(deck.title)\n\(deck.slug) · \(status.stringValue)"
     }
 }

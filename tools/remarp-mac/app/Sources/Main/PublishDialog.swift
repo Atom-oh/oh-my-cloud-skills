@@ -9,13 +9,13 @@ import SwiftUI
         "같은 계정으로 파일 ▸ 초안 게시를 다시 열고 위 주소의 기존 덱과 현재 버전을 확인해 재시도하세요."
     }
 
-    static func alert(_ title: String, _ message: String) -> NSAlert {
+    private static func alert(_ title: String, _ message: String, button: String) -> NSAlert {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = title
         alert.informativeText = message
         let cancel = alert.addButton(withTitle: "취소")
-        let publish = alert.addButton(withTitle: "지금 게시")
+        let publish = alert.addButton(withTitle: button)
         cancel.keyEquivalent = "\u{1b}"
         publish.keyEquivalent = ""
         alert.window.defaultButtonCell = nil
@@ -23,9 +23,16 @@ import SwiftUI
         return alert
     }
 
-    static func confirm(_ title: String, _ message: String) -> Bool {
-        if let answer = Dialogs.answer { return answer(title) }
-        return alert(title, message).runModal() == .alertSecondButtonReturn
+    static func confirmation(_ choice: PublishChoice, address: URL, draft: Deck, count: Int, retry: Bool) -> NSAlert {
+        let target = choice.target
+        let scope = target.customer == nil ? "전체 공개" : "고객 전용"
+        let action = retry ? "이전 요청 재확인" : choice.existing == nil ? "새 게시" : "기존 덱 갱신"
+        let warning = draft.editable ? "" : "⚠️ 열람자가 내장 발표자 노트를 볼 수 있습니다. 원본 HTML 스크립트도 포함됩니다.\n\n"
+        let audience = target.customer == nil ? target.scope : target.scope + " (고객 비밀번호 보유자 열람)"
+        let remote = choice.existing.map { "기존 덱 · \($0.title) (현재 버전 \($0.headRev))\n" } ?? ""
+        let recovery = retry ? "이전 요청이 이미 반영되었는지 확인합니다. 파일이 변경되었다면 새 버전으로 게시합니다.\n\n" : ""
+        let message = "\(warning)\(audience)\n\(address.absoluteString)\n\n\(recovery)\(remote)게시할 초안 · \(draft.title)\n파일 \(count)개"
+        return alert("\(scope) · \(action)", message, button: scope + (retry ? " 재시도" : " 게시"))
     }
 }
 
@@ -48,34 +55,42 @@ extension MainWindowController {
         defer { setActivity(nil) }
         do {
             let publisher = try Publisher(account, transport: transport, current: current)
-            let previous = try? JSONDecoder().decode(PublishTarget.self, from: Data(contentsOf: preference))
-            guard let window, let choice = await destination(window, publisher, account, previous),
-                  current(), !Task.isCancelled else { return }
-            let target = choice.target
-            let address = target.address(account.baseURL)
-            setActivity("로컬 파일 확인 중…")
-            let snapshot = try await Task.detached { try AudienceFile.snapshot(folder) }.value
-            let warning = draft.editable ? "" : "\n원본 HTML의 스크립트가 포함되며 열람자가 내장 발표자 노트를 볼 수 있습니다."
-            let audience = target.customer == nil ? target.scope : target.scope + " (고객 비밀번호 보유자 열람)"
-            let action = choice.existing == nil ? "새 게시" : "기존 덱 갱신"
-            let remote = choice.existing.map { "기존 덱 · \($0.title) (현재 버전 \($0.headRev))\n" } ?? ""
-            guard current(), !Task.isCancelled,
-                  PublishConfirmation.confirm(action, "\(audience)\n\(address.absoluteString)\n\n\(remote)게시할 초안 · \(draft.title)\n파일 \(snapshot.count)개\(warning)") else { return }
-            setActivity("게시 중…")
-            let state = metadata.appendingPathComponent("publish-" + sha256Hex(key + address.absoluteString) + ".json")
-            let revision: Int
-            do {
-                revision = try await publisher.publish(snapshot, title: draft.title, target: target, revision: choice.revision,
-                                                       stateFile: state, preference: preference)
-            } catch _ where publisher.outcomeUnknown {
-                Dialogs.alert("게시 결과를 확인하지 못했습니다",
-                              PublishConfirmation.uncertainMessage(target, baseURL: account.baseURL,
-                                                                   hasLocalEdits: hasUnsavedEdits || notesPane.box.isEditing),
-                              style: .warning)
+            var previous = try? JSONDecoder().decode(PublishTarget.self, from: Data(contentsOf: preference))
+            while current(), !Task.isCancelled, let window,
+                  let choice = await destination(window, publisher, account, previous) {
+                guard current(), !Task.isCancelled else { return }
+                let target = choice.target
+                let address = target.address(account.baseURL)
+                setActivity("로컬 파일 확인 중…")
+                let snapshot = try await Task.detached { try AudienceFile.snapshot(folder) }.value
+                let state = metadata.appendingPathComponent("publish-" + sha256Hex(key + address.absoluteString) + ".json")
+                let record = try Publication.load(state, revision: choice.revision)
+                let retry = choice.revision.map { record.hasPendingRequest(at: $0) } ?? false
+                guard current(), !Task.isCancelled else { return }
+                let alert = PublishConfirmation.confirmation(choice, address: address, draft: draft, count: snapshot.count, retry: retry)
+                guard Dialogs.answer?(alert.messageText) ?? (alert.runModal() == .alertSecondButtonReturn) else { return }
+                setActivity("게시 중…")
+                let revision: Int
+                do {
+                    revision = try await publisher.publish(snapshot, title: draft.title, target: target, revision: choice.revision,
+                                                           stateFile: state, preference: preference)
+                } catch AccountError.server(409) {
+                    setActivity(nil)
+                    guard Dialogs.alert("게시 버전 충돌", "서버와 게시 요청이 충돌했습니다. 목록을 다시 불러와 대상과 최신 버전을 확인하세요.",
+                                        ok: "목록 갱신 및 다시 선택", cancel: "취소", style: .warning) else { return }
+                    previous = nil
+                    continue
+                } catch _ where publisher.outcomeUnknown {
+                    Dialogs.alert("게시 결과를 확인하지 못했습니다",
+                                  PublishConfirmation.uncertainMessage(target, baseURL: account.baseURL,
+                                                                       hasLocalEdits: hasUnsavedEdits || notesPane.box.isEditing),
+                                  style: .warning)
+                    return
+                }
+                if Dialogs.alert("게시 완료", "\(target.scope) · 버전 \(revision)\n\(address.absoluteString)", ok: "브라우저에서 열기", cancel: "닫기") {
+                    NSWorkspace.shared.open(address)
+                }
                 return
-            }
-            if Dialogs.alert("게시 완료", "\(target.scope) · 버전 \(revision)\n\(address.absoluteString)", ok: "브라우저에서 열기", cancel: "닫기") {
-                NSWorkspace.shared.open(address)
             }
         } catch is CancellationError {
             return
@@ -84,13 +99,12 @@ extension MainWindowController {
             if case AccountError.server(let code) = error {
                 switch code {
                 case 400: reason = "게시 요청을 처리할 수 없습니다. 파일과 덱 경로를 확인하세요."
-                case 409: reason = "서버와 게시 요청이 충돌했습니다. 파일 ▸ 초안 게시를 다시 열어 최신 버전을 확인한 뒤 대상을 다시 선택하세요."
                 case 403: reason = "이 대상에 게시할 권한이 없습니다. 관리자에게 권한을 요청하거나 파일 ▸ 초안 게시에서 권한이 있는 다른 폴더를 선택하세요."
                 case 404: reason = "게시 대상을 찾을 수 없습니다. 파일 ▸ 초안 게시를 다시 열어 폴더와 경로를 확인하세요."
                 default: reason += " (HTTP \(code))"
                 }
             }
-            Dialogs.alert("게시하지 못했습니다", reason + "\n초안은 이 Mac에 저장되어 있습니다.", style: .warning)
+            Dialogs.alert("게시하지 못했습니다", reason, style: .warning)
         }
     }
 
