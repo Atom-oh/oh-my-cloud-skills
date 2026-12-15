@@ -158,9 +158,10 @@ pub fn protected(name: &str) -> bool {
 
 /// Whether `copy` carries what `original` had. Every attribute must be there; a protected one
 /// with the same value, and the ACL the same. `managed` names attributes the system stamped on
-/// the new file by itself (provenance, a security agent's file id). Another attribute whose value
-/// the system rewrote after it was copied, or that the system added, is returned by name: it is
-/// the system's record of this file, not the owner's metadata.
+/// the new file by itself (such as provenance); they are neither compared nor reported. Another
+/// attribute whose value the system rewrote after it was copied (a security agent's file id, for
+/// example), or that the system added, is returned by name: it is the system's record of this
+/// file, not the owner's metadata.
 pub fn same(original: &Metadata, copy: &Metadata, managed: &BTreeSet<String>) -> Result<Vec<String>, String> {
     let managed = |name: &str| system_kept(name, managed);
     let mut rewritten = Vec::new();

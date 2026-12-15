@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use common::*;
-use remarp_core::library::{Library, BACKUPS_KEPT, ORIGIN_CHANGED, STALE};
+use remarp_core::library::{Library, BACKUPS_KEPT, ORIGIN_CHANGED, ORIGIN_METADATA, STALE};
 use serde_json::{json, Value};
 
 fn fixture(label: &str) -> PathBuf {
@@ -363,6 +363,30 @@ fn cdata_markup_in_html_content_is_a_bogus_comment_ending_at_the_first_gt() {
     let saved = edit(&lib, &deck, 0, 3, "Hi").unwrap();
     write(&lib, &saved, false).unwrap();
     assert_eq!(fs::read(&html).unwrap(), replaced(&page, ">Hello <", ">Hi <").as_bytes());
+}
+
+#[test]
+fn a_refused_write_leaves_no_backup_behind() {
+    let lib = library("page-refused-backup");
+    let html = fixture("page-refused-backup");
+    let deck = lib.import_path(&html).unwrap();
+    let saved = edit(&lib, &deck, 0, 3, "Locked").unwrap();
+    let chflags = |flag: &str| std::process::Command::new("/usr/bin/chflags").arg(flag).arg(&html).status().unwrap();
+    chflags("uchg");
+    struct Unlock<'a>(&'a Path);
+    impl Drop for Unlock<'_> {
+        fn drop(&mut self) {
+            let _ = std::process::Command::new("/usr/bin/chflags").arg("nouchg").arg(self.0).status();
+        }
+    }
+    let _unlock = Unlock(&html);
+    for _ in 0..3 {
+        let err = write(&lib, &saved, false).unwrap_err();
+        assert!(err.starts_with(ORIGIN_METADATA), "{err}");
+    }
+    let backups = lib.folder(deck["id"].as_str().unwrap()).unwrap().join("backups");
+    let left = fs::read_dir(&backups).map(|d| d.count()).unwrap_or(0);
+    assert_eq!(left, 0, "refusals before the original is touched keep no backup");
 }
 
 #[test]

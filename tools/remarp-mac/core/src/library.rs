@@ -341,12 +341,14 @@ impl Library {
         fs::write(&backup, &current).map_err(io)?;
         let replaced = replace_file(&origin, page.as_bytes(), &current, filemeta::copy)
             .map_err(|e| {
-                if e != ORIGIN_CHANGED {
-                    return format!("{e}\n이전 파일의 백업: {}", backup.display());
+                if e == ORIGIN_CHANGED || e.starts_with(ORIGIN_METADATA) {
+                    // Changed elsewhere just now (the backup no longer holds what the file had), or
+                    // refused before the original was touched: this backup is not needed.
+                    let _ = fs::remove_file(&backup);
+                    return e;
                 }
-                // Changed elsewhere just now: this backup no longer holds what the file had.
-                let _ = fs::remove_file(&backup);
-                e
+                prune_backups(&backups, &name);
+                format!("{e}\n이전 파일의 백업: {}", backup.display())
             })?;
         meta["base"] = json!(sha256_hex(page.as_bytes()));
         meta["edited"] = json!(false);

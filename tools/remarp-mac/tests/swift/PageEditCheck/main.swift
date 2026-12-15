@@ -5,6 +5,11 @@
 import AppKit
 
 var failures = 0
+/// The fixture the locked-original check locks; unlocked at exit however the harness ends.
+var lockedFixture: String?
+func unlockFixture() {
+    if let path = lockedFixture { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: path) }
+}
 func check(_ ok: Bool, _ what: String) {
     print(ok ? "ok  " : "FAIL", what)
     if !ok { failures += 1 }
@@ -114,6 +119,9 @@ MainActor.assumeIsolated {
             try? task.run(); task.waitUntilExit()
         }
         flags("uchg")
+        // Unlocked again even if the harness stops early (a failed guard or its timeout).
+        lockedFixture = html.path
+        atexit { unlockFixture() }
         asked.removeAll()
         await main.writeOrigin()
         let stillLocked = ((try? FileManager.default.attributesOfItem(atPath: html.path))?[.immutable] as? Bool) == true
