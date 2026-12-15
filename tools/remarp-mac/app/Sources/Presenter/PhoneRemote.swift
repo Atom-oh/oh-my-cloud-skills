@@ -41,7 +41,11 @@ import WebKit
         panel.relay = mode.isRelay
         panel.onTurnOff = { [weak self] in self?.end() }
         panel.onDisconnect = { [weak self] key in self?.link.disconnect(key: key) }
-        link.onCommand = { [weak self] command in self?.session?.handle(command) }
+        // Only while the remote is on: a link that has been turned off runs nothing.
+        link.onCommand = { [weak self] command in
+            guard let self = self, self.link.running else { return }
+            self.session?.handle(command)
+        }
         link.onChange = { [weak self] in self?.refresh() }
         link.onFail = { [weak self] text in self?.problem = text; self?.refresh() }
         // onFail(nil) arrives with .ready, which also reports the port through onChange.

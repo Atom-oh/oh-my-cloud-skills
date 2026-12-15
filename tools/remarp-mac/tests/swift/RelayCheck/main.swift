@@ -164,6 +164,19 @@ func pure() {
     var withholdAcks = false
     var heldAcks: [(Link, [String: Any])] = []
     func releaseAcks() { for (link, ack) in heldAcks { send(link, ack) }; heldAcks = [] }
+    /// Phones whose data frames the relay admits but delivers only on releaseData: the race in
+    /// server #58 where a revoke or end completes between admitting a frame and sending it.
+    var holdData: Set<String> = []
+    var heldData: [(host: Link?, phone: Link, frame: [String: Any])] = []
+    /// Deliver the held frames to the host socket they were admitted for, then their acks.
+    /// `before` goes out first in the same turn, so both sit in the Mac's socket together.
+    func releaseData(before: [[String: Any]] = []) {
+        let held = heldData
+        heldData = []
+        for frame in before { toHost(frame) }
+        for (hostLink, _, frame) in held { if let hostLink = hostLink { send(hostLink, frame) } }
+        for (_, phone, frame) in held { send(phone, ["op": "ack", "seq": frame["seq"] ?? 0]) }
+    }
     private var links: [ObjectIdentifier: Link] = [:]
 
     init() throws {
@@ -351,6 +364,10 @@ func pure() {
         case "data":
             // The relay names the device from the socket; a phone cannot speak for another.
             guard let device = link.device, phones[device] === link else { return }
+            if holdData.contains(device) {
+                heldData.append((host, link, ["op": "data", "device": device, "seq": object["seq"] ?? 0, "box": object["box"] ?? ""]))
+                return
+            }
             toHost(["op": "data", "device": device, "seq": object["seq"] ?? 0, "box": object["box"] ?? ""])
             // Since server PR #58 (3c60c784): the phone learns that the relay passed its frame on.
             let ack: [String: Any] = ["op": "ack", "seq": object["seq"] ?? 0]
@@ -374,6 +391,9 @@ func pure() {
     /// The gateway restarts: the host's socket drops without a word.
     func dropHost() { host?.connection.cancel(); host = nil }
 }
+
+/// Keep the main thread busy so frames pile up in the Mac's socket instead of being handled.
+func busyMain(_ seconds: TimeInterval) { Thread.sleep(forTimeInterval: seconds) }
 
 // MARK: Fake phone
 
@@ -783,9 +803,83 @@ func pause(_ seconds: TimeInterval) async { try? await Task.sleep(nanoseconds: U
         panel.close()
     }
 
+    // Late commands (server #58 00ec147c): the relay admits a phone's frame, a revoke or end
+    // completes, and the frame and its ack go out afterwards. None of them may run.
+    for key in host.listedDevices.map(\.key) where key != phone.device { host.disconnect(key: key) }
+    check(await until({ host.listedDevices.count == 1 && host.inviteURL != nil }), "only the first phone is left")
+    var racers: [Phone] = []
+    for agent in ["Race A", "Race B", "Race C"] {
+        guard let url = host.inviteURL, let next = Phone(url, port: mock.port) else { check(false, "QR code for \(agent)"); continue }
+        check(await until({ host.listedDevices.contains { $0.key == next.device } }), "\(agent) pairs")
+        next.hello(agent)
+        racers.append(next)
+    }
+    guard racers.count == 3 else { return }
+    let (raceA, raceB, raceC) = (racers[0], racers[1], racers[2])
+    check(await until({ host.connectedDevices.count == 4 }), "four phones connected")
+    let runRace = host.commandsRun, cmdRace = commands.count, unknownRace = host.dropped["unknown", default: 0]
+
+    mock.holdData = [raceA.device]
+    raceA.command("next")
+    check(await until({ mock.heldData.count == 1 }), "the relay admits A's command and holds it")
+    host.disconnect(key: raceA.device)
+    check(await until({ mock.ops("revoke").last?["device"] as? String == raceA.device && raceA.got("revoked") }),
+          "the Mac revokes A and the relay answers revoked")
+    mock.releaseData()
+    check(await until({ host.dropped["unknown", default: 0] == unknownRace + 1 }) && host.commandsRun == runRace
+          && commands.count == cmdRace, "A's valid frame delivered after revoked: refused, nothing runs")
+
+    mock.holdData = [raceB.device]
+    raceB.command("prev")
+    check(await until({ mock.heldData.count == 1 }), "the relay holds B's command")
+    mock.releaseData(before: [["op": "revoked", "device": raceB.device]])
+    check(await until({ host.dropped["unknown", default: 0] == unknownRace + 2 }) && host.commandsRun == runRace
+          && !host.listedDevices.contains { $0.key == raceB.device },
+          "revoked and B's frame queued together: B is forgotten first and its frame runs nothing")
+
+    mock.holdData = [raceC.device]
+    raceC.command("next")
+    check(await until({ mock.heldData.count == 1 }), "the relay holds C's command")
+    mock.releaseData()
+    busyMain(0.3)  // C's frame waits in the Mac's socket; the main thread is busy.
+    host.disconnect(key: raceC.device)
+    check(await until({ host.dropped["unknown", default: 0] == unknownRace + 3 }) && host.commandsRun == runRace,
+          "C revoked here while its frame was already on the way: nothing runs")
+    mock.holdData = []
+
+    phone.command("next")
+    check(await until({ host.commandsRun == runRace + 1 && commands.last == .next }),
+          "the phone that was never revoked still runs its command, once")
+
+    // A socket the Mac abandons: what it had buffered changes nothing.
+    let oldRun = host.commandsRun, oldDrops = host.dropped["old socket", default: 0], connectsBefore = host.connects
+    mock.holdData = [phone.device]
+    phone.command("prev")
+    check(await until({ mock.heldData.count == 1 }), "the relay holds a command for the old socket")
+    mock.releaseData(before: [["op": "ended"]])
+    busyMain(0.3)
+    host.reconnect()
+    check(await until({ host.phase == .ready && host.connects == connectsBefore + 1 }, 5), "the Mac opens a new socket")
+    await pause(0.3)
+    check(host.running && host.commandsRun == oldRun, "ended and a command buffered on the old socket do nothing")
+    check(host.dropped["old socket", default: 0] > oldDrops,
+          "the old socket's buffered frame reached the Mac and was refused (\(host.dropped["old socket", default: 0] - oldDrops))")
+    mock.holdData = []
+    phone.hello()
+    phone.command("next")
+    check(await until({ host.commandsRun == oldRun + 1 }), "on the new socket the phone's next command runs once, seq continuing")
+
     // End.
+    mock.holdData = [phone.device]
+    phone.command("prev")
+    check(await until({ mock.heldData.count == 1 }), "the relay holds a command admitted just before the end")
+    let endRun = host.commandsRun, endCmds = commands.count, afterEnd = host.dropped["after end", default: 0]
     host.stop()
     check(await until({ mock.ops("end").count == 1 && phone.got("ended") }), "turning it off sends end; phones get ended")
+    mock.releaseData()
+    check(await until({ host.dropped["after end", default: 0] > afterEnd }) && host.commandsRun == endRun && commands.count == endCmds,
+          "the command delivered after ended runs nothing")
+    mock.holdData = []
     check(await until({ mock.deletes == [mock.sid] }), "and deletes the relay session")
     check(!host.running && host.listedDevices.isEmpty && host.inviteURL == nil, "keys and devices are forgotten")
     let total = commands.count

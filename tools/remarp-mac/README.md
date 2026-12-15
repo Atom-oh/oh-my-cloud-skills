@@ -257,6 +257,11 @@ local mode above is unchanged.
 - 끊기 revokes the device at the relay and forgets its key here. 리모컨 끄기, closing the panel
   or ending the presentation sends `end`, deletes the relay session and forgets every key. A
   dropped connection is reopened with the same session; the phones keep their keys.
+- A frame the relay admitted before a revoke or end can still arrive after it. Once a device is
+  revoked here, its frames are refused; once the remote is off, nothing that arrives runs; and
+  a socket the Mac has replaced cannot change anything, since every receive and send callback
+  checks the socket's generation. The device and session are checked again right before a
+  command reaches the presenter.
 
 Threat model. The relay sees the session id, device ids, the invite hash, sizes and timing of
 boxes and when phones connect. It cannot read notes, titles or pictures, forge or alter a
@@ -321,7 +326,7 @@ AES-GCM vector, pairing, invite reuse and expiry, the four-device limit, encrypt
 seq refusals, duplicate commands, the relay's acks (five quick taps, a late or lost ack and a
 resend, a phone that reconnects), chunked previews, ping, each error kind (late errors for a
 revoked phone, collisions, refused and busy logins with backoff and its limit, older relays'
-errors), reconnect, revoke and end. It
+errors), late commands after a revoke, an end or a replaced socket, reconnect, revoke and end. It
 saves `phone-relay-panel.png`. The screenshot check shows
 the window on screen for a few seconds. Set `REMARP_EXTRA_DECK` to a real deck to run the
 presenter check on it too. ForeignDeckCheck covers HTML decks not made with Remarp with the pages

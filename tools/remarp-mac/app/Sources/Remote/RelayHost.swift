@@ -219,7 +219,8 @@ import Foundation
         while mine == generation {
             do {
                 let message = try await task.receive()
-                guard mine == generation else { return }
+                // A frame an abandoned socket had buffered: the state it belongs to is gone.
+                guard mine == generation else { count("old socket"); return }
                 lastHeard = uptime
                 if case .string(let text) = message { handle(text) } else { count("invalid") }
             } catch {
@@ -270,6 +271,10 @@ import Foundation
         if uptime - lastPing >= config.ping { lastPing = uptime; send(["op": "ping"]) }
         if let invite = pending, now.timeIntervalSince(invite.made) >= config.inviteRenew { makeInvite() }
     }
+
+    /// Drop the socket and open a new one for the same session, as after a lost connection.
+    /// Anything the old socket still delivers is ignored.
+    func reconnect() { lost() }
 
     /// Turn the relay off: the relay is told to end, phones get `ended`, keys are forgotten.
     func stop() {
@@ -332,7 +337,10 @@ import Foundation
     func handle(_ text: String) {
         guard let object = RelayProtocol.object(text), let op = object["op"] as? String else { count("invalid"); return }
         guard running else {
+            // Turned off: frames still arriving before the socket closes (a command the relay
+            // admitted before the end, its data delivered late) do nothing.
             if op == "ended" { closeSocket() }
+            count("after end")
             return
         }
         let device = object["device"] as? String
@@ -505,6 +513,9 @@ import Foundation
                 break
             case .command(let command, let id)?:
                 guard peer.inbox.firstTime(id) else { count("duplicate"); return }
+                // The card and onChange above call out; check again that the session is still on
+                // and this phone still holds its place before the command reaches the presenter.
+                guard running, peers[device] === peer else { count("unknown"); return }
                 commandsRun += 1
                 onCommand?(command)
             case nil:
