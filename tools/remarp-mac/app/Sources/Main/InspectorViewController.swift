@@ -150,9 +150,13 @@ import AppKit
     }
 
     /// One field per text node. Only the text changes; the markup around it stays as written.
-    private func fillTexts(_ buffer: EditBuffer) {
+    private func clearTexts() {
         textList.arrangedSubviews.forEach { $0.removeFromSuperview() }
         textFields = []
+    }
+
+    private func fillTexts(_ buffer: EditBuffer) {
+        clearTexts()
         if buffer.textNodes.isEmpty {
             textList.addArrangedSubview(NSTextField(wrappingLabelWithString: "이 슬라이드에는 편집할 텍스트가 없습니다."))
         }
@@ -227,7 +231,12 @@ import AppKit
         show(page: page)
         sourceCaption.stringValue = page ? "슬라이드 텍스트 (⌥↩ 줄바꿈)" : "슬라이드 원본"
         notesCaption.stringValue = page ? "발표자 노트 (노트 창에서 고치면 이 Mac에만 저장)" : "발표자 노트"
-        if page { fillTexts(buffer) }
+        if page {
+            fillTexts(buffer)
+        } else {
+            // No fields of an earlier page deck linger behind the source.
+            clearTexts()
+        }
         sizeField.stringValue = buffer.size
         scope.selectItem(at: buffer.allSlides ? 1 : 0)
         self.editable = editable

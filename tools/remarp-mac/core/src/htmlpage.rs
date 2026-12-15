@@ -325,21 +325,6 @@ pub fn texts(layout: &Layout, nodes: &[Node]) -> Vec<Value> {
     }).collect())).collect()
 }
 
-/// The line ending a node uses: its own breaks, else the end of its line (or the line before).
-fn eol(page: &str, start: usize, end: usize) -> &'static str {
-    let bytes = page.as_bytes();
-    let crlf_at = |n: usize| n > 0 && bytes[n - 1] == b'\r';
-    if let Some(n) = bytes[start..end].iter().position(|&b| b == b'\n') {
-        return if crlf_at(start + n) { "\r\n" } else { "\n" };
-    }
-    let around = bytes[end..].iter().position(|&b| b == b'\n').map(|n| end + n)
-        .or_else(|| bytes[..start].iter().rposition(|&b| b == b'\n'));
-    match around {
-        Some(n) if crlf_at(n) => "\r\n",
-        _ => "\n",
-    }
-}
-
 /// Replace text rows of slide `index` (`{"node": row, "text", "was"}`, `node` counting the
 /// slide's rows). Each edit must still match the node's current text, the row must be
 /// editable, and the page must keep the same static nodes, every other one byte for byte.
@@ -370,7 +355,7 @@ pub fn apply(page: &str, layout: &Layout, index: usize, edits: &[Value]) -> Resu
             return Err("텍스트에 NUL 문자를 넣을 수 없습니다.".into());
         }
         let new = new.replace("\r\n", "\n").replace('\r', "\n");
-        let new = if eol(page, target.start, target.end) == "\r\n" { new.replace('\n', "\r\n") } else { new };
+        let new = if htmledit::eol(page, target.start, target.end) == "\r\n" { new.replace('\n', "\r\n") } else { new };
         if &new != current {
             changes.insert(node, new);
         }

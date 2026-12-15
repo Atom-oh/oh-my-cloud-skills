@@ -5,6 +5,11 @@
 import AppKit
 
 var failures = 0
+/// The fixture the locked-original check locks; unlocked at exit however the harness ends.
+var lockedFixture: String?
+func unlockFixture() {
+    if let path = lockedFixture { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: path) }
+}
 func check(_ ok: Bool, _ what: String) {
     print(ok ? "ok  " : "FAIL", what)
     if !ok { failures += 1 }
@@ -16,7 +21,16 @@ MainActor.assumeIsolated {
     NoteOverrides.store = UserDefaults(suiteName: "remarp.page-edit-check.\(UUID().uuidString)")!
     var asked: [String] = []
     var answers: [String: Bool] = [:]
-    Dialogs.answer = { title in asked.append(title); return answers[title] ?? false }
+    // Set to run a second click while the confirmation is up, as a modal alert's run loop allows.
+    var clickDuringConfirmation: (() -> Void)?
+    Dialogs.answer = { title in
+        asked.append(title)
+        if title == "원본 HTML에 쓰기", let click = clickDuringConfirmation {
+            clickDuringConfirmation = nil
+            click()
+        }
+        return answers[title] ?? false
+    }
     let main = MainWindowController()
     let opener = ImportController(main: main)
     let html = URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent("deck.html")
@@ -97,6 +111,41 @@ MainActor.assumeIsolated {
         check(asked.contains("원본 HTML에 쓰지 못했습니다") && asked.last == "다른 이름으로 저장했습니다", "the user is offered another name")
         check(((try? String(contentsOf: copy, encoding: .utf8)) ?? "").contains("Saved elsewhere"), "the copy holds the edited page")
 
+        // A locked original (uchg) is neither unlocked nor replaced; saving elsewhere is offered.
+        func flags(_ value: String) {
+            let task = Process()
+            task.executableURL = URL(fileURLWithPath: "/usr/bin/chflags")
+            task.arguments = [value, html.path]
+            try? task.run(); task.waitUntilExit()
+        }
+        flags("uchg")
+        // Unlocked again even if the harness stops early (a failed guard or its timeout).
+        lockedFixture = html.path
+        atexit { unlockFixture() }
+        asked.removeAll()
+        await main.writeOrigin()
+        let stillLocked = ((try? FileManager.default.attributesOfItem(atPath: html.path))?[.immutable] as? Bool) == true
+        flags("nouchg")
+        check(file() == locked && stillLocked, "a locked original stays as it was, still locked")
+        check(asked.contains("원본 HTML에 쓰지 못했습니다") && asked.last == "다른 이름으로 저장했습니다", "a locked original offers another name")
+
+        // Two clicks in a row ask once and write once.
+        type(3, "Clicked twice")
+        check(await main.saveIfNeeded(), "an edit to write twice saves")
+        asked.removeAll()
+        var secondDone = false
+        clickDuringConfirmation = {
+            // The second click runs as a main-actor task while this answer is pending, as it would
+            // under a modal alert's run loop: spinning the run loop lets the main queue run it.
+            Task { @MainActor in await main.writeOrigin(); secondDone = true }
+            let until = Date().addingTimeInterval(5)
+            while !secondDone && Date() < until { RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
+        }
+        await main.writeOrigin()
+        check(secondDone, "the second click returned while the first was asking")
+        check(asked.filter { $0 == "원본 HTML에 쓰기" }.count == 1 && asked.filter { $0 == "원본 HTML에 썼습니다" }.count == 1
+              && file().contains("Clicked twice"), "a double click asks once and writes once \(asked)")
+
         // A working copy made before page editing (no kind, presenting only) opens editable in place,
         // with the note kept on this Mac; its original is written back first so they match.
         answers["원본 HTML이 바뀌었습니다"] = true
@@ -145,6 +194,7 @@ MainActor.assumeIsolated {
             main.inspector.load(EditBuffer(deck: markdown, index: 0), editable: true)
             check(abs(editorRatio(main) - 1.6) < 0.05 && main.inspector.narrowRows.isEmpty,
                   "after a page, a Markdown slide shows the source and every row at full size \(main.inspector.narrowRows)")
+            check(main.inspector.textFields.isEmpty, "the page deck's text fields are cleared for a Markdown deck")
         }
         print(failures == 0 ? "PASS" : "FAILED \(failures)")
         exit(failures == 0 ? 0 : 1)
