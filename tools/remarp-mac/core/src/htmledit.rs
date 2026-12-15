@@ -135,8 +135,10 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
             tokens.push(Token { kind: Kind::Opaque, start: i, end });
             i = end;
             text_start = i;
-        } else if (tainted || !context.is_empty()
-            && (uncertain || !context.last().is_some_and(|c| CDATA_PARENTS.contains(&c.as_str()))))
+        } else if tainted && bytes[i..].starts_with(b"<![CDATA[") {
+            return Err("앞에서 SVG나 MathML 요소 여럿을 한 번에 닫는 태그가 있어, 그 뒤의 CDATA 구간은 브라우저가 어떻게 읽을지 확실하지 않아 앱에서 읽지 않습니다.".into());
+        } else if !context.is_empty()
+            && (uncertain || !context.last().is_some_and(|c| CDATA_PARENTS.contains(&c.as_str())))
             && bytes[i..].starts_with(b"<![CDATA[") {
             return Err("SVG나 MathML 안의 이 CDATA 구간은 브라우저가 어떻게 읽을지 확실하지 않아 앱에서 읽지 않습니다.".into());
         } else if !context.is_empty() && bytes[i..].starts_with(b"<![CDATA[") {
@@ -508,20 +510,21 @@ mod tests {
         // In HTML content, after </svg>, it ends at the first `>` as in a browser.
         let page = r#"<div class="slide" data-remarp-id="s0"><p>a<svg></svg><![CDATA[x > y]]></p></div>"#;
         assert_eq!(texts(page), ["a", "y]]>"]);
-        // Where a browser's reading is uncertain a CDATA is refused: under <foreignObject>, after a
-        // breakout tag such as <p> in <svg>, and in mismatched foreign nesting.
+        // Where a browser's reading is uncertain a CDATA is refused: under <foreignObject> and other
+        // integration points, and after a breakout tag such as <p> in <svg>.
         let refused = "SVG나 MathML 안의 이 CDATA 구간은 브라우저가 어떻게 읽을지 확실하지 않아 앱에서 읽지 않습니다.";
         for inner in ["<foreignObject><div><![CDATA[x > y]]></div></foreignObject>", "<p>c</p><![CDATA[x > y]]>",
-                      "<g><text></g><![CDATA[x > y]]>", "<foreignObject><![CDATA[x > y]]></foreignObject>",
+                      "<foreignObject><![CDATA[x > y]]></foreignObject>",
                       "<desc><abbr><![CDATA[x > y]]></abbr></desc>", "<math><mtext><![CDATA[x > y]]></mtext></math>"] {
             let page = format!(r#"<div class="slide" data-remarp-id="s0"><p>a<svg>{inner}</svg>b</p></div>"#);
             assert_eq!(analyze(&page).unwrap_err(), refused, "{inner}");
         }
         // An end tag closing several foreign elements at once (a browser may close them, or ignore
         // it when an HTML element is open) leaves any later CDATA in the page refused.
-        for page in [r#"<div class="slide" data-remarp-id="s0"><p>a<svg><math></svg><![CDATA[x > y]]></p></div>"#,
+        for page in [r#"<div class="slide" data-remarp-id="s0"><p>a<svg><g><text></g><![CDATA[x > y]]></svg></p></div>"#,
+                     r#"<div class="slide" data-remarp-id="s0"><p>a<svg><math></svg><![CDATA[x > y]]></p></div>"#,
                      r#"<div class="slide" data-remarp-id="s0"><p>a<svg><foreignObject><div></svg></div><![CDATA[x > y]]></p></div>"#] {
-            assert_eq!(analyze(page).unwrap_err(), refused, "{page}");
+            assert!(analyze(page).unwrap_err().starts_with("앞에서 SVG나 MathML 요소 여럿을 한 번에 닫는 태그가 있어"), "{page}");
         }
         // After the foreign element closes, HTML rules apply again.
         let page = r#"<div class="slide" data-remarp-id="s0"><p>a<svg><p>c</p></svg><![CDATA[x > y]]></p></div>"#;

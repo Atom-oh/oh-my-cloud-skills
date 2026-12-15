@@ -315,8 +315,8 @@ fn backups_keep_the_newest_writes_only() {
 fn an_edit_in_a_mixed_eol_page_follows_each_nodes_own_line_ending() {
     let lib = library("page-mixed-eol");
     let html = fixture("page-mixed-eol");
-    // Slide 1 with LF line endings; slide 2 and everything after it keep CRLF.
-    let page = read(&html);
+    // Built from an all-CRLF copy, whatever the fixture's own line endings: slide 1 LF, the rest CRLF.
+    let page = read(&html).replace("\r\n", "\n").replace('\n', "\r\n");
     let (head, rest) = page.split_at(page.find("<div class=\"slide active\"").unwrap());
     let (first, second) = rest.split_at(rest.find("<div class=\"slide\" data-remarp-id=\"s1\"").unwrap());
     let mixed = format!("{head}{}{second}", first.replace("\r\n", "\n"));
