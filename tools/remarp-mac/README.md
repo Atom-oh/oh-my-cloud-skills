@@ -265,12 +265,13 @@ GeneralHTMLCheck opens the pages in `tests/fixtures/general/` (a scrolling page,
 block is shorter than the screen, sections that fit on one screen, scroll-snap sections, a deck
 driven by its own script, relative CSS, JS and images, canvas and CSS animation, and script-built
 text), edits one text in each through the inspector and writes it back. It compares the slide in
-WebKit before and after outside the edited element, checks that only the node's bytes changed,
-that the page's other files and the backup match the original, and that the page's own scripts and
-animations still run. PenCheck runs from a test bundle (`dev.remarp.check.pen`) and sends mouse
-events to its own windows only: ink alignment after a resize, a screen swap and slide moves, on a
-scrolling page, the eraser and clear, and clicks reaching the page with the pen off. Set
-`REMARP_EVIDENCE` to a folder to keep their snapshots and measurements.
+WebKit before and after outside the edited element (and a clock the page ticks itself), checks
+that only the node's bytes changed, that the page's other files and the backup match the original,
+and that the page's own scripts and animations still run. PenCheck runs from a test bundle
+(`dev.remarp.check.pen`) and sends mouse events to its own windows only: ink alignment after a
+resize, a screen swap and slide moves, on a scrolling page, the eraser and clear, and clicks
+reaching the page with the pen off. Set `REMARP_EVIDENCE` to a folder to keep their snapshots and
+measurements.
 
 ## Platform sign-in
 

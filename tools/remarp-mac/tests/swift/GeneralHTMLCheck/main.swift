@@ -16,6 +16,9 @@ struct Case {
     var name: String, file: String, old: String, new: String
     /// Run on the reopened page (an async function body); must return true.
     var alive = ""
+    /// Elements whose own script changes them all the time (a clock), left out of the pixel
+    /// comparison as the edited element is.
+    var moving: [String] = []
 }
 
 let cases = [
@@ -46,7 +49,8 @@ let cases = [
          return a > 0 && a !== b && getComputedStyle(document.querySelector('.pulse')).animationName === 'pulse';
          """),
     Case(name: "dynamic-dom", file: "dynamic.html", old: "이 문장은 파일에 그대로 있습니다.", new: "이 문장은 앱에서 고쳤습니다.",
-         alive: "return document.querySelectorAll('#incidents li').length === 2 && /\\d/.test(document.querySelector('.clock').textContent)"),
+         alive: "return document.querySelectorAll('#incidents li').length === 2 && /\\d/.test(document.querySelector('.clock').textContent)",
+         moving: [".clock"]),
 ]
 
 /// RGBA pixels of a snapshot, for comparison.
@@ -68,17 +72,20 @@ func pixels(_ image: NSImage) -> (Int, Int, [UInt8])? {
 }
 
 /// Pixels that differ, all and outside `skip` (in 0..1 of the image, top-left origin).
-func diff(_ a: NSImage, _ b: NSImage, skip: CGRect?) -> (all: Int, outside: Int, total: Int)? {
+func diff(_ a: NSImage, _ b: NSImage, skip: CGRect?, also: [CGRect] = []) -> (all: Int, outside: Int, total: Int)? {
     guard let (w, h, p) = pixels(a), let (w2, h2, q) = pixels(b), w == w2, h == h2 else { return nil }
     var all = 0, outside = 0
-    let box = skip.map { CGRect(x: $0.minX * CGFloat(w), y: $0.minY * CGFloat(h), width: $0.width * CGFloat(w), height: $0.height * CGFloat(h)) }
+    let scale = { (r: CGRect) in CGRect(x: r.minX * CGFloat(w), y: r.minY * CGFloat(h), width: r.width * CGFloat(w), height: r.height * CGFloat(h)) }
+    let box = skip.map(scale), moving = also.map(scale)
     for y in 0..<h {
         for x in 0..<w {
             let i = (y * w + x) * 4
             if abs(Int(p[i]) - Int(q[i])) > 24 || abs(Int(p[i + 1]) - Int(q[i + 1])) > 24 || abs(Int(p[i + 2]) - Int(q[i + 2])) > 24 {
                 all += 1
                 // A bitmap context's first row is the image's top row.
-                if !(box?.contains(CGPoint(x: CGFloat(x), y: CGFloat(y))) ?? false) { outside += 1 }
+                let p = CGPoint(x: CGFloat(x), y: CGFloat(y))
+                if moving.contains(where: { $0.contains(p) }) { all -= 1; continue }
+                if !(box?.contains(p) ?? false) { outside += 1 }
             }
         }
     }
@@ -134,6 +141,15 @@ MainActor.assumeIsolated {
         // A frozen bitmap copy: the snapshot's own backing can be redrawn later.
         return (try? await main.stage.deckView.takeSnapshot(configuration: config))
             .flatMap { $0.tiffRepresentation }.flatMap { NSImage(data: $0) }
+    }
+    /// Where the elements matching `selector` are, in 0..1 of the view, grown by a few pixels.
+    @MainActor func boxes(_ selector: String) async -> [CGRect] {
+        let js = """
+        return [...document.querySelectorAll(selector)].map(e => { const r = e.getBoundingClientRect();
+          return [ (r.left - 8) / innerWidth, (r.top - 8) / innerHeight, (r.width + 16) / innerWidth, (r.height + 16) / innerHeight ]; });
+        """
+        let v = (try? await main.stage.deckView.callAsyncJavaScript(js, arguments: ["selector": selector], in: nil, contentWorld: .page)) as? [[Double]] ?? []
+        return v.filter { $0.count == 4 }.map { CGRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3]) }
     }
     /// Where the element holding `text` is, in 0..1 of the view, grown by a few pixels.
     @MainActor func box(of text: String) async -> CGRect? {
@@ -211,6 +227,9 @@ MainActor.assumeIsolated {
                   "\(c.name): the written file reopens with the edit, still editable")
             let shotAfter = await snapshot(slide: index)
             let skip = await box(of: c.new)
+            var moving: [CGRect] = []
+            for selector in c.moving { moving += await boxes(selector) }
+            check(moving.count >= c.moving.count, "\(c.name): the moving elements are found")
             check(skip != nil, "\(c.name): the edited element is found on the slide")
             if !c.alive.isEmpty {
                 var ok: Bool?
@@ -225,11 +244,12 @@ MainActor.assumeIsolated {
                                       "editableRows": deck.slides.flatMap(\.texts).filter(\.editable).count,
                                       "readOnlyRows": readOnly.count, "readOnlyReasons": Array(Set(readOnly.map(\.reason))).sorted()]
             if let s0 = shotBefore, let s1 = shotAfter, let n = shotNoise,
-               let edit = diff(s0, s1, skip: skip), let noise = diff(s0, n, skip: skip) {
+               let edit = diff(s0, s1, skip: skip, also: moving), let noise = diff(s0, n, skip: skip, also: moving) {
                 entry["pixels"] = edit.total
                 entry["changedPixels"] = edit.all
                 entry["changedOutsideEdit"] = edit.outside
                 entry["noiseOutsideEdit"] = noise.outside
+                entry["leftOut"] = c.moving
                 check(edit.all > 0, "\(c.name): the edited text renders differently (\(edit.all) px)")
                 // Outside the edited element the slide renders as before, within its own animation noise.
                 let allowed = max(noise.outside * 3, edit.total / 2000)
