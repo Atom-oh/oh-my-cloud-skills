@@ -101,7 +101,7 @@ enum URLInspector {
         if remote > 0 { result.info.append("다른 사이트의 리소스 \(remote)개(글꼴 등)는 확인하지 않았습니다.") }
         result.info.append("발표하는 동안 인터넷 연결이 필요합니다.")
         result.deck = Deck(remote: final, title: title(of: text) ?? final.lastPathComponent,
-                           pageHash: sha256Hex(data), slides: slides)
+                           pageHash: sha256Hex(data), slides: slides, remarp: page["remarp"] as? Bool == true && page["v1"] as? Bool != true)
         return result
     }
 

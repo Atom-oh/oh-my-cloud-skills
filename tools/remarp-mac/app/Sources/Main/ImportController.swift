@@ -82,6 +82,7 @@ import AppKit
     func open(_ url: URL) async {
         guard isIdle else { return }
         var notice: String?
+        var openedEditable = false
         await reserving {
             do {
                 let deck: Deck
@@ -92,11 +93,12 @@ import AppKit
                 }
                 await display(deck)
                 notice = deck.notice
+                openedEditable = deck.editable
             } catch {
                 Dialogs.alert("가져오지 못했습니다", error.localizedDescription, style: .warning)
             }
         }
-        if let notice = notice { Dialogs.alert("발표 전용으로 열었습니다", notice) }
+        if let notice = notice { Dialogs.alert(openedEditable ? "가져오기 안내" : "발표 전용으로 열었습니다", notice) }
     }
 
     /// Read the deck again from where it came from and reopen it at the current slide: the
@@ -193,12 +195,26 @@ import AppKit
     }
 
     func rebuild() async {
-        guard isIdle, let deck = main.deck, !deck.editable, main.stage.isReady,
+        // A Remarp page keeps its markup only as HTML: plain text would lose layout, nested tags,
+        // scripts and animations. It is edited in place instead (or presented as built).
+        guard isIdle, let deck = main.deck else { return }
+        if deck.isRemarpHTML {
+            await refuseDraft(deck)
+            return
+        }
+        guard !deck.editable, main.stage.isReady,
               Dialogs.alert("편집 가능한 초안으로 변환", "텍스트와 이미지를 새 작업본에 복사합니다. 원본 레이아웃과 애니메이션은 달라질 수 있습니다.",
                             ok: "변환", cancel: "취소"), await main.saveBeforeLeaving(),
               isIdle, main.deck == deck else { return }
+        var refused = false
         await reserving {
             do {
+                // Any page Remarp built (a working copy whose kind is not recorded included) keeps its
+                // markup only as HTML.
+                if try await main.stage.deckView.evaluateJavaScript("document.querySelector('meta[name=\"generator\"][content=\"remarp\"]') !== null") as? Bool == true {
+                    refused = true
+                    return
+                }
                 let result = try await main.stage.deckView.evaluateJavaScript("window.__remarpPages()")
                 guard let rows = result as? [[String: Any]], rows.count == deck.slides.count, rows.count <= 500 else {
                     throw CoreError.failed("슬라이드 내용을 확인할 수 없습니다.")
@@ -227,6 +243,26 @@ import AppKit
             } catch {
                 Dialogs.alert("변환하지 못했습니다", error.localizedDescription, style: .warning)
             }
+        }
+        // Outside the reservation, so its reload can run; awaited, so rebuild() returns after it.
+        if refused { await refuseDraft(deck) }
+    }
+
+    /// Say why a Remarp deck is not converted to a draft, and offer the way to edit it: the
+    /// inspector for a page deck, reading the original again for a copy presented as built.
+    private func refuseDraft(_ deck: Deck) async {
+        let lost = "텍스트로 다시 만들면 레이아웃, 중첩 태그, 스크립트, 애니메이션이 사라지므로 Remarp가 만든 HTML은 초안으로 바꾸지 않습니다."
+        let title = "Remarp가 만든 HTML은 초안으로 바꾸지 않습니다"
+        if deck.isPage {
+            Dialogs.alert(title, "이 HTML은 원본 그대로 편집할 수 있습니다. 편집 패널(⌥⌘I)에서 텍스트를 고치고 저장한 다음 원본 HTML에 쓰기를 누르세요. 서식, 스크립트, 노트는 그대로 둡니다.")
+        } else if deck.remote != nil {
+            Dialogs.alert(title, lost + " 웹 주소로 연 덱은 편집할 수 없습니다. 편집하려면 HTML 파일을 가져오세요.")
+        } else {
+            let why = deck.reason.isEmpty ? "" : "\n\n발표 전용인 이유: " + deck.reason
+            let canReload = !deck.origin.isEmpty
+            let again = Dialogs.alert(title, lost + why + (canReload ? "\n\n원본 HTML을 다시 읽으면 그대로 편집할 수 있는지 다시 확인합니다. 이 Mac에 저장한 노트 편집은 유지됩니다." : "\n\n원본 HTML 파일을 다시 가져오세요."),
+                                      ok: canReload ? "원본에서 새로고침" : "확인", cancel: canReload ? "닫기" : nil)
+            if canReload && again { await reload() }
         }
     }
 

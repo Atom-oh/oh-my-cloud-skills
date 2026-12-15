@@ -2,6 +2,7 @@
 //! a generation `<gen>/` holds `data.json` (private sources, assets, sizes and the editor map)
 //! and `public/` (the audience bundle). Generations are immutable; one previous generation is
 //! kept, and older ones are removed only when no presentation holds a read lease on them.
+use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
 use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
@@ -13,10 +14,17 @@ use sha2::{Digest, Sha256};
 
 use crate::build::{self, encode, Files, Scratch, COMPILE_TIMEOUT};
 use crate::htmldeck;
+use crate::filemeta;
+use crate::htmledit;
 use crate::python;
 
 pub const STALE: &str = "작업본이 변경되었습니다. 다시 열어 확인하세요.";
 pub const READ_ONLY: &str = "발표 전용 덱입니다. 원본을 가져오면 편집할 수 있습니다.";
+/// The original HTML changed since it was imported or last written; the app asks before replacing it.
+pub const ORIGIN_CHANGED: &str = "원본 HTML이 가져온 뒤 다른 곳에서 바뀌었습니다.";
+/// The original's ACL or extended attributes could not be kept on a replacement, so it was not
+/// replaced; the app offers to save the page under another name instead.
+pub const ORIGIN_METADATA: &str = "원본 HTML의 파일 속성(ACL, 확장 속성)을 보존할 수 없어 원본에 쓰지 않았습니다.";
 pub const NO_ORIGIN: &str = "원본 위치가 기록되지 않은 작업본입니다. 원본 파일을 다시 가져오세요.";
 
 pub struct Library {
@@ -40,6 +48,10 @@ fn write_json(path: &Path, value: &Value) -> Result<(), String> {
 
 fn is_generation(name: &str) -> bool {
     name.len() == 32 && name.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn digest(files: &Files) -> String {
@@ -224,6 +236,13 @@ impl Library {
         meta["title"] = json!(title);
         meta["origin"] = json!(origin.to_string_lossy());
         meta["edited"] = json!(false);
+        // Each import path records its own kind (and a page its base hash): a reload that falls
+        // back from a page to its source must not keep the page's.
+        if let Some(fields) = meta.as_object_mut() {
+            fields.remove("kind");
+            fields.remove("base");
+            fields.remove("reason");
+        }
         Ok((folder, meta, fresh))
     }
 
@@ -266,7 +285,111 @@ impl Library {
         self.commit_generation(folder, meta, &files, Some(private), parsed["slides"].clone())
     }
 
-    /// A built deck: edit through its source when found next to it, else present it as built.
+    /// A built Remarp page edited in place: the audience bundle is the page with the offline
+    /// policy, and each slide row carries its text nodes.
+    fn commit_page(&self, folder: &Path, mut meta: Value, source: &Path, page: &str) -> Result<Value, String> {
+        let analyzed = htmledit::analyze(page)?;
+        let files = htmldeck::page_package(source, page)?;
+        let mut rows = htmldeck::html_slides(page)?;
+        for (row, texts) in rows.as_array_mut().ok_or("슬라이드를 확인하세요.")?.iter_mut().zip(htmledit::texts(&analyzed)) {
+            row["texts"] = texts;
+        }
+        meta["kind"] = json!("page");
+        self.commit_generation(folder, meta, &files, Some(json!({"page": page, "sizes": {}})), rows)
+    }
+
+    /// Write the edited page back to the HTML file it came from. The file must still be the one
+    /// imported (or last written), unless `force` says the user chose to replace a changed file.
+    /// The current file is copied into the working copy's `backups/` first, and the new page
+    /// replaces it atomically (a temporary file in the same folder, then a rename).
+    pub fn write_origin(&self, request: &Value) -> Result<Value, String> {
+        let folder = self.folder(request["id"].as_str().unwrap_or(""))?;
+        if !folder.join("head.json").is_file() {
+            return Err("작업본을 찾을 수 없습니다.".into());
+        }
+        let _lock = Lock::exclusive(&folder.join("lock"))?;
+        let mut meta = read_json(&folder.join("head.json"))?;
+        let generation = meta["gen"].as_str().unwrap_or("").to_string();
+        if request["generation"].as_str() != Some(generation.as_str()) {
+            return Err(STALE.into());
+        }
+        let data = read_json(&folder.join(&generation).join("data.json"))?;
+        let page = data["private"]["page"].as_str().ok_or("원본 HTML에 쓸 수 있는 덱이 아닙니다.")?.to_string();
+        let origin = PathBuf::from(meta["origin"].as_str().filter(|o| !o.is_empty()).ok_or(NO_ORIGIN)?);
+        let base = meta["base"].as_str().ok_or("이 작업본에는 원본 HTML의 기준 내용이 기록되지 않았습니다. 원본에서 새로고침한 다음 다시 시도하세요.")?.to_string();
+        let current = fs::read(&origin).map_err(|_| format!("원본 HTML을 찾을 수 없습니다: {}", origin.display()))?;
+        // A file that already holds the page (written here, or changed elsewhere to the same
+        // text) needs nothing; any other change since the base asks first.
+        if current != page.as_bytes() && sha256_hex(&current) != base && request["force"].as_bool() != Some(true) {
+            return Err(ORIGIN_CHANGED.into());
+        }
+        if current == page.as_bytes() {
+            meta["base"] = json!(sha256_hex(&current));
+            meta["edited"] = json!(false);
+            write_json(&folder.join("head.json"), &meta)?;
+            return Ok(json!({"written": false, "backup": null, "deck": self.view(&folder)?}));
+        }
+        let name = origin.file_name().ok_or("원본 파일 이름을 확인하세요.")?.to_string_lossy().into_owned();
+        let backups = folder.join("backups");
+        fs::create_dir_all(&backups).map_err(io)?;
+        let mut stamp = std::time::SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis());
+        // Two writes in the same millisecond keep two backups.
+        while backups.join(format!("{stamp}-{name}")).exists() {
+            stamp += 1;
+        }
+        let backup = backups.join(format!("{stamp}-{name}"));
+        fs::write(&backup, &current).map_err(io)?;
+        let replaced = replace_file(&origin, page.as_bytes(), &current, filemeta::copy)
+            .map_err(|e| {
+                if e != ORIGIN_CHANGED {
+                    return format!("{e}\n이전 파일의 백업: {}", backup.display());
+                }
+                // Changed elsewhere just now: this backup no longer holds what the file had.
+                let _ = fs::remove_file(&backup);
+                e
+            })?;
+        meta["base"] = json!(sha256_hex(page.as_bytes()));
+        meta["edited"] = json!(false);
+        write_json(&folder.join("head.json"), &meta)?;
+        prune_backups(&backups, &name);
+        Ok(json!({"written": true, "backup": backup.to_string_lossy(), "system_attributes": replaced.system_attributes,
+                  "warning": replaced.unverified, "deck": self.view(&folder)?}))
+    }
+
+    /// Save the working copy's page as a new file (`path`), leaving the original HTML alone: the
+    /// way out when the original cannot be replaced with its metadata kept.
+    pub fn write_copy(&self, request: &Value) -> Result<Value, String> {
+        let folder = self.folder(request["id"].as_str().unwrap_or(""))?;
+        let _lock = Lock::exclusive(&folder.join("lock"))?;
+        let meta = read_json(&folder.join("head.json"))?;
+        let generation = meta["gen"].as_str().unwrap_or("").to_string();
+        if request["generation"].as_str() != Some(generation.as_str()) {
+            return Err(STALE.into());
+        }
+        let data = read_json(&folder.join(&generation).join("data.json"))?;
+        let page = data["private"]["page"].as_str().ok_or("원본 HTML에 쓸 수 있는 덱이 아닙니다.")?;
+        let target = PathBuf::from(request["path"].as_str().filter(|p| p.starts_with('/')).ok_or("저장할 위치를 확인하세요.")?);
+        if meta["origin"].as_str().map_or(false, |o| Path::new(o) == target || fs::canonicalize(&target).ok().as_deref() == Some(Path::new(o))) {
+            return Err("다른 이름으로 저장할 때는 원본 HTML과 다른 파일을 고르세요.".into());
+        }
+        let dir = target.parent().ok_or("폴더를 찾을 수 없습니다.")?;
+        let name = target.file_name().ok_or("파일 이름을 확인하세요.")?.to_string_lossy().into_owned();
+        let temp = dir.join(format!(".{name}.remarp-{}.tmp", uuid::Uuid::new_v4().simple()));
+        let written = (|| -> Result<(), String> {
+            let mut file = OpenOptions::new().write(true).create_new(true).open(&temp).map_err(io)?;
+            std::io::Write::write_all(&mut file, page.as_bytes()).map_err(io)?;
+            file.sync_all().map_err(io)?;
+            fs::rename(&temp, &target).map_err(io)
+        })();
+        if let Err(e) = written {
+            let _ = fs::remove_file(&temp);
+            return Err(format!("저장하지 못했습니다. {e}"));
+        }
+        Ok(json!({"path": target.to_string_lossy()}))
+    }
+
+    /// A built deck: edit the page itself when it can be read safely; else edit through its
+    /// source when found next to it, else present it as built.
     fn import_html(&self, path: &Path, existing: Option<(PathBuf, Value)>) -> Result<Value, String> {
         let text = fs::read_to_string(path).map_err(io)?;
         if htmldeck::is_v1(&text) {
@@ -281,19 +404,50 @@ impl Library {
         if !htmldeck::is_remarp_html(&text) {
             return self.stage_probe(path, &text, existing);
         }
+        // The HTML itself is the original: its text is edited in place, whether or not the
+        // Markdown it was once built from is still around (or still matches it).
+        let reason = match htmledit::analyze(&text) {
+            Ok(_) => {
+                let (folder, mut meta, fresh) = self.target(path, existing.clone())?;
+                meta["base"] = json!(sha256_hex(text.as_bytes()));
+                let source = path.parent().ok_or("폴더를 찾을 수 없습니다.")?;
+                match self.commit_page(&folder, meta, source, &text) {
+                    Ok(mut deck) => {
+                        // Its Markdown, if still beside it, does not follow edits made here.
+                        let name = htmldeck::source_name(&text).unwrap_or_default();
+                        if !name.is_empty() && htmldeck::find_source(path, &name).is_some() {
+                            deck["notice"] = json!(format!("HTML을 원본으로 열었습니다. 옆의 {name}은(는) 여기서 고친 내용을 따라가지 않으므로, {name}으로 다시 빌드하면 HTML에 쓴 수정이 덮어써집니다. Markdown을 편집하려면 {name}을(를) 가져오세요."));
+                        }
+                        return Ok(deck);
+                    }
+                    Err(e) => {
+                        if fresh {
+                            let _ = fs::remove_dir_all(&folder);
+                        }
+                        e
+                    }
+                }
+            }
+            Err(e) => e,
+        };
         let name = htmldeck::source_name(&text).unwrap_or_default();
         let notice = match htmldeck::find_source(path, &name).filter(|_| !name.is_empty()) {
             Some(found) => match self.import_into(&found, existing.clone()) {
-                Ok(deck) => return Ok(deck),
+                Ok(mut deck) => {
+                    deck["notice"] = json!(format!("HTML을 그대로 편집할 수 없어 원본 {name}을(를) 열었습니다. 이유: {reason}"));
+                    return Ok(deck);
+                }
                 // A reload keeps the current generation rather than committing a built-only copy.
                 Err(e) if existing.is_some() => return Err(format!("원본 {name}을(를) 빌드하지 못했습니다. {e}")),
-                Err(e) => format!("원본 {name}을(를) 빌드하지 못해 발표 전용으로 열었습니다. {e}"),
+                Err(e) => format!("HTML을 그대로 편집할 수 없고({reason}) 원본 {name}을(를) 빌드하지 못해 발표 전용으로 열었습니다. {e}"),
             },
-            None => format!("HTML 옆에서 원본({})을 찾지 못해 발표 전용으로 열었습니다. 편집하려면 원본 파일이나 프로젝트 폴더를 가져오세요.",
+            None => format!("HTML을 그대로 편집할 수 없어 발표 전용으로 열었습니다. 이유: {reason} HTML 옆에서 원본({})도 찾지 못했습니다. 원본 HTML은 바뀌지 않았습니다.",
                             if name.is_empty() { "이름 없음" } else { &name }),
         };
         let (files, slides) = htmldeck::static_package(path, &text)?;
-        let (folder, meta, fresh) = self.target(path, existing)?;
+        let (folder, mut meta, fresh) = self.target(path, existing)?;
+        meta["kind"] = json!("remarp-html");
+        meta["reason"] = json!(notice);
         match self.commit_generation(&folder, meta, &files, None, slides) {
             Ok(mut deck) => {
                 deck["notice"] = json!(notice);
@@ -350,6 +504,7 @@ impl Library {
         write_json(&stage.join("data.json"), &json!({"private": null, "slides": rows}))?;
         fs::remove_file(stage.join("pending.json")).map_err(io)?;
         meta["gen"] = json!(generation);
+        meta["kind"] = json!("foreign");
         write_json(&folder.join("head.json"), &meta)?;
         self.prune(&folder, generation, previous.as_deref())?;
         let mut deck = self.view(&folder)?;
@@ -432,6 +587,8 @@ impl Library {
             "entry": folder.join(generation).join("public/index.html").to_string_lossy(),
             "slides": data["slides"], "sizes": private["sizes"].clone(), "editable": !private.is_null(),
             "origin": meta["origin"].as_str().unwrap_or(""), "edited": meta["edited"].as_bool() == Some(true),
+            "kind": meta["kind"].as_str().unwrap_or(""),
+            "reason": meta["reason"].as_str().unwrap_or(""),
         });
         if deck["sizes"].is_null() {
             deck["sizes"] = json!({});
@@ -440,7 +597,61 @@ impl Library {
     }
 
     pub fn open(&self, id: &str) -> Result<Value, String> {
-        self.view(&self.folder(id)?)
+        let folder = self.folder(id)?;
+        self.upgrade_legacy(&folder)?;
+        self.view(&folder)
+    }
+
+    /// A presenting-only copy of a built Remarp HTML made before page editing has no recorded
+    /// kind. When its original is still the page it was made from and can be read safely, it
+    /// becomes a page deck in place (same id; notes kept on this Mac still apply). Otherwise it is
+    /// marked as a Remarp HTML with the reason, so it is never rebuilt from plain text. A copy
+    /// that already has a kind, an editable source or another kind of page is left as it is.
+    fn upgrade_legacy(&self, folder: &Path) -> Result<(), String> {
+        let head = folder.join("head.json");
+        let Ok(meta) = read_json(&head) else { return Ok(()) };
+        if meta.get("kind").is_some() {
+            return Ok(());
+        }
+        let origin = PathBuf::from(meta["origin"].as_str().unwrap_or(""));
+        let html = origin.extension().map_or(false, |e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm"));
+        let Some(generation) = meta["gen"].as_str().map(String::from) else { return Ok(()) };
+        if !html || !read_json(&folder.join(&generation).join("data.json")).map_or(false, |d| d["private"].is_null()) {
+            return Ok(());
+        }
+        let Ok(public) = fs::read_to_string(folder.join(&generation).join("public/index.html")) else { return Ok(()) };
+        if !htmldeck::is_remarp_html(&public) || htmldeck::is_v1(&public) {
+            return Ok(());
+        }
+        let _lock = Lock::exclusive(&folder.join("lock"))?;
+        let mut meta = read_json(&head)?;
+        if meta.get("kind").is_some() || meta["gen"].as_str() != Some(generation.as_str()) {
+            return Ok(());
+        }
+        let page = (|| -> Result<String, String> {
+            let text = fs::read_to_string(&origin).map_err(|_| format!("원본 HTML({})을 찾을 수 없습니다.", origin.display()))?;
+            if build::with_policy(&build::strip_remote_imports(&text)) != public {
+                return Err("이 작업본을 만든 뒤 원본 HTML이 바뀌었습니다.".into());
+            }
+            htmledit::analyze(&text)?;
+            Ok(text)
+        })();
+        // A copy that cannot become a page (its original changed, is gone, or now misses a file it
+        // links) stays presenting-only with the reason, and still opens.
+        let committed = page.and_then(|text| {
+            let mut upgraded = meta.clone();
+            upgraded["base"] = json!(sha256_hex(text.as_bytes()));
+            let source = origin.parent().ok_or("폴더를 찾을 수 없습니다.")?.to_path_buf();
+            self.commit_page(folder, upgraded, &source, &text).map(|_| ())
+        });
+        match committed {
+            Ok(()) => Ok(()),
+            Err(reason) => {
+                meta["kind"] = json!("remarp-html");
+                meta["reason"] = json!(reason);
+                write_json(&head, &meta)
+            }
+        }
     }
 
     pub fn recent(&self) -> Result<Value, String> {
@@ -490,6 +701,14 @@ impl Library {
         let index = request["index"].as_u64().ok_or("슬라이드를 선택하세요.")? as usize;
         let slide = data["slides"].get(index).ok_or("슬라이드를 찾을 수 없습니다.")?;
         let (new_body, new_notes) = (request["body"].as_str().unwrap_or(""), request["notes"].as_str().unwrap_or(""));
+        if let Some(page) = private["page"].as_str() {
+            let edits = request["texts"].as_array().cloned().unwrap_or_default();
+            let edited = htmledit::apply(page, index, &edits)?;
+            if edited == page {
+                return self.view(&folder);
+            }
+            return self.commit_page(&folder, meta, &folder.join(&generation).join("public"), &edited);
+        }
         if private["html"].is_string() {
             let mut notes: Vec<Value> = data["slides"].as_array().unwrap().iter().map(|s| s["notes"].clone()).collect();
             notes[index] = json!(new_notes);
@@ -531,6 +750,85 @@ impl Library {
         update_sizes(&mut private, request, index)?;
         self.compile_generation(&folder, meta, &mut private, None)
     }
+}
+
+/// How many backups of the original a working copy keeps; older ones go after each write.
+pub const BACKUPS_KEPT: usize = 10;
+
+/// Keep the newest `BACKUPS_KEPT` backups of `name` (`<ms>-<name>`, oldest first by name).
+fn prune_backups(backups: &Path, name: &str) {
+    let suffix = format!("-{name}");
+    let mut found: Vec<(u128, PathBuf)> = fs::read_dir(backups).into_iter().flatten().flatten()
+        .filter_map(|e| {
+            let file = e.file_name().to_string_lossy().into_owned();
+            let stamp = file.strip_suffix(&suffix)?.parse::<u128>().ok()?;
+            Some((stamp, e.path()))
+        })
+        .collect();
+    found.sort();
+    let excess = found.len().saturating_sub(BACKUPS_KEPT);
+    for (_, old) in found.into_iter().take(excess) {
+        let _ = fs::remove_file(old);
+    }
+}
+
+/// What [`replace_file`] did once the new content is in place: the attributes the system rewrote on
+/// its own, and why the metadata could not be confirmed after the rename (the file was written).
+#[derive(Debug)]
+pub struct Replaced {
+    pub system_attributes: Vec<String>,
+    pub unverified: Option<String>,
+}
+
+/// Replace `path` with `bytes` atomically while it still holds `expected`, keeping its
+/// permissions, extended attributes (quarantine, Finder tags) and ACL. `copy_meta` copies the
+/// metadata onto the new file, given the attributes the system stamped on it by itself; the copy
+/// is checked before the rename and again after it. When the metadata cannot be kept, nothing is
+/// replaced and the error starts with `ORIGIN_METADATA`; when the file changed since it was read,
+/// the error is `ORIGIN_CHANGED`.
+pub fn replace_file(path: &Path, bytes: &[u8], expected: &[u8],
+                    copy_meta: impl Fn(&Path, &Path, &BTreeSet<String>) -> Result<(), String>) -> Result<Replaced, String> {
+    let refused = |reason: String| format!("{ORIGIN_METADATA} {reason}");
+    let before = filemeta::read(path).map_err(refused)?;
+    let name = path.file_name().ok_or("원본 파일 이름을 확인하세요.")?.to_string_lossy().into_owned();
+    let dir = path.parent().ok_or("폴더를 찾을 수 없습니다.")?;
+    let temp = dir.join(format!(".{name}.remarp-{}.tmp", uuid::Uuid::new_v4().simple()));
+    let mut managed = BTreeSet::new();
+    let mut staged = || -> Result<(), String> {
+        let mut file = OpenOptions::new().write(true).create_new(true).open(&temp).map_err(io)?;
+        std::io::Write::write_all(&mut file, bytes).map_err(io)?;
+        file.sync_all().map_err(io)?;
+        // What the system stamped on the new file by itself is not the owner's metadata.
+        managed = filemeta::read(&temp).map_err(refused)?.xattrs.into_keys().collect();
+        copy_meta(path, &temp, &managed).map_err(refused)?;
+        filemeta::same(&before, &filemeta::read(&temp).map_err(refused)?, &managed).map_err(refused)?;
+        // Last, so a read-only mode cannot stop the attributes from being written.
+        fs::set_permissions(&temp, fs::metadata(path).map_err(io)?.permissions()).map_err(io)
+    };
+    let staged = staged();
+    let discard = |temp: &Path| {
+        // The copy may carry the original's ACL, which can forbid deleting it.
+        let _ = filemeta::clear_acl(temp);
+        let _ = fs::remove_file(temp);
+    };
+    if let Err(e) = staged {
+        discard(&temp);
+        return Err(if e.starts_with(ORIGIN_METADATA) { e } else { format!("원본 HTML에 쓰지 못했습니다. 원본은 바뀌지 않았습니다. {e}") });
+    }
+    // Narrow the window for a change made elsewhere since the conflict check to this rename.
+    if fs::read(path).map_or(true, |now| now != expected) {
+        discard(&temp);
+        return Err(ORIGIN_CHANGED.into());
+    }
+    if let Err(e) = fs::rename(&temp, path) {
+        discard(&temp);
+        return Err(format!("원본 HTML에 쓰지 못했습니다. 원본은 바뀌지 않았습니다. {e}"));
+    }
+    // The file is replaced by now: a failed check afterwards is a warning, not a failed write.
+    Ok(match filemeta::read(path).and_then(|m| filemeta::same(&before, &m, &managed)) {
+        Ok(system_attributes) => Replaced { system_attributes, unverified: None },
+        Err(e) => Replaced { system_attributes: Vec::new(), unverified: Some(format!("원본 HTML에 썼지만 파일 속성을 확인하지 못했습니다. {e}")) },
+    })
 }
 
 fn update_sizes(private: &mut Value, request: &Value, index: usize) -> Result<Value, String> {
