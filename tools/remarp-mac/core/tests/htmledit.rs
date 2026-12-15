@@ -310,3 +310,70 @@ fn backups_keep_the_newest_writes_only() {
     assert!(read(kept.last().unwrap()).contains(&format!(">Hello {} <", BACKUPS_KEPT)));
     assert!(read(&html).contains(&format!(">Hello {} <", BACKUPS_KEPT + 1)));
 }
+
+#[test]
+fn an_edit_in_a_mixed_eol_page_follows_each_nodes_own_line_ending() {
+    let lib = library("page-mixed-eol");
+    let html = fixture("page-mixed-eol");
+    // Slide 1 with LF line endings; slide 2 keeps CRLF and the script after it LF.
+    let page = read(&html);
+    let (head, rest) = page.split_at(page.find("<div class=\"slide active\"").unwrap());
+    let (first, second) = rest.split_at(rest.find("<div class=\"slide\" data-remarp-id=\"s1\"").unwrap());
+    let mixed = format!("{head}{}{second}", first.replace("\r\n", "\n"));
+    fs::write(&html, &mixed).unwrap();
+    let deck = lib.import_path(&html).unwrap();
+    let saved = edit(&lib, &deck, 0, 3, "Hi\nthere").unwrap();
+    let saved = edit(&lib, &saved, 1, 2, "Text\r\ntwo").unwrap();
+    write(&lib, &saved, false).unwrap();
+    let expected = replaced(&replaced(&mixed, ">Hello <", ">Hi\nthere <"), ">Text one<", ">Text\r\ntwo<");
+    assert_eq!(fs::read(&html).unwrap(), expected.as_bytes(), "only the two nodes differ, each with its own line ending");
+}
+
+#[test]
+fn a_cdata_section_is_neither_text_nor_markup_and_keeps_its_bytes() {
+    let lib = library("page-cdata");
+    let html = fixture("page-cdata");
+    let cdata = "<svg><text><![CDATA[a > b <i>not markup</i> c]]></text></svg>";
+    let page = read(&html).replacen("</p>", &format!("</p>{cdata}"), 1);
+    fs::write(&html, &page).unwrap();
+    let plain = lib.import_path(&fixture("page-cdata-plain")).unwrap();
+    let deck = lib.import_path(&html).unwrap();
+    assert_eq!(deck["kind"], "page");
+    assert_eq!(texts(&deck, 0), texts(&plain, 0), "nothing inside the CDATA is offered as text");
+    let saved = edit(&lib, &deck, 0, 3, "Hi").unwrap();
+    write(&lib, &saved, false).unwrap();
+    assert_eq!(fs::read(&html).unwrap(), replaced(&page, ">Hello <", ">Hi <").as_bytes());
+    assert!(read(&html).contains(cdata));
+}
+
+#[test]
+fn write_copy_saves_the_page_elsewhere_and_never_over_the_original() {
+    let lib = library("page-copy");
+    let html = fixture("page-copy");
+    let original = fs::read(&html).unwrap();
+    let deck = lib.import_path(&html).unwrap();
+    let saved = edit(&lib, &deck, 0, 3, "Copied").unwrap();
+    let copy = |path: &Path| lib.write_copy(&json!({"id": saved["id"], "generation": saved["generation"], "path": path.to_str().unwrap()}));
+    // The original itself, under its own path or another spelling of it, is refused.
+    let dir = html.parent().unwrap();
+    for same in [html.clone(), dir.join(".").join("deck.html")] {
+        let err = copy(&same).unwrap_err();
+        assert!(err.contains("원본 HTML과 다른 파일"), "{err}");
+    }
+    assert_eq!(fs::read(&html).unwrap(), original);
+    // A new file holds the page; the original is unchanged.
+    let elsewhere = dir.join("deck-copy.html");
+    copy(&elsewhere).unwrap();
+    assert_eq!(read(&elsewhere), replaced(&String::from_utf8(original.clone()).unwrap(), ">Hello <", ">Copied <"));
+    assert_eq!(fs::read(&html).unwrap(), original);
+    // A failed save (the target is a folder) leaves no temporary file behind.
+    let folder = dir.join("a-folder");
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("keep"), "x").unwrap();
+    assert!(copy(&folder).unwrap_err().starts_with("저장하지 못했습니다"));
+    let stray = dir.read_dir().unwrap().flatten().any(|e| e.file_name().to_string_lossy().ends_with(".tmp"));
+    assert!(!stray, "no temporary file left");
+    // A stale generation is refused.
+    let err = lib.write_copy(&json!({"id": deck["id"], "generation": deck["generation"], "path": dir.join("other.html").to_str().unwrap()})).unwrap_err();
+    assert_eq!(err, STALE);
+}

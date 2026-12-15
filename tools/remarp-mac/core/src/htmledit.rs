@@ -110,6 +110,13 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
             tokens.push(Token { kind: Kind::Opaque, start: i, end });
             i = end;
             text_start = i;
+        } else if bytes[i..].starts_with(b"<![CDATA[") {
+            // CDATA (inline SVG or MathML) runs to `]]>`; a `>` inside it is not its end.
+            flush(&mut tokens, text_start, i);
+            let end = find_ci(bytes, i + 9, b"]]>").ok_or("닫히지 않은 CDATA 구간이 있습니다.")? + 3;
+            tokens.push(Token { kind: Kind::Opaque, start: i, end });
+            i = end;
+            text_start = i;
         } else if next == b'!' || next == b'?' {
             flush(&mut tokens, text_start, i);
             let close = bytes[i..].iter().position(|&b| b == b'>').ok_or("닫히지 않은 HTML 선언이 있습니다.")? + i;
@@ -348,6 +355,22 @@ pub fn texts(slides: &[PageSlide]) -> Vec<Value> {
         .collect()
 }
 
+/// The line ending a node at `start..end` uses: its own breaks, else the end of its line (or of
+/// the line before, at the end of the file), else LF.
+fn eol(page: &str, start: usize, end: usize) -> &'static str {
+    let bytes = page.as_bytes();
+    let crlf_at = |n: usize| n > 0 && bytes[n - 1] == b'\r';
+    if let Some(n) = bytes[start..end].iter().position(|&b| b == b'\n') {
+        return if crlf_at(start + n) { "\r\n" } else { "\n" };
+    }
+    let around = bytes[end..].iter().position(|&b| b == b'\n').map(|n| end + n)
+        .or_else(|| bytes[..start].iter().rposition(|&b| b == b'\n'));
+    match around {
+        Some(n) if crlf_at(n) => "\r\n",
+        _ => "\n",
+    }
+}
+
 /// Replace the text nodes of slide `index` named in `edits` (`{"node", "text", "was"}`). Each
 /// edit must still match the node's current text (`was`), so an edit made against another
 /// version of the page is refused rather than applied to the wrong text.
@@ -371,9 +394,9 @@ pub fn apply(page: &str, index: usize, edits: &[Value]) -> Result<String, String
         if new.contains('\0') {
             return Err("텍스트에 NUL 문자를 넣을 수 없습니다.".into());
         }
-        // Line breaks typed into a CRLF page are written as CRLF, like the rest of the file.
+        // Line breaks typed into a node follow the node's own (or else its line's) line ending.
         let new = new.replace("\r\n", "\n").replace('\r', "\n");
-        let new = if page.contains("\r\n") { new.replace('\n', "\r\n") } else { new };
+        let new = if eol(page, target.start, target.end) == "\r\n" { new.replace('\n', "\r\n") } else { new };
         if &new != current {
             changes.insert(node, new);
         }

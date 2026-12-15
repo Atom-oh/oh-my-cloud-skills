@@ -790,6 +790,10 @@ pub fn replace_file(path: &Path, bytes: &[u8], expected: &[u8],
                     copy_meta: impl Fn(&Path, &Path, &BTreeSet<String>) -> Result<(), String>) -> Result<Replaced, String> {
     let refused = |reason: String| format!("{ORIGIN_METADATA} {reason}");
     let before = filemeta::read(path).map_err(refused)?;
+    let owner = filemeta::owner(path).map_err(refused)?;
+    if let Some(reason) = filemeta::owner_refusal(&owner, filemeta::euid()) {
+        return Err(refused(reason));
+    }
     let name = path.file_name().ok_or("원본 파일 이름을 확인하세요.")?.to_string_lossy().into_owned();
     let dir = path.parent().ok_or("폴더를 찾을 수 없습니다.")?;
     let temp = dir.join(format!(".{name}.remarp-{}.tmp", uuid::Uuid::new_v4().simple()));
@@ -802,6 +806,7 @@ pub fn replace_file(path: &Path, bytes: &[u8], expected: &[u8],
         managed = filemeta::read(&temp).map_err(refused)?.xattrs.into_keys().collect();
         copy_meta(path, &temp, &managed).map_err(refused)?;
         filemeta::same(&before, &filemeta::read(&temp).map_err(refused)?, &managed).map_err(refused)?;
+        filemeta::copy_owner(&owner, &temp).map_err(refused)?;
         // Last, so a read-only mode cannot stop the attributes from being written.
         fs::set_permissions(&temp, fs::metadata(path).map_err(io)?.permissions()).map_err(io)
     };
@@ -825,7 +830,9 @@ pub fn replace_file(path: &Path, bytes: &[u8], expected: &[u8],
         return Err(format!("원본 HTML에 쓰지 못했습니다. 원본은 바뀌지 않았습니다. {e}"));
     }
     // The file is replaced by now: a failed check afterwards is a warning, not a failed write.
-    Ok(match filemeta::read(path).and_then(|m| filemeta::same(&before, &m, &managed)) {
+    let after = filemeta::read(path).and_then(|m| filemeta::same(&before, &m, &managed))
+        .and_then(|rewritten| filemeta::owner(path).and_then(|now| filemeta::same_owner(&owner, &now)).map(|_| rewritten));
+    Ok(match after {
         Ok(system_attributes) => Replaced { system_attributes, unverified: None },
         Err(e) => Replaced { system_attributes: Vec::new(), unverified: Some(format!("원본 HTML에 썼지만 파일 속성을 확인하지 못했습니다. {e}")) },
     })

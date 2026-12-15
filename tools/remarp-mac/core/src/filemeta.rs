@@ -183,3 +183,79 @@ pub fn same(original: &Metadata, copy: &Metadata, managed: &BTreeSet<String>) ->
     }
     Ok(rewritten)
 }
+
+/// The owner, group and BSD flags (`chflags`) of a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Owner {
+    pub uid: u32,
+    pub gid: u32,
+    pub flags: u32,
+}
+
+/// Flags the file system keeps for itself (transparent compression, document tracking): a new file
+/// gets its own, so they are neither copied nor compared.
+const SYSTEM_FLAGS: u32 = libc::UF_COMPRESSED | libc::UF_TRACKED;
+/// Flags that lock a file against change. The app never clears them, so a locked original is not
+/// replaced.
+const LOCK_FLAGS: u32 = libc::UF_IMMUTABLE | libc::UF_APPEND | libc::SF_IMMUTABLE | libc::SF_APPEND;
+
+pub fn owner(path: &Path) -> Result<Owner, String> {
+    use std::os::macos::fs::MetadataExt;
+    let meta = std::fs::symlink_metadata(path).map_err(|e| format!("파일 정보를 읽지 못했습니다: {e}"))?;
+    Ok(Owner { uid: meta.st_uid(), gid: meta.st_gid(), flags: meta.st_flags() })
+}
+
+/// Why `original`'s owner and flags cannot be carried onto a new file made by user `euid`, if
+/// they cannot: another owner (changing it needs administrator rights, which the app never asks
+/// for), a locked file (the app never unlocks it), or a flag only the system can set.
+pub fn owner_refusal(original: &Owner, euid: u32) -> Option<String> {
+    if original.uid != euid {
+        return Some(format!("원본 HTML의 소유자(uid {})가 지금 사용자(uid {euid})와 다릅니다. 소유자를 바꾸려면 관리자 권한이 필요하므로 쓰지 않았습니다.", original.uid));
+    }
+    if original.flags & LOCK_FLAGS != 0 {
+        return Some("원본 HTML이 잠겨 있습니다(변경 불가 또는 추가 전용 플래그). 앱은 잠금을 풀지 않으므로 쓰지 않았습니다.".into());
+    }
+    let system = original.flags & !libc::UF_SETTABLE & !SYSTEM_FLAGS;
+    if system != 0 {
+        return Some(format!("원본 HTML에 시스템만 설정할 수 있는 플래그(0x{system:x})가 있어 보존할 수 없으므로 쓰지 않았습니다."));
+    }
+    None
+}
+
+/// Give `to` the group and user-settable flags of `original` (the owner must already match, see
+/// [`owner_refusal`]), then check that they arrived.
+pub fn copy_owner(original: &Owner, to: &Path) -> Result<(), String> {
+    let p = c_path(to)?;
+    let now = owner(to)?;
+    if now.gid != original.gid {
+        // SAFETY: a NUL-terminated path; uid -1 leaves the owner as it is.
+        if unsafe { libc::chown(p.as_ptr(), u32::MAX, original.gid) } != 0 {
+            return Err(format!("원본 HTML의 그룹(gid {})을 보존하지 못했습니다: {}", original.gid, last_error()));
+        }
+    }
+    let flags = original.flags & libc::UF_SETTABLE & !SYSTEM_FLAGS;
+    if (now.flags & !SYSTEM_FLAGS) != flags {
+        // SAFETY: a NUL-terminated path; the flags are ones the owner may set.
+        if unsafe { libc::chflags(p.as_ptr(), flags | (now.flags & SYSTEM_FLAGS)) } != 0 {
+            return Err(format!("원본 HTML의 파일 플래그를 보존하지 못했습니다: {}", last_error()));
+        }
+    }
+    same_owner(original, &owner(to)?)
+}
+
+/// Whether `now` has the owner, group and flags of `original` (system-kept flags aside).
+pub fn same_owner(original: &Owner, now: &Owner) -> Result<(), String> {
+    if (original.uid, original.gid) != (now.uid, now.gid) {
+        return Err("원본 HTML의 소유자나 그룹을 보존하지 못했습니다.".into());
+    }
+    if original.flags & !SYSTEM_FLAGS != now.flags & !SYSTEM_FLAGS {
+        return Err("원본 HTML의 파일 플래그(숨김 등)를 보존하지 못했습니다.".into());
+    }
+    Ok(())
+}
+
+/// The effective user id of this process.
+pub fn euid() -> u32 {
+    // SAFETY: geteuid has no preconditions.
+    unsafe { libc::geteuid() }
+}

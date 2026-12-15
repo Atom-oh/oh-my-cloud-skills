@@ -192,3 +192,55 @@ fn a_read_only_original_is_replaced_with_its_attributes_and_mode() {
     filemeta::same(&before, &filemeta::read(&file).unwrap(), &Default::default()).unwrap();
     assert!(no_temp_files(&dir));
 }
+
+#[test]
+fn hidden_flag_and_group_are_kept_on_the_replacement() {
+    let dir = temp_dir("meta-flags");
+    let file = dir.join("deck.html");
+    fs::write(&file, "old").unwrap();
+    decorated(&file);
+    // `everyone` (gid 12) is a group every macOS user belongs to, unlike the folder's default.
+    run("/usr/bin/chgrp", &["everyone", file.to_str().unwrap()]);
+    run("/usr/bin/chflags", &["hidden", file.to_str().unwrap()]);
+    let before = filemeta::owner(&file).unwrap();
+    assert_eq!(before.gid, 12);
+    assert!(before.flags & 0x8000 != 0, "UF_HIDDEN set: {:x}", before.flags);
+    replace_file(&file, b"new", b"old", filemeta::copy).unwrap();
+    assert_eq!(fs::read(&file).unwrap(), b"new");
+    filemeta::same_owner(&before, &filemeta::owner(&file).unwrap()).unwrap();
+    assert!(no_temp_files(&dir));
+}
+
+#[test]
+fn a_locked_original_is_not_replaced_or_unlocked() {
+    let dir = temp_dir("meta-locked");
+    let file = dir.join("deck.html");
+    fs::write(&file, "old").unwrap();
+    run("/usr/bin/chflags", &["uchg", file.to_str().unwrap()]);
+    let before = filemeta::owner(&file).unwrap();
+    let err = replace_file(&file, b"new", b"old", filemeta::copy).unwrap_err();
+    assert!(err.starts_with(ORIGIN_METADATA) && err.contains("잠겨"), "{err}");
+    assert_eq!(fs::read(&file).unwrap(), b"old");
+    assert_eq!(filemeta::owner(&file).unwrap(), before, "still locked");
+    assert!(no_temp_files(&dir));
+    run("/usr/bin/chflags", &["nouchg", file.to_str().unwrap()]);
+}
+
+#[test]
+fn another_owner_or_a_system_flag_is_refused_before_writing() {
+    let me = filemeta::euid();
+    let mine = filemeta::Owner { uid: me, gid: 20, flags: 0 };
+    assert_eq!(filemeta::owner_refusal(&mine, me), None);
+    assert_eq!(filemeta::owner_refusal(&filemeta::Owner { flags: 0x8000 | 0x20 | 0x40, ..mine }, me), None,
+               "hidden, compressed and tracked are fine");
+    let other = filemeta::owner_refusal(&filemeta::Owner { uid: me + 1, ..mine }, me).unwrap();
+    assert!(other.contains("소유자") && other.contains("관리자 권한"), "{other}");
+    for locked in [0x2, 0x4, 0x20000, 0x40000] {
+        assert!(filemeta::owner_refusal(&filemeta::Owner { flags: locked, ..mine }, me).unwrap().contains("잠겨"));
+    }
+    let restricted = filemeta::owner_refusal(&filemeta::Owner { flags: 0x80000, ..mine }, me).unwrap();
+    assert!(restricted.contains("시스템만"), "{restricted}");
+    // A difference after the fact is reported, flags included.
+    assert!(filemeta::same_owner(&mine, &filemeta::Owner { flags: 0x8000, ..mine }).is_err());
+    assert!(filemeta::same_owner(&mine, &filemeta::Owner { gid: 12, ..mine }).is_err());
+}

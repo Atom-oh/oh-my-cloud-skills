@@ -225,7 +225,13 @@ import AppKit
         show(page: page)
         sourceCaption.stringValue = page ? "슬라이드 텍스트 (⌥↩ 줄바꿈)" : "슬라이드 원본"
         notesCaption.stringValue = page ? "발표자 노트 (노트 창에서 고치면 이 Mac에만 저장)" : "발표자 노트"
-        if page { fillTexts(buffer) }
+        if page {
+            fillTexts(buffer)
+        } else {
+            // No fields of an earlier page deck linger behind the source.
+            textList.arrangedSubviews.forEach { $0.removeFromSuperview() }
+            textFields = []
+        }
         sizeField.stringValue = buffer.size
         scope.selectItem(at: buffer.allSlides ? 1 : 0)
         self.editable = editable

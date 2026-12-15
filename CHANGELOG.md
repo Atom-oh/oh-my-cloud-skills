@@ -30,8 +30,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   changed elsewhere is replaced only when the user chooses to. A page the app cannot read with
   certainty opens as before, with the reason. 편집 가능한 초안으로 변환 is refused for Remarp
   decks, because rebuilding them from plain text dropped their layout and scripts. Writing back keeps the file's
-  permissions, ACL and extended attributes (quarantine, Finder tags); when they cannot be kept
-  the original is left and the app offers to save under another name. Presenting-only copies made
+  permissions, group, user flags, ACL and extended attributes (quarantine, Finder tags); when
+  they cannot be kept, or the file belongs to another user or is locked, the original is left
+  (never unlocked) and the app offers to save under another name. Mixed CRLF/LF pages and CDATA
+  sections keep every byte outside the edited text. Presenting-only copies made
   before this change become page decks when opened, if their original is unchanged and the files
   it links are present; otherwise they still open as built, with the reason.
 
