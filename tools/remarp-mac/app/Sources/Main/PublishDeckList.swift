@@ -89,7 +89,9 @@ import SwiftUI
     }
 
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
-        table.isEnabled && table.canChoose(row)
+        // AppKit asks this for AXSelectedRows as well. Rejecting a forced AX write
+        // here silently leaves the previous target armed. Let didChange disarm it.
+        table.isEnabled && (!table.handlingUserInput || table.canChoose(row))
     }
 
     func tableView(_ tableView: NSTableView, typeSelectStringFor tableColumn: NSTableColumn?, row: Int) -> String? {

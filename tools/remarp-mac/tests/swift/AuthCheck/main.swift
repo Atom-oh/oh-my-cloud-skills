@@ -392,7 +392,7 @@ func checkPublishing() async throws {
     pressKey(35, text: "p")
     check(table.table.selectedRow == 0 && browser.update?.slug == "demo", "type selection preserves the active deck on blocked matches")
     for unavailable in [1, 2] {
-        check(!table.tableView(table.table, shouldSelectRow: unavailable) &&
+        check(!table.table.canChoose(unavailable) &&
               table.tableView(table.table, typeSelectStringFor: nil, row: unavailable) == nil,
               "blocked row excluded from mouse and type selection")
         table.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
