@@ -3,7 +3,13 @@
  * never moves slides itself: it presses the keys the page already handles and jumps through the
  * page's #n address, so the page's own state (counter, click steps) stays right.
  *
- * Globals: only __remarpApi() (the Remarp `deck`, the adapter, or null) and __remarpProbe().
+ * A page without a slide group that scrolls (a single-page document) is presented in scroll mode:
+ * its top-level blocks (sections, or the children of its main column) are the slides, moving is
+ * scrolling the block to the top, and nothing on the page is hidden or restyled.
+ *
+ * Globals: __remarpApi() (the Remarp `deck`, the adapter, or null), __remarpProbe(),
+ * __remarpPages() (draft conversion) and __remarpFrames() (where each shown slide is, for the
+ * app's native pen).
  */
 (function () {
   'use strict';
@@ -12,6 +18,7 @@
   var PREFERRED = ['slide', 'sl', 'section'];
   var KEYS = { ArrowRight: 39, ArrowLeft: 37, Home: 36 };
   var staticGroup = false;
+  var scrollMode = false;  // the slides are blocks of a scrolling page
   var group = null;        // the slide elements, in order
   var marker = [];         // class tokens only the shown slide had when found (on, active)
   var settled = 0;         // the last index with exactly one slide shown
@@ -39,16 +46,62 @@
     return r.width > 0 && r.height > 0 && getComputedStyle(el).display !== 'none';
   }
   function area(el) { var r = el.getBoundingClientRect(); return r.width * r.height; }
+  // Shown but for its opacity: a slide whose entry animation starts at opacity 0 (WebKit holds
+  // animations in a window it has not painted yet, such as the app's offscreen probe).
+  function placed(el) { return present(el) && getComputedStyle(el).visibility !== 'hidden'; }
+  function onOf(members) {
+    var on = members.filter(shown);
+    return on.length === 1 ? on : members.filter(placed);
+  }
 
   /* The slide group: siblings sharing a class token (or `section` elements), exactly one of them
    * shown, and the shown one covering at least half of the page's largest visible box. */
+  function fixed(el) {
+    var pos = getComputedStyle(el).position;
+    return pos === 'fixed' || pos === 'sticky';
+  }
+  function scrolls(el) {
+    var oy = getComputedStyle(el).overflowY;
+    return (oy === 'auto' || oy === 'scroll') && el.scrollHeight > el.clientHeight + 1;
+  }
+  /* A scrolling page's blocks: the children of its main column (single-child wrappers are
+   * stepped through) at least a quarter of the viewport high, or else its outermost sections. */
+  function scrollBlocks() {
+    if (!document.body) return null;
+    var doc = document.documentElement;
+    var scroller = doc.scrollHeight > innerHeight * 1.2 || document.body.scrollHeight > innerHeight * 1.2;
+    var min = innerHeight / 4;
+    var tall = function (el) {
+      return present(el) && !fixed(el) && el.getBoundingClientRect().height >= min &&
+        !/^(SCRIPT|STYLE|TEMPLATE|NAV|ASIDE|DIALOG)$/.test(el.tagName);
+    };
+    var root = document.querySelector('main') || document.body;
+    for (var depth = 0; depth < 6; depth++) {
+      var kids = [].filter.call(root.children, function (el) { return present(el) && !fixed(el); });
+      if (kids.length !== 1) break;
+      root = kids[0];
+    }
+    var blocks = [].filter.call(root.children, tall);
+    if (blocks.length < 2) {
+      blocks = [].filter.call(document.querySelectorAll('section, article'), function (el) {
+        return tall(el) && !(el.parentElement && el.parentElement.closest('section, article'));
+      });
+    }
+    if (blocks.length < 2) return null;
+    // An inner column that scrolls (scroll-snap pages) counts like a scrolling window.
+    for (var n = blocks[0].parentElement; n && !scroller; n = n.parentElement) if (scrolls(n)) scroller = true;
+    if (!scroller) return null;
+    return blocks;
+  }
+
   function detect() {
     staticGroup = false;
+    scrollMode = false;
     var all = document.body ? document.body.getElementsByTagName('*') : [];
     var largest = 0, i, j, k;
     for (i = 0; i < all.length; i++) {
       var a = area(all[i]);
-      if (a > largest && shown(all[i])) largest = a;
+      if (a > largest && (shown(all[i]) || placed(all[i]))) largest = a;
     }
     if (!largest) return null;
     var best = null;
@@ -65,7 +118,7 @@
       for (var name in buckets) {
         var members = buckets[name];
         if (members.length < 2) continue;
-        var on = members.filter(shown);
+        var on = onOf(members);
         if (on.length !== 1 || area(on[0]) < largest / 2) continue;
         var rank = PREFERRED.indexOf(name) >= 0 ? 1 : 0;
         if (!best || members.length > best.members.length ||
@@ -76,12 +129,18 @@
     }
     if (best) return best.members;
     // Explicitly structured, vertically stacked slides also work without a JS runtime.
-    var stack = document.querySelectorAll('main > section, body > section, .slides > section, .slide, [data-slide]');
-    if (stack.length < 2 || !Array.prototype.every.call(stack, function (el) {
+    // Bare sections of a page are blocks of a scrolling page, presented in scroll mode below.
+    var stack = document.querySelectorAll('.slides > section, .slide, [data-slide]');
+    if (stack.length >= 2 && Array.prototype.every.call(stack, function (el) {
       return el.parentNode === stack[0].parentNode && shown(el);
-    })) return null;
-    staticGroup = true;
-    return Array.from(stack);
+    })) {
+      staticGroup = true;
+      return Array.from(stack);
+    }
+    var blocks = scrollBlocks();
+    if (!blocks) return null;
+    scrollMode = true;
+    return blocks;
   }
 
   function slides() {
@@ -91,7 +150,8 @@
     if (now - lastMiss < 1000) return null;
     group = detect();
     if (!group) { lastMiss = now; return null; }
-    var on = group.filter(shown)[0];
+    if (scrollMode) { marker = []; settled = scrollIndex(); return group; }
+    var on = onOf(group)[0] || group[0];
     settled = Math.max(0, group.indexOf(on));
     // The page marks its current slide with a class; reading that class is immune to fades and
     // to transitions WebKit pauses in a window nobody sees.
@@ -101,9 +161,19 @@
     return group;
   }
 
+  /* The block at the top of the view: the last one whose top is above a third of the screen. */
+  function scrollIndex() {
+    var at = 0;
+    for (var i = 0; i < group.length; i++) {
+      if (group[i].getBoundingClientRect().top <= innerHeight / 3) at = i;
+    }
+    return at;
+  }
+
   function current() {
     var g = slides();
     if (!g) return -1;
+    if (scrollMode) return (settled = scrollIndex());
     if (staticGroup) return settled;
     var on = [], i;
     if (marker.length) {
@@ -121,7 +191,7 @@
   }
 
   function press(key) {
-    if (staticGroup) {
+    if (staticGroup || scrollMode) {
       showSlide(key === 'Home' ? 0 : settled + (key === 'ArrowRight' ? 1 : -1));
       return;
     }
@@ -139,6 +209,13 @@
     var g = slides();
     if (!g) return;
     i = Math.max(0, Math.min(g.length - 1, i | 0));
+    if (scrollMode) {
+      settled = i;
+      // The block's own scrolling column moves (a window, or an inner scroll-snap container).
+      try { g[i].scrollIntoView({ block: 'start', inline: 'nearest', behavior: 'instant' }); }
+      catch (e) { g[i].scrollIntoView(true); }
+      return;
+    }
     if (staticGroup) {
       settled = i;
       g.forEach(function (el, j) { el.style.setProperty('display', j === i ? '' : 'none', 'important'); });
@@ -244,24 +321,110 @@
     return adapter || (adapter = makeAdapter());
   };
 
+  /* Text the app may edit in the file: text nodes outside scripts, styles, templates, SVG,
+   * MathML and notes, as the core's page reader (core/src/htmlpage.rs) lists them. */
+  var OPAQUE = /^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT|TEXTAREA|TITLE|XMP|IFRAME|NOEMBED|NOFRAMES)$/;
+  function excluded(el) {
+    for (; el && el !== document.body; el = el.parentElement) {
+      if (el.namespaceURI !== 'http://www.w3.org/1999/xhtml' || OPAQUE.test(el.tagName)) return true;
+      for (var k = 0; k < el.classList.length; k++) {
+        var c = el.classList[k];
+        if (c === 'notes' || c.indexOf('notes-') === 0) return true;
+      }
+    }
+    return false;
+  }
+  function trim(t) { return t.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, ''); }
+  function textNodes() {
+    var out = [];
+    if (!document.body) return out;
+    var walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (var n = walk.nextNode(); n && out.length < 20000; n = walk.nextNode()) {
+      if (trim(n.data) && !excluded(n.parentElement)) out.push(n);
+    }
+    return out;
+  }
+  function slideOf(node, g) {
+    for (var i = 0; i < g.length; i++) if (g[i].contains(node)) return i;
+    return -1;
+  }
+
   /* For the app's offscreen check before opening: the slides, after one press of next proved
-   * that the page moves (a slide with click steps may need several presses). */
+   * that the page moves (a slide with click steps may need several presses). It also reports
+   * the page's text nodes as loaded, with their slide, and which of them the page's scripts
+   * changed or removed while it moved: the app edits only text the scripts leave alone. */
   window.__remarpProbe = function () {
     return new Promise(function (resolve) {
+      var waited = 0;
+      (function begin() {
       if (remarp()) return resolve(null);
+      lastMiss = 0;
       var api = window.__remarpApi();
       var found = api && api.describe();
-      if (!found || found.length < 2) return resolve(null);
+      if (!found || found.length < 2) {
+        // A page may still be laying out (fonts, a script that builds or scales the deck).
+        if ((waited += 250) <= 2000) return setTimeout(begin, 250);
+        return resolve(null);
+      }
+      var g = slides(), nodes = textNodes();
+      var seen = nodes.map(function (n) { return { node: n, data: n.data, slide: slideOf(n, g) }; });
+      var touched = new Set();
+      var watch = new MutationObserver(function (records) {
+        records.forEach(function (r) {
+          if (r.type === 'characterData') touched.add(r.target);
+          [].forEach.call(r.removedNodes || [], function (n) { touched.add(n); });
+        });
+      });
+      if (document.body) watch.observe(document.body, { characterData: true, childList: true, subtree: true });
+      function report() {
+        watch.takeRecords().forEach(function (r) {
+          if (r.type === 'characterData') touched.add(r.target);
+          [].forEach.call(r.removedNodes || [], function (n) { touched.add(n); });
+        });
+        watch.disconnect();
+        return seen.map(function (s) {
+          var changed = s.node.data !== s.data || !document.contains(s.node) || touched.has(s.node);
+          if (!changed) touched.forEach(function (n) { if (n !== s.node && n.contains && n.contains(s.node)) changed = true; });
+          return { slide: s.slide, text: trim(s.data), dynamic: changed };
+        });
+      }
       // On the last slide (an address like #20) next has nowhere to go: test with previous.
       var start = current(), tries = 0, key = start >= found.length - 1 ? 'ArrowLeft' : 'ArrowRight';
       (function attempt() {
         press(key);
         setTimeout(function () {
-          if (current() !== start) { press('Home'); return resolve({ slides: found }); }
-          if (++tries >= 10) return resolve(null);
+          if (current() !== start) {
+            var texts = report();
+            press('Home');
+            return resolve({ slides: found, texts: texts, scroll: scrollMode });
+          }
+          if (++tries >= 10) { watch.disconnect(); return resolve(null); }
           attempt();
         }, 150);
       })();
+      })();
     });
+  };
+
+  /* Where the shown slides are, in this view's CSS pixels, for the app's native pen: the current
+   * slide of a deck, or every block of a scrolling page that is on screen. */
+  window.__remarpFrames = function () {
+    var own = remarp(), g, cur;
+    if (own) {
+      g = Array.from(document.querySelectorAll('.slide[data-remarp-id]'));
+      cur = own.currentSlide;
+    } else {
+      g = slides();
+      cur = g ? current() : -1;
+    }
+    if (!g || !g.length) return null;
+    var rects = [];
+    for (var i = 0; i < g.length; i++) {
+      if (!scrollMode && i !== cur && (own || !shown(g[i]))) continue;
+      var r = g[i].getBoundingClientRect();
+      if (!(r.width > 0 && r.height > 0) || r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth) continue;
+      rects.push({ i: i, x: r.left, y: r.top, w: r.width, h: r.height });
+    }
+    return { current: cur, width: innerWidth, height: innerHeight, scroll: scrollMode, rects: rects };
   };
 })();

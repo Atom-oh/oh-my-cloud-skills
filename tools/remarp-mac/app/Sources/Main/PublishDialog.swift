@@ -28,7 +28,7 @@ extension MainWindowController {
             let address = target.address(account.baseURL)
             let snapshot = try await Task.detached { try AudienceFile.snapshot(folder) }.value
             let scope = target.customer.map { "고객 전용 · " + $0 } ?? "전체 공개"
-            let warning = draft.editable && !draft.isRemarpHTML ? "" : "\n원본 HTML의 스크립트와 내장 노트도 포함됩니다."
+            let warning = draft.editable && !draft.isRemarpHTML && !draft.isForeignPage ? "" : "\n원본 HTML의 스크립트와 내장 노트도 포함됩니다."
             guard current(), !Task.isCancelled,
                   Dialogs.alert("\(scope) 게시", "\(draft.title) · 파일 \(snapshot.count)개\n\(address.absoluteString)\(warning)",
                                 ok: "지금 게시", cancel: "취소", style: .warning) else { return }

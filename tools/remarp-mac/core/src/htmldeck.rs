@@ -82,7 +82,11 @@ pub fn page_package(folder: &Path, text: &str) -> Result<Files, String> {
 /// Package a page Remarp did not build, as it is: remote font links dropped (the copy stays
 /// offline), the security policy added, and the local files it references.
 pub fn foreign_package(path: &Path, text: &str) -> Result<Files, String> {
-    let folder = path.parent().ok_or("폴더를 찾을 수 없습니다.")?;
+    foreign_page_package(path.parent().ok_or("폴더를 찾을 수 없습니다.")?, text)
+}
+
+/// The audience bundle of a page Remarp did not build, with its local files read from `folder`.
+pub fn foreign_page_package(folder: &Path, text: &str) -> Result<Files, String> {
     let page = with_policy(&strip_font_stylesheets(&strip_remote_font_links(text)));
     // The page's own notes stay as written (a <template class="notes"> included): the original is
     // only read, so asking for Remarp :::notes blocks would ask the user to change it.

@@ -41,27 +41,58 @@ Working copies imported before this feature have no recorded origin; import them
 Remote web-font imports in a deck are dropped and the deck falls back to system fonts; any
 other remote resource is refused, so a deck always plays offline.
 
-### HTML decks not made with Remarp
+### HTML pages not made with Remarp
 
-A single-page HTML deck from another tool, as a file or a URL, opens for presenting.
-Vertically stacked sibling slides also work without a JavaScript runtime. Choose 파일 ▸
-편집 가능한 초안으로 변환 to copy text, readable inline images and notes to a new Remarp
-draft. Browser cross-origin protections can prevent image extraction. The
-original file is only read. The app injects an adapter (`app/compat.js`) that finds the deck's
-slides. A slide group is a set of sibling elements where one fills the page and the rest are
-hidden, for example `.slide` with an `on` or `active` class. The adapter moves through the deck
-by pressing the keys the page already handles (→, ←, Home) and jumps through its `#n` address.
-The deck's own click steps, language toggle and scaling keep working. Titles come from
-`data-title` or the first heading. Notes come from `aside.notes`, `template.notes-src`,
-`data-notes` or `.notes`, read once in the language the page opens in. Note edits are kept on
-this Mac, as for a built Remarp deck.
+A single-page HTML deck or document from another tool (written by hand or by Claude), as a file
+or a URL, opens as it is: no theme, no Markdown, no `remarp.md`. The page's CSS, scripts, layout,
+images, animations and interactions run unchanged. The app injects an adapter (`app/compat.js`)
+that finds the slides:
 
-Before it opens, the app loads the deck offscreen and presses next once. A page whose slides it
+- A slide group: sibling elements where one fills the page and the rest are hidden, for example
+  `.slide` with an `on` or `active` class. A slide that is still fading in counts as shown. The
+  adapter moves through the deck by pressing the keys the page already handles (→, ←, Home) and
+  jumps through its `#n` address, so the deck's own click steps, counter and scaling keep working.
+- Explicit stacked slides (`.slide`, `[data-slide]`, `.slides > section`) that are all shown:
+  one is shown at a time.
+- Otherwise, a page that scrolls (the window, or an inner scroll-snap column) is presented in
+  scroll mode. Its slides are the blocks of its main column at least a quarter of the screen
+  high (stepping through single-child wrappers; fixed or sticky bars, `nav` and `aside` are
+  skipped), or else its outermost `section` and `article` elements. Moving scrolls the block to
+  the top; the current slide is the last block whose top is above a third of the screen. Nothing
+  on the page is hidden or restyled.
+
+Titles come from `data-title` or the first heading. Notes come from `aside.notes`,
+`template.notes-src`, `data-notes` or `.notes`, read once in the language the page opens in.
+Note edits are kept on this Mac, as for a built Remarp deck.
+
+Before it opens, the app loads the page offscreen and moves it once. A page whose slides it
 cannot find, or that does not move, is refused: "이 HTML에서 슬라이드를 찾지 못해 발표할 수 없습니다."
-A local copy drops remote web-font links (Google Fonts, Typekit, Bunny Fonts, and font stylesheets such as
-Pretendard on a CDN) and refuses other remote files. Files the page loads
-only from script are not copied; present such a deck from its web address. The pen and magnifier
-are not available. The deck's own buttons and counter stay visible on the audience screen.
+A local copy drops remote web-font links (Google Fonts, Typekit, Bunny Fonts, and font stylesheets
+such as Pretendard on a CDN) and refuses other remote files. Files the page loads only from script
+are not copied; present such a deck from its web address. The deck's own buttons and counter stay
+visible on the audience screen.
+
+**Editing such a page in place.** A local file opens as kind `html` when it has text the app can
+change safely; the inspector then shows 슬라이드 텍스트 as for a built Remarp deck, and ⌘S, 원본
+HTML에 쓰기…, the backup, the atomic replace and the conflict check work the same way (see
+"Editing a built HTML deck"). The page has no slide markup the core can trust, so the core
+(`core/src/htmlpage.rs`) lists the page's static text nodes from `<body>` on, outside scripts,
+styles, templates, `noscript`, SVG, MathML, notes and attributes, and aligns them in document order
+with the text nodes WebKit showed during the offscreen check, each tagged with its slide. The
+check also records which nodes the page's scripts changed or removed while it moved. A row is
+editable only when its text is in the file, unchanged by the scripts and placed with certainty.
+Other rows are listed read-only with the reason: text a script changes (a clock, a counter, a
+language switch), text a script made (lists built from data), text the page does not show, a
+repeated text whose copies a script changed, or a character reference the app cannot write back.
+Text outside every slide (menus, page headers) is not listed; the notice counts it. A page with no
+safe text opens for presenting only, as before. After an edit the node list must be the same and
+every other node byte for byte as written, or the save is refused. 편집 가능한 초안으로 변환 is
+still available for these pages. A URL is never edited.
+
+Limits: text a script replaces only later (after a click, or on a timer that has not fired during
+the check) is offered for editing, and the page then shows what its script writes. Slides that a
+script builds entirely, and text inside SVG, are read-only. Pages that change the order of their
+text nodes at load can leave a repeated text read-only.
 
 ## Present from a URL
 
@@ -71,7 +102,7 @@ downloaded. Before it opens, the app checks the address:
 
 - It refuses anything but `https` (plain `http` only to this Mac), a page that does not answer
   200 within 20 s, a page over 20 MB, and a deck with no slides. A page not made with Remarp is
-  loaded offscreen to find its slides first (see "HTML decks not made with Remarp").
+  loaded offscreen to find its slides first (see "HTML pages not made with Remarp").
 - It warns about every file the page refers to directly (`common/*.js`, styles, images) that does
   not load, and lets you open the deck anyway.
 - It reports how many slides have notes. Files on other sites (web fonts) and files that scripts
@@ -162,6 +193,16 @@ the audience screen behind it; P or 화면 맞바꾸기 switches to the audience
 - The pen bar turns on the deck's own pen: laser, pen, highlighter, eraser and magnifier, with
   its colours. Draw on the current-slide preview and the ink appears on the audience slide.
   O, I, U and Y pick the pen, highlighter, eraser and magnifier, and C clears the slide.
+- A deck without the Remarp deck pen (an HTML page made by another tool) gets the app's own
+  pen: laser, pen, highlighter and eraser, with the same keys and colours; the magnifier says it
+  is not available. Nothing is added to the page. A native view over the audience deck draws the
+  ink, and the presenter preview draws it over its snapshot. Each stroke belongs to one slide
+  and is kept in 0..1 of that slide's box, which the adapter reports (`__remarpFrames()`): the
+  current slide element of a deck, or each block on screen of a scrolling page. The ink follows
+  the box when the window is resized, the deck scales itself, the screens are swapped, the deck
+  moves into the rehearsal preview, the page scrolls or the slide changes. On the audience screen
+  you can draw on the deck directly while the pen is on; with the pen off the view takes no
+  mouse, so clicks reach the page again. Ink is not saved with the deck.
 - Keys: → Space PgDn next, ← PgUp previous, ↑ ↓ steps, P presenter view on or off, Esc turns
   the pen off or ends the session. In the main window the notes follow the slide however it
   moves, including clicks inside the deck. 발표 방식 ▸ 전체 화면만 presents without the presenter
@@ -212,6 +253,16 @@ the window on screen for a few seconds. Set `REMARP_EXTRA_DECK` to a real deck t
 presenter check on it too. ForeignDeckCheck covers HTML decks not made with Remarp with the pages
 in `tests/fixtures/foreign/`. Set `REMARP_FOREIGN_DECKS` to a colon-separated list of real deck
 files or `https` addresses to open them too and print their slide and note counts.
+GeneralHTMLCheck opens the pages in `tests/fixtures/general/` (a scrolling page, scroll-snap
+sections, a deck driven by its own script, relative CSS, JS and images, canvas and CSS animation,
+and script-built text), edits one text in each through the inspector and writes it back. It
+compares the slide in WebKit before and after outside the edited element, checks that only the
+node's bytes changed, that the page's other files and the backup match the original, and that
+the page's own scripts and animations still run. PenCheck runs from a test bundle
+(`dev.remarp.check.pen`) and sends mouse events to its own windows only: ink alignment after a
+resize, a screen swap and slide moves, on a scrolling page, the eraser and clear, and clicks
+reaching the page with the pen off. Set `REMARP_EVIDENCE` to a folder to keep their snapshots
+and measurements.
 
 ## Platform sign-in
 

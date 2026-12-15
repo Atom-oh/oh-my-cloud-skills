@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Serverless 도입 리뷰</title>
+<style>
+  :root { --ink: #16191f; --accent: #ff9900; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "Apple SD Gothic Neo", sans-serif; color: var(--ink); background: #f7f7f5; }
+  nav { position: fixed; top: 0; left: 0; right: 0; height: 48px; background: rgba(255,255,255,.9); display: flex; gap: 24px; align-items: center; padding: 0 32px; z-index: 5; }
+  nav a { color: inherit; text-decoration: none; font-size: 14px; }
+  header { min-height: 90vh; display: grid; place-content: center; text-align: center; padding-top: 48px; background: linear-gradient(135deg, #232f3e, #37475a); color: white; }
+  header h1 { font-size: 56px; margin: 0 0 12px; }
+  section { min-height: 80vh; padding: 96px 12vw 48px; }
+  section:nth-of-type(even) { background: white; }
+  .reveal { opacity: 0; transform: translateY(24px); transition: opacity .6s ease, transform .6s ease; }
+  .reveal.in { opacity: 1; transform: none; }
+  .card { display: inline-block; width: 30%; margin-right: 3%; padding: 20px; border-radius: 12px; background: #fff4e0; vertical-align: top; }
+  footer { padding: 24px; text-align: center; font-size: 12px; color: #666; }
+</style>
+</head>
+<body>
+  <nav><a href="#why">왜</a><a href="#how">어떻게</a><a href="#next">다음 단계</a></nav>
+  <header>
+    <h1>Serverless 도입 리뷰</h1>
+    <p>2026년 하반기 아키텍처 점검 &amp; 제안</p>
+  </header>
+  <section id="why">
+    <h2 class="reveal">왜 지금인가</h2>
+    <p class="reveal">트래픽은 피크 시간에만 <strong>8배</strong>로 늘어납니다.</p>
+    <div class="card reveal"><h3>비용</h3><p>유휴 EC2 비용을 줄입니다.</p></div><div class="card reveal"><h3>운영</h3><p>패치와 확장을 맡깁니다.</p></div>
+  </section>
+  <section id="how">
+    <h2 class="reveal">어떻게 옮기나</h2>
+    <ol class="reveal">
+      <li>API Gateway 앞단 정리</li>
+      <li>Lambda 함수로 분리</li>
+      <li>Step Functions로 흐름 연결</li>
+    </ol>
+  </section>
+  <section id="next">
+    <h2 class="reveal">다음 단계</h2>
+    <p class="reveal">파일럿 서비스 한 개를 4주 안에 옮깁니다.</p>
+  </section>
+  <footer>&copy 2026 Platform Team</footer>
+<script>
+  const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) e.target.classList.add('in'); }), { threshold: 0.1 });
+  document.querySelectorAll('.reveal').forEach(el => io.observe(el));
+</script>
+</body>
+</html>

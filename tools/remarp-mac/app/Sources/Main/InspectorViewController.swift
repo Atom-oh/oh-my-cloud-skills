@@ -157,7 +157,8 @@ import AppKit
             textList.addArrangedSubview(NSTextField(wrappingLabelWithString: "이 슬라이드에는 편집할 텍스트가 없습니다."))
         }
         for (index, node) in buffer.textNodes.enumerated() {
-            let label = NSTextField(labelWithString: node.editable ? node.label : node.label + " · 문자 참조가 있어 앱에서 고칠 수 없습니다")
+            let why = node.reason.isEmpty ? "문자 참조가 있어 앱에서 고칠 수 없습니다" : node.reason
+            let label = NSTextField(wrappingLabelWithString: node.editable ? node.label : node.label + " · " + why)
             label.font = .monospacedSystemFont(ofSize: 10, weight: .regular)
             label.textColor = .tertiaryLabelColor
             let field = NSTextField(string: buffer.texts[index])
@@ -174,6 +175,7 @@ import AppKit
             textList.addArrangedSubview(field)
             textList.setCustomSpacing(10, after: field)
             field.widthAnchor.constraint(equalTo: textList.widthAnchor, constant: -16).isActive = true
+            label.widthAnchor.constraint(equalTo: textList.widthAnchor, constant: -16).isActive = true
             textFields.append(field)
         }
     }

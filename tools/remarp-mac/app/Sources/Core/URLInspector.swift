@@ -87,7 +87,7 @@ enum URLInspector {
                 result.errors.append(ForeignSlides.refusal)
                 return result
             }
-            slides = found
+            slides = found.slides
         }
         guard !slides.isEmpty else {
             result.errors.append("발표할 슬라이드가 없습니다.")

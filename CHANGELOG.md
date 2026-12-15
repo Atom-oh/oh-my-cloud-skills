@@ -22,6 +22,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- remarp-mac: HTML pages made by other tools (by hand or by Claude, with no `remarp.md` and no
+  Remarp markup) open as they are and can be edited in place. The core lists the page's static
+  text nodes and aligns them with what WebKit shows; text the page's scripts make or change, SVG,
+  templates, notes and attributes are listed read-only with the reason. Saving, writing back,
+  backups and conflict checks follow the built-HTML path. Scrolling single-page documents
+  (including scroll-snap columns) are presented block by block without hiding anything, and a
+  deck whose current slide is still fading in is found. Decks without the Remarp deck pen get the
+  app's own pen: a native overlay that keeps each stroke in its slide's coordinates through
+  resizes, screen swaps, slide moves and scrolling, with eraser and clear, and that lets clicks
+  through to the page when the pen is off.
 - remarp-mac: a built Remarp HTML opens with the page itself as the original, whether or not its
   `remarp-source` Markdown is present. The inspector lists each slide's text nodes; only the
   changed nodes are replaced, so markup, nested tags, layout, CSS, scripts, assets, notes and

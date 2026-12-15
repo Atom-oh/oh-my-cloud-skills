@@ -20,6 +20,9 @@ import AppKit
     var penOn = false { didSet { window?.invalidateCursorRects(for: self); window?.invalidateCursorRects(for: overlay) } }
     var inkColor = NSColor.systemRed
     var drawsInk = true
+    /// The app's own pen (a deck without the deck pen): its ink is drawn over the snapshot here;
+    /// over a live deck, the deck's ink view draws it.
+    weak var ink: InkModel?
     var onPen: ((String, CGFloat, CGFloat) -> Void)?
     private var stroke: [NSPoint] = []
     private var clearAfter: Date?
@@ -67,6 +70,7 @@ import AppKit
 
     /// The pen frame and the stroke in progress (drawn by the overlay when one is in place).
     fileprivate func drawInk() {
+        if let ink = ink, liveView == nil { ink.draw(in: imageRect) }
         if penOn {
             NSColor.systemOrange.setStroke()
             let frame = NSBezierPath(rect: imageRect.insetBy(dx: 1, dy: 1)); frame.lineWidth = 2; frame.stroke()

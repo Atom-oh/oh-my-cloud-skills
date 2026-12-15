@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>EKS 업그레이드 계획</title>
+<style>
+  body { margin: 0; background: #111; font-family: -apple-system, sans-serif; }
+  .deck { position: fixed; inset: 0; display: grid; place-items: center; }
+  .slide { position: absolute; width: 1280px; height: 720px; background: #fff; border-radius: 8px; padding: 64px; box-sizing: border-box; display: none; transform-origin: center; }
+  .slide.active { display: block; animation: rise .4s ease; }
+  @keyframes rise { from { opacity: 0; transform: translateY(16px) scale(var(--s,1)); } to { opacity: 1; transform: scale(var(--s,1)); } }
+  .slide h2 { font-size: 48px; margin: 0 0 24px; color: #232f3e; }
+  .counter { position: fixed; right: 24px; bottom: 16px; color: #aaa; font-size: 14px; }
+  .step { opacity: .15; transition: opacity .3s; } .step.on { opacity: 1; }
+</style>
+</head>
+<body>
+<div class="deck">
+  <div class="slide active" data-notes="일정과 범위를 먼저 말한다.">
+    <h2>EKS 1.31 &rarr; 1.33 업그레이드</h2>
+    <p>세 클러스터를 순서대로 올립니다.</p>
+  </div>
+  <div class="slide">
+    <h2>단계</h2>
+    <p class="step">1. 애드온 호환성 확인</p>
+    <p class="step">2. 컨트롤 플레인 업그레이드</p>
+    <p class="step">3. 노드 그룹 교체</p>
+  </div>
+  <div class="slide">
+    <h2>롤백 기준</h2>
+    <p>오류율이 <b>1%</b>를 넘으면 멈춥니다.</p>
+  </div>
+  <div class="slide">
+    <h2>Q&amp;A</h2>
+    <p>질문 받습니다.</p>
+  </div>
+</div>
+<div class="counter">1 / 4</div>
+<script>
+  const slides = [...document.querySelectorAll('.slide')];
+  const counter = document.querySelector('.counter');
+  let i = Math.max(0, Math.min(slides.length - 1, (parseInt(location.hash.slice(1), 10) || 1) - 1)), step = 0;
+  function fit() { const s = Math.min(innerWidth / 1280, innerHeight / 720); slides.forEach(el => { el.style.setProperty('--s', s); el.style.transform = 'scale(' + s + ')'; }); }
+  function show(n) {
+    i = Math.max(0, Math.min(slides.length - 1, n)); step = 0;
+    slides.forEach((el, k) => el.classList.toggle('active', k === i));
+    slides[i].querySelectorAll('.step').forEach(s => s.classList.remove('on'));
+    counter.textContent = (i + 1) + ' / ' + slides.length;
+    history.replaceState(null, '', '#' + (i + 1));
+  }
+  document.addEventListener('keydown', e => {
+    const steps = slides[i].querySelectorAll('.step');
+    if (e.key === 'ArrowRight' || e.key === ' ') { if (step < steps.length) steps[step++].classList.add('on'); else show(i + 1); }
+    else if (e.key === 'ArrowLeft') show(i - 1);
+    else if (e.key === 'Home') show(0);
+  });
+  addEventListener('hashchange', () => show((parseInt(location.hash.slice(1), 10) || 1) - 1));
+  addEventListener('resize', fit); fit(); show(i);
+</script>
+</body>
+</html>

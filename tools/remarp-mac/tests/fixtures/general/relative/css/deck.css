@@ -1,0 +1,8 @@
+body { margin: 0; font-family: Georgia, serif; background: #faf7f0; }
+.logo { position: fixed; top: 20px; left: 24px; width: 40px; }
+.slides { position: fixed; inset: 0; }
+.page { position: absolute; inset: 0; padding: 12vh 10vw; opacity: 0; visibility: hidden; transition: opacity .35s; }
+.page.on { opacity: 1; visibility: visible; }
+h1 { font-size: 60px; color: #1d3557; } h2 { font-size: 42px; color: #1d3557; }
+.sub { font-size: 24px; color: #457b9d; }
+.nav { position: fixed; right: 24px; bottom: 24px; font-size: 16px; padding: 8px 16px; }

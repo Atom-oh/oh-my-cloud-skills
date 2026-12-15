@@ -11,6 +11,8 @@ struct PageText: Codable, Equatable {
     var editable: Bool
     /// The element the text sits in, such as `h2` or `span.t`.
     var label: String
+    /// Why a read-only text cannot be edited (an HTML page Remarp did not build); empty otherwise.
+    var reason: String = ""
 }
 
 struct Slide: Codable, Equatable {
@@ -42,14 +44,17 @@ struct Deck: Equatable {
     var edited = false
     /// What the core imported: "page" (a built Remarp HTML edited in place), "remarp-html" (a
     /// built Remarp HTML presented as it is), "remarp-url" (one presented from its address),
-    /// "foreign" (an HTML deck not made with Remarp), or empty (a Markdown source, a converted
+    /// "html" (an HTML page not made with Remarp, its static text edited in place), "foreign" (one
+    /// presented as it is), or empty (a Markdown source, a converted
     /// document, or a copy made before kinds were recorded). Test the flags below, not the literal.
     var kind = ""
     /// Why a built Remarp HTML is presented as built instead of edited in place.
     var reason = ""
 
     /// The HTML page is the original: its text nodes are edited and written back.
-    var isPage: Bool { kind == "page" }
+    var isPage: Bool { kind == "page" || kind == "html" }
+    /// An HTML page not made with Remarp, edited in place. It can still become a draft.
+    var isForeignPage: Bool { kind == "html" }
     /// Built by Remarp: a draft conversion would replace its markup with plain text.
     var isRemarpHTML: Bool { ["page", "remarp-html", "remarp-url"].contains(kind) }
     /// Note edits go into the deck's source. A page deck keeps its notes in the deck's script,
@@ -81,7 +86,8 @@ struct Deck: Equatable {
             Slide(title: $0["title"] as? String ?? "", body: $0["body"] as? String ?? "", notes: $0["notes"] as? String ?? "",
                   file: $0["file"] as? String ?? "",
                   texts: ($0["texts"] as? [[String: Any]] ?? []).map {
-                      PageText(text: $0["text"] as? String ?? "", editable: $0["editable"] as? Bool == true, label: $0["label"] as? String ?? "")
+                      PageText(text: $0["text"] as? String ?? "", editable: $0["editable"] as? Bool == true, label: $0["label"] as? String ?? "",
+                               reason: $0["reason"] as? String ?? "")
                   })
         }
         self.sizes = d["sizes"] as? [String: Int] ?? [:]

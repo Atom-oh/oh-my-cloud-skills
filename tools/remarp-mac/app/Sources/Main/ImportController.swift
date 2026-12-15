@@ -202,7 +202,7 @@ import AppKit
             await refuseDraft(deck)
             return
         }
-        guard !deck.editable, main.stage.isReady,
+        guard !deck.editable || deck.isForeignPage, main.stage.isReady,
               Dialogs.alert("편집 가능한 초안으로 변환", "텍스트와 이미지를 새 작업본에 복사합니다. 원본 레이아웃과 애니메이션은 달라질 수 있습니다.",
                             ok: "변환", cancel: "취소"), await main.saveBeforeLeaving(),
               isIdle, main.deck == deck else { return }

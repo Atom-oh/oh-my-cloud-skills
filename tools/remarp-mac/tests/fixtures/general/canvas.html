@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Latency under load</title>
+<style>
+  body { margin: 0; background: #0b0f17; color: #e6edf3; font-family: Menlo, monospace; overflow: hidden; }
+  .sl { position: absolute; inset: 0; padding: 8vh 8vw; display: none; }
+  .sl.current { display: block; }
+  h2 { font-size: 40px; margin: 0 0 16px; }
+  canvas { width: 70vw; height: 50vh; background: #111826; border-radius: 10px; }
+  .pulse { display: inline-block; width: 14px; height: 14px; border-radius: 50%; background: #3fb950; animation: pulse 1.2s infinite; }
+  @keyframes pulse { 0%,100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.6); opacity: .4; } }
+  svg text { fill: #e6edf3; }
+</style>
+</head>
+<body>
+<div class="sl current">
+  <h2>Latency under load</h2>
+  <p><span class="pulse"></span> p99 stays under 120&nbsp;ms</p>
+  <canvas id="chart" width="1200" height="600"></canvas>
+</div>
+<div class="sl">
+  <h2>Where time goes</h2>
+  <svg width="600" height="200" viewBox="0 0 600 200"><rect x="0" y="40" width="360" height="40" fill="#1f6feb"/><text x="10" y="66">database 60%</text></svg>
+  <p>Connection pooling cuts the database share in half.</p>
+</div>
+<div class="sl">
+  <h2>Decision</h2>
+  <p>Adopt RDS Proxy for the order service.</p>
+</div>
+<script>
+  const sls = [...document.querySelectorAll('.sl')]; let cur = 0;
+  function go(n) { cur = Math.max(0, Math.min(sls.length - 1, n)); sls.forEach((s, k) => s.classList.toggle('current', k === cur)); }
+  addEventListener('keydown', e => { if (e.key === 'ArrowRight') go(cur + 1); if (e.key === 'ArrowLeft') go(cur - 1); if (e.key === 'Home') go(0); });
+  const c = document.getElementById('chart'), g = c.getContext('2d'); let t = 0;
+  (function frame() {
+    g.clearRect(0, 0, c.width, c.height); g.strokeStyle = '#3fb950'; g.lineWidth = 4; g.beginPath();
+    for (let x = 0; x < c.width; x += 8) { const y = 300 + Math.sin((x + t) / 60) * 120 * Math.exp(-x / 900); x ? g.lineTo(x, y) : g.moveTo(x, y); }
+    g.stroke(); t += 4; requestAnimationFrame(frame);
+  })();
+</script>
+</body>
+</html>

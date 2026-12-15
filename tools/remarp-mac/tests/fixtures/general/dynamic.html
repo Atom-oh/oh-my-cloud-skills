@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>실시간 운영 현황</title>
+<style>
+  body { margin: 0; font-family: -apple-system, sans-serif; background: #fff; }
+  .slide { position: fixed; inset: 0; padding: 10vh 10vw; display: none; }
+  .slide.active { display: block; }
+  h2 { font-size: 44px; } .clock { font-size: 28px; color: #c7511f; } li { font-size: 22px; }
+</style>
+</head>
+<body>
+<div class="slide active">
+  <h2>실시간 운영 현황</h2>
+  <p class="clock">--:--:--</p>
+  <p data-i18n="greet">Hello</p>
+  <p>이 문장은 파일에 그대로 있습니다.</p>
+</div>
+<div class="slide">
+  <h2>장애 목록</h2>
+  <ul id="incidents"></ul>
+  <p>목록은 스크립트가 데이터에서 만듭니다.</p>
+</div>
+<div class="slide">
+  <h2>정리</h2>
+  <p>다음 점검은 금요일입니다.</p>
+</div>
+<script>
+  const data = ['결제 API 지연 (해결)', '로그 수집 누락 (진행 중)'];
+  document.getElementById('incidents').innerHTML = data.map(d => '<li>' + d + '</li>').join('');
+  document.querySelector('[data-i18n=greet]').textContent = '안녕하세요';
+  const clock = document.querySelector('.clock');
+  setInterval(() => { clock.textContent = new Date().toLocaleTimeString('ko-KR'); }, 100);
+  const s = [...document.querySelectorAll('.slide')]; let i = 0;
+  function go(n) { i = Math.max(0, Math.min(s.length - 1, n)); s.forEach((el, k) => el.classList.toggle('active', k === i)); }
+  addEventListener('keydown', e => { if (e.key === 'ArrowRight') go(i + 1); if (e.key === 'ArrowLeft') go(i - 1); if (e.key === 'Home') go(0); });
+</script>
+</body>
+</html>

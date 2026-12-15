@@ -67,7 +67,7 @@ final class LocalDeckStore: DeckStore {
               let id = probe["id"] as? String, let generation = probe["generation"] as? String,
               let entry = probe["entry"] as? String else { return try Deck(value) }
         let staged = ["id": id, "generation": generation]
-        var slides: [Slide]?
+        var slides: ForeignFound?
         if let text = try? await CoreBridge.call("address", ["entry": entry]) as? String, let address = URL(string: text) {
             slides = await ForeignSlides.find(at: address)
         }
@@ -76,7 +76,8 @@ final class LocalDeckStore: DeckStore {
             throw CoreError.failed(ForeignSlides.refusal)
         }
         var commit: [String: Any] = staged
-        commit["slides"] = found.map { ["title": $0.title, "notes": $0.notes] }
+        commit["slides"] = found.slides.map { ["title": $0.title, "notes": $0.notes] }
+        commit["texts"] = found.texts
         return try Deck(await CoreBridge.call("commit_probe", commit))
     }
 
