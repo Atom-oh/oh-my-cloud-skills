@@ -121,7 +121,10 @@ import SwiftUI
     }
 
     override func keyDown(with event: NSEvent) {
-        guard isEnabled else { return }
+        guard isEnabled else {
+            if event.keyCode == 48 || event.keyCode == 53 { super.keyDown(with: event) }
+            return
+        }
         handlingUserInput = true
         defer { handlingUserInput = false }
         guard event.keyCode == 125 || event.keyCode == 126 else {
@@ -162,6 +165,7 @@ import SwiftUI
         for field in [title, slug, status] {
             field.maximumNumberOfLines = 1
             field.lineBreakMode = field === title ? .byTruncatingTail : .byTruncatingMiddle
+            field.setAccessibilityElement(false)
             addSubview(field)
         }
         setAccessibilityElement(true)

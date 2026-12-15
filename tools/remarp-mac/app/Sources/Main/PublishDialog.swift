@@ -9,18 +9,63 @@ import SwiftUI
         "같은 계정으로 파일 ▸ 초안 게시를 다시 열고 위 주소의 기존 덱과 현재 버전을 확인해 재시도하세요."
     }
 
-    private static func alert(_ title: String, _ message: String, button: String) -> NSAlert {
+    private static func alert(_ title: String, _ message: String, address: URL, button: String, exposesNotes: Bool) -> NSAlert {
         let alert = NSAlert()
-        alert.alertStyle = .warning
+        alert.alertStyle = exposesNotes ? .critical : .warning
         alert.messageText = title
         alert.informativeText = message
-        let cancel = alert.addButton(withTitle: "취소")
-        let publish = alert.addButton(withTitle: button)
+        // A full-width address keeps the same two-button layout even with the
+        // longer notes warning. AppKit otherwise swaps positions at compact widths.
+        let url = NSTextField(wrappingLabelWithString: address.absoluteString)
+        url.lineBreakMode = .byCharWrapping
+        url.preferredMaxLayoutWidth = 420
+        url.frame.size = NSSize(width: 420, height: ceil(url.fittingSize.height))
+        url.setAccessibilityLabel("최종 게시 주소")
+        alert.accessoryView = url
+        alert.addButton(withTitle: "취소")
+        alert.addButton(withTitle: button)
+        alert.layout()
+        focusCancel(alert)
+        return alert
+    }
+
+    private static func focusCancel(_ alert: NSAlert) {
+        let cancel = alert.buttons[0]
+        let publish = alert.buttons[1]
         cancel.keyEquivalent = "\u{1b}"
         publish.keyEquivalent = ""
         alert.window.defaultButtonCell = nil
         alert.window.initialFirstResponder = cancel
-        return alert
+        alert.window.makeFirstResponder(cancel)
+    }
+
+    static func present(_ alert: NSAlert) -> NSApplication.ModalResponse {
+        // runModal can lay the alert out again. Reassert focus inside its run loop
+        // and guard the opening keystroke even with Full Keyboard Access disabled.
+        RunLoop.main.perform(inModes: [.modalPanel]) {
+            MainActor.assumeIsolated {
+                if NSApp.modalWindow === alert.window { focusCancel(alert) }
+            }
+        }
+        var navigated = false
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard NSApp.modalWindow === alert.window else { return event }
+            switch event.keyCode {
+            case 53:
+                alert.buttons[0].performClick(nil)
+                return nil
+            case 36, 76:
+                return nil
+            case 49:
+                guard navigated, !event.isARepeat else { return nil }
+            case 48, 123...126:
+                navigated = true
+            default: break
+            }
+            return event
+        }
+        defer { if let monitor { NSEvent.removeMonitor(monitor) } }
+        return alert.runModal()
     }
 
     static func confirmation(_ choice: PublishChoice, address: URL, draft: Deck, count: Int, retry: Bool) -> NSAlert {
@@ -31,11 +76,11 @@ import SwiftUI
         let audience = target.customer == nil ? target.scope : target.scope + " (고객 비밀번호 보유자 열람)"
         let remote = choice.existing.map { "기존 덱 · \($0.title) (현재 버전 \($0.headRev))\n" } ?? ""
         let recovery = retry ? "이전 요청이 이미 반영되었는지 확인합니다. 파일이 변경되었다면 새 버전으로 게시합니다.\n\n" : ""
-        let message = "\(warning)\(audience)\n\(address.absoluteString)\n\n\(recovery)\(remote)게시할 초안 · \(draft.title)\n파일 \(count)개"
+        let message = "\(warning)\(audience)\n\n\(recovery)\(remote)게시할 초안 · \(draft.title)\n파일 \(count)개"
         let button = scope + (retry ? " 재시도" : " 게시")
-        guard !warning.isEmpty else { return alert("\(scope) · \(action)", message, button: button) }
-        return alert("\(scope) · 발표자 노트 노출 주의\n\(action)", message,
-                     button: "노트 노출 가능 · " + button)
+        let title = warning.isEmpty ? "\(scope) · \(action)" : "\(scope) · 발표자 노트 노출 주의\n\(action)"
+        return alert(title, message, address: address, button: warning.isEmpty ? button : "노트 노출 가능 · " + button,
+                     exposesNotes: !warning.isEmpty)
     }
 }
 
@@ -71,7 +116,7 @@ extension MainWindowController {
                 let retry = choice.revision.map { record.hasPendingRequest(at: $0) } ?? false
                 guard current(), !Task.isCancelled else { return }
                 let alert = PublishConfirmation.confirmation(choice, address: address, draft: draft, count: snapshot.count, retry: retry)
-                guard Dialogs.answer?(alert.messageText) ?? (alert.runModal() == .alertSecondButtonReturn) else { return }
+                guard Dialogs.answer?(alert.messageText) ?? (PublishConfirmation.present(alert) == .alertSecondButtonReturn) else { return }
                 setActivity("게시 중…")
                 let revision: Int
                 do {
@@ -91,7 +136,8 @@ extension MainWindowController {
                     return
                 }
                 let completion = retry ? "이전 요청 재확인 완료" : "게시 완료"
-                if Dialogs.alert(completion, "\(target.scope) · 버전 \(revision)\n\(address.absoluteString)", ok: "브라우저에서 열기", cancel: "닫기") {
+                let prior = publisher.confirmedPriorRevision.map { "이전 요청은 버전 \($0)에 이미 반영되었습니다.\n" } ?? ""
+                if Dialogs.alert(completion, "\(prior)\(target.scope) · 버전 \(revision)\n\(address.absoluteString)", ok: "브라우저에서 열기", cancel: "닫기") {
                     NSWorkspace.shared.open(address)
                 }
                 return

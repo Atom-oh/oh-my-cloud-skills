@@ -38,7 +38,7 @@ import SwiftUI
                     Button("다시 시도", action: reload)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let directory = selection.directory {
-                if let message = selection.selectionNotice { notice(message) }
+                if selection.folder == .all, let message = selection.selectionNotice { notice(message) }
                 if selection.folder == .all, let message = directory.customerFailure { notice(message) }
                 if !directory.canPublish {
                     notice("게시 권한이 없습니다. 관리자에게 권한을 요청하세요.")
@@ -81,7 +81,9 @@ import SwiftUI
     }
 
     private func notice(_ message: String) -> some View {
-        Text(message).fixedSize(horizontal: false, vertical: true)
+        Label(message, systemImage: "info.circle")
+            .foregroundStyle(.primary)
+            .fixedSize(horizontal: false, vertical: true)
             .task(id: message) {
                 guard let window = NSApp.keyWindow else { return }
                 NSAccessibility.post(element: window, notification: .announcementRequested,
@@ -115,7 +117,11 @@ import SwiftUI
             }
             List {
                 folder(.everyone, icon: "globe")
-                Section("고객 전용") {
+                Text("고객 전용")
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                    .accessibilityAddTraits(.isHeader)
+                Group {
                     if directory.customerFailure != nil {
                         Text("고객 폴더를 선택할 수 없습니다.")
                     } else if directory.customers.isEmpty {
@@ -167,6 +173,8 @@ import SwiftUI
             VStack(alignment: .leading, spacing: 2) {
                 if customerUnavailable, let reason = selection.directory?.customerFailure {
                     notice(reason)
+                } else if let reason = selection.selectionNotice {
+                    notice(reason)
                 } else if !selection.slug.isEmpty && selection.canChooseDeck && (try? selection.choice()) == nil {
                     notice("경로 오류 · " + validationMessage)
                 }
@@ -183,8 +191,8 @@ import SwiftUI
                     Text(choice.target.scope + (choice.revision == nil ? " · 새 게시" : " · 기존 덱 갱신")).bold()
                     Text(choice.target.address(account.baseURL).absoluteString).textSelection(.enabled)
                 } else if customerUnavailable, let saved = selection.update {
-                    Text("게시 보류 · 고객 전용 · \(selection.folder.name)").bold()
-                    Text("\(saved.title) · \(saved.slug)").lineLimit(1)
+                    Text("고객 전용 · \(selection.folder.name) · 이전 선택 유지 중").bold()
+                    Text("\(saved.title) · \(saved.slug) · 게시할 수 없습니다.").lineLimit(1)
                 } else if selection.update != nil && selection.canChooseDeck {
                     notice(validationMessage)
                 }

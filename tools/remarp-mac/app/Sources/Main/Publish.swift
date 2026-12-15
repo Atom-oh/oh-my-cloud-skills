@@ -127,6 +127,7 @@ struct Publication: Codable {
     private let subject: String
     private let current: () -> Bool
     private(set) var outcomeUnknown = false
+    private(set) var confirmedPriorRevision: Int?
 
     init(_ session: AccountSession, transport: HTTPTransport, current: @escaping () -> Bool) throws {
         guard case .signedIn(let user) = session.state else { throw AccountError.notSignedIn }
@@ -208,6 +209,7 @@ struct Publication: Codable {
     func publish(_ files: [AudienceFile], title: String, target: PublishTarget, revision: Int?,
                  stateFile: URL, preference: URL? = nil) async throws -> Int {
         outcomeUnknown = false
+        confirmedPriorRevision = nil
         let path = "decks/" + target.slug
         let manifest = files.map { ["path": $0.path, "sha256": $0.hash] }
         let digest = sha256Hex(try JSONSerialization.data(withJSONObject: manifest, options: .sortedKeys))
@@ -249,6 +251,7 @@ struct Publication: Codable {
         // Only the next revision can be our pending commit. Replay it even after a local edit.
         if head != state.revision, state.hasPendingRequest(at: head) {
             state = try await commit(path, state, stateFile, confirmedHead: head)
+            confirmedPriorRevision = state.revision
         } else if head != state.revision {
             // The confirmed head supersedes both stale pending requests and cached hashes.
             state = Publication(revision: head)

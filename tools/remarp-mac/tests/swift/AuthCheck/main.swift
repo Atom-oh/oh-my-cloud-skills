@@ -1,5 +1,5 @@
 // Sign-in core (PKCE, authorize URL, callback, claims, base URL) and the account session (fakes only).
-// Run by scripts/auth-check.sh (no window, no network, no real Keychain).
+// Run by scripts/auth-check.sh with native UI fixtures, fake transport and fake Keychain.
 import AppKit
 import SwiftUI
 import AuthenticationServices
@@ -204,6 +204,67 @@ func waitUntil(_ condition: () -> Bool) async {
 }
 
 @MainActor
+func checkConfirmation(_ draft: Deck, targets: [PublishTarget]) {
+    var cancelOnLeft: Bool?
+    for target in targets {
+        for editable in [false, true] {
+            var sample = draft
+            sample.editable = editable
+            for mode in ["new", "update", "retry", "explicit"] {
+                let deck = PublishDirectory.Deck(slug: target.slug, customer: target.customer, title: "Existing",
+                                                 headRev: 2, editable: true, takenDown: false)
+                let choice = PublishChoice(target: target, existing: mode == "new" ? nil : deck)
+                let alert = PublishConfirmation.confirmation(choice, address: target.address(sessionBase), draft: sample,
+                                                             count: 2, retry: mode == "retry")
+                let cancel = alert.buttons[0], publish = alert.buttons[1]
+                let cancelRect = cancel.convert(cancel.bounds, to: nil)
+                let publishRect = publish.convert(publish.bounds, to: nil)
+                let left = cancelRect.midX < publishRect.midX
+                if cancelOnLeft == nil { cancelOnLeft = left }
+                check(cancelOnLeft == left && !cancelRect.intersects(publishRect) &&
+                      alert.window.initialFirstResponder === cancel && publish.keyEquivalent.isEmpty,
+                      "confirmation layout keeps a consistent order and cancel focus")
+                check((alert.accessoryView as? NSTextField)?.stringValue == target.address(sessionBase).absoluteString,
+                      "confirmation shows exact address after layout")
+                // Send real key events through the app's modal loop. Bound the test if
+                // a regression prevents Escape from dismissing an alert on the CI runner.
+                let exercise = Timer(timeInterval: 0.1, repeats: false) { _ in
+                    MainActor.assumeIsolated {
+                        check(alert.window.initialFirstResponder === cancel && alert.window.firstResponder !== publish,
+                              "modal entry cannot focus publish")
+                        if mode == "explicit" {
+                            publish.performClick(nil)
+                            return
+                        }
+                        for (code, text) in [(49, " "), (36, "\r"), (53, "\u{1b}")] {
+                            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                                         timestamp: ProcessInfo.processInfo.systemUptime,
+                                                         windowNumber: alert.window.windowNumber, context: nil,
+                                                         characters: text, charactersIgnoringModifiers: text,
+                                                         isARepeat: false, keyCode: UInt16(code))!
+                            NSApp.postEvent(event, atStart: false)
+                        }
+                    }
+                }
+                let timeout = Timer(timeInterval: 2, repeats: false) { _ in
+                    MainActor.assumeIsolated { NSApp.abortModal() }
+                }
+                RunLoop.main.add(exercise, forMode: .modalPanel)
+                RunLoop.main.add(timeout, forMode: .modalPanel)
+                let response = PublishConfirmation.present(alert)
+                timeout.invalidate()
+                exercise.invalidate()
+                if mode == "explicit" {
+                    check(response == .alertSecondButtonReturn, "explicit button click confirms the simulated operation")
+                } else {
+                    check(response == .alertFirstButtonReturn, "Space and Return cannot publish, Escape cancels")
+                }
+            }
+        }
+    }
+}
+
+@MainActor
 func checkPublishing() async throws {
     let network = FakeTransport(), web = FakeWeb(), keychain = FakeKeychain()
     let session = makeSession(network, web, keychain)
@@ -238,9 +299,10 @@ func checkPublishing() async throws {
                                                        address: everyone.address(sessionBase), draft: sampleDraft,
                                                        count: files.count, retry: false)
     check(confirmation.messageText.contains("전체 공개") && confirmation.buttons.last?.title.contains("전체 공개") == true
-          && confirmation.buttons.last?.title.contains("노트 노출") == true && confirmation.alertStyle == .warning
+          && confirmation.buttons.last?.title.contains("노트 노출") == true && confirmation.alertStyle == .critical
           && confirmation.informativeText.hasPrefix("⚠️") && confirmation.informativeText.contains("발표자 노트"),
           "audience in title and action, embedded notes warning first")
+    checkConfirmation(sampleDraft, targets: [everyone, customer])
     for target in [everyone, customer] {
         let message = PublishConfirmation.uncertainMessage(target, baseURL: sessionBase)
         check(message.contains(target.scope) && message.contains(target.address(sessionBase).absoluteString),
@@ -553,7 +615,7 @@ func checkPublishing() async throws {
     } catch AccountError.server(500) {}
     check(publisher.outcomeUnknown, "failed replay leaves the result unconfirmed")
     try await publisher.publish(files, title: "Demo", target: customer, revision: head, stateFile: state)
-    check(!publisher.outcomeUnknown, "successful replay resolves uncertainty")
+    check(!publisher.outcomeUnknown && publisher.confirmedPriorRevision == 1, "successful replay confirms an existing revision")
     let commits = network.requests(to: "/api/v1/decks/demo/versions")
     check(ids.count == 3 && Set(ids).count == 1 && UUID(uuidString: ids[0]) != nil &&
           Set(commits.compactMap(\.httpBody)).count == 1, "lost response and 500 retry identical request bytes")
