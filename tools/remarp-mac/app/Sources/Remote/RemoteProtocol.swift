@@ -136,6 +136,11 @@ enum RemoteProtocol {
         case page(String), socket(String), thumbnail(String), ping(String), other
     }
 
+    /// The value of `name` in the path's query string.
+    static func query(_ path: String, _ name: String) -> String? {
+        URLComponents(string: path)?.queryItems?.first { $0.name == name }?.value
+    }
+
     static func route(_ path: String) -> Route {
         let bare = path.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
         let parts = bare.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
@@ -173,7 +178,9 @@ enum RemoteProtocol {
 
     /// A browser's Origin on the WebSocket upgrade must be this server's own page.
     static func sameOrigin(_ origin: String?, host: String?) -> Bool {
-        guard let origin = origin else { return true } // non-browser clients send none
+        // Non-browser clients send no Origin. The token is then the only guard, as it is for
+        // every route; never weaken the token check on the strength of this one.
+        guard let origin = origin else { return true }
         guard let host = host else { return false }
         return origin == "http://" + host
     }

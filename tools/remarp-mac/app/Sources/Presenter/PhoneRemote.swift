@@ -23,7 +23,7 @@ import WebKit
         panel.delegate = self
         panel.onTurnOff = { [weak self] in self?.end() }
         panel.onDisconnect = { [weak self] key in self?.server.disconnect(key: key) }
-        server.onCommand = { [weak self] command in self?.session?.perform(command) }
+        server.onCommand = { [weak self] command in self?.session?.handle(command) }
         server.onChange = { [weak self] in self?.refresh() }
         server.onFail = { [weak self] text in self?.problem = text; self?.refresh() }
         // onFail(nil) arrives with .ready, which also reports the port through onChange.
@@ -74,7 +74,9 @@ import WebKit
     /// The next-slide preview moved to `index`: take its picture once it has drawn.
     func nextShown(_ index: Int, in view: WKWebView) {
         thumbWanted = index
-        guard index >= 0, view.window != nil else { return }
+        // A preview in a window that is not on screen (presenting without the presenter window)
+        // may not draw; the phone then shows the next slide's title only.
+        guard index >= 0, view.window?.isVisible == true else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self, weak view] in
             guard let self = self, let view = view, self.thumbWanted == index, self.server.running else { return }
             // Only the slide, without the letterbox around it in the preview.
@@ -97,7 +99,7 @@ import WebKit
             guard let self = self, self.thumbWanted == index, let image = image, let tiff = image.tiffRepresentation,
                   let jpeg = NSBitmapImageRep(data: tiff)?.representation(using: .jpeg, properties: [.compressionFactor: 0.7])
             else { return }
-            self.server.thumbnail = jpeg
+            self.server.thumbnail = (index, jpeg)
             self.thumbIndex = index
             self.session?.remoteChanged()
         }

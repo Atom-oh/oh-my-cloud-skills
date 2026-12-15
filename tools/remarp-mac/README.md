@@ -183,6 +183,8 @@ same Wi‑Fi opens it in its browser; no app is installed. The phone shows large
 Swiping left or right on the card does the same. The presenter card shows the slide number and
 total, the title and the step cue. It also shows the speaker notes with ↓ marks, highlighting
 the text for the current step. The next slide's title and thumbnail and the elapsed time follow.
+The thumbnail comes from the presenter window's next-slide preview, so with 발표 방식 ▸ 전체
+화면만 the phone shows the next slide's title only.
 Tapping the time pauses the timer. 처음부터 goes to the first slide at its first step and
 화면 가리기 blacks out the audience screen. A slide without notes shows 노트 없음.
 

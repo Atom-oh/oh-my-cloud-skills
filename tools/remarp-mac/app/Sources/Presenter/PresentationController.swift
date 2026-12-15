@@ -453,7 +453,7 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
         remote?.showPanel()
     }
     /// A phone's command takes the same path as the key in the presenter window.
-    func perform(_ command: RemoteProtocol.Command) {
+    func handle(_ command: RemoteProtocol.Command) {
         guard !ended else { return }
         switch command {
         case .next: advance()

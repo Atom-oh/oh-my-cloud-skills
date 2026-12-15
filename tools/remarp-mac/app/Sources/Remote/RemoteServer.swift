@@ -38,8 +38,9 @@ import Network
     var onChange: (() -> Void)?
     /// The listener could not start or is waiting; the text says why. nil once it is ready.
     var onFail: ((String?) -> Void)?
-    /// The JPEG `/next/<token>.jpg` serves.
-    var thumbnail: Data?
+    /// The JPEG `/next/<token>.jpg?i=<slide>` serves, and the slide it shows. A request for
+    /// another slide (the Mac moved on meanwhile) gets 404, never a picture of the wrong slide.
+    var thumbnail: (index: Int, jpeg: Data)?
 
     private var listener: NWListener?
     private var links: [ObjectIdentifier: Link] = [:]
@@ -258,8 +259,10 @@ import Network
             }
         case .thumbnail(let token):
             guard credential(token) != nil else { respond(link, refused); return }
-            guard let jpeg = thumbnail else { respond(link, RemoteProtocol.response(404, "Not Found")); return }
-            respond(link, RemoteProtocol.response(200, "OK", type: "image/jpeg", body: Array(jpeg)))
+            guard let thumbnail = thumbnail, RemoteProtocol.query(request.path, "i") == String(thumbnail.index) else {
+                respond(link, RemoteProtocol.response(404, "Not Found")); return
+            }
+            respond(link, RemoteProtocol.response(200, "OK", type: "image/jpeg", body: Array(thumbnail.jpeg)))
         case .socket(let token):
             guard let credential = credential(token) else { respond(link, refused); return }
             guard RemoteProtocol.sameOrigin(request.header("origin"), host: request.header("host")) else {

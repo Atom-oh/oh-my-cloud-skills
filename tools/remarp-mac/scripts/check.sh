@@ -73,13 +73,16 @@ phone_remote_check() {
     local hold="$work/PhoneRemoteHold.log"
     CFFIXED_USER_HOME="$work/home" "$bin" --hold "$PWD/tests/fixtures/steps.remarp.md" >"$hold" 2>&1 &
     local pid=$!
-    for _ in $(seq 1 150); do grep -q '^READY\|^FAIL' "$hold" && break; sleep 0.2; done
+    local waited=0
+    for _ in $(seq 1 150); do grep -q '^READY\|^FAIL' "$hold" && break; sleep 0.2; waited=$((waited + 1)); done
     # Read pmset whole first: under pipefail, grep -q closing the pipe early fails the pipeline.
     local listed
     listed="$(pmset -g assertions)"
     if ! grep -q "^READY $pid" "$hold" || ! grep -q "pid $pid(.*PreventUserIdleDisplaySleep" <<<"$listed"; then
         kill -9 "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
-        result PhoneRemoteCheck FAIL "the held session has no assertion: $(tail -1 "$hold")"; return
+        local why="no READY after $((waited / 5)) s"
+        grep -q '^READY\|^FAIL' "$hold" && why="no assertion listed for $pid"
+        result PhoneRemoteCheck FAIL "held session: $why ($(tail -1 "$hold"))"; return
     fi
     kill -9 "$pid"; wait "$pid" 2>/dev/null
     sleep 1

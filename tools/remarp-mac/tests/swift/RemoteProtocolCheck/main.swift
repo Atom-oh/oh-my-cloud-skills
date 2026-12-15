@@ -170,6 +170,10 @@ func status(_ url: URL, headers: [String: String] = [:]) async -> Int {
     check(root == 404 && bare == 404, "no token, no page")
     check(await status(URL(string: "\(base)/ping/\(pairing)")!) == 204, "ping answers for a valid token")
     check(await status(URL(string: "\(base)/next/\(pairing).jpg")!) == 404, "no thumbnail yet")
+    server.thumbnail = (2, Data([0xff, 0xd8, 0xff]))
+    let right = await status(URL(string: "\(base)/next/\(pairing).jpg?i=2")!), wrong = await status(URL(string: "\(base)/next/\(pairing).jpg?i=1")!)
+    check(right == 200 && wrong == 404, "a thumbnail is served only for the slide it shows")
+    server.thumbnail = nil
     check(await status(URL(string: "\(base)/next/\(P.token()).jpg")!) == 401, "thumbnails need the token")
     check(await status(URL(string: "\(base)/r/\(pairing)")!, headers: ["Host": "evil.example"]) == 421, "a rebound Host is refused")
 
