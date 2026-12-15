@@ -110,13 +110,14 @@ import SwiftUI
                 Spacer()
                 TextField("고객 검색", text: $selection.query)
                     .accessibilityLabel("고객 검색")
+                    .disabled(directory.customers.isEmpty)
                     .frame(width: 220)
             }
             List {
                 folder(.everyone, icon: "globe")
                 Section("고객 전용") {
                     if directory.customerFailure != nil {
-                        Text("고객 폴더를 사용할 수 없습니다.")
+                        Text("고객 폴더 선택 불가")
                     } else if directory.customers.isEmpty {
                         Text(directory.isAdmin ? "등록된 고객이 없습니다. 고객 설정에서 추가하세요."
                             : directory.canPublish ? "등록된 고객이 없습니다." : "고객 목록을 볼 권한이 없습니다.")
@@ -155,49 +156,31 @@ import SwiftUI
                 Text("새 게시").font(.headline).accessibilityAddTraits(.isHeader)
                 TextField("새 덱 경로 (예: demo-deck)", text: $selection.slug)
                     .accessibilityLabel("새 덱 경로")
+                    .onChange(of: selection.slug) { value in
+                        if !value.isEmpty { selection.selectionNotice = nil }
+                    }
                     .disabled(selection.update != nil || selection.directory?.canPublish != true || customerUnavailable)
                 if selection.update != nil {
-                    Button("기존 덱 선택 해제") { selection.update = nil }
+                    Button("기존 덱 선택 해제") { selection.selectRow(nil) }
                 }
             }
+            if !selection.slug.isEmpty && selection.directory?.canPublish == true && !customerUnavailable,
+               (try? selection.choice()) == nil {
+                notice("경로 오류 · " + validationMessage).foregroundStyle(.primary)
+            }
             Text("기존 덱 갱신").font(.headline).accessibilityAddTraits(.isHeader)
-            List(selection: selectedSlug) {
-                if selection.decks.isEmpty { Text("이 폴더에 표시할 덱이 없습니다.") }
-                ForEach(selection.decks, id: \.slug) { deck in
-                    let status = deck.takenDown == true ? "게시 중단" : deck.editable == true ? "현재 버전 \(deck.headRev)" : "읽기 전용"
-                    HStack {
-                        Image(systemName: selection.update == deck ? "checkmark.circle.fill" : "doc")
-                            .accessibilityHidden(true)
-                        VStack(alignment: .leading) {
-                            Text(deck.title).lineLimit(1)
-                            Text(deck.slug).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Text(status)
-                    }
-                    .tag(deck.slug)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel(Text("\(deck.title), \(deck.slug), \(status)"))
-                    .accessibilityAddTraits(selection.update == deck ? .isSelected : [])
-                    .accessibilityValue(selection.update == deck ? Text("선택됨") : Text("선택 안 됨"))
-                    .disabled(!deck.available || selection.directory?.canPublish != true || customerUnavailable)
-                }
+            if selection.decks.isEmpty {
+                Text("이 폴더에 표시할 덱이 없습니다.").frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                PublishDeckList(selection: $selection).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             if let choice = try? selection.choice() {
                 Text(choice.target.scope + (choice.revision == nil ? " · 새 게시" : " · 기존 덱 갱신")).bold()
                 Text(choice.target.address(account.baseURL).absoluteString).textSelection(.enabled)
-            } else if (selection.update != nil || !selection.slug.isEmpty) && selection.directory?.canPublish == true {
-                notice(validationMessage).foregroundStyle(.red)
+            } else if selection.update != nil && selection.directory?.canPublish == true && !customerUnavailable {
+                notice(validationMessage)
             }
         }
-    }
-
-    private var selectedSlug: Binding<String?> {
-        Binding(get: { selection.update?.slug }, set: { slug in
-            guard selection.directory?.canPublish == true, !customerUnavailable,
-                  let slug, let deck = selection.decks.first(where: { $0.slug == slug && $0.available }) else { return }
-            selection.update = deck
-        })
     }
 
     private var customerUnavailable: Bool {

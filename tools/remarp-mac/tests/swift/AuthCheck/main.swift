@@ -1,6 +1,7 @@
 // Sign-in core (PKCE, authorize URL, callback, claims, base URL) and the account session (fakes only).
 // Run by scripts/auth-check.sh (no window, no network, no real Keychain).
 import AppKit
+import SwiftUI
 import AuthenticationServices
 import CryptoKit
 import PDFKit
@@ -232,6 +233,11 @@ func checkPublishing() async throws {
     let customer = try PublishTarget(slug: "demo", customer: "example")
     let everyone = try PublishTarget(slug: "demo", customer: nil)
     let confirmation = PublishConfirmation.alert(everyone.scope, "demo")
+    for target in [everyone, customer] {
+        let message = PublishConfirmation.uncertainMessage(target, baseURL: sessionBase)
+        check(message.contains(target.scope) && message.contains(target.address(sessionBase).absoluteString),
+              "uncertain outcome identifies the exact audience and URL")
+    }
     check(confirmation.buttons.first?.keyEquivalent == "\u{1b}" && confirmation.buttons.last?.keyEquivalent == ""
           && confirmation.window.defaultButtonCell !== confirmation.buttons.last?.cell,
           "Escape cancels and Return never defaults to publish")
@@ -268,6 +274,8 @@ func checkPublishing() async throws {
         case "/api/v1/workspace":
             let rows: [[String: Any]] = [
                 ["slug": "demo", "customer": "example", "title": "Demo", "headRev": 3, "editable": true],
+                ["slug": "offline", "customer": "example", "title": "Offline", "headRev": 5, "editable": true, "takenDown": true],
+                ["slug": "reader", "customer": "example", "title": "Read only", "headRev": 1, "editable": false],
                 ["slug": "other", "customer": "second", "title": "Other", "headRev": 2, "editable": true],
                 ["slug": "locked", "title": "Read only", "headRev": 4, "editable": false],
                 ["slug": "unknown", "title": "Unknown", "headRev": 4],
@@ -336,7 +344,40 @@ func checkPublishing() async throws {
     browser.query = "EXA"
     check(browser.customers == ["example"] && (try? browser.choice()) == nil, "customer search and root cannot publish")
     browser.navigate(.customer("example"))
-    check(browser.decks.map(\.slug) == ["demo"], "exact folder only")
+    check(browser.decks.map(\.slug) == ["demo", "offline", "reader"], "exact folder only")
+    let table = PublishDeckTable()
+    let binding = Binding(get: { browser }, set: { browser = $0 })
+    let listWindow = NSWindow(contentViewController: table)
+    table.display(binding)
+    listWindow.layoutIfNeeded()
+    for unavailable in [1, 2] {
+        table.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        check(try browser.choice().target == customer && table.table.selectedRow == 0,
+              "native table highlight and update target agree")
+        table.table.selectRowIndexes(IndexSet(integer: unavailable), byExtendingSelection: false)
+        check(table.table.selectedRowIndexes.isEmpty && browser.update == nil && (try? browser.choice()) == nil,
+              "native unavailable selection clears highlight and blocks the previous target")
+    }
+    browser.slug = "proposed"
+    table.table.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+    check(browser.slug.isEmpty && (try? browser.choice()) == nil, "inactive row cannot arm a typed new target")
+    table.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+    table.table.deselectAll(nil)
+    check(browser.update == nil && (try? browser.choice()) == nil, "native deselection disarms update")
+    if let rows = table.table.accessibilityRows(), rows.count == 3 {
+        for unavailable in [1, 2] {
+            table.table.setAccessibilitySelectedRows([rows[0]])
+            check(try browser.choice().target == customer && table.table.selectedRow == 0,
+                  "AX selection sets the actual target")
+            table.table.setAccessibilitySelectedRows([rows[unavailable]])
+            check(table.table.selectedRowIndexes.isEmpty && table.table.accessibilitySelectedRows()?.isEmpty == true
+                  && browser.update == nil && (try? browser.choice()) == nil,
+                  "AX selection of unavailable row disarms publishing and clears AXSelectedRows")
+        }
+    } else {
+        check(false, "publish table exposes its accessibility rows")
+    }
+    listWindow.orderOut(nil)
     browser.slug = "other"
     do {
         _ = try browser.choice()
@@ -361,6 +402,15 @@ func checkPublishing() async throws {
             check(partial.customerFailure?.contains("관리자") == true, "customer permission denial suggests asking an admin")
         }
         browser.refresh(partial, previous: nil)
+        if code == 403 {
+            do {
+                _ = try browser.choice()
+                check(false, "denied customer cannot be confirmed")
+            } catch let error as CoreError {
+                check(error.localizedDescription.contains("권한") && !error.localizedDescription.contains("새로고침"),
+                      "403 validation explains access instead of retrying the lookup")
+            }
+        }
         check(partial.customerFailure != nil && browser.folder == .customer("example") && (try? browser.choice()) == nil,
               "failed customer lookup preserves selection without making it public")
         var explicit = PublishSelection()

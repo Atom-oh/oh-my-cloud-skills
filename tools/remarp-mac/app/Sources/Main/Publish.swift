@@ -67,7 +67,7 @@ struct AudienceFile {
                 let path = prefix + name
                 if name == ".DS_Store", info.isRegularFile == true, info.isSymbolicLink == false { continue }
                 guard !name.hasPrefix(".") else {
-                    throw CoreError.failed("게시할 수 없는 숨김 항목입니다.\npublic/\(path)\nFinder에서 ⌘⇧. 키로 숨김 항목을 표시하고 로컬 public 폴더 밖으로 옮기세요.")
+                    throw CoreError.failed("게시할 수 없는 숨김 항목입니다.\npublic/\(path)\nFinder에서 Command + Shift + 마침표 키로 숨김 항목을 표시하고 로컬 public 폴더 밖으로 옮기세요.")
                 }
                 guard info.isSymbolicLink == false else {
                     throw CoreError.failed("심볼릭 링크를 로컬 public 폴더 밖으로 옮기세요.\npublic/\(path)")
@@ -187,8 +187,9 @@ struct Publication: Codable {
         return listing
     }
 
+    @discardableResult
     func publish(_ files: [AudienceFile], title: String, target: PublishTarget, revision: Int?,
-                 stateFile: URL, preference: URL? = nil) async throws {
+                 stateFile: URL, preference: URL? = nil) async throws -> Int {
         outcomeUnknown = false
         let path = "decks/" + target.slug
         let manifest = files.map { ["path": $0.path, "sha256": $0.hash] }
@@ -208,7 +209,10 @@ struct Publication: Codable {
                 detail = try await api("decks", create)
             } catch AccountError.server(409) {
                 throw CoreError.failed("이미 사용 중인 경로입니다. 파일 ▸ 초안 게시에서 새 경로를 입력하거나 원래 폴더에서 편집 가능한 덱을 선택하세요.")
-            } catch AccountError.server(let code) where code == 400 || code == 404 {
+            } catch AccountError.server(404) {
+                let missing = target.customer == nil ? "새 게시 대상을 찾을 수 없습니다." : "고객 폴더 또는 새 게시 대상을 찾을 수 없습니다."
+                throw CoreError.failed("\(missing) 파일 ▸ 초안 게시에서 폴더를 다시 선택하세요.")
+            } catch AccountError.server(400) {
                 let reason = target.customer == nil ? "새 덱 경로를 확인하세요." : "고객 폴더가 아직 있는지와 새 덱 경로를 확인하세요."
                 throw CoreError.failed("새 덱을 만들 수 없습니다. 파일 ▸ 초안 게시에서 \(reason)")
             }
@@ -235,7 +239,7 @@ struct Publication: Codable {
             // The confirmed head supersedes both stale pending requests and cached hashes.
             state = Publication(revision: head)
         }
-        if state.publishedHash == digest { return }
+        if state.publishedHash == digest { return state.revision }
         try await upload(files, path: path)
         try checkSession()
         if state.pendingHash != digest || state.pendingID == nil {
@@ -244,7 +248,7 @@ struct Publication: Codable {
         state.pendingHash = digest
         state.pendingFiles = manifest
         try JSONEncoder().encode(state).write(to: stateFile, options: .atomic)
-        _ = try await commit(path, state, stateFile, confirmedHead: head)
+        return try await commit(path, state, stateFile, confirmedHead: head).revision
     }
 
     private func upload(_ files: [AudienceFile], path: String) async throws {

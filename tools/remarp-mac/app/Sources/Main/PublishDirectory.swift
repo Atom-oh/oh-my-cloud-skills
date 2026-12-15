@@ -41,8 +41,8 @@ enum PublishFolder: Equatable {
 
 struct PublishChoice {
     let target: PublishTarget
-    // A new deck has no base. An existing empty deck has base zero.
-    let revision: Int?
+    let existing: PublishDirectory.Deck?
+    var revision: Int? { existing?.headRev }
 }
 
 struct PublishSelection {
@@ -69,12 +69,32 @@ struct PublishSelection {
         selectionNotice = nil
     }
 
+    /// A native row change must never leave a different deck or a typed slug armed.
+    mutating func selectRow(_ deck: PublishDirectory.Deck?) {
+        slug = ""
+        update = nil
+        selectionNotice = nil
+        guard let deck else { return }
+        guard deck.available, decks.contains(deck), directory?.canPublish == true,
+              folder == .everyone || directory?.customerFailure == nil else {
+            selectionNotice = deck.takenDown == true
+                ? "게시가 중단된 덱입니다. 다른 덱을 선택하세요."
+                : "갱신할 수 없는 덱입니다. 편집 권한이 있는 다른 덱을 선택하세요."
+            return
+        }
+        update = deck
+    }
+
     mutating func refresh(_ listing: PublishDirectory, previous: PublishTarget?) {
         let restore = directory == nil ? previous : nil
         directory = listing
         if let restore {
             folder = PublishFolder(restore.customer)
             update = listing.decks.first { $0.slug == restore.slug && $0.customer == restore.customer && $0.available }
+        }
+        if case .customer(let name) = folder, listing.customerFailure == nil, !listing.customers.contains(name) {
+            clearUnavailableTarget("이전 고객 폴더를 찾을 수 없습니다.")
+            return
         }
         if let slug = restore?.slug ?? update?.slug {
             let latest = listing.decks.first { $0.slug == slug }
@@ -92,9 +112,6 @@ struct PublishSelection {
                 update = latest
             }
         }
-        if case .customer(let name) = folder, listing.customerFailure == nil, !listing.customers.contains(name) {
-            clearUnavailableTarget("이전 고객 폴더를 찾을 수 없습니다.")
-        }
     }
 
     private mutating func clearUnavailableTarget(_ reason: String) {
@@ -109,8 +126,9 @@ struct PublishSelection {
         case .all: throw CoreError.failed("게시할 폴더를 선택하세요.")
         case .everyone: customer = nil
         case .customer(let name):
-            guard directory.customerFailure == nil, directory.customers.contains(name) else {
-                throw CoreError.failed("고객 목록을 새로고침하세요.")
+            if let failure = directory.customerFailure { throw CoreError.failed(failure) }
+            guard directory.customers.contains(name) else {
+                throw CoreError.failed("고객 폴더를 찾을 수 없습니다. 모든 폴더에서 다른 대상을 선택하세요.")
             }
             customer = name
         }
@@ -118,15 +136,18 @@ struct PublishSelection {
             guard update.available, decks.contains(update), update.headRev >= 0 else {
                 throw CoreError.failed("이 덱은 갱신할 수 없습니다.")
             }
-            return try PublishChoice(target: PublishTarget(slug: update.slug, customer: customer), revision: update.headRev)
+            return try PublishChoice(target: PublishTarget(slug: update.slug, customer: customer), existing: update)
         }
         let target = try PublishTarget(slug: slug, customer: customer)
         if decks.contains(where: { $0.slug == slug && $0.available }) {
             throw CoreError.failed("이 폴더의 기존 덱을 선택하거나 다른 경로를 입력하세요.")
         }
-        if directory.customers.contains(slug) || directory.decks.contains(where: { $0.slug == slug }) {
-            throw CoreError.failed("이미 사용 중인 경로입니다. 다른 경로를 입력하세요. 기존 덱을 갱신하려면 모든 폴더에서 원래 폴더를 여세요.")
+        if directory.decks.contains(where: { $0.slug == slug && PublishFolder($0.customer) != folder }) {
+            throw CoreError.failed("다른 폴더에서 사용 중인 경로입니다. 새 경로를 입력하거나 모든 폴더에서 원래 폴더의 편집 가능한 덱을 선택하세요.")
         }
-        return PublishChoice(target: target, revision: nil)
+        guard !directory.customers.contains(slug), !decks.contains(where: { $0.slug == slug }) else {
+            throw CoreError.failed("이미 사용 중인 경로입니다. 다른 경로를 입력하세요.")
+        }
+        return PublishChoice(target: target, existing: nil)
     }
 }
