@@ -166,6 +166,48 @@ the audience screen behind it; P or 화면 맞바꾸기 switches to the audience
   the pen off or ends the session. In the main window the notes follow the slide however it
   moves, including clicks inside the deck. 발표 방식 ▸ 전체 화면만 presents without the presenter
   window.
+- While a presentation runs, the Mac does not sleep its display, start the screen saver or
+  lock automatically. The app holds a `PreventUserIdleDisplaySleep` power assertion named
+  "Remarp 발표 중" from the start of the presentation to its end. Ending the presentation,
+  closing the presenter window or quitting releases it. macOS also drops it if the app crashes.
+  `pmset -g assertions` lists the assertion under the app's PID; pmset prints its non-ASCII
+  name as `""`.
+- B, or 화면 가리기 in the presenter window, blacks out the audience slide. Press it again to
+  show the slide; the presenter window keeps showing the slide and marks it `화면 가림`.
+
+### Phone remote
+
+재생 ▸ 휴대폰 리모컨… (or 휴대폰 리모컨… in the presenter window) turns on a remote for the
+current presentation. It starts off. A panel shows a QR code and the address. A phone on the
+same Wi‑Fi opens it in its browser; no app is installed. The phone shows large 이전 and 다음 buttons.
+Swiping left or right on the card does the same. The presenter card shows the slide number and
+total, the title and the step cue. It also shows the speaker notes with ↓ marks, highlighting
+the text for the current step. The next slide's title and thumbnail and the elapsed time follow.
+Tapping the time pauses the timer. 처음부터 goes to the first slide at its first step and
+화면 가리기 blacks out the audience screen. A slide without notes shows 노트 없음.
+
+- Commands take the presenter window's path, the same as → and ←. Click steps, animations and
+  the presenter window stay in step, and the deck ignores a press during a slide transition, as
+  it does for keys. Notes are the presenter's notes: the Markdown source, a built HTML deck's
+  notes, or the edits kept on this Mac. Every deck the app presents works this way, including
+  PDF, PPTX and URL decks.
+- The server listens only while the remote is on. It answers only addresses on this Mac or the
+  local network (private, link-local and loopback) and never relays anything outside it. Every
+  address needs the session's random 128-bit token. Without it, or with a wrong token, the
+  server answers 401, and the token changes every presentation. A phone that joins receives
+  its own device key and uses it to reconnect. The phone remote accepts up to four devices at once.
+- The panel lists the connected devices. 끊기 disconnects one: its key stops working and the QR
+  code changes, while the other devices stay connected. 리모컨 끄기 or closing the panel turns
+  the remote off, and ending the presentation does too. The phone then says so and stops
+  reconnecting. After a dropped connection (Wi‑Fi roaming or the phone locking) it reconnects by itself.
+- The page asks the browser to keep the screen on. Phones grant the Wake Lock API only on secure
+  (`https`) pages, and an address on the local network is not one. There, a tap starts a muted
+  looping video instead, and a browser that allows neither shows a hint to turn off auto-lock.
+- The first time, macOS may ask whether remarp may use the local network or accept incoming
+  connections. Allow it, or the phone cannot connect. Change it later under 시스템 설정 ▸
+  개인정보 보호 및 보안 ▸ 로컬 네트워크 (and the firewall's options). The connection is plain
+  HTTP on the local network. Anyone on the same network who captures the traffic can read
+  the notes and the token.
 
 ## How it is built
 
@@ -207,7 +249,13 @@ scripts/check.sh                                    # WebKit and core checks, sc
 
 `scripts/check.sh` prints PASS, FAIL or SKIP for each check: the core bridge and store,
 presenter mode in WebKit (stage mode, notes, step cue, pen), thumbnails, and screenshots of the
-main window in light and dark appearance under `build/screenshots/`. The screenshot check shows
+main window in light and dark appearance under `build/screenshots/`. RemoteProtocolCheck covers the phone remote's
+handshake, frames, tokens, address policy, commands, broadcast, reconnect and disconnect on
+loopback. PhoneRemoteCheck runs the app sources as a bundle with a test-only identifier
+(`studio.reactive.presenter.test.remote.<uuid>`), with its home folder under the check's
+temporary folder. It presents the steps fixture and binds the remote to loopback, driving it
+with a WebSocket client and a 390×844 WebKit page. It saves `phone-remote*.png` screenshots and
+checks the display-sleep assertion for its own PID only, including a run killed with SIGKILL. The screenshot check shows
 the window on screen for a few seconds. Set `REMARP_EXTRA_DECK` to a real deck to run the
 presenter check on it too. ForeignDeckCheck covers HTML decks not made with Remarp with the pages
 in `tests/fixtures/foreign/`. Set `REMARP_FOREIGN_DECKS` to a colon-separated list of real deck

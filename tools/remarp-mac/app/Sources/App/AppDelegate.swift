@@ -74,6 +74,16 @@ import AppKit
         Task { await session.restore() }
     }
 
+    /// 재생 ▸ 휴대폰 리모컨…: only while presenting; the session owns the remote.
+    @objc func showPhoneRemote(_ sender: Any?) { main?.session?.showRemote() }
+
+    @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        item.action == #selector(showPhoneRemote(_:)) ? main?.session != nil : true
+    }
+
+    /// Ending the session releases the display-sleep assertion and closes the remote's sockets.
+    func applicationWillTerminate(_ notification: Notification) { main?.session?.stop() }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     /// Unsaved edits, and a note being typed, are saved first; if saving fails the user can cancel quitting.

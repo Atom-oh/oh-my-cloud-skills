@@ -22,6 +22,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- remarp-mac: a phone remote for the current presentation (재생 ▸ 휴대폰 리모컨…), off by default.
+  A phone on the same Wi‑Fi opens the QR code's address in its browser. It gets large previous
+  and next buttons, swipes, 처음부터 and a black screen, and a presenter card: position, notes
+  with ↓ steps, the next slide's title and thumbnail, and elapsed time. Commands take the presenter
+  window's path. The server answers only local-network peers, needs a per-presentation 128-bit
+  token, lists devices with a disconnect button and closes with the presentation or its panel.
+  Presenting now keeps the display awake (a `PreventUserIdleDisplaySleep` assertion released at
+  the end), and B blacks out the audience slide.
 - remarp-mac: a built Remarp HTML opens with the page itself as the original, whether or not its
   `remarp-source` Markdown is present. The inspector lists each slide's text nodes; only the
   changed nodes are replaced, so markup, nested tags, layout, CSS, scripts, assets, notes and
