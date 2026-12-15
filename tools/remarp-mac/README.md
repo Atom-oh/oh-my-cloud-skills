@@ -265,6 +265,8 @@ Tapping the time pauses the timer. 처음부터 goes to the first slide at its f
   code changes, while the other devices stay connected. 리모컨 끄기 or closing the panel turns
   the remote off, and ending the presentation does too. The phone then says so and stops
   reconnecting. After a dropped connection (Wi‑Fi roaming or the phone locking) it reconnects by itself.
+- Anyone who sees the QR code can join, so with a second display the panel opens on a display
+  other than the audience's, also in 전체 화면만. With a single display it opens on that display.
 - The page asks the browser to keep the screen on. Phones grant the Wake Lock API only on secure
   (`https`) pages, and an address on the local network is not one. There, a tap starts a muted
   looping video instead, and a browser that allows neither shows a hint to turn off auto-lock.
