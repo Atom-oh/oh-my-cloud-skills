@@ -346,7 +346,7 @@ import Foundation
         let device = object["device"] as? String
         switch op {
         case "ready":
-            ready(object["devices"] as? [String] ?? [])
+            ready(object["devices"] as? [String])
         case "invited":
             if let device = device, pending?.device == device { pending?.acknowledged = true; inviteBusy = 0; changed() }
         case "joined":
@@ -392,16 +392,20 @@ import Foundation
         }
     }
 
-    private func ready(_ listed: [String]) {
+    private func ready(_ listed: [String]?) {
         phase = .ready
         attempts = 0
         onFail?(nil)
         // The relay's list is the truth about pairings: a device it forgot is gone here too, and
-        // one this Mac never made a key for is revoked.
-        for device in order where !listed.contains(device) { peers[device] = nil }
-        order.removeAll { peers[$0] == nil }
-        for device in listed where peers[device] == nil {
-            if pending?.device == device { promote(renew: false) } else { send(["op": "revoke", "device": device]) }
+        // one this Mac never made a key for is revoked. A ready without the list changes no pairing.
+        if let listed = listed {
+            for device in order where !listed.contains(device) { peers[device] = nil }
+            order.removeAll { peers[$0] == nil }
+            for device in listed where peers[device] == nil {
+                if pending?.device == device { promote(renew: false) } else { send(["op": "revoke", "device": device]) }
+            }
+        } else {
+            count("ready without devices")
         }
         if let invite = pending, config.now().timeIntervalSince(invite.made) < config.inviteRenew {
             pending?.acknowledged = false
@@ -473,9 +477,10 @@ import Foundation
                 changed()
             } else { count("stale") }
         case ("limit", "host", _):
-            // Busy (rate, contention, service): a new socket after a jittered backoff.
+            // Busy (rate, contention, service): a new socket after a jittered backoff. Once ready,
+            // a late or repeated answer to the login leaves the working socket alone.
             count("busy")
-            lost()
+            if phase == .connecting { lost() }
         case ("limit", "invite", _):
             // Busy while taking the invite: ask again after a growing backoff, a few times.
             count("busy")

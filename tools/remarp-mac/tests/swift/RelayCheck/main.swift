@@ -640,7 +640,9 @@ func pause(_ seconds: TimeInterval) async { try? await Task.sleep(nanoseconds: U
     // Four devices at most.
     var others: [Phone] = []
     for agent in ["iPad", "Android", "Windows"] {
-        guard let url = host.inviteURL, let next = Phone(url, port: mock.port) else { check(false, "QR code for \(agent)"); continue }
+        // The next QR code shows once the relay has acknowledged its invite.
+        _ = await until({ host.inviteURL != nil })
+        guard let url = host.inviteURL, let next = Phone(url, port: mock.port) else { check(false, "QR code for \(agent)"); return }
         check(await until({ host.listedDevices.count == others.count + 2 }), "\(agent) pairs")
         next.hello(agent)
         others.append(next)
@@ -700,6 +702,15 @@ func pause(_ seconds: TimeInterval) async { try? await Task.sleep(nanoseconds: U
     mock.toHost(["op": "error", "code": "limit", "request": "invite", "reason": "capacity", "device": gone.device])
     await pause(0.3)
     check(unchanged() && host.dropped["stale"] == 2, "a capacity answer about another invite is ignored")
+    let connectsReady = host.connects, revokesReady = mock.ops("revoke").count, listedReady = host.listedDevices.map(\.key)
+    mock.toHost(["op": "error", "code": "limit", "request": "host", "reason": "rate"])
+    await pause(0.4)
+    check(unchanged() && host.connects == connectsReady, "a late limit/host while ready keeps the working socket")
+    mock.toHost(["op": "ready"])
+    await pause(0.4)
+    check(host.listedDevices.map(\.key) == listedReady && host.connectedDevices.map(\.key) == liveBefore
+          && mock.ops("revoke").count == revokesReady && host.dropped["ready without devices"] == 1,
+          "a ready without a device list forgets and revokes nothing")
     mock.toHost(["op": "error", "code": "invalid", "request": "data", "reason": "invalid", "device": phone.device, "seq": 3])
     await pause(0.3)
     check(unchanged() && host.dropped["invalid"] == 1, "invalid is recorded only")
@@ -809,7 +820,10 @@ func pause(_ seconds: TimeInterval) async { try? await Task.sleep(nanoseconds: U
     check(await until({ host.listedDevices.count == 1 && host.inviteURL != nil }), "only the first phone is left")
     var racers: [Phone] = []
     for agent in ["Race A", "Race B", "Race C"] {
-        guard let url = host.inviteURL, let next = Phone(url, port: mock.port) else { check(false, "QR code for \(agent)"); continue }
+        _ = await until({ host.inviteURL != nil })
+        guard let url = host.inviteURL, let next = Phone(url, port: mock.port) else {
+            check(false, "QR code for \(agent) (listed \(host.listedDevices.count))"); return
+        }
         check(await until({ host.listedDevices.contains { $0.key == next.device } }), "\(agent) pairs")
         next.hello(agent)
         racers.append(next)
@@ -875,10 +889,12 @@ func pause(_ seconds: TimeInterval) async { try? await Task.sleep(nanoseconds: U
     check(await until({ mock.heldData.count == 1 }), "the relay holds a command admitted just before the end")
     let endRun = host.commandsRun, endCmds = commands.count, afterEnd = host.dropped["after end", default: 0]
     host.stop()
-    check(await until({ mock.ops("end").count == 1 && phone.got("ended") }), "turning it off sends end; phones get ended")
+    // Released in the same turn, so it reaches the Mac before the relay's ended: the frame is read
+    // with the remote already off (one count), then ended (a second count) closes the socket.
     mock.releaseData()
-    check(await until({ host.dropped["after end", default: 0] > afterEnd }) && host.commandsRun == endRun && commands.count == endCmds,
-          "the command delivered after ended runs nothing")
+    check(await until({ mock.ops("end").count == 1 && phone.got("ended") }), "turning it off sends end; phones get ended")
+    check(await until({ host.dropped["after end", default: 0] == afterEnd + 2 }) && host.commandsRun == endRun && commands.count == endCmds,
+          "a command arriving after the remote was turned off is read and refused, then ended closes the socket; nothing runs")
     mock.holdData = []
     check(await until({ mock.deletes == [mock.sid] }), "and deletes the relay session")
     check(!host.running && host.listedDevices.isEmpty && host.inviteURL == nil, "keys and devices are forgotten")

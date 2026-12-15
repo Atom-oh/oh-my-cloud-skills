@@ -248,10 +248,11 @@ local mode above is unchanged.
   `collision` on an invite makes a new QR code only when the device is the one waiting.
   `capacity` says all four places are taken. `denied` for the host login turns the relay off
   with a sign-in message and is not retried. `limit` for the login (`rate`, `contention`,
-  `service`) and a login or invite with no answer within 10 s open a new socket after a
+  `service`) while logging in, and a login or invite with no answer within 10 s open a new socket after a
   jittered backoff (half to all of 1 s, doubling up to 30 s) and stop after ten tries; an invite refused as
   busy is sent again up to four times. `invalid` and errors without a request or reason are
-  only counted: nothing is resent, no invite changes and the session continues. A device the
+  only counted, as is a late `limit` for the login once ready: nothing is resent, no invite
+  changes and the session continues. A `ready` without a device list changes no pairing. A device the
   relay revokes is forgotten here and the QR code changes. Choosing the menu item again starts
   a new session.
 - 끊기 revokes the device at the relay and forgets its key here. 리모컨 끄기, closing the panel
