@@ -197,8 +197,11 @@ func holdsDisplayAwake() -> Bool {
     // Black screen, from the phone and with B's action.
     phone.send("blackout")
     let dark = await phone.state { $0["blackout"] as? Bool == true }
-    check(dark != nil && s.blackout && s.player.subviews.contains { $0.layer?.backgroundColor == NSColor.black.cgColor },
-          "black screen covers the audience slide")
+    let covered = s.player.subviews.contains { $0.layer?.backgroundColor == NSColor.black.cgColor }
+    // With one display (a rehearsal) the deck is the presenter's preview, which stays visible.
+    let onAudience = s.player.window === s.audience
+    check(dark != nil && s.blackout && covered == onAudience,
+          onAudience ? "black screen covers the audience slide" : "black screen leaves the rehearsal preview showing the slide")
     s.toggleBlackout()
     let light = await phone.state { $0["blackout"] as? Bool == false }
     check(light != nil && !s.blackout, "and comes back")

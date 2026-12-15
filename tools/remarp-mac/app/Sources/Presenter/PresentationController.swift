@@ -263,7 +263,9 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
     /// Presenter shortcuts. Keys typed into the note editor stay there.
     func handlesKey(_ event: NSEvent) -> Bool {
             // Keys typed into a text field (the note editor, in any window) stay there.
-            if let window = NSApp.window(withWindowNumber: event.windowNumber), window.firstResponder is NSText { return false }
+            // A selectable label (the remote panel's address) does not take the keys.
+            if let window = NSApp.window(withWindowNumber: event.windowNumber),
+               (window.firstResponder as? NSText)?.isEditable == true { return false }
             let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
             switch (event.keyCode, mods) {
             case (3, []), (3, [.command]): self.toggleStage()                       // F, ⌘F
@@ -321,6 +323,7 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
             audience.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
         }
+        applyBlackout()
     }
     enum Plan { case split, rehearsal, audience }
     /// Divider positions before the presenter moved them: current/next 62:38, slides/notes 60:40.
@@ -331,6 +334,16 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
         }
         if !saved(previews) { previews.setPosition((previews.bounds.width * 0.62).rounded(), ofDividerAt: 0) }
         if !saved(split) { split.setPosition((split.bounds.height * 0.6).rounded(), ofDividerAt: 0) }
+    }
+    /// The black cover sits on the audience slide only: in a rehearsal the deck is the presenter's
+    /// current-slide preview, which keeps showing the slide (the state still says 화면 가림).
+    private func applyBlackout() {
+        if blackout && player.window === audience {
+            blank.frame = player.bounds
+            if blank.superview !== player { player.addSubview(blank) }
+        } else {
+            blank.removeFromSuperview()
+        }
     }
     /// Put the deck back on the audience screen after a rehearsal showed it in the preview.
     private func showAudienceSlide() {
@@ -483,12 +496,7 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
     /// Black out the audience slide, wherever it is shown, or bring it back.
     @objc func toggleBlackout() {
         blackout.toggle()
-        if blackout {
-            blank.frame = player.bounds
-            player.addSubview(blank)
-        } else {
-            blank.removeFromSuperview()
-        }
+        applyBlackout()
         position.stringValue = slideIndex >= 0 ? "\(slideIndex + 1) / \(total)" + (blackout ? "  · 화면 가림" : "") : ""
         remoteChanged()
     }

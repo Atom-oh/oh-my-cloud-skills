@@ -13,6 +13,8 @@ import CoreImage
     let list = NSStackView()
     let empty = NSTextField(labelWithString: "연결된 기기가 없습니다.")
     var onDisconnect: ((String) -> Void)?
+    /// The listed devices' keys, by row: a key is a secret and never goes into a view's identifier.
+    private var keys: [String] = []
     var onTurnOff: (() -> Void)?
 
     init() {
@@ -22,7 +24,8 @@ import CoreImage
         isReleasedWhenClosed = false
         isFloatingPanel = true
         hidesOnDeactivate = false
-        level = .floating
+        // Above the audience window (screen-saver level), so 전체 화면만 does not hide it.
+        level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
         let heading = NSTextField(labelWithString: "휴대폰 카메라로 QR 코드를 스캔하세요")
         heading.font = .boldSystemFont(ofSize: 14)
         qr.imageScaling = .scaleProportionallyUpOrDown
@@ -90,13 +93,14 @@ import CoreImage
     func show(devices: [RemoteServer.Device]) {
         for view in list.arrangedSubviews where view !== empty { list.removeArrangedSubview(view); view.removeFromSuperview() }
         empty.isHidden = !devices.isEmpty
+        keys = devices.map(\.key)
         let time = DateFormatter()
         time.dateFormat = "HH:mm"
-        for device in devices {
+        for (row, device) in devices.enumerated() {
             let name = NSTextField(labelWithString: "\(device.name) · \(device.address) · \(time.string(from: device.since))부터")
             name.lineBreakMode = .byTruncatingTail
             let cut = NSButton(title: "끊기", target: self, action: #selector(disconnect(_:)))
-            cut.identifier = NSUserInterfaceItemIdentifier(device.key)
+            cut.tag = row
             cut.controlSize = .small
             let row = NSStackView(views: [name, cut])
             row.orientation = .horizontal; row.spacing = 8
@@ -107,7 +111,7 @@ import CoreImage
     }
 
     @objc private func disconnect(_ sender: NSButton) {
-        if let key = sender.identifier?.rawValue { onDisconnect?(key) }
+        if keys.indices.contains(sender.tag) { onDisconnect?(keys[sender.tag]) }
     }
 
     /// A QR code drawn with whole pixels, so it stays sharp at any size.
