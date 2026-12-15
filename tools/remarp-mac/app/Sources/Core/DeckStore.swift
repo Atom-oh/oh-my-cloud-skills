@@ -78,7 +78,12 @@ final class LocalDeckStore: DeckStore {
         var commit: [String: Any] = staged
         commit["slides"] = found.slides.map { ["title": $0.title, "notes": $0.notes] }
         if let texts = found.texts { commit["texts"] = texts }
-        return try Deck(await CoreBridge.call("commit_probe", commit))
+        do {
+            return try Deck(await CoreBridge.call("commit_probe", commit))
+        } catch {
+            _ = try? await CoreBridge.call("discard_probe", staged)
+            throw error
+        }
     }
 
     func save(_ deck: Deck, index: Int, body: String, notes: String, size: String, allSlides: Bool) async throws -> Deck {

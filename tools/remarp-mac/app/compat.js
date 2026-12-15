@@ -367,8 +367,10 @@
     var out = [];
     if (!document.body) return out;
     var walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    for (var n = walk.nextNode(); n && out.length < 20000; n = walk.nextNode()) {
-      if (trim(n.data) && !excluded(n.parentElement)) out.push(n);
+    for (var n = walk.nextNode(); n; n = walk.nextNode()) {
+      if (!trim(n.data) || excluded(n.parentElement)) continue;
+      if (out.length === 20000) return null;
+      out.push(n);
     }
     return out;
   }
@@ -395,7 +397,7 @@
         return resolve(null);
       }
       var g = slides(), nodes = textNodes();
-      var seen = nodes.map(function (n) { return { node: n, data: n.data, slide: slideOf(n, g) }; });
+      var seen = (nodes || []).map(function (n) { return { node: n, data: n.data, slide: slideOf(n, g) }; });
       var touched = new Set();
       var watch = new MutationObserver(function (records) {
         records.forEach(function (r) {
@@ -410,6 +412,7 @@
           [].forEach.call(r.removedNodes || [], function (n) { touched.add(n); });
         });
         watch.disconnect();
+        if (!nodes) return null;
         return seen.map(function (s) {
           var changed = s.node.data !== s.data || !document.contains(s.node) || touched.has(s.node);
           if (!changed) touched.forEach(function (n) { if (n !== s.node && n.contains && n.contains(s.node)) changed = true; });
@@ -439,7 +442,7 @@
   window.__remarpFrames = function () {
     var own = remarp(), g, cur;
     if (own) {
-      g = Array.from(document.querySelectorAll('.slide[data-remarp-id]'));
+      g = Array.from(document.querySelectorAll('.slide[data-remarp-id], .rp-block > .slide[data-rp-id]'));
       cur = own.currentSlide;
     } else {
       g = slides();

@@ -34,10 +34,13 @@ import WebKit
         // The page can replace the adapter: keep bounded, well-formed rows only, within a total text
         // budget (as the draft conversion does). Past the budget no text is sent (nil, not an empty
         // list), so nothing is offered for editing from a partial list.
+        guard let textRows = reply["texts"] as? [[String: Any]], textRows.count <= 20000 else {
+            return ForeignFound(slides: slides, texts: nil)
+        }
         var budget = 8 << 20
         var texts: [[String: Any]]? = []
-        for row in (reply["texts"] as? [[String: Any]] ?? []).prefix(20000) {
-            guard let text = row["text"] as? String else { continue }
+        for row in textRows {
+            guard let text = row["text"] as? String else { return ForeignFound(slides: slides, texts: nil) }
             budget -= text.utf8.count
             if budget < 0 { texts = nil; break }
             texts?.append(["slide": (row["slide"] as? NSNumber)?.intValue ?? -1, "text": text, "dynamic": row["dynamic"] as? Bool == true])

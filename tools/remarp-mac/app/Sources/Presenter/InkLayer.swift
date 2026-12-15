@@ -209,7 +209,7 @@ import WebKit
 extension PresentationController {
     /// Install the ink view on the audience deck and keep the slide boxes current.
     func startNativePen() {
-        guard nativeInk == nil else { return }
+        guard !ended, nativeInk == nil else { return }
         let model = InkModel()
         nativeInk = model
         let view = InkView(model: model)
