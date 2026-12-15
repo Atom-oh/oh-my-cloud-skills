@@ -55,11 +55,11 @@ that finds the slides:
 - Explicit stacked slides (`.slide`, `[data-slide]`, `.slides > section`) that are all shown:
   one is shown at a time.
 - Otherwise, a page that scrolls (the window, or an inner scroll-snap column) is presented in
-  scroll mode. Its slides are the blocks of its main column at least a quarter of the screen
-  high (stepping through single-child wrappers; fixed or sticky bars, `nav` and `aside` are
+  scroll mode. Its slides are the blocks of its main column at least 160 points high, or a
+  quarter of the screen on a small window (stepping through single-child wrappers; fixed or sticky bars, `nav` and `aside` are
   skipped), or else its outermost `section` and `article` elements. Moving scrolls the block to
-  the top; the current slide is the last block whose top is above a third of the screen. Nothing
-  on the page is hidden or restyled.
+  the top; the current slide is the last block whose top is above a third of the screen, or the
+  last block once the page is scrolled to its end. Nothing on the page is hidden or restyled.
 
 Titles come from `data-title` or the first heading. Notes come from `aside.notes`,
 `template.notes-src`, `data-notes` or `.notes`, read once in the language the page opens in.
@@ -195,7 +195,8 @@ the audience screen behind it; P or 화면 맞바꾸기 switches to the audience
   O, I, U and Y pick the pen, highlighter, eraser and magnifier, and C clears the slide.
 - A deck without the Remarp deck pen (an HTML page made by another tool) gets the app's own
   pen: laser, pen, highlighter and eraser, with the same keys and colours; the magnifier says it
-  is not available. Nothing is added to the page. A native view over the audience deck draws the
+  is not available. Nothing is added to the page. If the page is still loading when you turn the
+  pen on, the cue says so and the pen stays off; press it again once the page has loaded. A native view over the audience deck draws the
   ink, and the presenter preview draws it over its snapshot. Each stroke belongs to one slide
   and is kept in 0..1 of that slide's box, which the adapter reports (`__remarpFrames()`): the
   current slide element of a deck, or each block on screen of a scrolling page. The ink follows
@@ -253,8 +254,8 @@ the window on screen for a few seconds. Set `REMARP_EXTRA_DECK` to a real deck t
 presenter check on it too. ForeignDeckCheck covers HTML decks not made with Remarp with the pages
 in `tests/fixtures/foreign/`. Set `REMARP_FOREIGN_DECKS` to a colon-separated list of real deck
 files or `https` addresses to open them too and print their slide and note counts.
-GeneralHTMLCheck opens the pages in `tests/fixtures/general/` (a scrolling page, scroll-snap
-sections, a deck driven by its own script, relative CSS, JS and images, canvas and CSS animation,
+GeneralHTMLCheck opens the pages in `tests/fixtures/general/` (a scrolling page, one whose last block is
+shorter than the screen, scroll-snap sections, a deck driven by its own script, relative CSS, JS and images, canvas and CSS animation,
 and script-built text), edits one text in each through the inspector and writes it back. It
 compares the slide in WebKit before and after outside the edited element, checks that only the
 node's bytes changed, that the page's other files and the backup match the original, and that

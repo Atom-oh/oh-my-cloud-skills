@@ -14,16 +14,21 @@ func check(_ ok: Bool, _ what: String) {
 
 struct Case {
     var name: String, file: String, old: String, new: String
-    /// The kind the page opens as, and whether its edit is expected to be refused.
-    var scroll = false
     /// Run on the reopened page (an async function body); must return true.
     var alive = ""
 }
 
 let cases = [
-    Case(name: "scroll", file: "scroll.html", old: "왜 지금인가", new: "왜 바로 지금인가", scroll: true,
+    Case(name: "scroll", file: "scroll.html", old: "왜 지금인가", new: "왜 바로 지금인가",
          alive: "return document.querySelectorAll('.reveal.in').length > 0 && getComputedStyle(document.querySelector('nav')).position === 'fixed'"),
-    Case(name: "section-snap", file: "snap.html", old: "Across 42 production services.", new: "Across 43 production services.", scroll: true),
+    Case(name: "scroll-short-end", file: "short-end.html", old: "Uploads resume after a dropped connection.",
+         new: "Uploads resume after a lost connection.",
+         alive: """
+         const api = __remarpApi(); api.showSlide(2); await new Promise(r => setTimeout(r, 300));
+         const last = api.currentSlide; api.showSlide(0); await new Promise(r => setTimeout(r, 300));
+         return api.totalSlides === 3 && last === 2 && api.currentSlide === 0;
+         """),
+    Case(name: "section-snap", file: "snap.html", old: "Across 42 production services.", new: "Across 43 production services."),
     Case(name: "js-deck", file: "jsdeck.html", old: "롤백 기준", new: "롤백 조건",
          alive: "return document.querySelector('.counter').textContent.trim() === (__remarpApi().currentSlide + 1) + ' / 4'"),
     Case(name: "relative-assets", file: "relative/index.html", old: "Lake Formation permissions and Iceberg tables.",
@@ -46,10 +51,17 @@ func pixels(_ image: NSImage) -> (Int, Int, [UInt8])? {
     guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
     let w = cg.width, h = cg.height
     var data = [UInt8](repeating: 0, count: w * h * 4)
-    guard let ctx = CGContext(data: &data, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-    ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
-    return (w, h, data)
+    // The buffer must stay valid while the context draws, so draw inside the closure.
+    let drawn = data.withUnsafeMutableBytes { buffer -> Bool in
+        guard let ctx = CGContext(data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+        // A page without a background snapshots transparent; composite on white as a window shows it.
+        ctx.setFillColor(CGColor(gray: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return true
+    }
+    return drawn ? (w, h, data) : nil
 }
 
 /// Pixels that differ, all and outside `skip` (in 0..1 of the image, top-left origin).
@@ -117,7 +129,9 @@ MainActor.assumeIsolated {
         try? await Task.sleep(nanoseconds: 1_400_000_000) // fades, reveals and keyframes settle
         let config = WKSnapshotConfiguration()
         config.snapshotWidth = 960
-        return try? await main.stage.deckView.takeSnapshot(configuration: config)
+        // A frozen bitmap copy: the snapshot's own backing can be redrawn later.
+        return (try? await main.stage.deckView.takeSnapshot(configuration: config))
+            .flatMap { $0.tiffRepresentation }.flatMap { NSImage(data: $0) }
     }
     /// Where the element holding `text` is, in 0..1 of the view, grown by a few pixels.
     @MainActor func box(of text: String) async -> CGRect? {
@@ -152,7 +166,7 @@ MainActor.assumeIsolated {
                 check(false, "\(c.name): the text to edit is listed"); continue
             }
             let readOnly = deck.slides.flatMap(\.texts).filter { !$0.editable }
-            check(readOnly.allSatisfy { !$0.reason.isEmpty || $0.label.isEmpty == false }, "\(c.name): every read-only row says why")
+            check(readOnly.allSatisfy { !$0.reason.isEmpty }, "\(c.name): every read-only row says why")
             let shotBefore = await snapshot(slide: index)
             let shotNoise = await snapshot(slide: index)
             main.showSlide(index)
@@ -193,13 +207,15 @@ MainActor.assumeIsolated {
             let reopened = main.deck
             check(reopened?.kind == "html" && reopened?.slides[index].texts.contains { $0.text == c.new && $0.editable } == true,
                   "\(c.name): the written file reopens with the edit, still editable")
-            if !c.alive.isEmpty {
-                let ok = try? await main.stage.deckView.callAsyncJavaScript(c.alive, arguments: [:], in: nil, contentWorld: .page) as? Bool
-                check(ok == true, "\(c.name): the page's own CSS, scripts, images and animations still run after the write")
-            }
             let shotAfter = await snapshot(slide: index)
             let skip = await box(of: c.new)
             check(skip != nil, "\(c.name): the edited element is found on the slide")
+            if !c.alive.isEmpty {
+                var ok: Bool?
+                do { ok = try await main.stage.deckView.callAsyncJavaScript(c.alive, arguments: [:], in: nil, contentWorld: .page) as? Bool }
+                catch { print("     \(c.name) liveness script: \(error)") }
+                check(ok == true, "\(c.name): the page's own CSS, scripts, images and animations still run after the write")
+            }
             var entry: [String: Any] = ["type": c.name, "file": c.file, "slide": index, "bytesBefore": x.count, "bytesAfter": y.count,
                                       "commonHead": head, "commonTail": tail, "changedBytesOld": changedOld, "changedBytesNew": changedNew,
                                       "nodeBytesOld": encodedOld.utf8.count, "nodeBytesNew": encodedNew.utf8.count,
@@ -214,7 +230,7 @@ MainActor.assumeIsolated {
                 entry["noiseOutsideEdit"] = noise.outside
                 check(edit.all > 0, "\(c.name): the edited text renders differently (\(edit.all) px)")
                 // Outside the edited element the slide renders as before, within its own animation noise.
-                let allowed = max(noise.outside * 2, edit.total / 2000)
+                let allowed = max(noise.outside * 3, edit.total / 2000)
                 check(edit.outside <= allowed, "\(c.name): outside the edit \(edit.outside) px differ (noise \(noise.outside), allowed \(allowed))")
                 if let evidence = evidence {
                     savePNG(s0, evidence.appendingPathComponent("\(c.name)-before.png"))

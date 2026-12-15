@@ -65,12 +65,13 @@
     return (oy === 'auto' || oy === 'scroll') && el.scrollHeight > el.clientHeight + 1;
   }
   /* A scrolling page's blocks: the children of its main column (single-child wrappers are
-   * stepped through) at least a quarter of the viewport high, or else its outermost sections. */
+   * stepped through) at least 160 px high (a quarter of a small view), or else its outermost
+   * sections. A fixed height keeps the count the same in the probe and at presenting size. */
   function scrollBlocks() {
     if (!document.body) return null;
     var doc = document.documentElement;
     var scroller = doc.scrollHeight > innerHeight * 1.2 || document.body.scrollHeight > innerHeight * 1.2;
-    var min = innerHeight / 4;
+    var min = Math.min(160, innerHeight / 4);
     var tall = function (el) {
       return present(el) && !fixed(el) && el.getBoundingClientRect().height >= min &&
         !/^(SCRIPT|STYLE|TEMPLATE|NAV|ASIDE|DIALOG)$/.test(el.tagName);
@@ -101,7 +102,11 @@
     var largest = 0, i, j, k;
     for (i = 0; i < all.length; i++) {
       var a = area(all[i]);
-      if (a > largest && (shown(all[i]) || placed(all[i]))) largest = a;
+      if (a > largest && shown(all[i])) largest = a;
+    }
+    // Only a page whose every box is still at opacity 0 (fading in) is measured by layout alone.
+    if (!largest) {
+      for (i = 0; i < all.length; i++) if (placed(all[i])) largest = Math.max(largest, area(all[i]));
     }
     if (!largest) return null;
     var best = null;
@@ -161,8 +166,18 @@
     return group;
   }
 
-  /* The block at the top of the view: the last one whose top is above a third of the screen. */
+  /* The block at the top of the view: the last one whose top is above a third of the screen,
+   * or the last block once its column is scrolled to the end (a short last block never reaches
+   * the top). */
+  function scrolledToEnd() {
+    for (var n = group[0].parentElement; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
+      if (scrolls(n)) return n.scrollTop > 0 && n.scrollTop + n.clientHeight >= n.scrollHeight - 2;
+    }
+    var doc = document.scrollingElement || document.documentElement;
+    return doc.scrollTop > 0 && doc.scrollTop + innerHeight >= doc.scrollHeight - 2;
+  }
   function scrollIndex() {
+    if (scrolledToEnd()) return group.length - 1;
     var at = 0;
     for (var i = 0; i < group.length; i++) {
       if (group[i].getBoundingClientRect().top <= innerHeight / 3) at = i;

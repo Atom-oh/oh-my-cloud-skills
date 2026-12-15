@@ -53,7 +53,9 @@ pub fn nodes(page: &str) -> Result<Vec<Node>, String> {
         match &t.kind {
             Kind::Start { name, self_closing } => {
                 let inside = stack.last().map_or(false, |s| s.2);
-                // HTML ignores `/>` on its own elements; in SVG or MathML it closes the element.
+                // HTML ignores `/>` on its own elements. Inside an excluded subtree (SVG, MathML,
+                // a template, notes) a self-closed element is taken as closed, so it never leaves
+                // the subtree open; nothing in that subtree is listed either way.
                 if VOID.contains(&name.as_str()) || (*self_closing && inside) {
                     continue;
                 }
@@ -252,10 +254,22 @@ pub fn align(nodes: &[Node], shown: &[Shown], count: usize) -> Layout {
             pending.push(i);
             i += 1;
         }
+        // A node with a reference the app cannot decode never matches its shown text; between
+        // the same matched neighbours it pairs, in order, with text found only on screen. It is
+        // listed read-only as a reference, in place of a row that claims a script made it.
+        let mut undecodable = pending.iter().copied().filter(|&n| nodes[n].text.is_none()).collect::<Vec<_>>().into_iter();
         while j < pj {
-            match slide_of(j) {
-                Some(s) => slides[s].push(Row::Generated { text: shown[j].text.clone() }),
-                None => {}
+            match (undecodable.next(), slide_of(j)) {
+                (Some(node), Some(s)) => {
+                    pending.retain(|&p| p != node);
+                    slides[s].push(Row::Node { node, editable: false, reason: REFERENCE.into() });
+                }
+                (Some(node), None) => {
+                    pending.retain(|&p| p != node);
+                    outside += 1;
+                }
+                (None, Some(s)) => slides[s].push(Row::Generated { text: shown[j].text.clone() }),
+                (None, None) => {}
             }
             j += 1;
         }
@@ -333,7 +347,7 @@ pub fn apply(page: &str, layout: &Layout, index: usize, edits: &[Value]) -> Resu
             Row::Node { reason, .. } => return Err(format!("이 텍스트는 고칠 수 없습니다. {reason}")),
             Row::Generated { .. } => return Err(format!("이 텍스트는 고칠 수 없습니다. {GENERATED}")),
         };
-        let target = &list[node];
+        let target = list.get(node).ok_or("작업본의 편집 정보를 읽지 못했습니다. 원본에서 새로고침하세요.")?;
         let current = target.text.as_ref().ok_or(REFERENCE)?;
         if edit["was"].as_str() != Some(current.as_str()) {
             return Err("편집하는 동안 슬라이드 텍스트가 바뀌었습니다. 다시 열어 확인하세요.".into());
@@ -407,5 +421,26 @@ mod tests {
         assert_eq!(rows[0][2]["reason"], DYNAMIC);
         assert_eq!(rows[0][3]["reason"], GENERATED);
         assert_eq!(rows[1][1]["editable"], true);
+    }
+
+    #[test]
+    fn an_undecodable_reference_is_listed_as_one() {
+        let page = "<body><div><h2>Caf&eacute;</h2><p>Menu</p></div><footer>&copy 2026 Team</footer></body>";
+        let list = nodes(page).unwrap();
+        let screen = shown(&[(0, "Café", false), (0, "Menu", false), (-1, "© 2026 Team", false)]);
+        let layout = align(&list, &screen, 1);
+        let rows = texts(&layout, &list);
+        assert_eq!(rows[0][0]["text"], "Caf&eacute;");
+        assert_eq!((rows[0][0]["editable"].as_bool(), rows[0][0]["reason"].as_str()), (Some(false), Some(REFERENCE)));
+        assert_eq!(rows[0][1]["editable"], true);
+        assert_eq!(rows[0].as_array().unwrap().len(), 2, "no row claims a script made the reference text");
+        assert_eq!(layout.outside, 1, "the footer counts once, outside the slides");
+    }
+
+    #[test]
+    fn a_corrupt_layout_is_an_error_not_a_panic() {
+        let page = "<body><p>a</p></body>";
+        let layout = Layout { slides: vec![vec![Row::Node { node: 9, editable: true, reason: String::new() }]], outside: 0, nodes: 1 };
+        assert!(apply(page, &layout, 0, &[json!({"node": 0, "text": "b", "was": "a"})]).is_err());
     }
 }

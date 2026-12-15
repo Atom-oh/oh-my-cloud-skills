@@ -31,10 +31,16 @@ import WebKit
                                                              in: nil, contentWorld: .page) as? [String: Any],
               let rows = reply["slides"] as? [[String: Any]], !rows.isEmpty else { return nil }
         let slides = rows.map { Slide(title: $0["title"] as? String ?? "", body: "", notes: $0["notes"] as? String ?? "") }
-        // The page can replace the adapter: keep bounded, well-formed rows only.
-        let texts = (reply["texts"] as? [[String: Any]] ?? []).prefix(20000).compactMap { row -> [String: Any]? in
-            guard let text = row["text"] as? String, text.utf8.count <= 1 << 16 else { return nil }
-            return ["slide": (row["slide"] as? NSNumber)?.intValue ?? -1, "text": text, "dynamic": row["dynamic"] as? Bool == true]
+        // The page can replace the adapter: keep bounded, well-formed rows only, within a total text
+        // budget (as the draft conversion does). Past the budget no text is sent, so nothing is
+        // offered for editing from a partial list.
+        var budget = 8 << 20
+        var texts: [[String: Any]] = []
+        for row in (reply["texts"] as? [[String: Any]] ?? []).prefix(20000) {
+            guard let text = row["text"] as? String else { continue }
+            budget -= text.utf8.count
+            if budget < 0 { texts = []; break }
+            texts.append(["slide": (row["slide"] as? NSNumber)?.intValue ?? -1, "text": text, "dynamic": row["dynamic"] as? Bool == true])
         }
         return ForeignFound(slides: slides, texts: texts)
     }

@@ -148,10 +148,17 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
         player.callAsyncJavaScript("return window.__remarpPresenter ? __remarpPresenter.pen(action, a, b) : null",
                                    arguments: ["action": action, "a": a, "b": b], in: nil, in: .page) { [weak self] result in
             guard let self = self, !self.ended else { return }
-            guard let state = (try? result.get()) as? [String: Any] else {
-                // No deck pen (an HTML page made by another tool): the app draws the ink itself.
+            let reply = (try? result.get()) as? [String: Any]
+            // The loaded deck has no deck pen (an HTML page made by another tool): the app draws the
+            // ink itself from now on.
+            if reply?["none"] as? Bool == true {
                 if ["mode", "color", "clear"].contains(action) { self.usesNativePen = true; self.nativePen(action, a, b) }
-                else { self.showPen(active: false, mode: "", color: 0) }
+                return
+            }
+            // No answer: the deck is still loading. The next press asks again.
+            guard let state = reply else {
+                if action == "mode" { self.flashCue("덱이 아직 열리는 중이라 펜을 켜지 못했습니다. 잠시 후 다시 누르세요.") }
+                self.showPen(active: false, mode: "", color: 0)
                 return
             }
             if let palette = state["palette"] as? [String], !palette.isEmpty, palette != self.penPalette {
