@@ -81,11 +81,39 @@ fn find_ci(bytes: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
     (from..=bytes.len() - needle.len()).find(|&i| bytes[i..i + needle.len()].eq_ignore_ascii_case(needle))
 }
 
+/// Elements whose content is foreign (SVG, MathML), where `<![CDATA[ ... ]]>` is a CDATA section.
+const FOREIGN: [&str; 2] = ["svg", "math"];
+/// SVG elements that hold no HTML, so a CDATA directly in one is a CDATA section in a browser.
+const CDATA_PARENTS: [&str; 7] = ["svg", "math", "g", "defs", "text", "tspan", "textpath"];
+/// Elements inside <svg>/<math> whose content a browser reads as HTML (integration points).
+const INTEGRATION: [&str; 9] = ["foreignobject", "desc", "title", "mi", "mo", "mn", "ms", "mtext", "annotation-xml"];
+/// HTML start tags that end foreign content in a browser (`font` only with color, face or size).
+const BREAKOUT: [&str; 45] = [
+    "b", "big", "blockquote", "body", "br", "center", "code", "dd", "div", "dl", "dt", "em", "embed", "font",
+    "h1", "h2", "h3", "h4", "h5", "h6", "head", "hr", "i", "img", "li", "listing", "menu", "meta", "nobr",
+    "ol", "p", "pre", "ruby", "s", "small", "span", "strong", "strike", "sub", "sup", "table", "tt", "u",
+    "ul", "var",
+];
+
 fn tokenize(text: &str) -> Result<Vec<Token>, String> {
     let bytes = text.as_bytes();
     let mut tokens = Vec::new();
     let mut i = 0;
     let mut text_start = 0;
+    // Elements open inside <svg>/<math>, by name: only foreign content has CDATA sections. How a
+    // browser reads one depends on the elements around it (integration points such as
+    // <foreignObject>, <desc> or <mtext> hold HTML), which is not modelled. So a CDATA is read only
+    // directly in <svg>, <math> or a plain SVG container (`CDATA_PARENTS`); anywhere else in
+    // foreign content, after an HTML tag that ends it (`BREAKOUT`) or when the tags do not nest, it
+    // is refused and the page opens as built rather than being misread. An <svg> left unclosed
+    // keeps the rest foreign; a CDATA there that never closes is refused too.
+    let mut context: Vec<String> = Vec::new();
+    let mut uncertain = false;
+    // Set by an end tag that closes several elements at once while HTML may be open among them
+    // (an integration point, or after a breakout tag): whether a browser closed them or ignored
+    // the tag is not modelled, so no later CDATA in the page is trusted. Without HTML open, a
+    // browser closes up to the named element, as here.
+    let mut tainted = false;
     let flush = |tokens: &mut Vec<Token>, a: usize, b: usize| {
         if b > a {
             tokens.push(Token { kind: Kind::Text, start: a, end: b });
@@ -110,6 +138,21 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
             tokens.push(Token { kind: Kind::Opaque, start: i, end });
             i = end;
             text_start = i;
+        } else if tainted && bytes[i..].starts_with(b"<![CDATA[") {
+            return Err("앞에서 SVG나 MathML 요소 여럿을 한 번에 닫는 태그가 있어, 그 뒤의 CDATA 구간은 브라우저가 어떻게 읽을지 확실하지 않아 앱에서 읽지 않습니다.".into());
+        } else if !context.is_empty()
+            && (uncertain || !context.last().is_some_and(|c| CDATA_PARENTS.contains(&c.as_str())))
+            && bytes[i..].starts_with(b"<![CDATA[") {
+            return Err("SVG나 MathML 안의 이 CDATA 구간은 브라우저가 어떻게 읽을지 확실하지 않아 앱에서 읽지 않습니다.".into());
+        } else if !context.is_empty() && bytes[i..].starts_with(b"<![CDATA[") {
+            // CDATA inside inline SVG or MathML runs to `]]>`; a `>` inside it is not its end.
+            // In HTML content the browser reads `<![CDATA[` as a bogus comment ending at the first
+            // `>`, which the declaration branch below does the same way.
+            flush(&mut tokens, text_start, i);
+            let end = find_ci(bytes, i + 9, b"]]>").ok_or("닫히지 않은 CDATA 구간이 있습니다.")? + 3;
+            tokens.push(Token { kind: Kind::Opaque, start: i, end });
+            i = end;
+            text_start = i;
         } else if next == b'!' || next == b'?' {
             flush(&mut tokens, text_start, i);
             let close = bytes[i..].iter().position(|&b| b == b'>').ok_or("닫히지 않은 HTML 선언이 있습니다.")? + i;
@@ -119,6 +162,23 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
         } else if next == b'/' && bytes.get(i + 2).map_or(false, |b| b.is_ascii_alphabetic()) {
             flush(&mut tokens, text_start, i);
             let (name, _) = tag_name(bytes, i + 2);
+            if !context.is_empty() {
+                if context.last() == Some(&name) {
+                    context.pop();
+                } else if context.contains(&name) {
+                    // Mismatched nesting: close up to it. With HTML possibly open among the closed
+                    // elements, stop trusting CDATA in the page.
+                    if uncertain || context.iter().any(|c| INTEGRATION.contains(&c.as_str())) {
+                        tainted = true;
+                    }
+                    while context.pop().is_some_and(|c| c != name) {}
+                } else {
+                    uncertain = true;
+                }
+                if context.is_empty() {
+                    uncertain = false;
+                }
+            }
             let close = bytes[i..].iter().position(|&b| b == b'>').ok_or("닫히지 않은 HTML 태그가 있습니다.")? + i;
             tokens.push(Token { kind: Kind::End { name }, start: i, end: close + 1 });
             i = close + 1;
@@ -127,6 +187,16 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
             flush(&mut tokens, text_start, i);
             let (name, _) = tag_name(bytes, i + 1);
             let (end, self_closing) = start_tag_end(bytes, i + 1).ok_or("닫히지 않은 HTML 태그가 있습니다.")?;
+            let breakout = BREAKOUT.contains(&name.as_str())
+                && (name != "font" || regex!(r"(?i)\s(color|face|size)\s*=").is_match(&text[i..end]));
+            if !context.is_empty() && breakout {
+                uncertain = true;
+            }
+            // Void HTML elements (<br>, <img>) have no end tag, so they are not tracked as open.
+            let void = VOID.contains(&name.as_str()) && !FOREIGN.contains(&name.as_str());
+            if !self_closing && !void && (!context.is_empty() || FOREIGN.contains(&name.as_str())) {
+                context.push(name.clone());
+            }
             tokens.push(Token { kind: Kind::Start { name: name.clone(), self_closing }, start: i, end });
             i = end;
             text_start = i;
@@ -348,6 +418,22 @@ pub fn texts(slides: &[PageSlide]) -> Vec<Value> {
         .collect()
 }
 
+/// The line ending a node at `start..end` uses: its own breaks, else the end of its line (or of
+/// the line before, at the end of the file), else LF.
+fn eol(page: &str, start: usize, end: usize) -> &'static str {
+    let bytes = page.as_bytes();
+    let crlf_at = |n: usize| n > 0 && bytes[n - 1] == b'\r';
+    if let Some(n) = bytes[start..end].iter().position(|&b| b == b'\n') {
+        return if crlf_at(start + n) { "\r\n" } else { "\n" };
+    }
+    let around = bytes[end..].iter().position(|&b| b == b'\n').map(|n| end + n)
+        .or_else(|| bytes[..start].iter().rposition(|&b| b == b'\n'));
+    match around {
+        Some(n) if crlf_at(n) => "\r\n",
+        _ => "\n",
+    }
+}
+
 /// Replace the text nodes of slide `index` named in `edits` (`{"node", "text", "was"}`). Each
 /// edit must still match the node's current text (`was`), so an edit made against another
 /// version of the page is refused rather than applied to the wrong text.
@@ -371,9 +457,9 @@ pub fn apply(page: &str, index: usize, edits: &[Value]) -> Result<String, String
         if new.contains('\0') {
             return Err("텍스트에 NUL 문자를 넣을 수 없습니다.".into());
         }
-        // Line breaks typed into a CRLF page are written as CRLF, like the rest of the file.
+        // Line breaks typed into a node follow the node's own (or else its line's) line ending.
         let new = new.replace("\r\n", "\n").replace('\r', "\n");
-        let new = if page.contains("\r\n") { new.replace('\n', "\r\n") } else { new };
+        let new = if eol(page, target.start, target.end) == "\r\n" { new.replace('\n', "\r\n") } else { new };
         if &new != current {
             changes.insert(node, new);
         }
@@ -415,6 +501,67 @@ mod tests {
         let page = r#"<div class="slide" data-remarp-id="s0"><p>a<!-->b<!--->c</p></div>"#;
         let texts: Vec<_> = analyze(page).unwrap()[0].nodes.iter().map(|n| n.text.clone().unwrap()).collect();
         assert_eq!(texts, ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn cdata_runs_to_its_close_only_in_svg_or_math() {
+        let texts = |page: &str| -> Vec<String> {
+            analyze(page).unwrap()[0].nodes.iter().map(|n| n.text.clone().unwrap()).collect()
+        };
+        // Inside <svg> and <math> a `>` does not end the section; text after the element is text again.
+        for (open, close) in [("<svg><text>", "</text></svg>"), ("<svg><g>", "</g></svg>"), ("<math>", "</math>")] {
+            let page = format!(r#"<div class="slide" data-remarp-id="s0"><p>a{open}<![CDATA[x > y <b>z</b>]]>{close}b</p></div>"#);
+            assert_eq!(texts(&page), ["a", "b"], "{open}");
+        }
+        // A self-closing <svg/> opens no foreign content.
+        let page = r#"<div class="slide" data-remarp-id="s0"><p>a<svg/><![CDATA[x > y]]></p></div>"#;
+        assert_eq!(texts(page), ["a", "y]]>"]);
+        // In HTML content, after </svg>, it ends at the first `>` as in a browser.
+        let page = r#"<div class="slide" data-remarp-id="s0"><p>a<svg></svg><![CDATA[x > y]]></p></div>"#;
+        assert_eq!(texts(page), ["a", "y]]>"]);
+        // Where a browser's reading is uncertain a CDATA is refused: under <foreignObject> and other
+        // integration points, and after a breakout tag such as <p> in <svg>.
+        let refused = "SVG나 MathML 안의 이 CDATA 구간은 브라우저가 어떻게 읽을지 확실하지 않아 앱에서 읽지 않습니다.";
+        for inner in ["<foreignObject><div><![CDATA[x > y]]></div></foreignObject>", "<p>c</p><![CDATA[x > y]]>",
+                      "<foreignObject><![CDATA[x > y]]></foreignObject>",
+                      "<desc><abbr><![CDATA[x > y]]></abbr></desc>", "<math><mtext><![CDATA[x > y]]></mtext></math>"] {
+            let page = format!(r#"<div class="slide" data-remarp-id="s0"><p>a<svg>{inner}</svg>b</p></div>"#);
+            assert_eq!(analyze(&page).unwrap_err(), refused, "{inner}");
+        }
+        // An end tag closing several foreign elements at once (a browser may close them, or ignore
+        // it when an HTML element is open) leaves any later CDATA in the page refused.
+        for page in [r#"<div class="slide" data-remarp-id="s0"><p>a<svg><foreignObject><div></svg></div><![CDATA[x > y]]></p></div>"#,
+                     r#"<div class="slide" data-remarp-id="s0"><p>a<svg><desc><g></desc><![CDATA[x > y]]></svg></p></div>"#,
+                     r#"<div class="slide" data-remarp-id="s0"><p>a<svg><p>c<g></svg><![CDATA[x > y]]></p></div>"#] {
+            assert!(analyze(page).unwrap_err().starts_with("앞에서 SVG나 MathML 요소 여럿을 한 번에 닫는 태그가 있어"), "{page}");
+        }
+        // Without HTML open, an end tag closing several foreign elements closes up to its element,
+        // as in a browser: a CDATA directly in <svg> after it is a section, after </svg> a comment.
+        let page = r#"<div class="slide" data-remarp-id="s0"><p>a<svg><g><text></g><![CDATA[x > y]]></svg>b</p></div>"#;
+        assert_eq!(texts(page), ["a", "b"]);
+        let page = r#"<div class="slide" data-remarp-id="s0"><p>a<svg><math></svg><![CDATA[x > y]]></p></div>"#;
+        assert_eq!(texts(page), ["a", "y]]>"]);
+        // A void element under <foreignObject> is not left open: the page stays well formed.
+        let page = r#"<div class="slide" data-remarp-id="s0"><p>a<svg><foreignObject><div>c<br>d</div></foreignObject></svg><![CDATA[x > y]]></p></div>"#;
+        assert_eq!(texts(page), ["a", "c", "d", "y]]>"]);
+        // A plain <font> does not end foreign content; one with color, face or size does.
+        let page = r#"<div class="slide" data-remarp-id="s0"><p>a<svg><font><![CDATA[x > y]]></font></svg>b</p></div>"#;
+        assert_eq!(analyze(page).unwrap_err(), refused, "a CDATA in a <font> is not in a plain SVG container");
+        let page = r#"<div class="slide" data-remarp-id="s0"><p>a<svg><font></font><![CDATA[x > y]]></svg>b</p></div>"#;
+        assert_eq!(texts(page), ["a", "b"]);
+        let page = r#"<div class="slide" data-remarp-id="s0"><p>a<svg><font color="red"></font><![CDATA[x > y]]></svg>b</p></div>"#;
+        assert_eq!(analyze(page).unwrap_err(), refused);
+        // After the foreign element closes, HTML rules apply again.
+        let page = r#"<div class="slide" data-remarp-id="s0"><p>a<svg><p>c</p></svg><![CDATA[x > y]]></p></div>"#;
+        assert_eq!(texts(page), ["a", "c", "y]]>"]);
+        // HTML inside an <svg> makes the rest of that <svg> uncertain, even after </foreignObject>;
+        // without a CDATA the page reads as usual.
+        let page = r#"<div class="slide" data-remarp-id="s0"><p>a<svg><foreignObject><div>c</div></foreignObject><![CDATA[q > r]]></svg>b</p></div>"#;
+        assert_eq!(analyze(page).unwrap_err(), refused);
+        let page = r#"<div class="slide" data-remarp-id="s0"><p>a<svg><foreignObject><div>c</div></foreignObject></svg>b</p></div>"#;
+        assert_eq!(texts(page), ["a", "c", "b"]);
+        let unclosed = r#"<div class="slide" data-remarp-id="s0"><p>a<svg><![CDATA[x > y</svg></p></div>"#;
+        assert_eq!(analyze(unclosed).unwrap_err(), "닫히지 않은 CDATA 구간이 있습니다.");
     }
 
     #[test]

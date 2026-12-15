@@ -108,20 +108,32 @@ which live in the page's script, are edited in the notes pane and kept on this M
 원본 HTML에 쓰기… in the inspector writes the saved text back to the file. Only the changed text
 nodes differ from the file as imported; `<`, `>` and `&` you type are written as references, and
 other references in an edited node (such as `&nbsp;`) are written as the characters they stand for.
-Line breaks typed into a page with CRLF line endings are written as CRLF.
+Line breaks typed into a text follow that text's own line ending (or its line's), so a page that
+mixes CRLF and LF keeps both. CDATA sections inside inline SVG or MathML are left as they are;
+in HTML content `<![CDATA[` is, as in a browser, a comment that ends at the first `>`. When a
+CDATA is anywhere else inside SVG or MathML than directly in `<svg>`, `<math>` or a plain SVG
+container (`g`, `defs`, `text`, `tspan`, `textPath`), for example under `<foreignObject>`,
+`<desc>` or `<mtext>`, after an HTML tag such as `<p>`, or after an end tag that closed several
+elements while HTML may have been open among them, a browser's reading of it depends on rules the
+app does not model, so the page opens as built, with the reason.
 If the Markdown named in `remarp-source` sits beside the HTML, the app says so: it does not follow
 these edits, and building from it again overwrites them. Before
 the write the app copies the current file into the working copy's `backups/` folder (one copy per
 write; the newest 10 are kept, and all go with the working copy), and it
 replaces the file atomically (a temporary file in the same folder, then a rename). The new file
-gets the original's permissions, ACL and extended attributes, including the download quarantine
-and Finder tags, and they are compared before the rename; the file is read again just before it,
-and a change made elsewhere in the meantime is treated as a conflict. If the check after the
-rename cannot confirm the metadata, the write is reported as done with that warning. Attributes the system records
-for each file itself (`com.apple.provenance`, the sandbox access list `com.apple.macl`, a security
-agent's file id) are neither written nor compared: they are left to the system
-and named in the result. When the owner's metadata cannot be kept, or the ACL forbids replacing
-the file, the original is not replaced and the app offers 다른 이름으로 저장… instead. When the file
+gets the original's permissions, group, user flags (such as hidden), ACL and extended attributes,
+including the download quarantine and Finder tags, and they are compared before the rename; the
+file is read again just before it, and a change made elsewhere in the meantime is treated as a
+conflict. If the check after the rename cannot confirm the metadata, the write is reported as done
+with that warning. Attributes the system keeps for itself (`com.apple.provenance`, the sandbox
+access list `com.apple.macl`, and any it stamped on the new file) are neither written nor compared,
+and are not reported. Another attribute whose value the system rewrote after it was copied (a
+security agent's file id, for example) is named in the result. The app never changes a file's
+owner, unlocks it or asks for administrator rights: when the original belongs to another user,
+is locked (`uchg`, append-only) or has a flag only the system sets, when the owner's metadata
+cannot be kept (for example a group the user is not a member of, so the new file cannot be given
+it), or the ACL forbids replacing the file, the original is not replaced and the app
+offers 다른 이름으로 저장… instead. When the file
 changed elsewhere since the import or the last write, the app asks before replacing it; cancel
 leaves both the file and the working copy as they are, and 원본에서 새로고침 picks up the other
 change instead. 편집 가능한 초안으로 변환 is refused for Remarp decks, because rebuilding them from

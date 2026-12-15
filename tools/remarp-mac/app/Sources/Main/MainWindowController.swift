@@ -558,6 +558,10 @@ import UniformTypeIdentifiers
     /// first; the user confirms; a file changed elsewhere since the import is replaced only when
     /// the user chooses to. The core backs the file up and replaces it atomically.
     func writeOrigin() async {
+        // A second click while the first write is still asking, saving or writing does nothing.
+        guard !writingOrigin else { return }
+        writingOrigin = true
+        defer { writingOrigin = false }
         guard let first = deck, first.isPage, session == nil, await saveIfNeeded(),
               let deck = deck, deck.id == first.id, !inspector.busy else { return }
         let name = (deck.origin as NSString).lastPathComponent
@@ -596,12 +600,15 @@ import UniformTypeIdentifiers
             Dialogs.alert("원본 HTML에 썼습니다", "\(name)을(를) 바꿨지만 파일 속성은 확인하지 못했습니다. Finder 정보 가져오기에서 태그와 권한을 확인하세요.\n\(warning)\n이전 파일은 여기에 백업했습니다:\n\(done.backup ?? "")", style: .warning)
         } else if done.written {
             let system = done.systemAttributes.isEmpty ? ""
-                : "\n시스템이 파일마다 다시 기록하는 속성(\(done.systemAttributes.joined(separator: ", ")))은 시스템이 새로 정했습니다."
-            Dialogs.alert("원본 HTML에 썼습니다", "\(name)을(를) 바꿨습니다. 권한, ACL, 확장 속성(격리 정보, 태그 포함)은 그대로입니다. 이전 파일은 여기에 백업했습니다:\n\(done.backup ?? "")\(system)")
+                : "\n복사한 뒤 시스템이 값을 다시 기록한 속성(\(done.systemAttributes.joined(separator: ", ")))은 시스템이 정한 값입니다."
+            Dialogs.alert("원본 HTML에 썼습니다", "\(name)을(를) 바꿨습니다. 권한, 그룹, 파일 플래그, ACL, 확장 속성(격리 정보, 태그 포함)은 그대로입니다. 이전 파일은 여기에 백업했습니다:\n\(done.backup ?? "")\(system)")
         } else {
             Dialogs.alert("바꿀 내용이 없습니다", "\(name)은(는) 이미 저장한 텍스트와 같습니다.")
         }
     }
+
+    /// True from the first click on 원본 HTML에 쓰기… until that write is done.
+    private var writingOrigin = false
 
     /// The working copy changed elsewhere (another window saved it) since this one loaded it: saving
     /// under another name would send the same stale version, so offer to open the copy again.

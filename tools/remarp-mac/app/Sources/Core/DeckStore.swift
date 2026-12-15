@@ -18,8 +18,8 @@ struct OriginWrite {
     var written: Bool
     /// The copy of the file as it was before the write, inside the working copy.
     var backup: String?
-    /// Attributes the system records per file (provenance, a security agent's file id) that it
-    /// set anew on the replacement; the owner's attributes and the ACL were kept as they were.
+    /// Attributes whose value the system rewrote on the replacement after they were copied (a
+    /// security agent's file id, for example); the owner's attributes and the ACL were kept.
     var systemAttributes: [String] = []
     /// Set when the file was replaced but its metadata could not be confirmed afterwards.
     var warning: String?

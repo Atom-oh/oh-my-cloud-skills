@@ -24,7 +24,7 @@ pub const READ_ONLY: &str = "발표 전용 덱입니다. 원본을 가져오면 
 pub const ORIGIN_CHANGED: &str = "원본 HTML이 가져온 뒤 다른 곳에서 바뀌었습니다.";
 /// The original's ACL or extended attributes could not be kept on a replacement, so it was not
 /// replaced; the app offers to save the page under another name instead.
-pub const ORIGIN_METADATA: &str = "원본 HTML의 파일 속성(ACL, 확장 속성)을 보존할 수 없어 원본에 쓰지 않았습니다.";
+pub const ORIGIN_METADATA: &str = "원본 HTML의 파일 속성을 그대로 보존할 수 없어 원본에 쓰지 않았습니다.";
 pub const NO_ORIGIN: &str = "원본 위치가 기록되지 않은 작업본입니다. 원본 파일을 다시 가져오세요.";
 
 pub struct Library {
@@ -341,12 +341,14 @@ impl Library {
         fs::write(&backup, &current).map_err(io)?;
         let replaced = replace_file(&origin, page.as_bytes(), &current, filemeta::copy)
             .map_err(|e| {
-                if e != ORIGIN_CHANGED {
-                    return format!("{e}\n이전 파일의 백업: {}", backup.display());
+                if e == ORIGIN_CHANGED || e.starts_with(ORIGIN_METADATA) {
+                    // Changed elsewhere just now (the backup no longer holds what the file had), or
+                    // refused before the original was touched: this backup is not needed.
+                    let _ = fs::remove_file(&backup);
+                    return e;
                 }
-                // Changed elsewhere just now: this backup no longer holds what the file had.
-                let _ = fs::remove_file(&backup);
-                e
+                prune_backups(&backups, &name);
+                format!("{e}\n이전 파일의 백업: {}", backup.display())
             })?;
         meta["base"] = json!(sha256_hex(page.as_bytes()));
         meta["edited"] = json!(false);
@@ -781,27 +783,38 @@ pub struct Replaced {
 }
 
 /// Replace `path` with `bytes` atomically while it still holds `expected`, keeping its
-/// permissions, extended attributes (quarantine, Finder tags) and ACL. `copy_meta` copies the
-/// metadata onto the new file, given the attributes the system stamped on it by itself; the copy
-/// is checked before the rename and again after it. When the metadata cannot be kept, nothing is
-/// replaced and the error starts with `ORIGIN_METADATA`; when the file changed since it was read,
-/// the error is `ORIGIN_CHANGED`.
+/// permissions, group, user-settable flags (such as hidden), extended attributes (quarantine,
+/// Finder tags) and ACL. An original owned by someone other than the owner a new file there gets,
+/// locked (immutable or append-only) or carrying a flag only the system sets is refused before the
+/// original is touched: the temporary file is created first and its owner compared before any
+/// byte is written to it (on a refusal it is removed); the owner is never changed and nothing is
+/// unlocked. `copy_meta` copies the
+/// extended attributes and ACL onto the new file, given the attributes the system stamped on it by
+/// itself; the copy is checked before the rename and again after it. When the metadata cannot be
+/// kept, nothing is replaced and the error starts with `ORIGIN_METADATA`; when the file changed
+/// since it was read, the error is `ORIGIN_CHANGED`.
 pub fn replace_file(path: &Path, bytes: &[u8], expected: &[u8],
                     copy_meta: impl Fn(&Path, &Path, &BTreeSet<String>) -> Result<(), String>) -> Result<Replaced, String> {
     let refused = |reason: String| format!("{ORIGIN_METADATA} {reason}");
     let before = filemeta::read(path).map_err(refused)?;
+    let owner = filemeta::owner(path).map_err(refused)?;
     let name = path.file_name().ok_or("원본 파일 이름을 확인하세요.")?.to_string_lossy().into_owned();
     let dir = path.parent().ok_or("폴더를 찾을 수 없습니다.")?;
     let temp = dir.join(format!(".{name}.remarp-{}.tmp", uuid::Uuid::new_v4().simple()));
     let mut managed = BTreeSet::new();
     let mut staged = || -> Result<(), String> {
         let mut file = OpenOptions::new().write(true).create_new(true).open(&temp).map_err(io)?;
+        // Compared with the owner a new file here gets, before anything is written to it.
+        if let Some(reason) = filemeta::owner_refusal(&owner, filemeta::owner(&temp).map_err(refused)?.uid) {
+            return Err(refused(reason));
+        }
         std::io::Write::write_all(&mut file, bytes).map_err(io)?;
         file.sync_all().map_err(io)?;
         // What the system stamped on the new file by itself is not the owner's metadata.
         managed = filemeta::read(&temp).map_err(refused)?.xattrs.into_keys().collect();
         copy_meta(path, &temp, &managed).map_err(refused)?;
         filemeta::same(&before, &filemeta::read(&temp).map_err(refused)?, &managed).map_err(refused)?;
+        filemeta::copy_owner(&owner, &temp).map_err(refused)?;
         // Last, so a read-only mode cannot stop the attributes from being written.
         fs::set_permissions(&temp, fs::metadata(path).map_err(io)?.permissions()).map_err(io)
     };
@@ -825,7 +838,9 @@ pub fn replace_file(path: &Path, bytes: &[u8], expected: &[u8],
         return Err(format!("원본 HTML에 쓰지 못했습니다. 원본은 바뀌지 않았습니다. {e}"));
     }
     // The file is replaced by now: a failed check afterwards is a warning, not a failed write.
-    Ok(match filemeta::read(path).and_then(|m| filemeta::same(&before, &m, &managed)) {
+    let after = filemeta::read(path).and_then(|m| filemeta::same(&before, &m, &managed))
+        .and_then(|rewritten| filemeta::owner(path).and_then(|now| filemeta::same_owner(&owner, &now)).map(|_| rewritten));
+    Ok(match after {
         Ok(system_attributes) => Replaced { system_attributes, unverified: None },
         Err(e) => Replaced { system_attributes: Vec::new(), unverified: Some(format!("원본 HTML에 썼지만 파일 속성을 확인하지 못했습니다. {e}")) },
     })
