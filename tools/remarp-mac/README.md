@@ -106,7 +106,10 @@ read-only. Text size and AI rewrites are not available for these decks, and spea
 which live in the page's script, are edited in the notes pane and kept on this Mac.
 
 원본 HTML에 쓰기… in the inspector writes the saved text back to the file. Only the changed text
-nodes differ from the file as imported; `<`, `>` and `&` you type are written as references. Before
+nodes differ from the file as imported; `<`, `>` and `&` you type are written as references, and
+other references in an edited node (such as `&nbsp;`) are written as the characters they stand for.
+If the Markdown named in `remarp-source` sits beside the HTML, the app says so: it does not follow
+these edits, and building from it again overwrites them. Before
 the write the app copies the current file into the working copy's `backups/` folder (deleted
 together with the working copy), and it
 replaces the file atomically (a temporary file in the same folder, then a rename). When the file

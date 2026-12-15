@@ -82,6 +82,7 @@ import AppKit
     func open(_ url: URL) async {
         guard isIdle else { return }
         var notice: String?
+        var openedEditable = false
         await reserving {
             do {
                 let deck: Deck
@@ -92,11 +93,12 @@ import AppKit
                 }
                 await display(deck)
                 notice = deck.notice
+                openedEditable = deck.editable
             } catch {
                 Dialogs.alert("가져오지 못했습니다", error.localizedDescription, style: .warning)
             }
         }
-        if let notice = notice { Dialogs.alert("발표 전용으로 열었습니다", notice) }
+        if let notice = notice { Dialogs.alert(openedEditable ? "가져오기 안내" : "발표 전용으로 열었습니다", notice) }
     }
 
     /// Read the deck again from where it came from and reopen it at the current slide: the

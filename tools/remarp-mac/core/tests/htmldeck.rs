@@ -37,8 +37,9 @@ fn source_beside_the_html_opens_editable() {
     let dir = project("html-beside");
     let deck = lib.import_path(&compile(&dir.join("deck.md"), &dir)).unwrap();
     assert_eq!(deck["editable"], true);
+    assert_eq!(deck["kind"], "page", "the HTML is the original");
     assert_eq!(deck["slides"][0]["notes"], NOTE);
-    assert!(deck.get("notice").map_or(true, |n| n.is_null()));
+    assert!(deck["notice"].as_str().unwrap().contains("deck.md"), "the Markdown beside it does not follow the edits");
 }
 
 #[test]
@@ -94,6 +95,7 @@ fn a_presenting_only_deck_names_the_html_it_came_from() {
     let dir = project("html-origin");
     let html = compile(&dir.join("deck.md"), &dir.join("out"));
     fs::remove_file(dir.join("deck.md")).unwrap();
+    not_editable(&html);
     let first = lib.import_path(&html).unwrap();
     let again = lib.import_path(&html).unwrap();
     let origin = html.canonicalize().unwrap().to_string_lossy().into_owned();

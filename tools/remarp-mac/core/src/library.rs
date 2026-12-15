@@ -310,7 +310,7 @@ impl Library {
         let data = read_json(&folder.join(&generation).join("data.json"))?;
         let page = data["private"]["page"].as_str().ok_or("원본 HTML에 쓸 수 있는 덱이 아닙니다.")?.to_string();
         let origin = PathBuf::from(meta["origin"].as_str().filter(|o| !o.is_empty()).ok_or(NO_ORIGIN)?);
-        let base = meta["base"].as_str().ok_or(NO_ORIGIN)?.to_string();
+        let base = meta["base"].as_str().ok_or("이 작업본에는 원본 HTML의 기준 내용이 기록되지 않았습니다. 원본에서 새로고침한 다음 다시 시도하세요.")?.to_string();
         let current = fs::read(&origin).map_err(|_| format!("원본 HTML을 찾을 수 없습니다: {}", origin.display()))?;
         let changed = sha256_hex(&current) != base;
         if changed && request["force"].as_bool() != Some(true) {
@@ -370,7 +370,14 @@ impl Library {
                 meta["base"] = json!(sha256_hex(text.as_bytes()));
                 let source = path.parent().ok_or("폴더를 찾을 수 없습니다.")?;
                 match self.commit_page(&folder, meta, source, &text) {
-                    Ok(deck) => return Ok(deck),
+                    Ok(mut deck) => {
+                        // Its Markdown, if still beside it, does not follow edits made here.
+                        let name = htmldeck::source_name(&text).unwrap_or_default();
+                        if !name.is_empty() && htmldeck::find_source(path, &name).is_some() {
+                            deck["notice"] = json!(format!("HTML을 원본으로 열었습니다. 옆의 {name}은(는) 여기서 고친 내용을 따라가지 않으므로, {name}으로 다시 빌드하면 HTML에 쓴 수정이 덮어써집니다. Markdown을 편집하려면 {name}을(를) 가져오세요."));
+                        }
+                        return Ok(deck);
+                    }
                     Err(e) => {
                         if fresh {
                             let _ = fs::remove_dir_all(&folder);

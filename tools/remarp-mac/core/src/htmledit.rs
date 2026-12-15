@@ -317,11 +317,6 @@ pub fn analyze(text: &str) -> Result<Vec<PageSlide>, String> {
             j += 1;
         }
         let end = end.ok_or("닫히지 않은 슬라이드가 있습니다.")?;
-        if let Some(last) = slides.last() {
-            if last.end > start {
-                return Err("슬라이드 경계를 확인할 수 없습니다.".into());
-            }
-        }
         slides.push(PageSlide { start, end, nodes });
         i = j + 1;
     }
