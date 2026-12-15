@@ -25,6 +25,7 @@ import SwiftUI
         alert.addButton(withTitle: "취소")
         alert.addButton(withTitle: button)
         alert.layout()
+        alert.window.layoutIfNeeded()
         focusCancel(alert)
         return alert
     }
@@ -35,8 +36,8 @@ import SwiftUI
         cancel.keyEquivalent = "\u{1b}"
         publish.keyEquivalent = ""
         alert.window.defaultButtonCell = nil
-        alert.window.initialFirstResponder = cancel
         alert.window.makeFirstResponder(cancel)
+        alert.window.initialFirstResponder = cancel
     }
 
     static func present(_ alert: NSAlert) -> NSApplication.ModalResponse {

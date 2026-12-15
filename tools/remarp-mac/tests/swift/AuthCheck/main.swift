@@ -205,6 +205,12 @@ func waitUntil(_ condition: () -> Bool) async {
 
 @MainActor
 func checkConfirmation(_ draft: Deck, targets: [PublishTarget]) {
+    func buttonRect(_ button: NSButton) -> NSRect {
+        // Button frames include exterior bezel/shadow insets. Compare the actual
+        // alignment rectangles in the window's common coordinate space.
+        let rect = button.alignmentRect(forFrame: button.frame)
+        return button.superview?.convert(rect, to: nil) ?? .zero
+    }
     var cancelOnLeft: Bool?
     for target in targets {
         for editable in [false, true] {
@@ -217,13 +223,14 @@ func checkConfirmation(_ draft: Deck, targets: [PublishTarget]) {
                 let alert = PublishConfirmation.confirmation(choice, address: target.address(sessionBase), draft: sample,
                                                              count: 2, retry: mode == "retry")
                 let cancel = alert.buttons[0], publish = alert.buttons[1]
-                let cancelRect = cancel.convert(cancel.bounds, to: nil)
-                let publishRect = publish.convert(publish.bounds, to: nil)
+                let cancelRect = buttonRect(cancel)
+                let publishRect = buttonRect(publish)
                 let left = cancelRect.midX < publishRect.midX
                 if cancelOnLeft == nil { cancelOnLeft = left }
-                check(cancelOnLeft == left && !cancelRect.intersects(publishRect) &&
-                      alert.window.initialFirstResponder === cancel && publish.keyEquivalent.isEmpty,
-                      "confirmation layout keeps a consistent order and cancel focus")
+                check(cancelOnLeft == left && !cancelRect.isEmpty && !publishRect.isEmpty && !cancelRect.intersects(publishRect),
+                      "button order and alignment after layout: \(cancelRect), \(publishRect)")
+                check(alert.window.initialFirstResponder === cancel && publish.keyEquivalent.isEmpty,
+                      "cancel has initial focus after layout")
                 check((alert.accessoryView as? NSTextField)?.stringValue == target.address(sessionBase).absoluteString,
                       "confirmation shows exact address after layout")
                 // Send real key events through the app's modal loop. Bound the test if
@@ -232,6 +239,9 @@ func checkConfirmation(_ draft: Deck, targets: [PublishTarget]) {
                     MainActor.assumeIsolated {
                         check(alert.window.initialFirstResponder === cancel && alert.window.firstResponder !== publish,
                               "modal entry cannot focus publish")
+                        let first = buttonRect(cancel), second = buttonRect(publish)
+                        check((first.midX < second.midX) == left && !first.intersects(second),
+                              "modal button order and alignment: \(first), \(second)")
                         if mode == "explicit" {
                             publish.performClick(nil)
                             return

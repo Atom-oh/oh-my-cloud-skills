@@ -299,7 +299,8 @@ Choose 게시 내용 확인, check the audience, action, file count and URL, the
 전체 공개 게시 or 고객 전용 게시 to validate or create the destination, remember
 it and upload the files. For HTML that may expose speaker notes, the title and
 button also warn about 노트 노출 가능. Check that viewers may read the notes.
-Use 취소 or Escape to cancel before upload.
+Use 취소 or Escape to cancel before upload. The confirmation ignores Return
+and the initial Space press. Choose the publish button explicitly to proceed.
 Customer viewers enter their password in the web browser.
 
 Admins (the platform's admins group) can open 고객 설정 및 추가 even when the
