@@ -29,7 +29,14 @@ import Foundation
         /// Mac→phone data frames per second. The relay allows 40 frames a second per session,
         /// phones' frames included; a preview for four phones is paced instead of refused.
         var rate = 16
-        var retry: (Int) -> TimeInterval = { attempt in min(30, pow(2, Double(max(0, attempt - 1)))) }
+        /// Exponential backoff with jitter (half to all of the step), capped at 30 seconds.
+        var retry: (Int) -> TimeInterval = { attempt in
+            min(30, pow(2, Double(max(0, attempt - 1)))) * Double.random(in: 0.5...1)
+        }
+        /// Consecutive failed logins (no `ready`) before the relay gives up and says so.
+        var maxAttempts = 10
+        /// Seconds to wait for `ready` after the host op, and for `invited` after an invite.
+        var answerTimeout: TimeInterval = 10
 
         init(base: URL, token: @escaping (_ fresh: Bool) async throws -> String,
              send: @escaping (URLRequest) async throws -> (Data, HTTPURLResponse)) {
@@ -71,6 +78,9 @@ import Foundation
     private var socket: URLSessionWebSocketTask?
     private var generation = 0
     private var attempts = 0
+    private var loginSent: TimeInterval = 0, inviteSent: TimeInterval = 0
+    /// Relay errors by code/request/reason, and old-format errors without request or reason.
+    private(set) var errorLog: [String] = []
     private var timer: Timer?
     /// Keepalive runs on uptime, so a change of the wall clock cannot drop or stall the socket.
     private var lastHeard: TimeInterval = 0, lastPing: TimeInterval = 0
@@ -83,7 +93,8 @@ import Foundation
     /// Write completions in the last second and writes not yet completed: the relay counts
     /// frames when they arrive, so a frame queued in URLSession still counts.
     private var sentTimes: [TimeInterval] = [], inFlight = 0, pumpScheduled = false
-    private var inviteRetries = 0
+    /// Busy answers to the current invite; after a few the invite waits for its renewal.
+    private var inviteBusy = 0
     private var thumbGeneration = 0
     /// Frames the Mac refused, by reason, and relay error codes: what the checks count.
     private(set) var dropped: [String: Int] = [:]
@@ -191,6 +202,7 @@ import Foundation
         connects += 1
         lastHeard = uptime; lastPing = uptime
         task.resume()
+        loginSent = uptime
         send(["op": "host", "sid": session.sid, "token": session.hostToken])
         if timer == nil {
             // Common modes: keepalive and invite renewal go on while a menu or sheet is open.
@@ -229,6 +241,9 @@ import Foundation
         for peer in peers.values { peer.online = false; peer.verified = false }
         outbox.removeAll(); inFlight = 0
         attempts += 1
+        guard attempts <= config.maxAttempts else {
+            terminal("인터넷 중계에 연결하지 못했습니다. 네트워크를 확인하고 리모컨을 다시 켜세요."); return
+        }
         onFail?("인터넷 중계에 다시 연결하는 중입니다…")
         onChange?()
         let mine = generation
@@ -245,7 +260,13 @@ import Foundation
             terminal("인터넷 중계 세션이 만료되었습니다. 리모컨을 다시 켜세요."); return
         }
         if socket != nil, uptime - lastHeard > config.silence { lost(); return }
+        // No ready in time: a new socket, with backoff, rather than a long silence.
+        if phase == .connecting, socket != nil, uptime - loginSent > config.answerTimeout { lost(); return }
         guard phase == .ready else { return }
+        if let invite = pending, !invite.acknowledged, uptime - inviteSent > config.answerTimeout {
+            inviteSent = uptime
+            send(["op": "invite", "device": invite.device, "hash": RelayProtocol.inviteHash(invite.invite)])
+        }
         if uptime - lastPing >= config.ping { lastPing = uptime; send(["op": "ping"]) }
         if let invite = pending, now.timeIntervalSince(invite.made) >= config.inviteRenew { makeInvite() }
     }
@@ -319,7 +340,7 @@ import Foundation
         case "ready":
             ready(object["devices"] as? [String] ?? [])
         case "invited":
-            if let device = device, pending?.device == device { pending?.acknowledged = true; changed() }
+            if let device = device, pending?.device == device { pending?.acknowledged = true; inviteBusy = 0; changed() }
         case "joined":
             guard let device = device else { count("invalid"); return }
             if let peer = peers[device] {
@@ -339,6 +360,14 @@ import Foundation
         case "data":
             data(object)
         case "revoked":
+            // Our own revokes have already removed the peer. One the relay revoked on its own
+            // is forgotten here too, key and queue, and the QR code changes as on a disconnect.
+            if let device = object["device"] as? String, peers[device] != nil {
+                peers[device] = nil
+                order.removeAll { $0 == device }
+                outbox.removeAll { $0.device == device }
+                makeInvite()
+            }
             changed()
         case "ended":
             terminal("중계 서버가 세션을 끝냈습니다. 리모컨을 다시 켜세요.")
@@ -349,7 +378,7 @@ import Foundation
         case "pong":
             break
         case "error":
-            failure(object["code"] as? String ?? "", device: device)
+            failure(object)
         default:
             count("invalid")
         }
@@ -368,6 +397,7 @@ import Foundation
         }
         if let invite = pending, config.now().timeIntervalSince(invite.made) < config.inviteRenew {
             pending?.acknowledged = false
+            inviteSent = uptime
             send(["op": "invite", "device": invite.device, "hash": RelayProtocol.inviteHash(invite.invite)])
         } else {
             makeInvite()
@@ -380,7 +410,6 @@ import Foundation
         guard let invite = pending, let raw = RelayProtocol.data(base64url: invite.key) else { return }
         let peer = Peer(device: invite.device, key: SymmetricKey(data: raw), since: config.now())
         peer.online = true
-        inviteRetries = 0
         peers[invite.device] = peer
         order.append(invite.device)
         pending = nil
@@ -397,42 +426,58 @@ import Foundation
                             invite: RelayProtocol.base64url(RelayProtocol.random(32)),
                             key: RelayProtocol.base64url(RelayProtocol.random(32)), made: config.now())
         pending = invite
+        inviteSent = uptime
         send(["op": "invite", "device": invite.device, "hash": RelayProtocol.inviteHash(invite.invite)])
         changed()
     }
 
-    /// The relay's error carries only a code, so what it refers to is inferred from what this
-    /// Mac is waiting for: the host login, or the acknowledgement of its current invite.
-    private func failure(_ code: String, device: String?) {
+    /// `{op:"error",code,request,reason,device?,seq?}`: handled by what it answers. An error
+    /// about another device, an old invite or a late frame never ends the session or changes
+    /// the QR code; an error without request and reason (an older relay) is only recorded.
+    private func failure(_ object: [String: Any]) {
+        let code = object["code"] as? String ?? ""
+        let request = object["request"] as? String, reason = object["reason"] as? String
+        let device = object["device"] as? String
         errors[code, default: 0] += 1
-        let awaitingInvite = pending.map { !$0.acknowledged } ?? false
-        switch code {
-        case "denied" where phase == .ready && awaitingInvite && inviteRetries < 2:
-            // An invite id the relay already holds: a fresh one, not the end of the session.
-            inviteRetries += 1
-            pending = nil
-            makeInvite()
-        case "denied":
-            terminal("중계 서버가 이 세션을 거부했습니다. 리모컨을 다시 켜세요.")
-        case "limit" where awaitingInvite && inviteRetries < 2:
-            // Also the relay's answer to a busy second or an internal error: try once more shortly.
-            inviteRetries += 1
-            let device = pending?.device
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-                guard let self = self, let invite = self.pending, invite.device == device, !invite.acknowledged else { return }
-                self.send(["op": "invite", "device": invite.device, "hash": RelayProtocol.inviteHash(invite.invite)])
+        errorLog.append([code, request ?? "-", reason ?? "-"].joined(separator: "/"))
+        guard let request = request, let reason = reason else {
+            // An old relay's error cannot say what it refers to. While logging in it can only
+            // be the login: try a new socket with backoff. Otherwise record it and go on.
+            count("ambiguous")
+            if phase == .connecting { lost() }
+            return
+        }
+        switch (code, request, reason) {
+        case ("offline", "data", _):
+            // A frame for a phone that has gone (or was revoked meanwhile): drop its queue only.
+            if let device = device {
+                outbox.removeAll { $0.device == device }
+                if let peer = peers[device] { peer.online = false; peer.verified = false; changed() }
             }
-        case "limit" where awaitingInvite:
-            pending = nil
-            onFail?("휴대폰은 \(RelayProtocol.maxDevices)대까지 연결할 수 있습니다. 하나를 끊으면 새 QR 코드가 나옵니다.")
-            changed()
-        case "limit":
-            // Too many frames this second: the next state change or join sends the card again.
-            count("rate")
-        case "offline":
-            if let device = device, let peer = peers[device] { peer.online = false; peer.verified = false; changed() }
+        case ("denied", "invite", "collision"):
+            if let device = device, pending?.device == device { pending = nil; makeInvite() } else { count("stale") }
+        case ("denied", "host", _):
+            terminal("중계 서버가 로그인을 거부했습니다. 플랫폼에 다시 로그인한 뒤 리모컨을 켜세요.")
+        case ("limit", "invite", "capacity"):
+            if let device = device, pending?.device == device || device.isEmpty {
+                pending = nil
+                onFail?("휴대폰은 \(RelayProtocol.maxDevices)대까지 연결할 수 있습니다. 하나를 끊으면 새 QR 코드가 나옵니다.")
+                changed()
+            } else { count("stale") }
+        case ("limit", "host", _):
+            // Busy (rate, contention, service): a new socket after a jittered backoff.
+            count("busy")
+            lost()
+        case ("limit", "invite", _):
+            // Busy while taking the invite: ask again after a growing backoff, a few times.
+            count("busy")
+            inviteBusy += 1
+            if inviteBusy <= 4 { inviteSent = uptime - config.answerTimeout + config.retry(inviteBusy) }
+        case ("limit", _, _):
+            count("busy")
         default:
-            count("invalid")
+            // invalid, or denied for a frame about something gone: record it only.
+            count(code == "invalid" ? "invalid" : "ignored")
         }
     }
 

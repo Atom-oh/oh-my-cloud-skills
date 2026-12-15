@@ -143,8 +143,23 @@ func pure() {
     var hostOps = 0
     /// When each Mac→phone data frame arrived, for the pacing check.
     var hostData: [TimeInterval] = []
-    /// The answer to the next invites instead of invited (the real relay's limit or denied).
-    var inviteError: String?
+    /// Answers to the next invites instead of invited, as (code, reason), used up in order.
+    var inviteErrors: [(String, String)] = []
+    /// Answers to the next host logins instead of ready, used up in order; "silent" sends nothing.
+    var hostErrors: [(String, String)] = []
+    /// Errors without request and reason, as an older relay sent them.
+    var legacy = false
+
+    /// `{op:"error",code,request,reason,device?,seq?}` (#58's error frame).
+    func fail(_ link: Link, _ code: String, _ request: String, _ reason: String, device: String? = nil, seq: Any? = nil) {
+        var frame: [String: Any] = ["op": "error", "code": code]
+        if !legacy {
+            frame["request"] = request; frame["reason"] = reason
+            if let device = device { frame["device"] = device }
+            if let seq = seq { frame["seq"] = seq }
+        }
+        send(link, frame)
+    }
     /// Acks the relay has not sent yet: a late or lost ack makes the phone resend.
     var withholdAcks = false
     var heldAcks: [(Link, [String: Any])] = []
@@ -256,27 +271,35 @@ func pure() {
         if op == "host" {
             hostOps += 1
             guard object["sid"] as? String == sid, object["token"] as? String == hostToken else {
-                send(link, ["op": "error", "code": "denied"]); return
+                fail(link, "denied", "host", "auth"); return
+            }
+            if !hostErrors.isEmpty {
+                let (code, reason) = hostErrors.removeFirst()
+                if code != "silent" { fail(link, code, "host", reason) }
+                return
             }
             if let old = host, old !== link { send(old, ["op": "replaced"]) }
             host = link
             send(link, ["op": "ready", "devices": paired])
             return
         }
-        guard link === host else { send(link, ["op": "error", "code": "denied"]); return }
+        guard link === host else { fail(link, "denied", op, "auth"); return }
         switch op {
         case "invite":
             guard let device = device, let hash = object["hash"] as? String, R.isID(device, bytes: 16) else {
-                send(link, ["op": "error", "code": "invalid"]); return
+                fail(link, "invalid", "invite", "invalid", device: device); return
             }
-            if let code = inviteError { send(link, ["op": "error", "code": code]); return }
-            guard paired.count < R.maxDevices else { send(link, ["op": "error", "code": "limit"]); return }
+            if !inviteErrors.isEmpty {
+                let (code, reason) = inviteErrors.removeFirst()
+                fail(link, code, "invite", reason, device: device); return
+            }
+            guard paired.count < R.maxDevices else { fail(link, "limit", "invite", "capacity", device: device); return }
             invites[device] = (hash, clock, false)
             send(link, ["op": "invited", "device": device])
         case "data":
             hostData.append(ProcessInfo.processInfo.systemUptime)
             guard let device = device, let phone = phones[device] else {
-                send(link, ["op": "error", "code": "offline", "device": device ?? ""]); return
+                fail(link, "offline", "data", "offline", device: device, seq: object["seq"]); return
             }
             send(phone, ["op": "data", "device": device, "seq": object["seq"] ?? 0, "box": object["box"] ?? ""])
         case "revoke":
@@ -299,7 +322,7 @@ func pure() {
         case "pong":
             break
         default:
-            send(link, ["op": "error", "code": "invalid"])
+            fail(link, "invalid", op, "invalid")
         }
     }
 
@@ -307,18 +330,18 @@ func pure() {
         switch op {
         case "pair", "resume":
             guard object["sid"] as? String == sid, let device = object["device"] as? String else {
-                send(link, ["op": "error", "code": "denied"]); return
+                fail(link, "denied", op, "auth"); return
             }
             if op == "pair" {
                 guard let invite = invites[device], !invite.used, clock.timeIntervalSince(invite.made) <= R.inviteLife,
                       R.inviteHash(object["invite"] as? String ?? "") == invite.hash else {
-                    send(link, ["op": "error", "code": "denied"]); return
+                    fail(link, "denied", op, "auth", device: device); return
                 }
-                guard paired.count < R.maxDevices else { send(link, ["op": "error", "code": "limit"]); return }
+                guard paired.count < R.maxDevices else { fail(link, "limit", op, "capacity", device: device); return }
                 invites[device]?.used = true
                 paired.append(device)
             } else {
-                guard paired.contains(device) else { send(link, ["op": "error", "code": "denied"]); return }
+                guard paired.contains(device) else { fail(link, "denied", op, "auth", device: device); return }
             }
             if let old = phones[device], old !== link { send(old, ["op": "replaced"]) }
             link.device = device
@@ -605,9 +628,9 @@ func pause(_ seconds: TimeInterval) async { try? await Task.sleep(nanoseconds: U
     _ = renewed
     check(await until({ host.connectedDevices.count == 4 }), "four phones are connected")
     check(host.inviteURL == nil && host.pending == nil, "with four devices there is no QR code")
-    mock.toHost(["op": "error", "code": "limit"])
-    check(await until({ host.errors["limit"] == 1 }) && host.dropped["rate"] == 1 && problems.last??.contains("4대") != true,
-          "a limit error with no invite outstanding is the relay's frame rate, not the device limit")
+    mock.toHost(["op": "error", "code": "limit", "request": "data", "reason": "rate"])
+    check(await until({ host.errors["limit"] == 1 }) && host.dropped["busy"] == 1 && problems.last??.contains("4대") != true
+          && host.running && host.connectedDevices.count == 4, "limit/data/rate is a busy second: recorded, nothing else changes")
 
     // Pacing: a full preview for four phones stays under the relay's 40 frames a second.
     let big = R.random(R.thumbnailLimit)
@@ -638,10 +661,47 @@ func pause(_ seconds: TimeInterval) async { try? await Task.sleep(nanoseconds: U
     others[1].close()
     check(await until({ host.connectedDevices.count == 2 }), "a phone that leaves is no longer connected but stays listed")
     check(host.listedDevices.contains { $0.address == "인터넷 · 연결 끊김" }, "the panel shows it as disconnected")
-    mock.toHost(["op": "error", "code": "offline", "device": others[2].device])
-    check(await until({ host.connectedDevices.count == 1 }), "an offline error marks the device offline")
+    mock.toHost(["op": "error", "code": "offline", "request": "data", "reason": "offline", "device": others[2].device, "seq": 9])
+    check(await until({ host.connectedDevices.count == 1 }), "offline/data/offline marks that device offline")
+
+    // Errors by kind: none of these may end the session, rotate the QR code or resend anything.
+    let qrBefore = host.inviteURL, liveBefore = host.connectedDevices.map(\.key), ranBefore0 = commands.count
+    func unchanged() -> Bool {
+        host.running && host.phase == .ready && host.inviteURL == qrBefore && host.connectedDevices.map(\.key) == liveBefore
+    }
+    check(qrBefore != nil, "a QR code is waiting for the next phone")
+    mock.toHost(["op": "error", "code": "offline", "request": "data", "reason": "offline", "device": gone.device, "seq": 12])
+    mock.toHost(["op": "error", "code": "denied", "request": "data", "reason": "device", "device": gone.device, "seq": 13])
+    await pause(0.3)
+    check(unchanged(), "late data for a revoked phone answered offline or denied: other phones and the QR code stay")
+    mock.toHost(["op": "error", "code": "denied", "request": "invite", "reason": "collision", "device": gone.device])
+    await pause(0.3)
+    check(unchanged() && host.dropped["stale"] == 1, "a collision for another device id is ignored")
+    mock.toHost(["op": "error", "code": "limit", "request": "invite", "reason": "capacity", "device": gone.device])
+    await pause(0.3)
+    check(unchanged() && host.dropped["stale"] == 2, "a capacity answer about another invite is ignored")
+    mock.toHost(["op": "error", "code": "invalid", "request": "data", "reason": "invalid", "device": phone.device, "seq": 3])
+    await pause(0.3)
+    check(unchanged() && host.dropped["invalid"] == 1, "invalid is recorded only")
+    for code in ["denied", "limit", "offline", "invalid"] { mock.toHost(["op": "error", "code": code]) }
+    await pause(0.4)
+    check(unchanged() && commands.count == ranBefore0 && host.dropped["ambiguous"] == 4,
+          "an older relay's errors without request or reason: recorded, no resend, no new invite, the session stays")
+    let pendingDevice = host.pending?.device
+    mock.toHost(["op": "error", "code": "denied", "request": "invite", "reason": "collision", "device": pendingDevice ?? ""])
+    check(await until({ host.inviteURL != nil && host.inviteURL != qrBefore && host.pending?.device != pendingDevice }),
+          "a collision for the waiting invite's own device makes a new QR code")
+    check(host.running && host.connectedDevices.map(\.key) == liveBefore, "and leaves the connected phones alone")
     mock.toHost(["op": "nonsense"])
-    check(await until({ host.dropped["invalid"] == 1 }), "an unknown op is ignored")
+    check(await until({ host.dropped["invalid"] == 2 }), "an unknown op is ignored")
+
+    // A revoke the relay made on its own: the Mac forgets that phone and shows a new QR code.
+    let listedBefore = host.listedDevices.count, qrBeforeRevoke = host.inviteURL
+    check(host.listedDevices.contains { $0.key == others[2].device }, "the offline phone is still listed")
+    mock.toHost(["op": "revoked", "device": others[2].device])
+    check(await until({ !host.listedDevices.contains { $0.key == others[2].device } }) && host.listedDevices.count == listedBefore - 1
+          && host.inviteURL != qrBeforeRevoke && host.connectedDevices.count == 1,
+          "a relay-initiated revoke removes that phone, changes the QR code and keeps the others")
 
     // Reconnect.
     let sentBefore = phone.received, statesBefore = phone.states().count
@@ -734,7 +794,8 @@ func pause(_ seconds: TimeInterval) async { try? await Task.sleep(nanoseconds: U
     check(commands.count == total, "nothing runs after the end")
 
     // Denied, ended by the relay, and expiry, each on a fresh session.
-    let hooks: [(String, (MockRelay) -> Void)] = [("denied", { (m: MockRelay) in m.toHost(["op": "error", "code": "denied"]) }),
+    let hooks: [(String, (MockRelay) -> Void)] = [("denied/host/auth", { (m: MockRelay) in
+                             m.toHost(["op": "error", "code": "denied", "request": "host", "reason": "auth"]) }),
                          ("ended", { (m: MockRelay) in m.toHost(["op": "ended"]) }),
                          ("replaced", { (m: MockRelay) in m.toHost(["op": "replaced"]) })]
     for (name, hook) in hooks {
@@ -747,23 +808,64 @@ func pause(_ seconds: TimeInterval) async { try? await Task.sleep(nanoseconds: U
         check(await until({ !again.running }) && said?.isEmpty == false && again.inviteURL == nil,
               "\(name) from the relay ends the remote and says why")
     }
-    mock.inviteError = "limit"
-    let crowded = RelayHost(config)
-    var crowdedSaid: String?
-    crowded.onFail = { crowdedSaid = $0 }
-    crowded.start()
-    check(await until({ crowdedSaid?.contains("4대") == true }, 5) && crowded.running && crowded.inviteURL == nil,
-          "an invite refused with limit is retried, then the device limit is shown without ending the relay")
-    check(mock.ops("invite").suffix(3).map { $0["device"] as? String }.allSatisfy { $0 == mock.ops("invite").last?["device"] as? String },
-          "the retries resend the same invite")
-    mock.inviteError = "denied"
-    crowded.disconnect(key: "none")
-    let fresh = RelayHost(config)
-    fresh.start()
-    check(await until({ (fresh.errors["denied"] ?? 0) >= 3 && !fresh.running }, 5),
-          "an invite refused with denied gets a new invite twice, then the relay is ended")
-    mock.inviteError = nil
-    crowded.stop()
+    // Login answers.
+    func fresh(_ tweak: (inout RelayHost.Config) -> Void = { _ in }) -> (RelayHost, () -> String?) {
+        var c = config
+        tweak(&c)
+        let made = RelayHost(c)
+        var said: String?
+        made.onFail = { said = $0 }
+        made.start()
+        return (made, { said })
+    }
+    var logins = mock.hostOps
+    mock.hostErrors = [("denied", "auth")]
+    let (refusedLogin, refusedSaid) = fresh()
+    check(await until({ !refusedLogin.running }) && refusedSaid()?.contains("로그인을 거부") == true, "denied/host/auth says the login was refused")
+    await pause(1)
+    check(mock.hostOps == logins + 1, "and does not try again (\(mock.hostOps - logins) login)")
+
+    logins = mock.hostOps
+    mock.hostErrors = [("limit", "rate"), ("limit", "contention"), ("limit", "service")]
+    let started = Date()
+    let (busy, _) = fresh()
+    check(await until({ busy.inviteURL != nil }, 5), "limit/host rate, contention and service: new sockets with backoff, then ready")
+    check(mock.hostOps == logins + 4 && busy.connects == 4 && Date().timeIntervalSince(started) < 4,
+          "four logins in \(String(format: "%.1f", Date().timeIntervalSince(started))) s, no long silence")
+    busy.stop()
+
+    logins = mock.hostOps
+    mock.hostErrors = Array(repeating: ("limit", "service"), count: 10)
+    let (givesUp, givesUpSaid) = fresh { $0.maxAttempts = 3 }
+    check(await until({ !givesUp.running }, 5) && givesUpSaid()?.contains("연결하지 못했습니다") == true,
+          "a relay that stays busy: the Mac stops after its attempt limit and says so")
+    check(mock.hostOps == logins + 4, "one login and three retries (\(mock.hostOps - logins))")
+    mock.hostErrors = []
+
+    logins = mock.hostOps
+    mock.hostErrors = [("silent", "")]
+    let quiet = Date()
+    let (timed, _) = fresh { $0.answerTimeout = 0.5 }
+    check(await until({ timed.inviteURL != nil }, 4) && mock.hostOps == logins + 2 && Date().timeIntervalSince(quiet) < 3,
+          "no answer to the login: a new socket after the answer timeout (\(String(format: "%.1f", Date().timeIntervalSince(quiet))) s)")
+    timed.stop()
+
+    for (code, reason) in [("limit", "contention"), ("limit", "service")] { mock.inviteErrors.append((code, reason)) }
+    let (slow, _) = fresh { $0.answerTimeout = 0.5 }
+    check(await until({ slow.inviteURL != nil }, 6) && slow.running, "a busy answer to an invite: the same invite again after a backoff")
+    slow.stop()
+    mock.inviteErrors = [("limit", "capacity")]
+    let (full, fullSaid) = fresh()
+    check(await until({ fullSaid()?.contains("4대") == true }) && full.running && full.inviteURL == nil,
+          "limit/invite/capacity says all four places are taken and keeps the relay on")
+    full.stop()
+    mock.inviteErrors = [("denied", "collision")]
+    let (collided, _) = fresh()
+    check(await until({ collided.inviteURL != nil }) && mock.ops("invite").suffix(2).compactMap { $0["device"] as? String }.count == 2
+          && Set(mock.ops("invite").suffix(2).compactMap { $0["device"] as? String }).count == 2,
+          "a collision on a new session's first invite: a new device id and QR code")
+    collided.stop()
+    mock.inviteErrors = []
     let expiring = RelayHost(config)
     var expired: String?
     expiring.onFail = { expired = $0 }

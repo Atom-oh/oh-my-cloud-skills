@@ -242,10 +242,18 @@ local mode above is unchanged.
   the same as the local mode's, shortened to 22000 bytes by cutting the notes. The next-slide
   picture follows the card as up to eight sealed chunks (96000 JPEG bytes), once per picture or
   join. Frames to the phones are paced at 16 a second, under the relay's 40 a second per session.
-- The relay's errors carry only a code. `limit` while an invite is outstanding is retried and
-  then shown as the device limit; at any other time it means too many frames and is ignored.
-  `denied` answering an invite gets a fresh invite; otherwise the session is gone and the relay
-  is turned off. Choosing the menu item again starts a new session.
+- Relay errors are `{op:"error",code,request,reason,device?,seq?}`, and the Mac acts on the
+  request and reason, never on timing. `offline` for a data frame drops that phone's queued
+  frames and marks it offline; the other phones, the session and the QR code stay. A
+  `collision` on an invite makes a new QR code only when the device is the one waiting.
+  `capacity` says all four places are taken. `denied` for the host login turns the relay off
+  with a sign-in message and is not retried. `limit` for the login (`rate`, `contention`,
+  `service`) and a login or invite with no answer within 10 s open a new socket after a
+  jittered backoff (half to all of 1 s, doubling up to 30 s) and stop after ten tries; an invite refused as
+  busy is sent again up to four times. `invalid` and errors without a request or reason are
+  only counted: nothing is resent, no invite changes and the session continues. A device the
+  relay revokes is forgotten here and the QR code changes. Choosing the menu item again starts
+  a new session.
 - 끊기 revokes the device at the relay and forgets its key here. 리모컨 끄기, closing the panel
   or ending the presentation sends `end`, deletes the relay session and forgets every key. A
   dropped connection is reopened with the same session; the phones keep their keys.
@@ -311,7 +319,9 @@ checks the display-sleep assertion for its own PID only, including a run killed 
 mock relay on 127.0.0.1 and fake phones, with no real server or account: the contract's
 AES-GCM vector, pairing, invite reuse and expiry, the four-device limit, encryption, AAD and
 seq refusals, duplicate commands, the relay's acks (five quick taps, a late or lost ack and a
-resend, a phone that reconnects), chunked previews, ping, errors, reconnect, revoke and end. It
+resend, a phone that reconnects), chunked previews, ping, each error kind (late errors for a
+revoked phone, collisions, refused and busy logins with backoff and its limit, older relays'
+errors), reconnect, revoke and end. It
 saves `phone-relay-panel.png`. The screenshot check shows
 the window on screen for a few seconds. Set `REMARP_EXTRA_DECK` to a real deck to run the
 presenter check on it too. ForeignDeckCheck covers HTML decks not made with Remarp with the pages
