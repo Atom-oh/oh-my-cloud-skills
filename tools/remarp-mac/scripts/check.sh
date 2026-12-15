@@ -44,6 +44,56 @@ swift_check() { # name output sources... -- args...
     esac
 }
 
+# The phone remote in the app. The binary runs inside a bundle with a test-only identifier and a
+# home folder under $work, so defaults, caches and the library never reach the user's. It binds
+# to loopback. Its power assertion is read from pmset for its own PID; a second run is killed
+# with SIGKILL to show macOS drops the assertion when the app dies.
+phone_remote_check() {
+    local app="$work/PhoneRemoteCheck.app" log="$work/PhoneRemoteCheck.log"
+    local id="studio.reactive.presenter.test.remote.$(uuidgen | tr '[:upper:]' '[:lower:]')"
+    mkdir -p "$app/Contents/MacOS" "$work/home"
+    printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
+        '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
+        '<plist version="1.0"><dict>' \
+        "<key>CFBundleIdentifier</key><string>$id</string>" \
+        '<key>CFBundleExecutable</key><string>phone-remote-check</string>' \
+        '<key>CFBundleName</key><string>PhoneRemoteCheck</string>' \
+        '<key>CFBundlePackageType</key><string>APPL</string>' \
+        '</dict></plist>' > "$app/Contents/Info.plist"
+    if ! xcrun swiftc -swift-version 5 -target "${arch}-apple-macosx13.0" -framework AppKit -framework WebKit \
+            -framework AuthenticationServices -framework Security "${core[@]}" "${app_sources[@]}" \
+            tests/swift/PhoneRemoteCheck/main.swift -o "$app/Contents/MacOS/phone-remote-check" >"$work/PhoneRemoteCheck.build.log" 2>&1; then
+        result PhoneRemoteCheck FAIL "compile (see $work/PhoneRemoteCheck.build.log)"
+        return
+    fi
+    local bin="$app/Contents/MacOS/phone-remote-check" rc=0
+    CFFIXED_USER_HOME="$work/home" "$bin" "$PWD/tests/fixtures/steps.remarp.md" "$PWD/build/screenshots" >"$log" 2>&1 || rc=$?
+    if [[ "$rc" -ne 0 ]]; then result PhoneRemoteCheck FAIL; cat "$log"; return; fi
+    # SIGKILL path: the assertion belongs to the killed PID only and is gone once it dies.
+    local hold="$work/PhoneRemoteHold.log"
+    CFFIXED_USER_HOME="$work/home" "$bin" --hold "$PWD/tests/fixtures/steps.remarp.md" >"$hold" 2>&1 &
+    local pid=$!
+    local waited=0
+    for _ in $(seq 1 150); do grep -q '^READY\|^FAIL' "$hold" && break; sleep 0.2; waited=$((waited + 1)); done
+    # Read pmset whole first: under pipefail, grep -q closing the pipe early fails the pipeline.
+    local listed
+    listed="$(pmset -g assertions)"
+    if ! grep -q "^READY $pid" "$hold" || ! grep -q "pid $pid(.*PreventUserIdleDisplaySleep" <<<"$listed"; then
+        kill -9 "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+        local why="no READY after $((waited / 5)) s"
+        grep -q '^READY\|^FAIL' "$hold" && why="no assertion listed for $pid"
+        result PhoneRemoteCheck FAIL "held session: $why ($(tail -1 "$hold"))"; return
+    fi
+    kill -9 "$pid"; wait "$pid" 2>/dev/null
+    sleep 1
+    listed="$(pmset -g assertions)"
+    if grep -q "pid $pid(" <<<"$listed"; then
+        result PhoneRemoteCheck FAIL "an assertion outlived the killed app ($pid)"; return
+    fi
+    echo "ok   SIGKILL releases the assertion of pid $pid" >>"$log"
+    result PhoneRemoteCheck PASS
+}
+
 export REMARP_PRESENTER_JS="$PWD/app/presenter.js"
 export REMARP_COMPAT_JS="$PWD/app/compat.js"
 app_sources=()
@@ -79,6 +129,9 @@ swift_check ThumbCheck thumb-check "${web[@]}" app/Sources/Main/ThumbnailRendere
 swift_check ScreenshotCheck screenshot-check "${app_sources[@]}" tests/swift/ScreenshotCheck/main.swift -- \
     "$PWD/tests/fixtures/steps.remarp.md" "$PWD/build/screenshots"
 swift_check StageKeysCheck stage-keys-check "${app_sources[@]}" tests/swift/StageKeysCheck/main.swift -- "$PWD/tests/fixtures/steps.remarp.md"
+swift_check RemoteProtocolCheck remote-protocol-check app/Sources/Remote/*.swift tests/swift/RemoteProtocolCheck/main.swift -- loopback
+swift_check RelayCheck relay-check app/Sources/Remote/*.swift tests/swift/RelayCheck/main.swift -- "$PWD/build/screenshots"
+phone_remote_check
 if scripts/auth-check.sh >"$work/auth-check.log" 2>&1; then result AuthCheck PASS
 else result AuthCheck FAIL "$(tail -5 "$work/auth-check.log" | tr '\n' ' ')"; fi
 # A deck site on 127.0.0.1 for the URL checks.

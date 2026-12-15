@@ -37,6 +37,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   app's own pen: a native overlay that keeps each stroke in its slide's coordinates through
   resizes, screen swaps, slide moves and scrolling, with eraser and clear, and that lets clicks
   through to the page when the pen is off.
+- remarp-mac: an internet relay for the phone remote (재생 ▸ 휴대폰 리모컨 (인터넷 중계)…), off
+  unless chosen and signed in. The Mac makes one outgoing WSS connection and opens no port. Each
+  QR code pairs one phone within 120 seconds, and notes, commands and previews are sealed end
+  to end with AES-256-GCM under a key that only the QR code carries.
+- remarp-mac: a phone remote for the current presentation (재생 ▸ 휴대폰 리모컨…), off by default.
+  A phone on the same Wi‑Fi opens the QR code's address in its browser. It gets large previous
+  and next buttons, swipes, 처음부터 and a black screen, and a presenter card: position, notes
+  with ↓ steps, the next slide's title and thumbnail, and elapsed time. Commands take the presenter
+  window's path. The server answers only local-network peers, needs a per-presentation 128-bit
+  token, lists devices with a disconnect button and closes with the presentation or its panel.
+  Presenting now keeps the display awake (a `PreventUserIdleDisplaySleep` assertion released at
+  the end), and B blacks out the audience slide.
 - remarp-mac: a built Remarp HTML opens with the page itself as the original, whether or not its
   `remarp-source` Markdown is present. The inspector lists each slide's text nodes; only the
   changed nodes are replaced, so markup, nested tags, layout, CSS, scripts, assets, notes and

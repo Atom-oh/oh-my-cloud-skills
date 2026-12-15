@@ -28,6 +28,16 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
     var presses = 0 // ↓/→ presses on this slide, when the deck does not report its step
     var finish: (() -> Void)?
     var ended = false
+    /// The phone remote, while it is on (재생 ▸ 휴대폰 리모컨…). Off by default.
+    private(set) var remote: PhoneRemote?
+    /// Keeps the display awake from start() until stop().
+    private(set) var awake: DisplayAwake?
+    /// The audience screen is black (B, or the phone's 화면 가리기).
+    private(set) var blackout = false
+    private let blank = NSView()
+    private let remoteLabel = label("")
+    var deckTitle = ""
+    private var total = 0, cueInfo: [String: Any]?
     var noteSize: Int { Settings.noteSize }
     let pause = NSButton()
     // Pen tools, in the deck's DeckPen mode names. Segment 0 turns the pen off.
@@ -83,6 +93,7 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
             self.slides[index].notes = text
             if index == self.slideIndex { self.showNotes(index) }
             self.onEditNote?(index, text)
+            self.remoteChanged()
         }
         split.autosaveName = "remarp.presenter.split"
         let prev = NSButton(title: "이전", target: self, action: #selector(previous))
@@ -91,12 +102,15 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
         let switcher = NSButton(title: "화면 맞바꾸기", target: self, action: #selector(exchange))
         let chrome = NSButton(title: "덱 메뉴 숨김 (⌘F)", target: self, action: #selector(toggleStage))
         let close = NSButton(title: "발표 종료", target: self, action: #selector(stop))
+        let phone = NSButton(title: "휴대폰 리모컨…", target: self, action: #selector(openRemote))
+        phone.toolTip = "같은 Wi‑Fi의 휴대폰으로 슬라이드를 넘기고 노트를 봅니다"
+        let black = NSButton(title: "화면 가리기 (B)", target: self, action: #selector(toggleBlackout))
         let smaller = NSButton(title: "A−", target: self, action: #selector(smallerNotes))
         let larger = NSButton(title: "A+", target: self, action: #selector(largerNotes))
         smaller.toolTip = "노트 글자 작게 (⌘−)"; larger.toolTip = "노트 글자 크게 (⌘+)"
         // Explicit constraints: the split view takes all height the rows leave, so its divider can move.
         let top = stack([time, position, pause, label("   노트 글자"), smaller, sizeLabel, larger])
-        let buttons = stack([prev, forward, switcher, chrome, close])
+        let buttons = stack([prev, forward, switcher, chrome, black, phone, close, remoteLabel])
         for row in [top, buttons] { row.setHuggingPriority(.required, for: .vertical) }
         split.setContentHuggingPriority(.init(1), for: .vertical)
         let content = NSView()
@@ -116,6 +130,11 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
             cue.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -14),
         ])
         showNoteSize()
+        blank.wantsLayer = true
+        blank.layer?.backgroundColor = NSColor.black.cgColor
+        blank.autoresizingMask = [.width, .height]
+        remoteLabel.textColor = .secondaryLabelColor
+        remoteLabel.isHidden = true // a hidden view leaves the row's layout alone until the remote is on
     }
     func penToolbar() -> NSView {
         penTool.segmentCount = penModes.count
@@ -221,10 +240,18 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
 
     func start() {
         clock = SessionClock()
+        // No display sleep, screen saver or automatic lock while presenting, remote or not.
+        awake = DisplayAwake()
         // The audience screen starts without deck chrome, as the HTML deck does in fullscreen.
         let stage = "\(DeckJS.api).hideSidebar(); window.__remarpPresenter && __remarpPresenter.stage(true)"
         let opening = startSlide > 0 ? "; \(DeckJS.api).showSlide(\(startSlide), false)" : ""
-        player.onReady = { [weak self] in self?.player.evaluateJavaScript(stage + opening) }
+        player.onReady = { [weak self] in
+            self?.player.evaluateJavaScript(stage + opening)
+            self?.player.evaluateJavaScript("document.title") { value, _ in
+                guard let self = self, self.deckTitle.isEmpty, let title = value as? String else { return }
+                self.deckTitle = title; self.remoteChanged()
+            }
+        }
         next.onReady = { [weak self] in
             self?.next.evaluateJavaScript(stage)
             self?.nextLoaded = true; self?.nextIndex = -2
@@ -249,7 +276,10 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
     }
     /// Presenter shortcuts. Keys typed into the note editor stay there.
     func handlesKey(_ event: NSEvent) -> Bool {
-            if event.windowNumber == presenter.windowNumber, presenter.firstResponder is NSText { return false }
+            // Keys typed into a text field (the note editor, in any window) stay there.
+            // A selectable label (the remote panel's address) does not take the keys.
+            if let window = NSApp.window(withWindowNumber: event.windowNumber),
+               (window.firstResponder as? NSText)?.isEditable == true { return false }
             let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
             switch (event.keyCode, mods) {
             case (3, []), (3, [.command]): self.toggleStage()                       // F, ⌘F
@@ -260,6 +290,7 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
             case (32, []): self.pen("mode", "eraser")                               // U
             case (16, []): self.pen("mode", "magnifier")                            // Y
             case (8, []): self.pen("clear")                                         // C
+            case (11, []): self.toggleBlackout()                                    // B
             case (53, _): if self.current.penOn { self.pen("off") } else { self.stop() }
             case (124, _), (49, _), (121, _): self.advance()
             case (123, _), (116, _): self.previous()
@@ -306,6 +337,7 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
             audience.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
         }
+        applyBlackout()
     }
     enum Plan { case split, rehearsal, audience }
     /// Divider positions before the presenter moved them: current/next 62:38, slides/notes 60:40.
@@ -316,6 +348,16 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
         }
         if !saved(previews) { previews.setPosition((previews.bounds.width * 0.62).rounded(), ofDividerAt: 0) }
         if !saved(split) { split.setPosition((split.bounds.height * 0.6).rounded(), ofDividerAt: 0) }
+    }
+    /// The black cover sits on the audience slide only: in a rehearsal the deck is the presenter's
+    /// current-slide preview, which keeps showing the slide (the state still says 화면 가림).
+    private func applyBlackout() {
+        if blackout && player.window === audience {
+            blank.frame = player.bounds
+            if blank.superview !== player { player.addSubview(blank) }
+        } else {
+            blank.removeFromSuperview()
+        }
     }
     /// Put the deck back on the audience screen after a rehearsal showed it in the preview.
     private func showAudienceSlide() {
@@ -349,7 +391,7 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
     @objc func previous() { navigate("prev") }
     @objc func advance() { navigate("next") }
     @objc func exchange() { swap.toggle(); arrange() }
-    @objc func toggle() { clock.toggle(); pause.title = clock.paused ? "계속" : "일시정지" }
+    @objc func toggle() { clock.toggle(); pause.title = clock.paused ? "계속" : "일시정지"; remoteChanged() }
     @objc func toggleStage() {
         let flip = "window.__remarpPresenter ? __remarpPresenter.stage() : null"
         player.evaluateJavaScript(flip)
@@ -384,7 +426,7 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
     @objc func tick() {
         let s = Int(clock.elapsed.components.seconds)
         time.stringValue = String(format: "%02d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
-        guard presenter.isVisible, !busy, !ended else { return }
+        guard presenter.isVisible || remote != nil, !busy, !ended else { return }
         busy = true
         let probe = "(function (d) { return [d.currentSlide, d.nextVisibleIndex(d.currentSlide,1), d.totalSlides, " +
                     "window.__remarpPresenter ? __remarpPresenter.cue() : null]; })(\(DeckJS.api))"
@@ -393,9 +435,11 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
             self.busy = false
             guard !self.ended, let info = value as? [Any], info.count == 4,
                   let i = info[0] as? Int, let n = info[1] as? Int, let total = info[2] as? Int else { return }
+            self.total = total
+            self.cueInfo = info[3] as? [String: Any]
             if self.slideIndex != i {
                 self.slideIndex = i
-                self.position.stringValue = "\(i + 1) / \(total)"
+                self.position.stringValue = "\(i + 1) / \(total)" + (self.blackout ? "  · 화면 가림" : "")
                 self.presses = 0
                 self.showNotes(i)
             }
@@ -405,12 +449,109 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
             self.notes.follow(cueInfo?["step"] as? Int ?? self.presses, last: cueInfo?["more"] as? Bool == false)
             if n != self.nextIndex && self.nextLoaded {
                 self.nextIndex = n; self.next.isHidden = n < 0
-                if n >= 0 { self.next.evaluateJavaScript("\(DeckJS.api).showSlide(\(n),false)") }
+                if n >= 0 {
+                    self.next.evaluateJavaScript("\(DeckJS.api).showSlide(\(n),false)") { [weak self] _, _ in
+                        guard let self = self else { return }
+                        self.remote?.nextShown(n, in: self.next)
+                    }
+                }
             }
-            self.capture()
+            if self.presenter.isVisible { self.capture() }
+            self.remoteChanged()
         }
     }
     func windowShouldClose(_ sender: NSWindow) -> Bool { stop(); return false }
+
+    // MARK: Phone remote
+
+    /// Turn the phone remote on (it starts off) and show its QR code. Checks bind to loopback.
+    @objc func openRemote() { showRemote() }
+    func showRemote(bind: RemoteServer.Bind = .lan) { showRemote(.local(bind)) }
+    /// The internet relay instead (재생 ▸ 휴대폰 리모컨 (인터넷 중계)…): only when chosen, with a sign-in.
+    func showRemote(relay: RelayHost.Config) { showRemote(.relay(relay)) }
+    private func showRemote(_ mode: PhoneRemote.Mode) {
+        guard !ended else { return }
+        // One remote at a time: choosing the other kind turns the current one off,
+        // and so does choosing it again after it stopped by itself (a refused or expired relay session).
+        if let current = remote, (current.relay != nil) != mode.isRelay || !current.link.running { current.end() }
+        if remote == nil {
+            let made = PhoneRemote(session: self, mode: mode)
+            made.onEnd = { [weak self, weak made] in
+                guard let self = self, self.remote === made else { return }
+                self.remote = nil; self.remoteChanged()
+            }
+            remote = made
+            made.start()
+            if nextIndex >= 0 { made.nextShown(nextIndex, in: next) }
+        }
+        remote?.showPanel()
+    }
+    /// A phone's command takes the same path as the key in the presenter window.
+    func handle(_ command: RemoteProtocol.Command) {
+        guard !ended else { return }
+        switch command {
+        case .next: advance()
+        case .prev: previous()
+        case .first: first()
+        case .blackout: toggleBlackout()
+        case .pause: toggle()
+        }
+    }
+    /// Back to the first slide at its first step. Showing the slide already on screen keeps its
+    /// revealed steps, so from the first slide the deck passes through the second one, whose
+    /// leaving resets the first slide's steps.
+    /// A deck ignores moves while a slide transition runs, so this tries again for a moment.
+    func first(attempt: Int = 0) {
+        presses = 0
+        let script = "\(DeckJS.ready) && (function (d) { if (d.transitioning) return 'busy'; " +
+            "if (d.currentSlide === 0 && d.totalSlides > 1) d.showSlide(1, false); d.showSlide(0, false); return 'done'; })(\(DeckJS.api))"
+        player.evaluateJavaScript(script) { [weak self] value, _ in
+            guard let self = self, !self.ended else { return }
+            if value as? String == "busy" && attempt < 15 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in self?.first(attempt: attempt + 1) }
+            } else {
+                self.tick()
+            }
+        }
+    }
+    /// Black out the audience slide, wherever it is shown, or bring it back.
+    @objc func toggleBlackout() {
+        blackout.toggle()
+        applyBlackout()
+        position.stringValue = slideIndex >= 0 ? "\(slideIndex + 1) / \(total)" + (blackout ? "  · 화면 가림" : "") : ""
+        remoteChanged()
+    }
+    /// The card the phones show, from what the presenter window shows now.
+    func remoteState() -> RemoteState {
+        var state = RemoteState()
+        state.deck = deckTitle
+        state.index = max(slideIndex, 0)
+        state.total = total
+        if slides.indices.contains(slideIndex) {
+            state.title = slides[slideIndex].title
+            state.notes = slides[slideIndex].notes
+        }
+        state.step = cueInfo?["step"] as? Int ?? (cueInfo == nil ? presses : nil)
+        state.more = cueInfo?["more"] as? Bool
+        state.cue = cueInfo?["text"] as? String ?? ""
+        state.nextIndex = nextIndex >= 0 ? nextIndex : -1
+        state.nextTitle = slides.indices.contains(nextIndex) ? slides[nextIndex].title : ""
+        state.elapsed = Int(clock.elapsed.components.seconds)
+        state.paused = clock.paused
+        state.blackout = blackout
+        return state
+    }
+    /// Something on the card or the device list changed.
+    func remoteChanged() {
+        if let remote = remote, remote.link.running {
+            remote.update(remoteState())
+            let count = remote.link.connectedDevices.count
+            remoteLabel.stringValue = count > 0 ? "휴대폰 \(count)대 연결됨" : "휴대폰 리모컨 켜짐"
+        } else {
+            remoteLabel.stringValue = ""
+        }
+        remoteLabel.isHidden = remoteLabel.stringValue.isEmpty
+    }
     @objc func stop() {
         guard !ended else { return }
         // A note being typed is handed to the main window, as moving to another slide does.
@@ -423,6 +564,8 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
         presenter.orderOut(nil); audience.orderOut(nil)
         player.stopLoading(); next.stopLoading()
         try? lease?.close(); lease = nil
+        remote?.end(); remote = nil
+        awake?.release(); awake = nil
         finish?(); finish = nil
     }
 }
