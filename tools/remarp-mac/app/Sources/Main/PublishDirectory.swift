@@ -6,10 +6,10 @@ struct PublishDirectory: Decodable {
         let customer: String?
         let title: String
         let headRev: Int
-        let editable: Bool
+        let editable: Bool?
         let takenDown: Bool?
 
-        var available: Bool { editable && takenDown != true }
+        var available: Bool { editable == true && takenDown != true }
     }
 
     let canPublish: Bool

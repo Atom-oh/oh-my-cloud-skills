@@ -280,15 +280,25 @@ Open a file, choose 보기 ▸ 편집 패널 보기, edit the slide and save wit
 previews the saved build. Reopen it from 파일 ▸ 최근 작업본. All of these work offline
 for local decks. The original document and existing live version stay separate.
 
-Choose remarp ▸ 플랫폼에 로그인, then 파일 ▸ 초안 게시. Select 전체 공개 or a customer,
-enter a globally unique slug, and save the destination locally. Check the final address
-before choosing 지금 게시. This is the first step that uploads audience files. The app
-opens the returned destination in the system browser on request. Customer viewers enter
-their password there. The signed-in publisher session stays in native code.
+Choose remarp ▸ 플랫폼에 로그인, then 파일 ▸ 초안 게시. From 전체, open 전체 공개 or
+search for a customer folder. Use 새 게시 with a globally unique slug or select an
+editable deck to update at the displayed version. Choose 게시 내용 확인, check the
+audience and URL, then choose 지금 게시 to save the destination and upload the files.
+Customer viewers enter their password in the browser.
+
+Admins can open 고객 설정 및 추가 even when the customer list is empty. The app opens
+the HTTPS dashboardUrl origin from /config.json at /#customers. Older configurations
+use the platform's /login/ redirect. Sign in there and open 고객 관리. Returning to the
+app refreshes the folders and retains valid selections. Use 새로고침 to retry.
+
+The browser reads canPublish and decks from GET /api/v1/workspace. Each row supplies
+slug, title, headRev, optional customer, editable and optional takenDown. Only editable,
+active decks can be updated by publishers. GET /api/v1/customers supplies folder names.
 
 The app publishes the working copy’s public directory. Presentation-only HTML can include
 scripts and notes in the original file. Rebuilding creates an editable draft with separate
 notes. A new destination starts at revision zero. The platform fixes each slug’s customer
-at creation. Choose another slug if the destination has a conflicting revision or audience.
+at creation. Reopen the browser and review the latest version after a conflict.
+Choose a new slug to change the audience.
 After a lost response, retry the destination to finish the pending version using its saved
 manifest and request ID. Subsequent edits get a new version. Signing out retains local work.

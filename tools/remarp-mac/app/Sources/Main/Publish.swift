@@ -143,9 +143,9 @@ struct Publication: Codable {
         if listing.canPublish || listing.isAdmin {
             let response = try await api("customers")
             guard let rows = response["customers"] as? [[String: Any]] else { throw AuthError.malformed }
-            listing.customers = try rows.map {
-                guard let name = $0["name"] as? String else { throw AuthError.malformed }
-                return try PublishTarget(slug: name, customer: nil).slug
+            listing.customers = rows.compactMap { row -> String? in
+                guard let name = row["name"] as? String else { return nil }
+                return try? PublishTarget(slug: name, customer: nil).slug
             }.sorted()
         }
         return listing
@@ -156,16 +156,14 @@ struct Publication: Codable {
         let manifest = files.map { ["path": $0.path, "sha256": $0.hash] }
         let digest = sha256Hex(try JSONSerialization.data(withJSONObject: manifest, options: .sortedKeys))
         var state = Publication(revision: revision ?? 0)
-        if FileManager.default.fileExists(atPath: stateFile.path) {
+        if revision != nil, FileManager.default.fileExists(atPath: stateFile.path) {
             state = try JSONDecoder().decode(Publication.self, from: Data(contentsOf: stateFile))
         }
         let detail: [String: Any]
         if revision != nil {
             detail = try await api(path)
         } else {
-            guard state.revision == 0, state.pendingID == nil else {
-                throw CoreError.failed("기존 게시 기록이 있습니다. 목록을 새로고침하세요.")
-            }
+            // POST is create-only. A conflict must never turn into an update or discard pending state.
             var create = ["slug": target.slug, "title": title]
             create["customer"] = target.customer
             detail = try await api("decks", create)
@@ -176,6 +174,10 @@ struct Publication: Codable {
               (detail["entry"] as? String ?? "index.html") == "index.html",
               let head = detail["headRev"] as? Int, head == (revision ?? 0) else {
             throw CoreError.failed("게시 대상이나 버전이 변경되었습니다. 목록을 새로고침하세요.")
+        }
+        // A confirmed newer version supersedes the local hash, even for identical local files.
+        if state.pendingID == nil, head > state.revision {
+            state = Publication(revision: head)
         }
         // A lost response may have advanced the head. Replay the exact old request even
         // after a local edit. Another writer's version will fail the old baseRev check.

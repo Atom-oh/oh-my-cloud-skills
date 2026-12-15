@@ -157,7 +157,7 @@ import SwiftUI
                                 Text(deck.slug).foregroundStyle(.secondary)
                             }
                             Spacer()
-                            Text(deck.takenDown == true ? "게시 중단" : deck.editable ? "버전 \(deck.headRev)" : "읽기 전용")
+                            Text(deck.takenDown == true ? "게시 중단" : deck.editable == true ? "버전 \(deck.headRev)" : "읽기 전용")
                         }.contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)

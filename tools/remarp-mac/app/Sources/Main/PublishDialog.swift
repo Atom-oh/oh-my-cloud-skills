@@ -62,13 +62,17 @@ extension MainWindowController {
         sheet.isReleasedWhenClosed = false
         var result: PublishChoice?
         let browser = PublishBrowser(publisher: publisher, account: account, previous: previous) { [weak sheet] choice in
-            guard let sheet, let owner = sheet.sheetParent else { return }
+            guard let sheet else { return }
             result = choice
-            owner.endSheet(sheet)
+            parent.endSheet(sheet)
         }
         sheet.contentViewController = NSHostingController(rootView: browser)
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
+                guard !Task.isCancelled else {
+                    continuation.resume(returning: nil)
+                    return
+                }
                 parent.beginSheet(sheet) { _ in
                     sheet.contentViewController = nil
                     continuation.resume(returning: result)

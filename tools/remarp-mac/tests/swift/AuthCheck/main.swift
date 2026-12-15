@@ -249,6 +249,7 @@ func checkPublishing() async throws {
                 ["slug": "demo", "customer": "example", "title": "Demo", "headRev": 3, "editable": true],
                 ["slug": "other", "customer": "second", "title": "Other", "headRev": 2, "editable": true],
                 ["slug": "locked", "title": "Read only", "headRev": 4, "editable": false],
+                ["slug": "unknown", "title": "Unknown", "headRev": 4],
                 ["slug": "hidden", "title": "Hidden", "headRev": 5, "editable": true, "takenDown": true]
             ]
             return try json(["canPublish": canPublish, "decks": rows])
@@ -291,7 +292,7 @@ func checkPublishing() async throws {
     canPublish = true
     browser.refresh(try await publisher.directory(), previous: nil)
     check(browser.customers.isEmpty && browser.directory?.isAdmin == false, "empty non-admin listing")
-    customerNames = ["second", "example"]
+    customerNames = ["second", "example", "../invalid"]
     let listing = try await publisher.directory()
     browser.refresh(listing, previous: nil)
     check(try browser.choice().target == PublishTarget(slug: "fresh", customer: nil), "refresh preserves folder and new slug")
@@ -362,7 +363,10 @@ func checkPublishing() async throws {
             let detail: [String: Any] = ["slug": "demo", "headRev": publicHead, "customer": NSNull()]
             return (200, try JSONSerialization.data(withJSONObject: detail))
         case "/api/v1/decks/demo/uploads": return (200, Data(#"{"uploads":[]}"#.utf8))
-        case "/api/v1/decks/demo/versions": return (201, Data(#"{"rev":1,"vid":"v1-demo"}"#.utf8))
+        case "/api/v1/decks/demo/versions":
+            let body = try JSONSerialization.jsonObject(with: request.httpBody!) as? [String: Any]
+            check(body?["baseRev"] as? Int == publicHead, "update uses the confirmed remote base")
+            return (201, try JSONSerialization.data(withJSONObject: ["rev": publicHead + 1, "vid": "v-demo"]))
         default: throw Unreachable()
         }
     }
@@ -374,6 +378,10 @@ func checkPublishing() async throws {
         check(false, "another writer advanced the head")
     } catch is CoreError {}
     check(publicNetwork.requests(to: "/api/v1/decks/demo/versions").count == 1, "public upload and stale revision refusal")
+    publicHead = 3
+    try await publicPublisher.publish(files, title: "Demo", target: everyone, revision: 3, stateFile: publicState)
+    check(publicNetwork.requests(to: "/api/v1/decks/demo/versions").count == 2,
+          "confirmed newer version supersedes this Mac's cached hash")
     let adminNetwork = FakeTransport(), adminWeb = FakeWeb()
     let admin = makeSession(adminNetwork, adminWeb, FakeKeychain())
     var added = false
