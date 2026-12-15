@@ -211,8 +211,9 @@ func checkConfirmation(_ draft: Deck, targets: [PublishTarget]) {
         let rect = button.alignmentRect(forFrame: button.frame)
         return button.superview?.convert(rect, to: nil) ?? .zero
     }
-    func cancelAboveAction(_ cancel: NSRect, _ action: NSRect) -> Bool {
-        !cancel.isEmpty && !action.isEmpty && cancel.minY >= action.maxY && abs(cancel.midX - action.midX) < 1
+    func actionAboveCancel(_ cancel: NSRect, _ action: NSRect) -> Bool {
+        !cancel.isEmpty && !action.isEmpty && action.minY >= cancel.maxY &&
+            action.minX < cancel.maxX && cancel.minX < action.maxX
     }
     for target in targets {
         for kind in ["remarp-html", "page", "markdown"] {
@@ -225,7 +226,11 @@ func checkConfirmation(_ draft: Deck, targets: [PublishTarget]) {
                 let choice = PublishChoice(target: target, existing: mode == "new" ? nil : deck)
                 let alert = PublishConfirmation.confirmation(choice, address: target.address(sessionBase), draft: sample,
                                                              count: 2, retry: mode == "retry")
-                let cancel = alert.buttons[0], publish = alert.buttons[1]
+                guard let actions = alert.accessoryView as? PublishActions else {
+                    check(false, "confirmation contains explicit publish control")
+                    continue
+                }
+                let cancel = alert.buttons[0], publish = actions.publish
                 let exposesNotes = kind != "markdown"
                 check((alert.alertStyle == .critical) == exposesNotes &&
                       alert.messageText.contains("발표자 노트") == exposesNotes &&
@@ -234,11 +239,11 @@ func checkConfirmation(_ draft: Deck, targets: [PublishTarget]) {
                       "warning follows source type \(kind) even for editable HTML")
                 let cancelRect = buttonRect(cancel)
                 let publishRect = buttonRect(publish)
-                check(cancelAboveAction(cancelRect, publishRect),
+                check(actionAboveCancel(cancelRect, publishRect),
                       "button order and alignment after layout: \(cancelRect), \(publishRect)")
                 check(alert.window.initialFirstResponder === cancel && publish.keyEquivalent.isEmpty,
                       "cancel has initial focus after layout")
-                check((alert.accessoryView as? NSTextField)?.stringValue == target.address(sessionBase).absoluteString,
+                check(actions.address.stringValue == target.address(sessionBase).absoluteString,
                       "confirmation shows exact address after layout")
                 // Send real key events through the app's modal loop. Bound the test if
                 // a regression prevents Escape from dismissing an alert on the CI runner.
@@ -247,7 +252,7 @@ func checkConfirmation(_ draft: Deck, targets: [PublishTarget]) {
                         check(alert.window.initialFirstResponder === cancel && alert.window.firstResponder !== publish,
                               "modal entry cannot focus publish")
                         let first = buttonRect(cancel), second = buttonRect(publish)
-                        check(cancelAboveAction(first, second),
+                        check(actionAboveCancel(first, second),
                               "modal button order and alignment: \(first), \(second)")
                         if mode == "explicit" {
                             publish.performClick(nil)
@@ -315,8 +320,9 @@ func checkPublishing() async throws {
     let confirmation = PublishConfirmation.confirmation(PublishChoice(target: everyone, existing: nil),
                                                        address: everyone.address(sessionBase), draft: sampleDraft,
                                                        count: files.count, retry: false)
-    check(confirmation.messageText.contains("전체 공개") && confirmation.buttons.last?.title.contains("전체 공개") == true
-          && confirmation.buttons.last?.title.contains("노트 노출") == true && confirmation.alertStyle == .critical
+    let action = (confirmation.accessoryView as? PublishActions)?.publish
+    check(confirmation.messageText.contains("전체 공개") && action?.title.contains("전체 공개") == true
+          && action?.title.contains("노트 노출") == true && confirmation.alertStyle == .critical
           && confirmation.informativeText.hasPrefix("⚠️") && confirmation.informativeText.contains("발표자 노트"),
           "audience in title and action, embedded notes warning first")
     checkConfirmation(sampleDraft, targets: [everyone, customer])
@@ -325,8 +331,8 @@ func checkPublishing() async throws {
         check(message.contains(target.scope) && message.contains(target.address(sessionBase).absoluteString),
               "uncertain outcome identifies the exact audience and URL")
     }
-    check(confirmation.buttons.first?.keyEquivalent == "\u{1b}" && confirmation.buttons.last?.keyEquivalent == ""
-          && confirmation.window.defaultButtonCell !== confirmation.buttons.last?.cell,
+    check(confirmation.buttons.first?.keyEquivalent == "\u{1b}" && action?.keyEquivalent == ""
+          && confirmation.window.defaultButtonCell !== action?.cell,
           "Escape cancels and Return never defaults to publish")
     check(customer.address(sessionBase).absoluteString == "https://platform.example.com/example/demo/", "customer URL")
     check(everyone.address(sessionBase).absoluteString == "https://platform.example.com/demo/", "public URL")
@@ -531,8 +537,9 @@ func checkPublishing() async throws {
     check(choice.target == customer && choice.revision == 3, "refresh retains immutable update")
     let retryAlert = PublishConfirmation.confirmation(choice, address: customer.address(sessionBase),
                                                      draft: sampleDraft, count: files.count, retry: true)
-    check(retryAlert.messageText.contains("고객 전용") && retryAlert.buttons.last?.title.contains("고객 전용 재시도") == true
-          && retryAlert.buttons.last?.title.contains("노트 노출") == true
+    let retryAction = (retryAlert.accessoryView as? PublishActions)?.publish
+    check(retryAlert.messageText.contains("고객 전용") && retryAction?.title.contains("고객 전용 재시도") == true
+          && retryAction?.title.contains("노트 노출") == true
           && retryAlert.informativeText.contains("이미 반영"), "retry confirms audience and previous commit status")
     for code in [403, 500] {
         customerStatus = code

@@ -1,6 +1,42 @@
 import AppKit
 import SwiftUI
 
+/// NSAlert changes the order of its standard buttons according to title length.
+/// Keep the explicit action with its destination, always above the native Cancel.
+@MainActor final class PublishActions: NSView {
+    let address: NSTextField
+    let publish: NSButton
+    private(set) var confirmed = false
+
+    init(url: URL, title: String) {
+        let width: CGFloat = 340
+        let label = NSTextField(wrappingLabelWithString: url.absoluteString)
+        label.lineBreakMode = .byCharWrapping
+        label.preferredMaxLayoutWidth = width
+        label.setAccessibilityLabel("최종 게시 주소")
+        let height = ceil(label.fittingSize.height)
+        address = label
+        publish = NSButton(title: title, target: nil, action: nil)
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: height + 48))
+        address.frame = NSRect(x: 0, y: 48, width: width, height: height)
+        publish.frame = NSRect(x: 0, y: 4, width: width, height: 34)
+        publish.target = self
+        publish.action = #selector(confirm)
+        for control in [address as NSView, publish] {
+            control.autoresizingMask = .width
+            addSubview(control)
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    @objc private func confirm() {
+        guard let window, NSApp.modalWindow === window else { return }
+        confirmed = true
+        NSApp.stopModal()
+    }
+}
+
 @MainActor enum PublishConfirmation {
     static func uncertainMessage(_ target: PublishTarget, baseURL: URL, hasLocalEdits: Bool = false) -> String {
         let edits = hasLocalEdits ? " 요청 후 로컬에서 편집한 내용은 해당 요청에 포함되지 않습니다. 현재 초안을 저장하세요." : ""
@@ -14,15 +50,8 @@ import SwiftUI
         alert.alertStyle = exposesNotes ? .critical : .warning
         alert.messageText = title
         alert.informativeText = message
-        // Reserve enough height for the full address at AppKit's compact width.
-        let url = NSTextField(wrappingLabelWithString: address.absoluteString)
-        url.lineBreakMode = .byCharWrapping
-        url.preferredMaxLayoutWidth = 228
-        url.frame.size = NSSize(width: 228, height: ceil(url.fittingSize.height))
-        url.setAccessibilityLabel("최종 게시 주소")
-        alert.accessoryView = url
+        alert.accessoryView = PublishActions(url: address, title: button)
         alert.addButton(withTitle: "취소")
-        alert.addButton(withTitle: button)
         alert.layout()
         alert.window.layoutIfNeeded()
         focusCancel(alert)
@@ -31,15 +60,14 @@ import SwiftUI
 
     private static func focusCancel(_ alert: NSAlert) {
         let cancel = alert.buttons[0]
-        let publish = alert.buttons[1]
         cancel.keyEquivalent = "\u{1b}"
-        publish.keyEquivalent = ""
         alert.window.defaultButtonCell = nil
         alert.window.makeFirstResponder(cancel)
         alert.window.initialFirstResponder = cancel
     }
 
     static func present(_ alert: NSAlert) -> NSApplication.ModalResponse {
+        guard let actions = alert.accessoryView as? PublishActions, !actions.confirmed else { return .abort }
         // runModal can lay the alert out again. Reassert focus inside its run loop
         // and guard the opening keystroke even with Full Keyboard Access disabled.
         RunLoop.main.perform(inModes: [.modalPanel]) {
@@ -64,8 +92,15 @@ import SwiftUI
             }
             return event
         }
-        defer { if let monitor { NSEvent.removeMonitor(monitor) } }
-        return alert.runModal()
+        defer {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            alert.window.orderOut(nil)
+        }
+        let response = alert.runModal()
+        guard actions.confirmed else {
+            return response == .alertFirstButtonReturn ? .alertFirstButtonReturn : .abort
+        }
+        return .alertSecondButtonReturn
     }
 
     static func confirmation(_ choice: PublishChoice, address: URL, draft: Deck, count: Int, retry: Bool) -> NSAlert {
@@ -79,7 +114,6 @@ import SwiftUI
         let message = "\(warning)\(audience)\n\n\(recovery)\(remote)게시할 초안 · \(draft.title)\n파일 \(count)개"
         let button = scope + (retry ? " 재시도" : " 게시")
         let title = warning.isEmpty ? "\(scope) · \(action)" : "\(scope) · 발표자 노트 노출 주의\n\(action)"
-        // Both labels describe the action and use the same stacked layout, with Cancel above it.
         let label = warning.isEmpty ? "확인한 주소로 " + button : "노트 노출 가능 · " + button
         return alert(title, message, address: address, button: label,
                      exposesNotes: !warning.isEmpty)
