@@ -17,6 +17,10 @@ MainActor.assumeIsolated {
     Task { @MainActor in
         await opener.open(URL(fileURLWithPath: CommandLine.arguments[1]))
         guard let first = main.deck else { check(false, "the deck opens"); exit(1) }
+        main.inspector.view.layoutSubtreeIfNeeded()
+        let notesHeight = main.inspector.notes.enclosingScrollView?.frame.height ?? 0
+        check(notesHeight > 0 && abs(main.inspector.editorHeight / notesHeight - 1.6) < 0.05,
+              "the source is sized against the notes (\(main.inspector.editorHeight) / \(notesHeight))")
 
         // (1) Two saves started together: one save, no false conflict, nothing typed is lost.
         main.inspector.notes.string = "첫 편집"

@@ -2,6 +2,7 @@
 //! a generation `<gen>/` holds `data.json` (private sources, assets, sizes and the editor map)
 //! and `public/` (the audience bundle). Generations are immutable; one previous generation is
 //! kept, and older ones are removed only when no presentation holds a read lease on them.
+use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
 use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
@@ -746,10 +747,6 @@ impl Library {
     }
 }
 
-/// Replace `path` with `bytes` atomically, keeping its permissions, extended attributes
-/// (quarantine, Finder tags) and ACL. `copy_meta` copies the metadata onto the new file; the copy
-/// is checked before the rename and again after it. When the metadata cannot be kept, nothing is
-/// replaced and the error starts with `ORIGIN_METADATA`.
 /// What [`replace_file`] did once the new content is in place: the attributes the system rewrote on
 /// its own, and why the metadata could not be confirmed after the rename (the file was written).
 #[derive(Debug)]
@@ -758,26 +755,30 @@ pub struct Replaced {
     pub unverified: Option<String>,
 }
 
-/// Replace `path` with `bytes` while it still holds `expected`, keeping its ACL and extended
-/// attributes. Refused (the original left as it was) when the metadata cannot be copied onto the
-/// new file, or the file changed since it was read.
+/// Replace `path` with `bytes` atomically while it still holds `expected`, keeping its
+/// permissions, extended attributes (quarantine, Finder tags) and ACL. `copy_meta` copies the
+/// metadata onto the new file, given the attributes the system stamped on it by itself; the copy
+/// is checked before the rename and again after it. When the metadata cannot be kept, nothing is
+/// replaced and the error starts with `ORIGIN_METADATA`; when the file changed since it was read,
+/// the error is `ORIGIN_CHANGED`.
 pub fn replace_file(path: &Path, bytes: &[u8], expected: &[u8],
-                    copy_meta: impl Fn(&Path, &Path) -> Result<(), String>) -> Result<Replaced, String> {
+                    copy_meta: impl Fn(&Path, &Path, &BTreeSet<String>) -> Result<(), String>) -> Result<Replaced, String> {
     let refused = |reason: String| format!("{ORIGIN_METADATA} {reason}");
     let before = filemeta::read(path).map_err(refused)?;
     let name = path.file_name().ok_or("원본 파일 이름을 확인하세요.")?.to_string_lossy().into_owned();
     let dir = path.parent().ok_or("폴더를 찾을 수 없습니다.")?;
     let temp = dir.join(format!(".{name}.remarp-{}.tmp", uuid::Uuid::new_v4().simple()));
-    let mut managed = std::collections::BTreeSet::new();
+    let mut managed = BTreeSet::new();
     let mut staged = || -> Result<(), String> {
         let mut file = OpenOptions::new().write(true).create_new(true).open(&temp).map_err(io)?;
         std::io::Write::write_all(&mut file, bytes).map_err(io)?;
         file.sync_all().map_err(io)?;
-        fs::set_permissions(&temp, fs::metadata(path).map_err(io)?.permissions()).map_err(io)?;
         // What the system stamped on the new file by itself is not the owner's metadata.
         managed = filemeta::read(&temp).map_err(refused)?.xattrs.into_keys().collect();
-        copy_meta(path, &temp).map_err(refused)?;
-        filemeta::same(&before, &filemeta::read(&temp).map_err(refused)?, &managed).map(|_| ()).map_err(refused)
+        copy_meta(path, &temp, &managed).map_err(refused)?;
+        filemeta::same(&before, &filemeta::read(&temp).map_err(refused)?, &managed).map_err(refused)?;
+        // Last, so a read-only mode cannot stop the attributes from being written.
+        fs::set_permissions(&temp, fs::metadata(path).map_err(io)?.permissions()).map_err(io)
     };
     let staged = staged();
     let discard = |temp: &Path| {
@@ -799,7 +800,7 @@ pub fn replace_file(path: &Path, bytes: &[u8], expected: &[u8],
         return Err(format!("원본 HTML에 쓰지 못했습니다. 원본은 바뀌지 않았습니다. {e}"));
     }
     // The file is replaced by now: a failed check afterwards is a warning, not a failed write.
-    Ok(match filemeta::read(path).and_then(|m| filemeta::kept(&before, &m, &managed)) {
+    Ok(match filemeta::read(path).and_then(|m| filemeta::same(&before, &m, &managed)) {
         Ok(system_attributes) => Replaced { system_attributes, unverified: None },
         Err(e) => Replaced { system_attributes: Vec::new(), unverified: Some(format!("원본 HTML에 썼지만 파일 속성을 확인하지 못했습니다. {e}")) },
     })

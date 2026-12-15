@@ -60,8 +60,8 @@ fn metadata_that_cannot_be_kept_leaves_the_original() {
     decorated(&file);
     let before = filemeta::read(&file).unwrap();
     // A copier that copies nothing, and one that fails: both refuse the replacement.
-    let skipped = replace_file(&file, b"new", b"old", |_, _| Ok(())).unwrap_err();
-    let failed = replace_file(&file, b"new", b"old", |_, _| Err("copyfile refused".into())).unwrap_err();
+    let skipped = replace_file(&file, b"new", b"old", |_, _, _| Ok(())).unwrap_err();
+    let failed = replace_file(&file, b"new", b"old", |_, _, _| Err("copyfile refused".into())).unwrap_err();
     for err in [skipped, failed] {
         assert!(err.starts_with(ORIGIN_METADATA), "{err}");
     }
@@ -116,7 +116,7 @@ fn writing_a_page_back_keeps_the_html_files_metadata() {
     let reply = lib.write_origin(&json!({"id": saved["id"], "generation": saved["generation"], "force": false})).unwrap();
     assert_eq!(reply["written"], true);
     assert!(read(&html).contains("Kept tags"));
-    filemeta::kept(&before, &filemeta::read(&html).unwrap(), &Default::default()).unwrap();
+    filemeta::same(&before, &filemeta::read(&html).unwrap(), &Default::default()).unwrap();
     assert_eq!(filemeta::read(&html).unwrap().acl, before.acl);
     assert_eq!(filemeta::read(&html).unwrap().xattrs["com.apple.quarantine"], QUARANTINE.as_bytes());
 }
@@ -145,5 +145,50 @@ fn a_file_changed_since_it_was_read_is_not_replaced() {
     let err = replace_file(&file, b"new", b"old", filemeta::copy).unwrap_err();
     assert_eq!(err, ORIGIN_CHANGED);
     assert_eq!(fs::read(&file).unwrap(), b"theirs");
+    assert!(no_temp_files(&dir));
+}
+
+#[test]
+fn attributes_the_system_keeps_are_not_written_to_the_copy() {
+    let dir = temp_dir("meta-system");
+    let (from, to) = (dir.join("from.html"), dir.join("to.html"));
+    fs::write(&from, "old").unwrap();
+    fs::write(&to, "new").unwrap();
+    run("/usr/bin/xattr", &["-w", "org.example.note", "keep me", from.to_str().unwrap()]);
+    run("/usr/bin/xattr", &["-w", "org.example.stamp", "agent value", from.to_str().unwrap()]);
+    // A name the system stamped on the new file by itself is left to the system.
+    let managed = ["org.example.stamp".to_string()].into_iter().collect();
+    filemeta::copy(&from, &to, &managed).unwrap();
+    let copied = filemeta::read(&to).unwrap();
+    assert_eq!(copied.xattrs["org.example.note"], b"keep me");
+    assert!(!copied.xattrs.contains_key("org.example.stamp"), "{:?}", copied.xattrs.keys());
+    // Neither is the sandbox access list or provenance, which same() does not compare either.
+    let mut original = filemeta::read(&from).unwrap();
+    original.xattrs.insert("com.apple.macl".into(), vec![1, 2]);
+    original.xattrs.insert("com.apple.provenance".into(), vec![3]);
+    filemeta::same(&original, &copied, &managed).unwrap();
+    // A protected attribute is still compared when the system also stamped it on the new file.
+    run("/usr/bin/xattr", &["-w", "com.apple.quarantine", QUARANTINE, from.to_str().unwrap()]);
+    let stamped = ["com.apple.quarantine".to_string()].into_iter().collect();
+    filemeta::copy(&from, &to, &stamped).unwrap();
+    assert_eq!(filemeta::read(&to).unwrap().xattrs["com.apple.quarantine"], QUARANTINE.as_bytes());
+    let mut changed = filemeta::read(&to).unwrap();
+    changed.xattrs.insert("com.apple.quarantine".into(), b"0083;00000000;Other;".to_vec());
+    assert!(filemeta::same(&filemeta::read(&from).unwrap(), &changed, &stamped).is_err());
+}
+
+#[test]
+fn a_read_only_original_is_replaced_with_its_attributes_and_mode() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = temp_dir("meta-readonly");
+    let file = dir.join("deck.html");
+    fs::write(&file, "old").unwrap();
+    decorated(&file);
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o444)).unwrap();
+    let before = filemeta::read(&file).unwrap();
+    replace_file(&file, b"new", b"old", filemeta::copy).unwrap();
+    assert_eq!(fs::read(&file).unwrap(), b"new");
+    assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o444);
+    filemeta::same(&before, &filemeta::read(&file).unwrap(), &Default::default()).unwrap();
     assert!(no_temp_files(&dir));
 }

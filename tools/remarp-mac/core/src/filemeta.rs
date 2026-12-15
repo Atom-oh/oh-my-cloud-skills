@@ -36,8 +36,16 @@ pub fn clear_acl(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Attributes the system adds to files a process creates, which a copy cannot match.
-const SYSTEM_ADDED: [&str; 1] = ["com.apple.provenance"];
+/// Attributes the system keeps for itself: provenance it adds to files a process creates, and the
+/// sandbox access list (`com.apple.macl`) an open panel grants. A copy neither writes nor matches them.
+const SYSTEM_ADDED: [&str; 2] = ["com.apple.provenance", "com.apple.macl"];
+
+/// Whether the system, not the owner, keeps this attribute: `SYSTEM_ADDED`, or one the system
+/// stamped on the new file by itself (`managed`). A protected attribute is always the owner's,
+/// even when the system also stamped it on the new file.
+fn system_kept(name: &str, managed: &BTreeSet<String>) -> bool {
+    !protected(name) && (SYSTEM_ADDED.contains(&name) || managed.contains(name))
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Metadata {
@@ -115,17 +123,20 @@ pub fn read(path: &Path) -> Result<Metadata, String> {
     Ok(meta)
 }
 
-/// Copy the ACL (with `copyfile`) and every extended attribute of `from` onto `to`. Attributes
-/// are written byte for byte with `setxattr`: `copyfile` rewrites a quarantine value (its flags,
-/// time and agent) instead of keeping it.
-pub fn copy(from: &Path, to: &Path) -> Result<(), String> {
+/// Copy the ACL (with `copyfile`) and the owner's extended attributes of `from` onto `to`.
+/// Attributes are written byte for byte with `setxattr`: `copyfile` rewrites a quarantine value
+/// (its flags, time and agent) instead of keeping it. Attributes the system keeps for itself (see
+/// [`system_kept`]) are not written: the kernel may refuse them, and they are the system's record.
+pub fn copy(from: &Path, to: &Path, managed: &BTreeSet<String>) -> Result<(), String> {
     let (a, b) = (c_path(from)?, c_path(to)?);
+    // The ACL first: copyfile also rewrites the quarantine value, which the loop below then
+    // writes back byte for byte.
     // SAFETY: both paths are NUL-terminated; a null state is allowed.
     let rc = unsafe { libc::copyfile(a.as_ptr(), b.as_ptr(), std::ptr::null_mut(), libc::COPYFILE_ACL) };
     if rc != 0 {
         return Err(format!("접근 제어 목록(ACL)을 복사하지 못했습니다: {}", last_error()));
     }
-    for (name, value) in read(from)?.xattrs {
+    for (name, value) in read(from)?.xattrs.into_iter().filter(|(n, _)| !system_kept(n, managed)) {
         let c_name = CString::new(name.as_str()).map_err(|_| "확장 속성 이름을 확인하세요.".to_string())?;
         // SAFETY: the path and name are NUL-terminated and `value` is readable for its length.
         let rc = unsafe {
@@ -151,7 +162,7 @@ pub fn protected(name: &str) -> bool {
 /// the system rewrote after it was copied, or that the system added, is returned by name: it is
 /// the system's record of this file, not the owner's metadata.
 pub fn same(original: &Metadata, copy: &Metadata, managed: &BTreeSet<String>) -> Result<Vec<String>, String> {
-    let managed = |name: &str| SYSTEM_ADDED.contains(&name) || managed.contains(name);
+    let managed = |name: &str| system_kept(name, managed);
     let mut rewritten = Vec::new();
     for (name, value) in original.xattrs.iter().filter(|(n, _)| !managed(n)) {
         match copy.xattrs.get(name) {
@@ -171,10 +182,4 @@ pub fn same(original: &Metadata, copy: &Metadata, managed: &BTreeSet<String>) ->
         return Err("접근 제어 목록(ACL)을 보존하지 못했습니다.".into());
     }
     Ok(rewritten)
-}
-
-/// The same check after the rename, when a security agent may already have rewritten its own
-/// values again.
-pub fn kept(original: &Metadata, now: &Metadata, managed: &BTreeSet<String>) -> Result<Vec<String>, String> {
-    same(original, now, managed)
 }

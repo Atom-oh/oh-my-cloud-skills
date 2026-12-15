@@ -118,7 +118,8 @@ gets the original's permissions, ACL and extended attributes, including the down
 and Finder tags, and they are compared before the rename; the file is read again just before it,
 and a change made elsewhere in the meantime is treated as a conflict. If the check after the
 rename cannot confirm the metadata, the write is reported as done with that warning. Attributes the system records
-for each file itself (`com.apple.provenance`, a security agent's file id) are left to the system
+for each file itself (`com.apple.provenance`, the sandbox access list `com.apple.macl`, a security
+agent's file id) are neither written nor compared: they are left to the system
 and named in the result. When the owner's metadata cannot be kept, or the ACL forbids replacing
 the file, the original is not replaced and the app offers 다른 이름으로 저장… instead. When the file
 changed elsewhere since the import or the last write, the app asks before replacing it; cancel

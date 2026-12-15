@@ -17,6 +17,11 @@ import AppKit
     private(set) var textFields: [NSTextField] = []
     private let textList = NSStackView()
     private var sourceBox = NSScrollView(), textsBox = NSScrollView()
+    /// Height rules for the source or the text list, whichever is shown. A hidden row is detached
+    /// from the column (so it leaves no gap), which drops its constraints; they are added again.
+    private var sourceSize: [NSLayoutConstraint] = [], textsSize: [NSLayoutConstraint] = []
+    /// Height the shown box (source or text list) takes in the laid-out pane.
+    var editorHeight: CGFloat { (textsBox.isHidden ? sourceBox : textsBox).frame.height }
     private let sourceCaption = NSTextField(labelWithString: "슬라이드 원본")
     private let notesCaption = NSTextField(labelWithString: "발표자 노트")
     private var hidesForPage: [NSView] = []
@@ -73,8 +78,6 @@ import AppKit
             aiCaption, ai,
         ])
         column.orientation = .vertical
-        // Hidden rows (the source or the text list) stay attached, so their size constraints survive.
-        column.detachesHiddenViews = false
         column.alignment = .leading
         column.spacing = 8
         column.setCustomSpacing(16, after: sizeRow)
@@ -89,12 +92,12 @@ import AppKit
             column.leadingAnchor.constraint(equalTo: pane.leadingAnchor, constant: 14),
             column.trailingAnchor.constraint(equalTo: pane.trailingAnchor, constant: -14),
             column.bottomAnchor.constraint(lessThanOrEqualTo: pane.bottomAnchor, constant: -14),
-            sourceBox.heightAnchor.constraint(greaterThanOrEqualToConstant: 220),
             notesBox.heightAnchor.constraint(greaterThanOrEqualToConstant: 140),
-            sourceBox.heightAnchor.constraint(equalTo: notesBox.heightAnchor, multiplier: 1.6),
-            textsBox.heightAnchor.constraint(equalTo: notesBox.heightAnchor, multiplier: 2.4),
         ])
-        textsBox.isHidden = true
+        sourceSize = [sourceBox.heightAnchor.constraint(greaterThanOrEqualToConstant: 220),
+                      sourceBox.heightAnchor.constraint(equalTo: notesBox.heightAnchor, multiplier: 1.6)]
+        textsSize = [textsBox.heightAnchor.constraint(equalTo: notesBox.heightAnchor, multiplier: 2.4)]
+        showEditor(page: false)
         writeButton.isHidden = true
         view = pane
     }
@@ -188,14 +191,23 @@ import AppKit
         return scroll
     }
 
+    /// Show the text list (a page deck) or the source, sized against the notes.
+    private func showEditor(page: Bool) {
+        NSLayoutConstraint.deactivate(sourceSize + textsSize)
+        sourceBox.isHidden = page
+        textsBox.isHidden = !page
+        let shown = page ? textsBox : sourceBox
+        // The column attaches a row again as it is shown; constraints need it in the view tree.
+        if shown.superview != nil { NSLayoutConstraint.activate(page ? textsSize : sourceSize) }
+    }
+
     func load(_ buffer: EditBuffer, editable: Bool) {
         _ = view
         self.buffer = buffer
         source.string = buffer.body
         notes.string = buffer.notes
         let page = buffer.isPage
-        sourceBox.isHidden = page
-        textsBox.isHidden = !page
+        showEditor(page: page)
         writeButton.isHidden = !page
         hidesForPage.forEach { $0.isHidden = page }
         sourceCaption.stringValue = page ? "슬라이드 텍스트 (⌥↩ 줄바꿈)" : "슬라이드 원본"

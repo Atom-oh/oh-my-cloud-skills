@@ -27,6 +27,12 @@ MainActor.assumeIsolated {
         input.stringValue = text
         main.inspector.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: input))
     }
+    /// The shown editor box (the text list or the source) against the notes height.
+    @MainActor func editorRatio(_ main: MainWindowController) -> CGFloat {
+        main.inspector.view.layoutSubtreeIfNeeded()
+        let notes = main.inspector.notes.enclosingScrollView?.frame.height ?? 0
+        return notes > 0 ? main.inspector.editorHeight / notes : 0
+    }
     Task { @MainActor in
         await opener.open(html)
         guard let first = main.deck else { check(false, "the page opens"); exit(1) }
@@ -35,6 +41,7 @@ MainActor.assumeIsolated {
         check(main.inspector.textFields[3].stringValue == "Hello" && main.inspector.textFields[3].isEditable, "a text field holds its node")
         check(!main.inspector.textFields[9].isEditable, "a node with a legacy reference is read-only")
         check(!main.inspector.notes.isEditable && !main.inspector.suggestButton.isEnabled, "notes and AI rewrites are off for a page")
+        check(abs(editorRatio(main) - 2.4) < 0.05, "the text list is sized against the notes (\(editorRatio(main)))")
 
         // Edit and save: the working copy changes, the file does not.
         type(3, "Hi <there>")

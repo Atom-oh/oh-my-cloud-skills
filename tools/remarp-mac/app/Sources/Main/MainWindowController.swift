@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 /// The main window: slide sidebar | stage and notes | editing inspector (collapsed by default).
 @MainActor final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolbarItemValidation, DeckActions {
