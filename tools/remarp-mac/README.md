@@ -256,14 +256,16 @@ Tapping the time pauses the timer. 처음부터 goes to the first slide at its f
   notes, or the edits kept on this Mac. Every deck the app presents works this way, including
   PDF, PPTX and URL decks.
 - The server listens only while the remote is on. It answers only peers whose address is on this Mac
-  or in a private range (RFC 1918 private, link-local and loopback), refuses connections over
+  or in a private range (RFC 1918 private IPv4, IPv6 unique local `fc00::/7`, link-local and loopback, including
+  IPv4-mapped forms), refuses connections over
   this Mac's cellular and VPN tunnel interfaces, and never relays anything outside it. Every
   address needs the session's random 128-bit token. A wrong token gets 401 and a path without
   one gets 404, and the token changes every presentation. A phone that joins receives
   its own device key and uses it to reconnect. The phone remote accepts up to four devices at once.
-- The panel lists the devices under 등록된 기기, each with the time it joined (`HH:mm 연결`): in
-  local mode the connected ones, and in relay mode also paired phones that are offline, marked
-  연결 끊김. 끊기 disconnects one: its key stops
+- The panel lists the devices, each with the time it joined (`HH:mm 등록`). In local mode the
+  heading is 연결된 기기 and lists the connected phones; a phone whose screen locked drops out of
+  the list until it reconnects by itself, and its key keeps working. In relay mode the heading
+  is 등록된 기기 and also lists paired phones that are offline, marked 오프라인. 끊기 disconnects one: its key stops
   working and the QR code changes, while the other devices stay connected.
 - 리모컨 끄기 or closing the panel turns the remote off, and ending the presentation does too.
   In local mode the phone then stops reconnecting and says which happened: "Mac에서 리모컨을
@@ -317,16 +319,16 @@ local mode above is unchanged.
 - Relay errors are `{op:"error",code,request,reason,device?,seq?}`. The Mac acts on the request
   and reason, never on timing:
 
-  | Error | What the Mac does |
-  |---|---|
-  | `offline` for a data frame | Drops that phone's queued frames and marks it offline. The other phones, the session and the QR code stay. |
-  | `denied` / `collision` on an invite | Makes a new QR code, only when the device is the one waiting. |
-  | `limit` / `capacity` on an invite | Says all four places are taken. |
-  | `denied` for the host login | Turns the relay off with a sign-in message. Not retried. |
-  | `limit` for the login (`rate`, `contention`, `service`) while logging in | Opens a new socket after a backoff (see below). |
-  | Other `limit` on an invite (busy) | Resends the invite after a backoff for the first four; later ones wait for the 10 s resend. |
-  | No request or reason (an older relay) | Opens a new socket after a backoff while logging in; only counted once ready. |
-  | `invalid`, a late `limit` for the login once ready, anything else | Only counted. Nothing is resent, no invite changes and the session continues. |
+  | Code | Request | Reason | What the Mac does |
+  |---|---|---|---|
+  | `offline` | `data` | any | Drops that phone's queued frames and marks it offline. The other phones, the session and the QR code stay. |
+  | `denied` | `invite` | `collision` | Makes a new QR code, only when the device is the one waiting. |
+  | `denied` | `host` | any | Turns the relay off with a sign-in message. Not retried. |
+  | `limit` | `invite` | `capacity` | Says all four places are taken. |
+  | `limit` | `host` | any (`rate`, `contention`, `service`) | While logging in, opens a new socket after a backoff (see below). Once ready, only counted. |
+  | `limit` | `invite` | any other (busy) | Resends the invite after a backoff for the first four; later ones wait for the 10 s resend. |
+  | any | (missing) | (missing) | An older relay. While logging in, opens a new socket after a backoff; once ready, only counted. |
+  | `invalid`, or anything else | any | any | Only counted. Nothing is resent, no invite changes and the session continues. |
 
 - Login retries. A login with no `ready` within 10 s, a busy login and a dropped socket open a
   new socket after a jittered backoff (half to all of 1 s, doubling up to 30 s). After the first

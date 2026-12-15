@@ -682,7 +682,7 @@ func pause(_ seconds: TimeInterval) async { try? await Task.sleep(nanoseconds: U
     // Left, offline, invalid.
     others[1].close()
     check(await until({ host.connectedDevices.count == 2 }), "a phone that leaves is no longer connected but stays listed")
-    check(host.listedDevices.contains { $0.address == "인터넷 · 연결 끊김" }, "the panel shows it as disconnected")
+    check(host.listedDevices.contains { $0.address == "인터넷 · 오프라인" }, "the panel shows it as disconnected")
     mock.toHost(["op": "error", "code": "offline", "request": "data", "reason": "offline", "device": others[2].device, "seq": 9])
     check(await until({ host.connectedDevices.count == 1 }), "offline/data/offline marks that device offline")
 

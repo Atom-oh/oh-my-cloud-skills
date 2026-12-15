@@ -11,22 +11,29 @@ import CoreImage
     /// Other addresses of this Mac, for a phone on another of its networks.
     let others = NSTextField(wrappingLabelWithString: "")
     let list = NSStackView()
-    let empty = NSTextField(labelWithString: "등록된 기기가 없습니다.")
+    let empty = NSTextField(labelWithString: "연결된 기기가 없습니다.")
     let help = NSTextField(wrappingLabelWithString: RemotePanel.localHelp)
     var onDisconnect: ((String) -> Void)?
     /// The listed devices' keys, by row: a key is a secret and never goes into a view's identifier.
     private var keys: [String] = []
     /// The internet relay instead of the local network: other help, and the address without its secrets.
     var relay = false {
-        didSet { help.stringValue = relay ? Self.relayHelp : Self.localHelp; title = relay ? "휴대폰 리모컨 (인터넷 중계)" : "휴대폰 리모컨" }
+        didSet {
+            help.stringValue = relay ? Self.relayHelp : Self.localHelp
+            title = relay ? "휴대폰 리모컨 (인터넷 중계)" : "휴대폰 리모컨"
+            // Relay mode also lists paired phones that are offline.
+            devicesTitle.stringValue = relay ? "등록된 기기" : "연결된 기기"
+            empty.stringValue = relay ? "등록된 기기가 없습니다." : "연결된 기기가 없습니다."
+        }
     }
+    private let devicesTitle = NSTextField(labelWithString: "연결된 기기")
 
     static let localHelp = "휴대폰과 이 Mac이 같은 Wi‑Fi에 있어야 합니다. QR 코드를 본 사람은 누구나 연결할 수 있으니 청중에게 " +
         "보여 주지 마세요. 주소는 이번 발표에서만 쓸 수 있습니다. 발표를 끝내거나 이 창을 닫으면 리모컨이 꺼집니다. 처음 켜면 macOS가 로컬 네트워크나 수신 연결을 허용할지 물을 수 있습니다. " +
         "허용해야 휴대폰이 연결됩니다."
-    static let relayHelp = "휴대폰이 다른 네트워크에 있어도 됩니다. QR 코드마다 휴대폰 한 대만 쓰는 암호화 키가 들어 있어, " +
-        "메시지를 전달만 하는 중계 서버는 노트와 미리보기를 읽을 수 없습니다. 휴대폰은 연결할 때 일회용 초대 코드를 중계 서버에 " +
-        "한 번 보내지만, 키는 보내지 않습니다. QR 코드는 2분 안에 한 대만 연결할 수 있습니다. 다른 사람에게 보여 주지 마세요. " +
+    static let relayHelp = "휴대폰이 다른 네트워크에 있어도 됩니다. QR 코드를 다른 사람에게 보여 주지 마세요. QR 코드 하나로 " +
+        "2분 안에 휴대폰 한 대만 연결할 수 있습니다. 노트와 미리보기는 휴대폰마다 다른 키로 암호화되어, 메시지를 전달만 하는 " +
+        "중계 서버는 읽을 수 없습니다. 휴대폰은 연결할 때 일회용 초대 코드를 한 번 보내지만 키는 보내지 않습니다. " +
         "발표를 끝내거나 이 창을 닫으면 중계도 끝납니다."
     var onTurnOff: (() -> Void)?
 
@@ -42,6 +49,7 @@ import CoreImage
         let heading = NSTextField(labelWithString: "휴대폰 카메라로 QR 코드를 스캔하세요")
         heading.font = .boldSystemFont(ofSize: 14)
         qr.imageScaling = .scaleProportionallyUpOrDown
+        qr.setAccessibilityLabel("휴대폰 리모컨 연결 QR 코드")
         qr.widthAnchor.constraint(equalToConstant: 220).isActive = true
         qr.heightAnchor.constraint(equalToConstant: 220).isActive = true
         address.isSelectable = true
@@ -51,9 +59,9 @@ import CoreImage
         help.font = .systemFont(ofSize: 12)
         help.textColor = .labelColor
         status.font = .systemFont(ofSize: 12)
-        status.textColor = .systemRed
+        // labelColor: systemRed text is about 3:1 in light mode.
+        status.textColor = .labelColor
         status.isHidden = true
-        let devicesTitle = NSTextField(labelWithString: "등록된 기기")
         devicesTitle.font = .boldSystemFont(ofSize: 12)
         list.orientation = .vertical; list.alignment = .leading; list.spacing = 6
         empty.textColor = .labelColor
@@ -108,15 +116,19 @@ import CoreImage
         let time = DateFormatter()
         time.dateFormat = "HH:mm"
         for (row, device) in devices.enumerated() {
-            let name = NSTextField(labelWithString: "\(device.name) · \(device.address) · \(time.string(from: device.since)) 연결")
+            let name = NSTextField(labelWithString: "\(device.name) · \(device.address) · \(time.string(from: device.since)) 등록")
             name.lineBreakMode = .byTruncatingTail
             let cut = NSButton(title: "끊기", target: self, action: #selector(disconnect(_:)))
             cut.tag = row
             cut.controlSize = .small
+            cut.setAccessibilityLabel("\(device.name) \(time.string(from: device.since)) 등록 기기 연결 끊기")
             let row = NSStackView(views: [name, cut])
-            row.orientation = .horizontal; row.spacing = 8
+            row.orientation = .horizontal; row.spacing = 8; row.distribution = .fill
             name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            name.setContentHuggingPriority(.defaultLow, for: .horizontal)
             list.addArrangedSubview(row)
+            // Full width, so every row's 끊기 sits at the same trailing edge.
+            row.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
         }
         fit()
     }

@@ -295,8 +295,15 @@ func holdsDisplayAwake() -> Bool {
     for _ in 0..<50 where s2.remote?.url == nil { await wait(0.1) }
     let fresh = s2.remote?.url
     check(fresh != nil && fresh != page, "each presentation gets a new address and token")
+    if let fresh = fresh { web.load(URLRequest(url: fresh)) }
+    for _ in 0..<60 where await js(web, "document.getElementById('dot').className") as? String != "on" { await wait(0.1) }
     s2.remote?.panel.performClose(nil)
     await wait(0.3)
+    for _ in 0..<30 where !(await text("banner")).contains("리모컨을 껐습니다") { await wait(0.1) }
+    let offBanner = await text("banner")
+    let offTimer = await js(web, "document.getElementById('timer').disabled") as? Bool
+    check(offBanner.hasPrefix("Mac에서 리모컨을 껐습니다") && offTimer == true,
+          "turning the remote off tells the phone so, not that the presentation ended (\(offBanner))")
     check(s2.remote == nil && main.session === s2 && holdsDisplayAwake(), "closing the panel turns the remote off and the show goes on")
     if let fresh = fresh {
         let gone = try? await URLSession.shared.data(from: fresh)

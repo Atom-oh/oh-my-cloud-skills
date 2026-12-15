@@ -156,6 +156,8 @@ enum RemotePage {
   // Stop for good. `keep`: the device key still works in another tab, so only this tab stops.
   function end(text, keep) {
     finished = true; banner(text, true); dot('off'); setEnabled(false);
+    var t = $('timer');
+    t.disabled = true; t.setAttribute('aria-label', '경과 시간 ' + t.textContent + ', 연결 끊김');
     if (!keep) sessionStorage.removeItem('remarp-key');
   }
 
@@ -179,7 +181,7 @@ enum RemotePage {
 
   function pad(n) { return n < 10 ? '0' + n : '' + n; }
   function tickTimer() {
-    if (!state) return;
+    if (!state || finished) return;
     var s = baseElapsed + (state.paused ? 0 : Math.floor((Date.now() - receivedAt) / 1000));
     var h = Math.floor(s / 3600), text = (h ? h + ':' : '') + pad(Math.floor(s / 60) % 60) + ':' + pad(s % 60);
     if ($('timer').textContent !== text) $('timer').textContent = text;

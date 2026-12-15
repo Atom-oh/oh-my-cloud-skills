@@ -139,7 +139,7 @@ import Foundation
     var listedDevices: [RemoteServer.Device] {
         order.compactMap { peers[$0] }.map { peer in
             let live = peer.online && peer.verified
-            return RemoteServer.Device(key: peer.device, name: peer.name, address: live ? "인터넷" : "인터넷 · 연결 끊김",
+            return RemoteServer.Device(key: peer.device, name: peer.name, address: live ? "인터넷" : "인터넷 · 오프라인",
                                        since: peer.since, connected: live)
         }
     }
