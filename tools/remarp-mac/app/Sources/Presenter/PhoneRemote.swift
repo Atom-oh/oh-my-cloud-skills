@@ -26,6 +26,7 @@ import WebKit
         server.onCommand = { [weak self] command in self?.session?.perform(command) }
         server.onChange = { [weak self] in self?.refresh() }
         server.onFail = { [weak self] text in self?.problem = text; self?.refresh() }
+        // onFail(nil) arrives with .ready, which also reports the port through onChange.
     }
 
     func start() {

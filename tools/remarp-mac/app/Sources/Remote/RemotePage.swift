@@ -96,7 +96,11 @@ enum RemotePage {
   'use strict';
   var $ = function (id) { return document.getElementById(id); };
   var parts = location.pathname.split('/');
-  var token = sessionStorage.getItem('remarp-key') || parts[2] || '';
+  // A reload keeps the device key the page put in its address. A different token in the
+  // address is a QR code scanned again (a new presentation): it wins over a stored key.
+  var stored = sessionStorage.getItem('remarp-key'), fromPath = parts[1] === 'r' ? parts[2] : '';
+  var token = fromPath || stored || '';
+  if (stored && fromPath && stored !== fromPath) sessionStorage.removeItem('remarp-key');
   var socket = null, retry = 0, failures = 0, finished = false, timer = null, lastMessage = 0;
   var state = null, baseElapsed = 0, receivedAt = 0;
 
@@ -132,6 +136,7 @@ enum RemotePage {
       socket = null; dot('off'); setEnabled(false);
       if (event.code === 4000) return end('발표가 끝났습니다. 다시 발표하면 Mac에서 새 QR 코드를 스캔하세요.');
       if (event.code === 4001) return end('Mac에서 이 기기의 연결을 끊었습니다. 다시 쓰려면 새 QR 코드를 스캔하세요.');
+      if (event.code === 4002) return end('다른 탭에서 이 리모컨을 열었습니다. 이 탭은 닫아도 됩니다.', true);
       failures += 1;
       banner('Mac과 연결이 끊겼습니다. 다시 연결하는 중…');
       if (failures >= 3) {
@@ -144,9 +149,10 @@ enum RemotePage {
       timer = setTimeout(connect, delay);
     };
   }
-  function end(text) {
+  // Stop for good. `keep`: the device key still works in another tab, so only this tab stops.
+  function end(text, keep) {
     finished = true; banner(text, true); dot('off'); setEnabled(false);
-    sessionStorage.removeItem('remarp-key');
+    if (!keep) sessionStorage.removeItem('remarp-key');
   }
 
   // The Mac sends something at least every 8 s; silence means the socket died quietly

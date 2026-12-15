@@ -245,6 +245,13 @@ final class Phone {
           && remote.panel.address.stringValue == remote.url?.absoluteString, "the QR code changes")
     check(remote.server.connectedDevices.count == 1, "the other client stays connected")
     if let shots = shots { _ = await shoot(web, shots.appendingPathComponent("phone-remote-disconnected.png")) }
+    // Scanning the new QR code in a tab that still stores a dead key joins with the new token.
+    _ = await js(web, "sessionStorage.setItem('remarp-key', 'AAAAAAAAAAAAAAAAAAAAAA')")
+    if let fresh = remote.url { web.load(URLRequest(url: fresh)) }
+    for _ in 0..<60 where await js(web, "document.getElementById('dot').className") as? String != "on" { await wait(0.1) }
+    let rejoined = await js(web, "document.getElementById('dot').className") as? String
+    let quiet = (await text("banner")).isEmpty
+    check(rejoined == "on" && quiet, "a fresh QR address wins over a stale stored key")
 
     // Reconnect: the socket drops; the client comes back with its key.
     if let key = phone.key, let url = URL(string: "ws://127.0.0.1:\(page.port!)/ws/\(key)") {

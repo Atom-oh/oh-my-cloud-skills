@@ -19,8 +19,9 @@ import Network
         var connected: Bool
     }
 
-    /// Close codes the phone page understands: the session ended, or this device was disconnected.
-    static let endedCode: UInt16 = 4000, revokedCode: UInt16 = 4001
+    /// Close codes the phone page understands: the session ended, this device was disconnected,
+    /// or another tab came in with this device's key. The page stops reconnecting on each.
+    static let endedCode: UInt16 = 4000, revokedCode: UInt16 = 4001, replacedCode: UInt16 = 4002
 
     private(set) var pairing = RemoteProtocol.token()
     private(set) var port: UInt16?
@@ -33,8 +34,8 @@ import Network
     var onCommand: ((RemoteProtocol.Command) -> Void)?
     /// Devices, the pairing token or the listener changed.
     var onChange: (() -> Void)?
-    /// The listener could not start or stopped working; the text says why.
-    var onFail: ((String) -> Void)?
+    /// The listener could not start or is waiting; the text says why. nil once it is ready.
+    var onFail: ((String?) -> Void)?
     /// The JPEG `/next/<token>.jpg` serves.
     var thumbnail: Data?
 
@@ -88,6 +89,7 @@ import Network
         switch state {
         case .ready:
             port = listener?.port?.rawValue
+            onFail?(nil) // a warning from a moment of .waiting no longer applies
             onChange?()
         case .waiting(let error), .failed(let error):
             onFail?(Self.explain(error))
@@ -255,7 +257,7 @@ import Network
             case .device(let existing):
                 key = existing
                 // The device came back (a reload, a lost Wi-Fi moment): its old socket is stale.
-                for other in links.values where other !== link && other.key == key { close(other, code: 1001, reason: "replaced") }
+                for other in links.values where other !== link && other.key == key { close(other, code: Self.replacedCode, reason: "replaced") }
             case .pairing:
                 guard connectedDevices.count < maxDevices else {
                     respond(link, RemoteProtocol.response(503, "Service Unavailable", body: Array("연결할 수 있는 기기 수를 넘었습니다.".utf8)))

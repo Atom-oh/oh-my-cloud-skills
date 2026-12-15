@@ -198,8 +198,9 @@ func status(_ url: URL, headers: [String: String] = [:]) async -> Int {
     check(server.devices.count == 2 && server.connectedDevices.count == 2, "reconnecting does not add a device")
     let twin = Client(ws(key))
     _ = await twin.next("state")
-    try? await Task.sleep(nanoseconds: 300_000_000)
-    check(server.connectedDevices.count == 2, "a second socket with the same key replaces the first")
+    _ = await back.next("state", timeout: 1.5)
+    check(server.connectedDevices.count == 2 && back.task.closeCode.rawValue == Int(RemoteServer.replacedCode),
+          "a second socket with the same key replaces the first, which is told so (\(back.task.closeCode.rawValue))")
 
     // Disconnect: the key stops working and the QR code changes; the other device stays.
     server.disconnect(key: key)

@@ -193,8 +193,8 @@ Tapping the time pauses the timer. 처음부터 goes to the first slide at its f
   PDF, PPTX and URL decks.
 - The server listens only while the remote is on. It answers only addresses on this Mac or the
   local network (private, link-local and loopback) and never relays anything outside it. Every
-  address needs the session's random 128-bit token. Without it, or with a wrong token, the
-  server answers 401, and the token changes every presentation. A phone that joins receives
+  address needs the session's random 128-bit token. A wrong token gets 401 and a path without
+  one gets 404, and the token changes every presentation. A phone that joins receives
   its own device key and uses it to reconnect. The phone remote accepts up to four devices at once.
 - The panel lists the connected devices. 끊기 disconnects one: its key stops working and the QR
   code changes, while the other devices stay connected. 리모컨 끄기 or closing the panel turns
