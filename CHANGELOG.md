@@ -31,7 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   certainty opens as before, with the reason. 편집 가능한 초안으로 변환 is refused for Remarp
   decks, because rebuilding them from plain text dropped their layout and scripts. Writing back keeps the file's
   permissions, group, user flags, ACL and extended attributes (quarantine, Finder tags); when
-  they cannot be kept, or the file belongs to another user or is locked, the original is left
+  they cannot be kept (such as a group the user is not in), or the file belongs to another user
+  or is locked, the original is left
   (never unlocked) and the app offers to save under another name. Mixed CRLF/LF pages and CDATA
   sections keep every byte outside the edited text. Presenting-only copies made
   before this change become page decks when opened, if their original is unchanged and the files

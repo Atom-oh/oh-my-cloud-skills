@@ -109,7 +109,9 @@ which live in the page's script, are edited in the notes pane and kept on this M
 nodes differ from the file as imported; `<`, `>` and `&` you type are written as references, and
 other references in an edited node (such as `&nbsp;`) are written as the characters they stand for.
 Line breaks typed into a text follow that text's own line ending (or its line's), so a page that
-mixes CRLF and LF keeps both. CDATA sections inside inline SVG or MathML are left as they are; elsewhere `<![CDATA[` is, as in a browser, a comment that ends at the first `>`.
+mixes CRLF and LF keeps both. CDATA sections inside inline SVG or MathML are left as they are;
+elsewhere (including inside `<foreignObject>`) `<![CDATA[` is, as in a browser, a comment that
+ends at the first `>`.
 If the Markdown named in `remarp-source` sits beside the HTML, the app says so: it does not follow
 these edits, and building from it again overwrites them. Before
 the write the app copies the current file into the working copy's `backups/` folder (one copy per
@@ -125,7 +127,8 @@ and are not reported. Another attribute whose value the system rewrote after it 
 security agent's file id, for example) is named in the result. The app never changes a file's
 owner, unlocks it or asks for administrator rights: when the original belongs to another user,
 is locked (`uchg`, append-only) or has a flag only the system sets, when the owner's metadata
-cannot be kept, or the ACL forbids replacing the file, the original is not replaced and the app
+cannot be kept (for example a group the user is not a member of, so the new file cannot be given
+it), or the ACL forbids replacing the file, the original is not replaced and the app
 offers 다른 이름으로 저장… instead. When the file
 changed elsewhere since the import or the last write, the app asks before replacing it; cancel
 leaves both the file and the working copy as they are, and 원본에서 새로고침 picks up the other

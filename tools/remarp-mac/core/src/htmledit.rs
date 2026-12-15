@@ -83,14 +83,18 @@ fn find_ci(bytes: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
 
 /// Elements whose content is foreign (SVG, MathML), where `<![CDATA[ ... ]]>` is a CDATA section.
 const FOREIGN: [&str; 2] = ["svg", "math"];
+/// An SVG element whose content is HTML again.
+const HTML_IN_SVG: &str = "foreignobject";
 
 fn tokenize(text: &str) -> Result<Vec<Token>, String> {
     let bytes = text.as_bytes();
     let mut tokens = Vec::new();
     let mut i = 0;
     let mut text_start = 0;
-    // Open <svg>/<math> elements: only foreign content has CDATA sections.
-    let mut foreign = 0usize;
+    // Open <svg>/<math> (true) and <foreignObject> inside them (false): only foreign content has
+    // CDATA sections. An <svg> left unclosed keeps the rest foreign; a CDATA there that never
+    // closes is then refused, so the page opens as built rather than being misread.
+    let mut context: Vec<bool> = Vec::new();
     let flush = |tokens: &mut Vec<Token>, a: usize, b: usize| {
         if b > a {
             tokens.push(Token { kind: Kind::Text, start: a, end: b });
@@ -115,7 +119,7 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
             tokens.push(Token { kind: Kind::Opaque, start: i, end });
             i = end;
             text_start = i;
-        } else if foreign > 0 && bytes[i..].starts_with(b"<![CDATA[") {
+        } else if context.last() == Some(&true) && bytes[i..].starts_with(b"<![CDATA[") {
             // CDATA inside inline SVG or MathML runs to `]]>`; a `>` inside it is not its end.
             // In HTML content the browser reads `<![CDATA[` as a bogus comment ending at the first
             // `>`, which the declaration branch below does the same way.
@@ -133,8 +137,9 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
         } else if next == b'/' && bytes.get(i + 2).map_or(false, |b| b.is_ascii_alphabetic()) {
             flush(&mut tokens, text_start, i);
             let (name, _) = tag_name(bytes, i + 2);
-            if FOREIGN.contains(&name.as_str()) {
-                foreign = foreign.saturating_sub(1);
+            let html = name == HTML_IN_SVG;
+            if (FOREIGN.contains(&name.as_str()) || html) && context.last() == Some(&!html) {
+                context.pop();
             }
             let close = bytes[i..].iter().position(|&b| b == b'>').ok_or("닫히지 않은 HTML 태그가 있습니다.")? + i;
             tokens.push(Token { kind: Kind::End { name }, start: i, end: close + 1 });
@@ -144,8 +149,12 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
             flush(&mut tokens, text_start, i);
             let (name, _) = tag_name(bytes, i + 1);
             let (end, self_closing) = start_tag_end(bytes, i + 1).ok_or("닫히지 않은 HTML 태그가 있습니다.")?;
-            if FOREIGN.contains(&name.as_str()) && !self_closing {
-                foreign += 1;
+            if !self_closing {
+                if FOREIGN.contains(&name.as_str()) {
+                    context.push(true);
+                } else if name == HTML_IN_SVG && context.last() == Some(&true) {
+                    context.push(false);
+                }
             }
             tokens.push(Token { kind: Kind::Start { name: name.clone(), self_closing }, start: i, end });
             i = end;
@@ -469,6 +478,9 @@ mod tests {
         // In HTML content, after </svg>, it ends at the first `>` as in a browser.
         let page = r#"<div class="slide" data-remarp-id="s0"><p>a<svg></svg><![CDATA[x > y]]></p></div>"#;
         assert_eq!(texts(page), ["a", "y]]>"]);
+        // Inside <foreignObject> the content is HTML again; after it, SVG again.
+        let page = r#"<div class="slide" data-remarp-id="s0"><p>a<svg><foreignObject><![CDATA[x > y]]></foreignObject><![CDATA[q > r]]></svg>b</p></div>"#;
+        assert_eq!(texts(page), ["a", "y]]>", "b"]);
         let unclosed = r#"<div class="slide" data-remarp-id="s0"><p>a<svg><![CDATA[x > y</svg></p></div>"#;
         assert_eq!(analyze(unclosed).unwrap_err(), "닫히지 않은 CDATA 구간이 있습니다.");
     }
