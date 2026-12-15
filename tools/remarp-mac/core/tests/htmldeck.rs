@@ -17,6 +17,13 @@ fn compile(source: &Path, output: &Path) -> PathBuf {
     output.join("default.html")
 }
 
+/// Make a built page one the app cannot edit in place (a comment that never closes), so it
+/// opens through its source or for presenting only, as before.
+fn not_editable(html: &Path) {
+    let page = read(html).replacen("</body>", "<!-- never closed </body>", 1);
+    fs::write(html, page).unwrap();
+}
+
 fn project(label: &str) -> PathBuf {
     let dir = temp_dir(label).join("project");
     fs::create_dir_all(&dir).unwrap();
@@ -43,11 +50,25 @@ fn source_in_the_parent_of_the_default_slides_folder_opens_editable() {
 }
 
 #[test]
-fn html_without_its_source_opens_for_presenting_only() {
+fn html_without_its_source_opens_as_an_editable_page() {
+    let lib = library("html-page");
+    let dir = project("html-page");
+    let html = compile(&dir.join("deck.md"), &dir.join("out/share"));
+    fs::remove_file(dir.join("deck.md")).unwrap();
+    let deck = lib.import_path(&html).unwrap();
+    assert_eq!(deck["editable"], true);
+    assert_eq!(deck["kind"], "page");
+    assert_eq!(deck["slides"][0]["notes"], NOTE);
+    assert!(deck["slides"][0]["texts"].as_array().unwrap().iter().any(|t| t["text"] == "발표 리허설"));
+}
+
+#[test]
+fn an_unsafe_html_without_its_source_opens_for_presenting_only() {
     let lib = library("html-only");
     let dir = project("html-only");
     let html = compile(&dir.join("deck.md"), &dir.join("out/share"));
     fs::remove_file(dir.join("deck.md")).unwrap();
+    not_editable(&html);
     // Self-contained builds inline theme.css, including its web-font imports.
     let font = "@import url('https://fonts.example/pretendard.css');";
     fs::write(&html, read(&html).replacen("</head>", &format!("<style>\n{font}\nbody{{}}\n</style></head>"), 1)).unwrap();
@@ -88,6 +109,7 @@ fn a_broken_source_falls_back_to_presenting_with_the_reason() {
     let lib = library("html-broken");
     let dir = project("html-broken");
     let html = compile(&dir.join("deck.md"), &dir);
+    not_editable(&html);
     let mut text = read(&dir.join("deck.md"));
     text.push_str("\n![없는 그림](missing.png)\n");
     fs::write(dir.join("deck.md"), text).unwrap();
@@ -240,6 +262,7 @@ fn reload_of_a_presenting_only_html_picks_up_the_changed_page() {
     let dir = project("html-reload");
     let html = compile(&dir.join("deck.md"), &dir.join("out/share"));
     fs::remove_file(dir.join("deck.md")).unwrap();
+    not_editable(&html);
     let deck = lib.import_path(&html).unwrap();
     assert_eq!(deck["editable"], false);
     assert_eq!(deck["origin"], html.to_string_lossy().as_ref());
@@ -258,6 +281,7 @@ fn reload_whose_new_source_fails_to_build_keeps_the_current_generation() {
     let html = compile(&dir.join("deck.md"), &dir.join("out/share"));
     let source = read(&dir.join("deck.md"));
     fs::remove_file(dir.join("deck.md")).unwrap();
+    not_editable(&html);
     let deck = lib.import_path(&html).unwrap();
     assert_eq!(deck["editable"], false);
     // A source turns up where the HTML looks for it (its parent folder), but it does not build.
@@ -274,6 +298,7 @@ fn a_source_name_that_leads_back_to_the_html_opens_for_presenting_only() {
     let html = compile(&dir.join("deck.md"), &dir.join("out"));
     // The `remarp-source` name now resolves to the HTML itself; importing it must not recurse.
     fs::remove_file(dir.join("deck.md")).unwrap();
+    not_editable(&html);
     fs::copy(&html, dir.join("out/page.html")).unwrap();
     std::os::unix::fs::symlink(dir.join("out/page.html"), dir.join("out/deck.md")).unwrap();
     let deck = lib.import_path(&dir.join("out/page.html")).unwrap();

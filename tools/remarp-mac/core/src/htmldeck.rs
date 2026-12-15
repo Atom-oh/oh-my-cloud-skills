@@ -69,8 +69,14 @@ pub fn html_slides(text: &str) -> Result<Value, String> {
 /// Package a built deck as it is, for presenting without its source.
 pub fn static_package(path: &Path, text: &str) -> Result<(Files, Value), String> {
     let folder = path.parent().ok_or("폴더를 찾을 수 없습니다.")?;
+    Ok((page_package(folder, text)?, html_slides(text)?))
+}
+
+/// The audience bundle of a built page: remote font imports dropped, the offline policy added,
+/// and the local files it refers to, read from `folder`.
+pub fn page_package(folder: &Path, text: &str) -> Result<Files, String> {
     let page = with_policy(&strip_remote_imports(text));
-    Ok((resource_files(folder, folder, &page, true)?, html_slides(text)?))
+    resource_files(folder, folder, &page, true)
 }
 
 /// Package a page Remarp did not build, as it is: remote font links dropped (the copy stays

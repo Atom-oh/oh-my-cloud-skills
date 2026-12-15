@@ -7,6 +7,10 @@ struct EditBuffer: Equatable {
     var body: String
     var notes: String
     var size: String
+    /// A page deck: the slide's text nodes, as loaded and as edited.
+    let isPage: Bool
+    let textNodes: [PageText]
+    var texts: [String]
     /// Switching scope shows that scope's saved size, unless the user already typed a new one.
     var allSlides = false {
         didSet { if size == savedSize(all: oldValue) { size = savedSize(all: allSlides) } }
@@ -21,12 +25,24 @@ struct EditBuffer: Equatable {
         body = slide.body
         notes = slide.notes
         size = sizes[String(index)].map(String.init) ?? ""
+        isPage = deck.isPage
+        textNodes = slide.texts
+        texts = slide.texts.map(\.text)
+    }
+
+    /// The changed text nodes, as the core's page save takes them.
+    var textEdits: [[String: Any]] {
+        zip(textNodes.indices, zip(textNodes, texts)).compactMap { index, pair in
+            pair.0.text == pair.1 ? nil : ["node": index, "text": pair.1, "was": pair.0.text]
+        }
     }
 
     private func savedSize(all: Bool) -> String { sizes[all ? "all" : String(index)].map(String.init) ?? "" }
 
     var notesEdited: Bool { notes != savedNotes }
-    var isEdited: Bool { body != savedBody || notes != savedNotes || size != savedSize(all: allSlides) }
+    var isEdited: Bool {
+        body != savedBody || notes != savedNotes || size != savedSize(all: allSlides) || texts != textNodes.map(\.text)
+    }
 
     func validationError() -> String? {
         let trimmed = size.trimmingCharacters(in: .whitespaces)

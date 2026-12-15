@@ -138,6 +138,7 @@ import AppKit
         inspector.onSuggest = { [weak self] name in self?.suggest(with: name) }
         inspector.onAnimate = { [weak self] name in self?.animate(with: name) }
         inspector.onSettings = { [weak self] in self?.showAgentSettings(nil) }
+        inspector.onWriteOrigin = { [weak self] in Task { await self?.writeOrigin() } }
         NSLayoutConstraint.activate([
             stageSplit.topAnchor.constraint(equalTo: deckArea.topAnchor),
             stageSplit.leadingAnchor.constraint(equalTo: deckArea.leadingAnchor),
@@ -192,7 +193,7 @@ import AppKit
             placeNotesDividerOnce()
         }
         window?.title = deck?.title ?? "remarp"
-        window?.subtitle = deck.map { "\($0.slides.count)장 · " + ($0.editable ? "편집 가능" : $0.remote != nil ? "온라인" : "발표 전용") } ?? ""
+        window?.subtitle = deck.map { "\($0.slides.count)장 · " + ($0.isPage ? "HTML 편집" : $0.editable ? "편집 가능" : $0.remote != nil ? "온라인" : "발표 전용") } ?? ""
         toolbar.editorItem?.isEnabled = deck?.editable == true
         toolbar.editorItem?.toolTip = deck?.editable == false
             ? "발표 전용 덱입니다. 원본(.md)이나 프로젝트 폴더를 가져오면 편집할 수 있습니다."
@@ -357,7 +358,7 @@ import AppKit
     /// source; a deck the app cannot write (built HTML, URL) keeps it as an edit on this Mac.
     func editNote(_ index: Int, _ text: String) {
         guard let deck = deck, deck.slides.indices.contains(index) else { return }
-        if !deck.editable {
+        if !deck.writesNotes {
             NoteOverrides.set(text, for: deck, at: index)
             if index == position { showNotes(index) }
             return
@@ -528,8 +529,12 @@ import AppKit
     private func performSave(_ deck: Deck, _ buffer: EditBuffer) async -> Bool {
         let saved: Deck
         do {
-            saved = try await store.save(deck, index: buffer.index, body: buffer.body, notes: buffer.notes,
-                                         size: buffer.size, allSlides: buffer.allSlides)
+            if buffer.isPage {
+                saved = try await store.savePage(deck, index: buffer.index, texts: buffer.textEdits)
+            } else {
+                saved = try await store.save(deck, index: buffer.index, body: buffer.body, notes: buffer.notes,
+                                             size: buffer.size, allSlides: buffer.allSlides)
+            }
         } catch {
             let goOn = Dialogs.alert("저장하지 못했습니다", error.localizedDescription + "\n\n저장하지 않고 계속할까요?",
                                      ok: "저장하지 않고 계속", cancel: "취소", style: .warning)
@@ -546,6 +551,41 @@ import AppKit
             Dialogs.alert("저장했지만 미리보기를 다시 열지 못했습니다", error.localizedDescription, style: .warning)
         }
         return true
+    }
+
+    /// Write a page deck's saved text back to the HTML file it came from. Unsaved edits are saved
+    /// first; the user confirms; a file changed elsewhere since the import is replaced only when
+    /// the user chooses to. The core backs the file up and replaces it atomically.
+    func writeOrigin() async {
+        guard let first = deck, first.isPage, session == nil, await saveIfNeeded(),
+              let deck = deck, deck.id == first.id, !inspector.busy else { return }
+        let name = (deck.origin as NSString).lastPathComponent
+        guard Dialogs.alert("원본 HTML에 쓰기", "저장한 텍스트를 \(name)에 씁니다. 바뀐 텍스트만 고치고 나머지 마크업, 스타일, 스크립트, 노트는 그대로 둡니다. 쓰기 전에 지금 파일을 작업본에 백업합니다.",
+                            ok: "쓰기", cancel: "취소") else { return }
+        inspector.busy = true
+        setActivity("원본 HTML에 쓰는 중…")
+        defer { inspector.busy = false; setActivity(nil) }
+        var result: OriginWrite?
+        do {
+            result = try await store.writeOrigin(deck, force: false)
+        } catch DeckStoreError.originChanged {
+            let replace = Dialogs.alert("원본 HTML이 바뀌었습니다",
+                                        "\(name)이(가) 가져온 뒤 다른 곳에서 바뀌었습니다. 덮어쓰면 그 변경이 사라집니다(지금 파일은 백업합니다). 취소하면 원본과 작업본 모두 그대로 둡니다. 원본의 변경을 가져오려면 원본에서 새로고침하세요.",
+                                        ok: "덮어쓰기", cancel: "취소", style: .warning)
+            guard replace else { return }
+            result = try? await store.writeOrigin(deck, force: true)
+            if result == nil { Dialogs.alert("원본 HTML에 쓰지 못했습니다", "원본은 바뀌지 않았습니다.", style: .warning); return }
+        } catch {
+            Dialogs.alert("원본 HTML에 쓰지 못했습니다", error.localizedDescription, style: .warning)
+            return
+        }
+        guard let done = result else { return }
+        if self.deck?.id == done.deck.id { self.deck = done.deck; refreshStatus() }
+        if done.written {
+            Dialogs.alert("원본 HTML에 썼습니다", "\(name)을(를) 바꿨습니다. 이전 파일은 여기에 백업했습니다:\n\(done.backup ?? "")")
+        } else {
+            Dialogs.alert("바꿀 내용이 없습니다", "\(name)은(는) 이미 저장한 텍스트와 같습니다.")
+        }
     }
 
     /// Which slide a suggestion was asked for; it applies only there.
@@ -777,7 +817,8 @@ import AppKit
 
     @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
-        case #selector(rebuildDraft(_:)): return deck?.editable == false && stage.isReady && session == nil
+        // A Remarp page is refused with the reason (ImportController.rebuild), not hidden.
+        case #selector(rebuildDraft(_:)): return (deck?.editable == false || deck?.isPage == true) && stage.isReady && session == nil
         case #selector(publishDraft(_:)):
             return deck != nil && deck?.remote == nil && session == nil && AccountMenu.signedInName(accountState) != nil
         case #selector(signIn(_:)), #selector(signOut(_:)): return AccountMenu.isEnabled(item.action!, state: accountState, hasStoredSession: hasStoredSession?() ?? false)

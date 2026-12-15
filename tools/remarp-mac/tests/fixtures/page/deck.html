@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <title>Page &amp; deck</title>
+  <meta name="generator" content="remarp">
+  <meta name="remarp-version" content="1">
+  <meta name="remarp-source" content="00-not-this-deck.md">
+  <link rel="stylesheet" href="css/look.css">
+  <style>.slide{display:none}.slide.active{display:block} /* <div class="x"> in CSS */</style>
+</head>
+<body>
+<div class="slide-deck theme-dark">
+<div class="slide active" data-remarp-id="s0" data-block="demo">
+  <div class="slide-header" data-remarp-id="s0-header"><h2>First &amp; <em>nested</em> title</h2></div>
+  <div class="slide-body" data-remarp-id="s0-body">
+    <!-- an author comment <p>not text</p> -->
+    <p class="lead" title="a > b">Hello <strong>bold <em>deep</em></strong> tail</p>
+    <ul><li>하나 One</li><li>Two &rarr; three</li></ul>
+    <img src="img/dot.svg" alt="dot"><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt="">
+    <script>document.title += ' <b>runtime</b>';</script>
+    <template class="notes">Template note text</template>
+    <aside class="notes">Aside note text</aside>
+    <p>&copy 2026 legacy reference</p>
+  </div>
+</div>
+
+<div class="slide" data-remarp-id="s1" data-block="demo">
+  <div class="slide-header" data-remarp-id="s1-header"><h2>Second slide</h2></div>
+  <div class="slide-body" data-remarp-id="s1-body"><div class="grid"><span class="k">K1</span><span class="t">Text one</span></div>
+<pre><code>line one
+  line two</code></pre></div>
+</div>
+</div>
+<script>
+  const presenterNotes = {
+    1: "First slide note",
+    2: "Second slide note",
+  };
+  window.addEventListener('keydown', function (e) { if (e.key === 'x' && 1 < 2) {} });
+</script>
+</body>
+</html>

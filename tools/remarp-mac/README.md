@@ -17,12 +17,18 @@ need it. It uses system fonts and colours and follows light and dark appearance.
 - HTML v1 files or their folders. The editor shows each slide's inner HTML and keeps notes
   in the local working copy. During editing, resource paths refer to the saved bundle.
   Add new images to the original folder and reference them before importing. The app resolves the shared Framework 4.0 assets at build time.
-- A legacy built Remarp HTML file. When the file named in its `remarp-source` tag sits in the same
-  folder or the folder above, the app opens that source for editing. Otherwise it opens the
-  HTML for presenting only, with the speaker notes the HTML carries, and says why.
+- A built Remarp HTML file (a page with `<meta name="generator" content="remarp">`). The page
+  itself is the original, whether or not the Markdown named in its `remarp-source` tag is still
+  around: the inspector lists each slide's text nodes, and only the text you change is replaced,
+  so markup, nested tags, layout, CSS, scripts, inline and relative assets, notes and animations
+  keep every byte. See "Editing a built HTML deck". A page the app cannot read with certainty
+  (a comment or slide that never closes, slide markup inside a script) is not edited: it opens
+  through its `remarp-source` file when that sits in the same folder or the folder above, or else
+  for presenting only, and the app says why.
 
 Each import becomes a working copy in `~/Library/Application Support/remarp/` (set
-`REMARP_LIBRARY` to use another folder). Saving never writes to the original file. File ▸
+`REMARP_LIBRARY` to use another folder). Saving writes to the working copy, never to the original
+file; only 원본 HTML에 쓰기 for a built HTML deck writes back, after you confirm. File ▸
 Recent and the toolbar list recent working copies, and the app reopens the last one at launch.
 Working copies of the earlier app (`Reactive Studio`) are not read; import their sources again.
 
@@ -87,7 +93,26 @@ line-art scene, a sketch diagram, a SMIL flow, or the CLI's choice) and sends th
 technique's authoring rules from the plugin references; it shows the new body and any revised
 notes, with their `↓` marks, for review one after the other. Claude Code로 넘기기 in the same
 dialog copies a request for `/slide-fix` that names the original file, because edits made in
-the app stay in its working copy. Decks opened from HTML without a source cannot be edited.
+the app stay in its working copy. Decks opened for presenting only cannot be edited.
+
+### Editing a built HTML deck
+
+For a built Remarp HTML the inspector shows 슬라이드 텍스트: one field per text node of the
+slide, labelled with its element (`h2`, `span.t`), in document order. Text in comments,
+scripts, styles, templates and notes is not listed. ⌥↩ inserts a line break. ⌘S saves into the
+working copy, which the stage then shows; the HTML file is not changed yet. A node with a
+character reference the app cannot write back unchanged (such as `&copy` without `;`) is shown
+read-only. Text size and AI rewrites are not available for these decks, and speaker notes,
+which live in the page's script, are edited in the notes pane and kept on this Mac.
+
+원본 HTML에 쓰기… in the inspector writes the saved text back to the file. Only the changed text
+nodes differ from the file as imported; `<`, `>` and `&` you type are written as references. Before
+the write the app copies the current file into the working copy's `backups/` folder, and it
+replaces the file atomically (a temporary file in the same folder, then a rename). When the file
+changed elsewhere since the import or the last write, the app asks before replacing it; cancel
+leaves both the file and the working copy as they are, and 원본에서 새로고침 picks up the other
+change instead. 편집 가능한 초안으로 변환 is refused for Remarp decks, because rebuilding them from
+plain text would drop their layout and scripts.
 
 Speaker notes can also be edited in place: **노트 편집** in the notes pane under the stage and in
 the presenter window (⌘↩ saves, Esc cancels; keys typed there do not move the slides). A deck

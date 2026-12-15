@@ -4,12 +4,23 @@ import Foundation
 func sha256Hex(_ text: String) -> String { sha256Hex(Data(text.utf8)) }
 func sha256Hex(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
 
+/// A text node of a built Remarp page, edited in place (see core/src/htmledit.rs). `editable` is
+/// false when the node holds a character reference the app could not write back unchanged.
+struct PageText: Codable, Equatable {
+    var text: String
+    var editable: Bool
+    /// The element the text sits in, such as `h2` or `span.t`.
+    var label: String
+}
+
 struct Slide: Codable, Equatable {
     var title: String
     var body: String
     var notes: String
     /// The source file the slide came from, relative to the imported folder; empty when unknown.
     var file: String = ""
+    /// For a page deck: the slide's text nodes in document order.
+    var texts: [PageText] = []
 }
 
 /// A working copy as the core describes it.
@@ -29,9 +40,21 @@ struct Deck: Equatable {
     var origin: String = ""
     /// Saved in the app since the last import or reload, so a reload replaces those edits.
     var edited = false
+    /// What the core imported: "page" (a built Remarp HTML edited in place), "remarp-html" (a
+    /// built Remarp HTML presented as it is), "remarp-url" (one presented from its address), or
+    /// empty (a Markdown source, a converted document or an HTML deck not made with Remarp).
+    var kind = ""
+
+    /// The HTML page is the original: its text nodes are edited and written back.
+    var isPage: Bool { kind == "page" }
+    /// Built by Remarp: a draft conversion would replace its markup with plain text.
+    var isRemarpHTML: Bool { ["page", "remarp-html", "remarp-url"].contains(kind) }
+    /// Note edits go into the deck's source. A page deck keeps its notes in the deck's script,
+    /// so its note edits stay on this Mac (NoteOverrides), as for a deck presented as built.
+    var writesNotes: Bool { editable && !isPage }
 
     /// A deck presented from its published URL: presentation-only, nothing stored locally.
-    init(remote url: URL, title: String, pageHash: String, slides: [Slide]) {
+    init(remote url: URL, title: String, pageHash: String, slides: [Slide], remarp: Bool = false) {
         id = "url:" + sha256Hex(url.absoluteString)
         self.title = title
         generation = String(pageHash.prefix(32))
@@ -41,6 +64,7 @@ struct Deck: Equatable {
         editable = false
         version = 0
         remote = url
+        kind = remarp ? "remarp-url" : ""
     }
 
     init(_ value: Any) throws {
@@ -52,7 +76,10 @@ struct Deck: Equatable {
         self.entry = URL(fileURLWithPath: entry)
         self.slides = (d["slides"] as? [[String: Any]] ?? []).map {
             Slide(title: $0["title"] as? String ?? "", body: $0["body"] as? String ?? "", notes: $0["notes"] as? String ?? "",
-                  file: $0["file"] as? String ?? "")
+                  file: $0["file"] as? String ?? "",
+                  texts: ($0["texts"] as? [[String: Any]] ?? []).map {
+                      PageText(text: $0["text"] as? String ?? "", editable: $0["editable"] as? Bool == true, label: $0["label"] as? String ?? "")
+                  })
         }
         self.sizes = d["sizes"] as? [String: Int] ?? [:]
         self.editable = d["editable"] as? Bool == true
@@ -60,6 +87,7 @@ struct Deck: Equatable {
         self.notice = (d["notice"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         self.origin = d["origin"] as? String ?? ""
         self.edited = d["edited"] as? Bool == true
+        self.kind = d["kind"] as? String ?? ""
     }
 }
 

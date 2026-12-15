@@ -1,0 +1,82 @@
+// A built Remarp HTML edited in place through the main window: text fields per text node, a save
+// into the working copy, writing back to the file (confirmed, cancelled, and against a file changed
+// elsewhere), notes kept on this Mac, and the draft conversion refused. Run by scripts/check.sh:
+//   page-edit-check <folder holding a copy of tests/fixtures/page>
+import AppKit
+
+var failures = 0
+func check(_ ok: Bool, _ what: String) {
+    print(ok ? "ok  " : "FAIL", what)
+    if !ok { failures += 1 }
+}
+
+MainActor.assumeIsolated {
+    NSApplication.shared.setActivationPolicy(.accessory)
+    // Note edits go to a scratch defaults suite, never the user's.
+    NoteOverrides.store = UserDefaults(suiteName: "remarp.page-edit-check.\(UUID().uuidString)")!
+    var asked: [String] = []
+    var answers: [String: Bool] = [:]
+    Dialogs.answer = { title in asked.append(title); return answers[title] ?? false }
+    let main = MainWindowController()
+    let opener = ImportController(main: main)
+    let html = URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent("deck.html")
+    let original = try! Data(contentsOf: html)
+    func file() -> String { (try? String(contentsOf: html, encoding: .utf8)) ?? "" }
+    @MainActor func type(_ field: Int, _ text: String) {
+        let input = main.inspector.textFields[field]
+        input.stringValue = text
+        main.inspector.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: input))
+    }
+    Task { @MainActor in
+        await opener.open(html)
+        guard let first = main.deck else { check(false, "the page opens"); exit(1) }
+        check(first.isPage && first.editable && first.notice == nil, "a Remarp page opens editable, with no notice")
+        check(main.inspector.buffer?.isPage == true && main.inspector.textFields.count == 10, "the inspector shows one field per text node")
+        check(main.inspector.textFields[3].stringValue == "Hello" && main.inspector.textFields[3].isEditable, "a text field holds its node")
+        check(!main.inspector.textFields[9].isEditable, "a node with a legacy reference is read-only")
+        check(!main.inspector.notes.isEditable && !main.inspector.suggestButton.isEnabled, "notes and AI rewrites are off for a page")
+
+        // Edit and save: the working copy changes, the file does not.
+        type(3, "Hi <there>")
+        check(main.hasUnsavedEdits, "a typed text is an unsaved edit")
+        check(await main.saveIfNeeded(), "the save works")
+        check(main.deck?.slides[0].texts[3].text == "Hi <there>" && main.deck?.generation != first.generation, "the saved deck has the text")
+        check((try? Data(contentsOf: html)) == original, "saving keeps the original file as it was")
+
+        // Writing back: cancelled, then confirmed.
+        await main.writeOrigin()
+        check(asked.last == "원본 HTML에 쓰기" && (try? Data(contentsOf: html)) == original, "a cancelled write leaves the file")
+        answers["원본 HTML에 쓰기"] = true
+        await main.writeOrigin()
+        let expected = String(decoding: original, as: UTF8.self).replacingOccurrences(of: ">Hello <", with: ">Hi &lt;there&gt; <")
+        check(file() == expected, "the write changes only that text node")
+        check(asked.last == "원본 HTML에 썼습니다" && main.deck?.edited == false, "the write is reported and the copy is clean")
+
+        // A file changed elsewhere: cancelled keeps it, overwrite replaces it.
+        type(4, "strong text")
+        check(await main.saveIfNeeded(), "a second edit saves")
+        let theirs = file().replacingOccurrences(of: "Text one", with: "Changed elsewhere")
+        try? theirs.write(to: html, atomically: true, encoding: .utf8)
+        await main.writeOrigin()
+        check(asked.last == "원본 HTML이 바뀌었습니다" && file() == theirs, "a conflict asks first and cancel keeps the other change")
+        answers["원본 HTML이 바뀌었습니다"] = true
+        await main.writeOrigin()
+        check(file().contains("strong text") && !file().contains("Changed elsewhere"), "overwrite replaces the changed file")
+
+        // Notes on a page stay on this Mac; the file is not touched.
+        let before = file()
+        main.editNote(0, "이 Mac의 노트")
+        await main.waitForSaves()
+        check(NoteOverrides.text(for: main.deck!, at: 0) == "이 Mac의 노트" && file() == before, "a note edit stays on this Mac")
+
+        // The draft conversion is refused with the reason; no new working copy replaces it.
+        let id = main.deck?.id
+        await opener.rebuild()
+        check(asked.last == "Remarp가 만든 HTML은 초안으로 바꾸지 않습니다" && main.deck?.id == id, "the draft conversion is refused")
+
+        print(failures == 0 ? "PASS" : "FAILED \(failures)")
+        exit(failures == 0 ? 0 : 1)
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 90) { print("FAIL timeout"); exit(1) }
+    NSApplication.shared.run()
+}

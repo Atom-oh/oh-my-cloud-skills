@@ -1,0 +1,192 @@
+//! A built Remarp HTML is its own original: its text nodes are edited in place and written
+//! back, and every other byte of the page stays as it was. The fixture (tests/fixtures/page)
+//! has nested tags, notes in a template, an aside and a script, inline and relative assets,
+//! a comment, a quoted `>`, a legacy character reference and CRLF line endings.
+mod common;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use common::*;
+use remarp_core::library::{Library, ORIGIN_CHANGED, STALE};
+use serde_json::{json, Value};
+
+fn fixture(label: &str) -> PathBuf {
+    let dir = temp_dir(label).join("deck");
+    let from = manifest().join("../tests/fixtures/page");
+    for rel in ["deck.html", "css/look.css", "img/dot.svg"] {
+        let to = dir.join(rel);
+        fs::create_dir_all(to.parent().unwrap()).unwrap();
+        fs::copy(from.join(rel), &to).unwrap();
+    }
+    dir.join("deck.html")
+}
+
+fn texts(deck: &Value, index: usize) -> Vec<String> {
+    deck["slides"][index]["texts"].as_array().unwrap().iter().map(|t| t["text"].as_str().unwrap().to_string()).collect()
+}
+
+fn edit(lib: &Library, deck: &Value, index: usize, node: usize, text: &str) -> Result<Value, String> {
+    let was = &deck["slides"][index]["texts"][node]["text"];
+    lib.save(&json!({"id": deck["id"], "generation": deck["generation"], "index": index,
+                     "texts": [{"node": node, "text": text, "was": was}]}))
+}
+
+fn write(lib: &Library, deck: &Value, force: bool) -> Result<Value, String> {
+    lib.write_origin(&json!({"id": deck["id"], "generation": deck["generation"], "force": force}))
+}
+
+/// The page with one text replaced: the only difference an edit may make.
+fn replaced(page: &str, old: &str, new: &str) -> String {
+    assert_eq!(page.matches(old).count(), 1, "fixture text {old:?} is unique");
+    page.replacen(old, new, 1)
+}
+
+#[test]
+fn a_remarp_page_opens_editable_without_its_markdown() {
+    let lib = library("page-open");
+    let html = fixture("page-open");
+    let deck = lib.import_path(&html).unwrap();
+    assert_eq!(deck["editable"], true);
+    assert_eq!(deck["kind"], "page");
+    assert!(deck.get("notice").map_or(true, Value::is_null), "{}", deck["notice"]);
+    assert_eq!(deck["slides"].as_array().unwrap().len(), 2);
+    assert_eq!(deck["slides"][0]["title"], "First & nested title");
+    assert_eq!(deck["slides"][0]["notes"], "First slide note");
+    assert_eq!(texts(&deck, 0), ["First &", "nested", "title", "Hello", "bold", "deep", "tail", "하나 One", "Two → three",
+                                 "&copy 2026 legacy reference"]);
+    let labels: Vec<&str> = deck["slides"][0]["texts"].as_array().unwrap().iter().map(|t| t["label"].as_str().unwrap()).collect();
+    assert_eq!(&labels[..6], ["h2", "em", "h2", "p.lead", "strong", "em"]);
+    // Comments, scripts, notes and templates are not offered as slide text.
+    for hidden in ["author comment", "runtime", "Template note", "Aside note"] {
+        assert!(!texts(&deck, 0).iter().any(|t| t.contains(hidden)), "{hidden}");
+    }
+    let legacy = &deck["slides"][0]["texts"][9];
+    assert_eq!(legacy["editable"], false, "a legacy reference is shown, not rewritten");
+    assert_eq!(texts(&deck, 1), ["Second slide", "K1", "Text one", "line one\r\n  line two"]);
+    // The audience copy is the page with the offline policy, and its relative assets.
+    let public = read(&entry(&deck));
+    assert!(public.contains("Content-Security-Policy"));
+    assert!(entry(&deck).with_file_name("img").join("dot.svg").is_file());
+    assert!(entry(&deck).with_file_name("css").join("look.css").is_file());
+}
+
+#[test]
+fn an_edit_changes_only_that_text_node() {
+    let lib = library("page-edit");
+    let html = fixture("page-edit");
+    let original = read(&html);
+    let deck = lib.import_path(&html).unwrap();
+    let saved = edit(&lib, &deck, 0, 4, "굵게 <b>A&B</b>").unwrap();
+    assert_ne!(saved["generation"], deck["generation"]);
+    assert_eq!(saved["edited"], true);
+    assert_eq!(texts(&saved, 0)[4], "굵게 <b>A&B</b>");
+    let expected = replaced(&original, "<strong>bold <em>", "<strong>굵게 &lt;b&gt;A&amp;B&lt;/b&gt; <em>");
+    // The working copy holds the page; written back, it is the original with that one change.
+    let written = write(&lib, &saved, false).unwrap();
+    assert_eq!(written["written"], true);
+    assert_eq!(fs::read(&html).unwrap(), expected.as_bytes(), "every other byte kept, CRLF included");
+    assert_eq!(fs::read(written["backup"].as_str().unwrap()).unwrap(), original.as_bytes());
+    // Reopened from the file, the edit is there and the structure is the same.
+    let again = lib.import_path(&html).unwrap();
+    assert_eq!(texts(&again, 0)[4], "굵게 <b>A&B</b>");
+    assert_eq!(texts(&again, 1), texts(&deck, 1));
+    assert_eq!(again["slides"][0]["notes"], "First slide note");
+}
+
+#[test]
+fn a_multiline_edit_on_a_crlf_slide_keeps_the_rest() {
+    let lib = library("page-crlf");
+    let html = fixture("page-crlf");
+    let original = read(&html);
+    let deck = lib.import_path(&html).unwrap();
+    let saved = edit(&lib, &deck, 1, 2, "Text\none").unwrap();
+    write(&lib, &saved, false).unwrap();
+    assert_eq!(read(&html), replaced(&original, ">Text one<", ">Text\none<"));
+}
+
+#[test]
+fn an_unchanged_save_or_write_does_nothing() {
+    let lib = library("page-noop");
+    let html = fixture("page-noop");
+    let deck = lib.import_path(&html).unwrap();
+    let same = edit(&lib, &deck, 0, 3, "Hello").unwrap();
+    assert_eq!(same["generation"], deck["generation"]);
+    let reply = write(&lib, &deck, false).unwrap();
+    assert_eq!(reply["written"], false);
+    assert!(reply["backup"].is_null());
+}
+
+#[test]
+fn edits_against_other_text_or_a_read_only_node_are_refused() {
+    let lib = library("page-refuse");
+    let html = fixture("page-refuse");
+    let deck = lib.import_path(&html).unwrap();
+    let stale = lib.save(&json!({"id": deck["id"], "generation": deck["generation"], "index": 0,
+                                 "texts": [{"node": 3, "text": "x", "was": "not what it says"}]})).unwrap_err();
+    assert!(stale.contains("바뀌었습니다"), "{stale}");
+    let legacy = edit(&lib, &deck, 0, 9, "(c) 2026").unwrap_err();
+    assert!(legacy.contains("문자 참조"), "{legacy}");
+    assert!(edit(&lib, &deck, 0, 99, "x").is_err());
+    let saved = edit(&lib, &deck, 0, 3, "Hi").unwrap();
+    // The old generation can no longer be saved or written.
+    assert_eq!(edit(&lib, &deck, 0, 3, "Hey").unwrap_err(), STALE);
+    assert_eq!(write(&lib, &deck, false).unwrap_err(), STALE);
+    assert_eq!(texts(&lib.open(saved["id"].as_str().unwrap()).unwrap(), 0)[3], "Hi");
+}
+
+#[test]
+fn a_file_changed_elsewhere_is_replaced_only_when_forced() {
+    let lib = library("page-conflict");
+    let html = fixture("page-conflict");
+    let deck = lib.import_path(&html).unwrap();
+    let saved = edit(&lib, &deck, 1, 0, "Edited in the app").unwrap();
+    let theirs = read(&html).replace("Text one", "Changed elsewhere");
+    fs::write(&html, &theirs).unwrap();
+    assert_eq!(write(&lib, &saved, false).unwrap_err(), ORIGIN_CHANGED);
+    assert_eq!(read(&html), theirs, "a refused write leaves the file as it is");
+    assert!(!html.parent().unwrap().read_dir().unwrap().flatten().any(|e| e.file_name().to_string_lossy().ends_with(".tmp")));
+    let forced = write(&lib, &saved, true).unwrap();
+    assert_eq!(forced["written"], true);
+    assert_eq!(read(Path::new(forced["backup"].as_str().unwrap())), theirs, "the replaced version is backed up");
+    assert!(read(&html).contains("Edited in the app") && !read(&html).contains("Changed elsewhere"));
+    // After a write the working copy matches the file again.
+    let head = lib.open(saved["id"].as_str().unwrap()).unwrap();
+    assert_eq!(head["edited"], false);
+    assert_eq!(write(&lib, &head, false).unwrap()["written"], false);
+}
+
+#[test]
+fn reload_replaces_app_edits_with_the_file() {
+    let lib = library("page-reload");
+    let html = fixture("page-reload");
+    let deck = lib.import_path(&html).unwrap();
+    let saved = edit(&lib, &deck, 1, 0, "Not written").unwrap();
+    let reloaded = lib.reload(saved["id"].as_str().unwrap()).unwrap();
+    assert_eq!(reloaded["id"], deck["id"]);
+    assert_eq!(reloaded["edited"], false);
+    assert_eq!(texts(&reloaded, 1)[0], "Second slide");
+}
+
+#[test]
+fn a_page_that_cannot_be_read_safely_opens_for_presenting_with_the_reason() {
+    for (label, change) in [
+        // Slide markup inside a script: the slide count is not certain.
+        ("page-script", ("</body>", "<script>var t = '<div class=\"slide\" data-remarp-id=\"s9\">';</script></body>")),
+        // A slide that never closes.
+        ("page-open-slide", ("</code></pre></div>\r\n</div>\r\n</div>", "</code></pre></div>\r\n")),
+        // A comment that never closes.
+        ("page-comment", ("<p>not text</p> -->", "<p>not text</p>")),
+    ] {
+        let lib = library(label);
+        let html = fixture(label);
+        let page = replaced(&read(&html), change.0, change.1);
+        fs::write(&html, &page).unwrap();
+        let deck = lib.import_path(&html).unwrap();
+        assert_eq!(deck["editable"], false, "{label}");
+        assert_eq!(deck["kind"], "remarp-html", "{label}");
+        let notice = deck["notice"].as_str().unwrap();
+        assert!(notice.contains("그대로 편집할 수 없어") && notice.contains("이유"), "{label}: {notice}");
+        assert_eq!(read(&html), page, "{label}: the original is only read");
+        assert!(write(&lib, &deck, false).is_err());
+    }
+}
