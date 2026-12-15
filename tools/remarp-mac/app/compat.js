@@ -66,9 +66,8 @@
   }
   /* A scrolling page's blocks: the children of its main column (single-child wrappers are
    * stepped through) at least 160 px high (a quarter of a view under 640 px), or else its
-   * outermost sections. A fixed threshold keeps the count the same in the probe and at presenting
-   * size for blocks sized in pixels or by their content. A block sized by the window (`vh`) near
-   * the threshold can count differently at another size; the README states this limit. */
+   * outermost sections. Short windows lower the threshold to a quarter of their height.
+   * The README describes when the count can differ from the probe. */
   function scrollBlocks() {
     if (!document.body) return null;
     var doc = document.documentElement;

@@ -61,9 +61,9 @@ that finds the slides:
   `nav` and `aside` are skipped), or else its outermost `section` and `article` elements. Moving
   scrolls the block to the top; the current slide is the last block whose top is above a third of
   the scrolling view (the window or the column), or the last block once the page is scrolled to its end. Nothing on the page is
-  hidden or restyled. The 160-point threshold does not depend on the window, so the probe and the
-  audience screen find the same blocks, except blocks sized by the window (`vh`) near 160 points:
-  those can count differently on another screen. The slide list keeps the probe's count, so titles
+  hidden or restyled. Windows under 640 points tall use the lower quarter-height threshold.
+  That change or a block sized by the window (`vh`) near the threshold can make the audience screen
+  count different blocks. The slide list keeps the probe's count, so titles
   and notes can then be one block off, and a draft conversion is refused.
 
 Titles come from `data-title` or the first heading. Notes come from `aside.notes`,
@@ -270,7 +270,7 @@ scripts/check.sh                                    # WebKit and core checks, sc
 presenter mode in WebKit (stage mode, notes, step cue, pen), thumbnails, and screenshots of the
 main window in light and dark appearance under `build/screenshots/`. The screenshot check shows
 the window on screen for a few seconds. Set `REMARP_EXTRA_DECK` to a real deck to run the
-presenter check on it too. ForeignDeckCheck covers HTML decks not made with Remarp with the pages
+presenter check on it too. ForeignDeckCheck covers HTML pages not made with Remarp using the fixtures
 in `tests/fixtures/foreign/`. Set `REMARP_FOREIGN_DECKS` to a colon-separated list of real deck
 files or `https` addresses to open them too and print their slide and note counts.
 GeneralHTMLCheck opens the pages in `tests/fixtures/general/` (a scrolling page, one whose last
