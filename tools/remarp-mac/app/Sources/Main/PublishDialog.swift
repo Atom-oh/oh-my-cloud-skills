@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 extension MainWindowController {
     func publish(_ account: AccountSession, transport: HTTPTransport) async {
@@ -20,57 +21,61 @@ extension MainWindowController {
         do {
             let publisher = try Publisher(account, transport: transport, current: current)
             setActivity("게시 경로 확인 중…")
-            let customers = try await publisher.customers()
             let previous = try? JSONDecoder().decode(PublishTarget.self, from: Data(contentsOf: preference))
-            guard let target = try destination(customers, previous: previous), current() else { return }
-            let encoded = try JSONEncoder().encode(target)
-            try encoded.write(to: preference, options: .atomic)
+            guard let window, let choice = await destination(window, publisher, account, previous),
+                  current(), !Task.isCancelled else { return }
+            let target = choice.target
             let address = target.address(account.baseURL)
             let snapshot = try await Task.detached { try AudienceFile.snapshot(folder) }.value
             let scope = target.customer.map { "고객 전용 · " + $0 } ?? "전체 공개"
             let warning = draft.editable ? "" : "\n원본 HTML의 스크립트와 내장 노트도 포함됩니다."
+            let action = choice.revision.map { "기존 덱 갱신 (버전 \($0))" } ?? "새 게시"
             guard current(), !Task.isCancelled,
-                  Dialogs.alert("\(scope) 게시", "\(draft.title) · 파일 \(snapshot.count)개\n\(address.absoluteString)\(warning)",
+                  Dialogs.alert("\(scope) · \(action)", "\(draft.title) · 파일 \(snapshot.count)개\n\(address.absoluteString)\(warning)",
                                 ok: "지금 게시", cancel: "취소", style: .warning) else { return }
+            try JSONEncoder().encode(target).write(to: preference, options: .atomic)
             setActivity("게시 중…")
             let state = metadata.appendingPathComponent("publish-" + sha256Hex(key + address.absoluteString) + ".json")
-            try await publisher.publish(snapshot, title: draft.title, target: target, stateFile: state)
+            try await publisher.publish(snapshot, title: draft.title, target: target, revision: choice.revision, stateFile: state)
             if Dialogs.alert("게시 완료", address.absoluteString, ok: "브라우저에서 열기", cancel: "닫기") {
                 NSWorkspace.shared.open(address)
             }
+        } catch is CancellationError {
+            return
         } catch {
             var reason = (error as? CoreError)?.localizedDescription ?? AccountMenu.failureMessage(error)
-            if case AccountError.server(let code) = error { reason += " (HTTP \(code))" }
-            Dialogs.alert("게시 결과를 확인하지 못했습니다", reason + "\n초안은 이 Mac에 저장되어 있습니다. 같은 경로로 다시 시도하세요.", style: .warning)
+            if case AccountError.server(let code) = error {
+                switch code {
+                case 400, 409: reason = "경로나 버전을 확인한 후 게시 대상을 다시 선택하세요."
+                case 403: reason = "게시 권한이 없습니다."
+                case 404: reason = "기존 덱을 찾을 수 없습니다."
+                default: reason += " (HTTP \(code))"
+                }
+            }
+            Dialogs.alert("게시 결과를 확인하지 못했습니다", reason + "\n초안은 이 Mac에 저장되어 있습니다.", style: .warning)
         }
     }
 
-    private func destination(_ customers: [String], previous: PublishTarget?) throws -> PublishTarget? {
-        let alert = NSAlert()
-        alert.messageText = "초안 게시 경로"
-        alert.informativeText = "경로를 이 Mac에 저장한 뒤 게시할 주소를 확인합니다."
-        let scope = NSPopUpButton()
-        scope.addItems(withTitles: ["게시 대상 선택", "전체 공개"] + customers.map { "고객 전용 · " + $0 })
-        if let previous {
-            if let customer = previous.customer {
-                if let index = customers.firstIndex(of: customer) { scope.selectItem(at: index + 2) }
-            } else {
-                scope.selectItem(at: 1)
-            }
+    private func destination(_ parent: NSWindow, _ publisher: Publisher, _ account: AccountSession,
+                             _ previous: PublishTarget?) async -> PublishChoice? {
+        let sheet = NSPanel(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+        sheet.isReleasedWhenClosed = false
+        var result: PublishChoice?
+        let browser = PublishBrowser(publisher: publisher, account: account, previous: previous) { [weak sheet] choice in
+            guard let sheet, let owner = sheet.sheetParent else { return }
+            result = choice
+            owner.endSheet(sheet)
         }
-        let slug = NSTextField(string: previous?.slug ?? "")
-        slug.placeholderString = "덱 경로 (예: demo-deck)"
-        slug.widthAnchor.constraint(equalToConstant: 340).isActive = true
-        let stack = NSStackView(views: [scope, slug])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.frame.size = stack.fittingSize
-        alert.accessoryView = stack
-        alert.addButton(withTitle: "경로 저장 및 확인")
-        alert.addButton(withTitle: "취소")
-        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
-        let index = scope.indexOfSelectedItem
-        guard index > 0 else { throw CoreError.failed("게시 대상을 선택하세요.") }
-        return try PublishTarget(slug: slug.stringValue, customer: index == 1 ? nil : customers[index - 2])
+        sheet.contentViewController = NSHostingController(rootView: browser)
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                parent.beginSheet(sheet) { _ in
+                    sheet.contentViewController = nil
+                    continuation.resume(returning: result)
+                }
+            }
+        } onCancel: {
+            Task { @MainActor in sheet.sheetParent?.endSheet(sheet) }
+        }
     }
 }

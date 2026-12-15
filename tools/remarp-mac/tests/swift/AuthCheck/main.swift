@@ -173,8 +173,8 @@ let platformConfigJSON = Data(#"{"region":"ap-northeast-2","userPoolId":"p","cli
 let sessionBase = URL(string: "https://platform.example.com")!
 let sessionHost = "platform.example.com"
 
-func tokenResponse(name: String = "Owner", exp: TimeInterval, refresh: String? = nil) -> Data {
-    var object: [String: Any] = ["id_token": jwt(["sub": "u-1", "name": name, "email": "owner@example.com", "exp": exp]),
+func tokenResponse(name: String = "Owner", exp: TimeInterval, refresh: String? = nil, groups: [String] = []) -> Data {
+    var object: [String: Any] = ["id_token": jwt(["sub": "u-1", "name": name, "email": "owner@example.com", "exp": exp, "cognito:groups": groups]),
                                  "access_token": "access", "expires_in": 3600, "token_type": "Bearer"]
     if let refresh { object["refresh_token"] = refresh }
     return try! JSONSerialization.data(withJSONObject: object)
@@ -223,6 +223,7 @@ func checkPublishing() async throws {
     check(everyone.address(sessionBase).absoluteString == "https://platform.example.com/demo/", "public URL")
     check((try? PublishTarget(slug: "../demo", customer: nil)) == nil, "unsafe target refused")
     check((try? Publisher(session, transport: network, current: { true })) == nil, "signed out cannot upload")
+    var canPublish = true, customerNames = [String]()
     var head = 0, ids = [String](), created = false, expired = false
     network.handler = platform { request in
         func json(_ body: [String: Any]) throws -> (Int, Data) {
@@ -243,7 +244,15 @@ func checkPublishing() async throws {
         if expired { return (401, Data()) }
         let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         switch path {
-        case "/api/v1/customers": return try json(["customers": [["name": "example", "decks": 0]]])
+        case "/api/v1/workspace":
+            let rows: [[String: Any]] = [
+                ["slug": "demo", "customer": "example", "title": "Demo", "headRev": 3, "editable": true],
+                ["slug": "other", "customer": "second", "title": "Other", "headRev": 2, "editable": true],
+                ["slug": "locked", "title": "Read only", "headRev": 4, "editable": false],
+                ["slug": "hidden", "title": "Hidden", "headRev": 5, "editable": true, "takenDown": true]
+            ]
+            return try json(["canPublish": canPublish, "decks": rows])
+        case "/api/v1/customers": return try json(["customers": customerNames.map { ["name": $0] }])
         case "/api/v1/decks":
             check(body?["customer"] as? String == "example", "customer assigned on create")
             created = true
@@ -266,34 +275,81 @@ func checkPublishing() async throws {
     approve(web)
     try await session.signIn()
     let publisher = try Publisher(session, transport: network, current: { true })
-    check(try await publisher.customers() == ["example"], "customer selection")
+    var settings = config
+    settings.dashboardUrl = "https://dashboard.example.com"
+    check(settings.customerSettings?.absoluteString == "https://dashboard.example.com/#customers", "dashboard origin")
+    for invalid in ["http://dashboard.example.com", "https://user@example.com", "https://example.com/?x=1", "https://example.com/path"] {
+        settings.dashboardUrl = invalid
+        check(settings.customerSettings == nil, "unsafe dashboard rejected")
+    }
+    canPublish = false
+    var browser = PublishSelection()
+    browser.refresh(try await publisher.directory(), previous: nil)
+    browser.navigate(.everyone)
+    browser.slug = "fresh"
+    check((try? browser.choice()) == nil && network.requests(to: "/api/v1/customers").isEmpty, "no publisher access")
+    canPublish = true
+    browser.refresh(try await publisher.directory(), previous: nil)
+    check(browser.customers.isEmpty && browser.directory?.isAdmin == false, "empty non-admin listing")
+    customerNames = ["second", "example"]
+    let listing = try await publisher.directory()
+    browser.refresh(listing, previous: nil)
+    check(try browser.choice().target == PublishTarget(slug: "fresh", customer: nil), "refresh preserves folder and new slug")
+    for deck in browser.decks {
+        browser.update = deck
+        check((try? browser.choice()) == nil, "locked or taken down deck refused")
+    }
+    browser.navigate(.all)
+    browser.query = "EXA"
+    check(browser.customers == ["example"] && (try? browser.choice()) == nil, "customer search and root cannot publish")
+    browser.navigate(.customer("example"))
+    check(browser.decks.map(\.slug) == ["demo"], "exact folder only")
+    browser.slug = "other"
+    check((try? browser.choice()) == nil, "other customer slug cannot be created")
+    browser.update = browser.decks.first
+    browser.refresh(listing, previous: nil)
+    let choice = try browser.choice()
+    check(choice.target == customer && choice.revision == 3, "refresh retains immutable update")
+    browser.navigate(.customer("second"))
+    check(browser.update == nil && (try? browser.choice()) == nil, "changing customer clears update")
+    browser.update = listing.decks.first
+    check((try? browser.choice()) == nil, "stale cross-customer selection refused")
+    customerNames = ["example"]
+    browser.refresh(try await publisher.directory(), previous: nil)
+    check(browser.folder == .all && browser.query == "EXA", "removed customer returns to root with search intact")
+    check(network.requests(to: "/api/v1/decks").isEmpty, "browsing makes no writes")
     do {
-        try await publisher.publish(files, title: "Demo", target: customer, stateFile: state)
+        try await publisher.publish(files, title: "Demo", target: customer, revision: 0, stateFile: state)
+        check(false, "missing update refused")
+    } catch AccountError.server(404) {}
+    check(network.requests(to: "/api/v1/decks").isEmpty, "missing update never falls back to create")
+    do {
+        try await publisher.publish(files, title: "Demo", target: customer, revision: nil, stateFile: state)
         check(false, "lost response reported")
     } catch is Unreachable {}
     do {
-        try await publisher.publish(files, title: "Demo", target: customer, stateFile: state)
+        try await publisher.publish(files, title: "Demo", target: customer, revision: head, stateFile: state)
         check(false, "routing failure reported")
     } catch AccountError.server(500) {}
-    try await publisher.publish(files, title: "Demo", target: customer, stateFile: state)
+    try await publisher.publish(files, title: "Demo", target: customer, revision: head, stateFile: state)
     let commits = network.requests(to: "/api/v1/decks/demo/versions")
     check(ids.count == 3 && Set(ids).count == 1 && UUID(uuidString: ids[0]) != nil &&
           Set(commits.compactMap(\.httpBody)).count == 1, "lost response and 500 retry identical request bytes")
     try Data("Changed".utf8).write(to: root.appendingPathComponent("index.html"))
     let updated = try AudienceFile.snapshot(root)
     do {
-        try await publisher.publish(updated, title: "Demo", target: customer, stateFile: state)
+        try await publisher.publish(updated, title: "Demo", target: customer, revision: head, stateFile: state)
         check(false, "second lost response reported")
     } catch is Unreachable {}
     try Data("Edited again".utf8).write(to: root.appendingPathComponent("index.html"))
     let latest = try AudienceFile.snapshot(root)
     let reopenedPublisher = try Publisher(session, transport: network, current: { true })
-    try await reopenedPublisher.publish(latest, title: "Demo", target: customer, stateFile: state)
+    try await reopenedPublisher.publish(latest, title: "Demo", target: customer, revision: head, stateFile: state)
     let retried = network.requests(to: "/api/v1/decks/demo/versions")
     check(ids.count == 6 && ids[3] == ids[4] && retried[3].httpBody == retried[4].httpBody &&
           ids[4] != ids[5] && head == 3, "edit after response loss replays saved request before committing a new UUID and base")
     do {
-        try await publisher.publish(files, title: "Demo", target: everyone, stateFile: state)
+        try await publisher.publish(files, title: "Demo", target: everyone, revision: head, stateFile: state)
         check(false, "customer cannot become public")
     } catch is CoreError {}
     check(ids.count == 6, "no commit after mismatch")
@@ -311,24 +367,46 @@ func checkPublishing() async throws {
         }
     }
     let publicPublisher = try Publisher(session, transport: publicNetwork, current: { true })
-    try await publicPublisher.publish(files, title: "Demo", target: everyone, stateFile: publicState)
+    try await publicPublisher.publish(files, title: "Demo", target: everyone, revision: 0, stateFile: publicState)
     publicHead = 2
     do {
-        try await publicPublisher.publish(updated, title: "Demo", target: everyone, stateFile: publicState)
+        try await publicPublisher.publish(updated, title: "Demo", target: everyone, revision: 1, stateFile: publicState)
         check(false, "another writer advanced the head")
     } catch is CoreError {}
     check(publicNetwork.requests(to: "/api/v1/decks/demo/versions").count == 1, "public upload and stale revision refusal")
+    let adminNetwork = FakeTransport(), adminWeb = FakeWeb()
+    let admin = makeSession(adminNetwork, adminWeb, FakeKeychain())
+    var added = false
+    adminNetwork.handler = platform { request in
+        switch request.url?.path {
+        case "/oauth2/token": return (200, tokenResponse(exp: Date().timeIntervalSince1970 + 900, refresh: "fake", groups: ["admins"]))
+        case "/api/v1/workspace": return (200, Data(#"{"canPublish":true,"decks":[]}"#.utf8))
+        case "/api/v1/customers":
+            return (200, Data((added ? #"{"customers":[{"name":"new-client"}]}"# : #"{"customers":[]}"#).utf8))
+        default: throw Unreachable()
+        }
+    }
+    approve(adminWeb)
+    try await admin.signIn()
+    let manager = try Publisher(admin, transport: adminNetwork, current: { true })
+    var empty = PublishSelection()
+    empty.refresh(try await manager.directory(), previous: nil)
+    check(empty.directory?.isAdmin == true && empty.customers.isEmpty, "admin can manage an empty directory")
+    empty.slug = "draft-name"
+    added = true
+    empty.refresh(try await manager.directory(), previous: nil)
+    check(empty.customers == ["new-client"] && empty.slug == "draft-name", "return from management preserves draft")
     var valid = true
     let interrupted = try Publisher(session, transport: network, current: { valid })
     network.holdWhen = { $0.url?.path == "/blob" }
-    let task = Task { try await interrupted.publish(files, title: "Demo", target: customer, stateFile: state) }
+    let task = Task { try await interrupted.publish(files, title: "Demo", target: customer, revision: head, stateFile: state) }
     await waitUntil { network.pending != nil }
     valid = false
     network.pending?.resume()
     do { try await task.value; check(false, "stale upload stopped") } catch AccountError.notSignedIn {}
     check(ids.count == 6, "changed draft during upload prevents a commit")
     network.pending = nil
-    let leaving = Task { try await publisher.publish(files, title: "Demo", target: customer, stateFile: state) }
+    let leaving = Task { try await publisher.publish(files, title: "Demo", target: customer, revision: head, stateFile: state) }
     await waitUntil { network.pending != nil }
     await session.signOut()
     network.pending?.resume()
@@ -338,7 +416,7 @@ func checkPublishing() async throws {
     network.holdWhen = nil
     expired = true
     do {
-        try await refreshed.publish(files, title: "Demo", target: customer, stateFile: state)
+        try await refreshed.publish(files, title: "Demo", target: customer, revision: head, stateFile: state)
         check(false, "rejected refresh stopped publishing")
     } catch AccountError.notSignedIn {}
     check(ids.count == 6 && FileManager.default.fileExists(atPath: state.path), "logout and expiry preserve state without another commit")

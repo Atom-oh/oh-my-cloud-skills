@@ -135,24 +135,37 @@ struct Publication: Codable {
         throw AccountError.server(401)
     }
 
-    func customers() async throws -> [String] {
-        let response = try await api("customers")
-        guard let rows = response["customers"] as? [[String: Any]] else { throw AuthError.malformed }
-        return rows.compactMap { $0["name"] as? String }.sorted()
+    func directory() async throws -> PublishDirectory {
+        let workspace = try await api("workspace")
+        var listing = try JSONDecoder().decode(PublishDirectory.self, from: JSONSerialization.data(withJSONObject: workspace))
+        guard case .signedIn(let user) = session.state else { throw AccountError.notSignedIn }
+        listing.isAdmin = user.groups.contains("admins")
+        if listing.canPublish || listing.isAdmin {
+            let response = try await api("customers")
+            guard let rows = response["customers"] as? [[String: Any]] else { throw AuthError.malformed }
+            listing.customers = try rows.map {
+                guard let name = $0["name"] as? String else { throw AuthError.malformed }
+                return try PublishTarget(slug: name, customer: nil).slug
+            }.sorted()
+        }
+        return listing
     }
 
-    func publish(_ files: [AudienceFile], title: String, target: PublishTarget, stateFile: URL) async throws {
+    func publish(_ files: [AudienceFile], title: String, target: PublishTarget, revision: Int?, stateFile: URL) async throws {
         let path = "decks/" + target.slug
         let manifest = files.map { ["path": $0.path, "sha256": $0.hash] }
         let digest = sha256Hex(try JSONSerialization.data(withJSONObject: manifest, options: .sortedKeys))
-        var state = Publication()
+        var state = Publication(revision: revision ?? 0)
         if FileManager.default.fileExists(atPath: stateFile.path) {
             state = try JSONDecoder().decode(Publication.self, from: Data(contentsOf: stateFile))
         }
         let detail: [String: Any]
-        do {
+        if revision != nil {
             detail = try await api(path)
-        } catch AccountError.server(404) where state.revision == 0 {
+        } else {
+            guard state.revision == 0, state.pendingID == nil else {
+                throw CoreError.failed("기존 게시 기록이 있습니다. 목록을 새로고침하세요.")
+            }
             var create = ["slug": target.slug, "title": title]
             create["customer"] = target.customer
             detail = try await api("decks", create)
@@ -160,7 +173,10 @@ struct Publication: Codable {
         guard detail["slug"] as? String == target.slug,
               detail["customer"] == nil || detail["customer"] is NSNull || detail["customer"] is String,
               detail["customer"] as? String == target.customer, detail["takenDown"] as? Bool != true,
-              let head = detail["headRev"] as? Int else { throw CoreError.failed("게시 경로 또는 고객이 일치하지 않습니다.") }
+              (detail["entry"] as? String ?? "index.html") == "index.html",
+              let head = detail["headRev"] as? Int, head == (revision ?? 0) else {
+            throw CoreError.failed("게시 대상이나 버전이 변경되었습니다. 목록을 새로고침하세요.")
+        }
         // A lost response may have advanced the head. Replay the exact old request even
         // after a local edit. Another writer's version will fail the old baseRev check.
         if head == state.revision + 1, state.pendingID != nil, state.pendingFiles != nil {
