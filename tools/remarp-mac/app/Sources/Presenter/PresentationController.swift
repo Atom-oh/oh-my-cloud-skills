@@ -451,10 +451,16 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
 
     /// Turn the phone remote on (it starts off) and show its QR code. Checks bind to loopback.
     @objc func openRemote() { showRemote() }
-    func showRemote(bind: RemoteServer.Bind = .lan) {
+    func showRemote(bind: RemoteServer.Bind = .lan) { showRemote(.local(bind)) }
+    /// The internet relay instead (재생 ▸ 휴대폰 리모컨 (인터넷 중계)…): only when chosen, with a sign-in.
+    func showRemote(relay: RelayHost.Config) { showRemote(.relay(relay)) }
+    private func showRemote(_ mode: PhoneRemote.Mode) {
         guard !ended else { return }
+        // One remote at a time: choosing the other kind turns the current one off,
+        // and so does choosing it again after it stopped by itself (a refused or expired relay session).
+        if let current = remote, (current.relay != nil) != mode.isRelay || !current.link.running { current.end() }
         if remote == nil {
-            let made = PhoneRemote(session: self, bind: bind)
+            let made = PhoneRemote(session: self, mode: mode)
             made.onEnd = { [weak self, weak made] in
                 guard let self = self, self.remote === made else { return }
                 self.remote = nil; self.remoteChanged()
@@ -522,9 +528,9 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
     }
     /// Something on the card or the device list changed.
     func remoteChanged() {
-        if let remote = remote, remote.server.running {
+        if let remote = remote, remote.link.running {
             remote.update(remoteState())
-            let count = remote.server.connectedDevices.count
+            let count = remote.link.connectedDevices.count
             remoteLabel.stringValue = count > 0 ? "휴대폰 \(count)대 연결됨" : "휴대폰 리모컨 켜짐"
         } else {
             remoteLabel.stringValue = ""
