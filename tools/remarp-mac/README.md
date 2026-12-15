@@ -261,13 +261,15 @@ Tapping the time pauses the timer. 처음부터 goes to the first slide at its f
   address needs the session's random 128-bit token. A wrong token gets 401 and a path without
   one gets 404, and the token changes every presentation. A phone that joins receives
   its own device key and uses it to reconnect. The phone remote accepts up to four devices at once.
-- The panel lists the devices under 등록된 기기: in local mode the connected ones, and in relay
-  mode also paired phones that are offline, marked 연결 끊김. 끊기 disconnects one: its key stops
+- The panel lists the devices under 등록된 기기, each with the time it joined (`HH:mm 연결`): in
+  local mode the connected ones, and in relay mode also paired phones that are offline, marked
+  연결 끊김. 끊기 disconnects one: its key stops
   working and the QR code changes, while the other devices stay connected.
 - 리모컨 끄기 or closing the panel turns the remote off, and ending the presentation does too.
-  The phone then stops reconnecting and says which happened: "Mac에서 리모컨을 껐습니다" when only the
-  remote was turned off (close code 4003), "발표가 끝났습니다" when the presentation ended
-  (4000). After a dropped connection (Wi‑Fi roaming or the phone locking) it reconnects by itself.
+  In local mode the phone then stops reconnecting and says which happened: "Mac에서 리모컨을
+  껐습니다" when only the remote was turned off (close code 4003), "발표가 끝났습니다" when the
+  presentation ended (4000). The relay has a single `end`, so a relay phone cannot tell the two
+  apart. After a dropped connection (Wi‑Fi roaming or the phone locking) it reconnects by itself.
 - Anyone who sees the QR code can join, and the panel's help says so. With a second display the
   panel opens on a display other than the audience's, also in 전체 화면만. With a single display,
   which includes a mirrored projector, it opens on that display, where the audience may see it.
@@ -327,17 +329,21 @@ local mode above is unchanged.
   | `invalid`, a late `limit` for the login once ready, anything else | Only counted. Nothing is resent, no invite changes and the session continues. |
 
 - Login retries. A login with no `ready` within 10 s, a busy login and a dropped socket open a
-  new socket after a jittered backoff (half to all of 1 s, doubling up to 30 s). After ten
-  failed tries in a row the relay turns off and says so.
-- Invite retries. An invite with no `invited` answer is sent again on the same socket every
-  10 s, with no limit on the count. Only the first four busy refusals delay the next resend
-  with the backoff above; the counter is reset only by an `invited` answer, not when the
-  invite is renewed, so later busy refusals get no backoff. Every 110 s the Mac revokes the
-  unused invite and sends a new one with a new QR code. This repeats until a phone pairs
-  (`invited`), the remote is turned off, or the relay session reaches its `expiresAt`, which
-  the relay sets. At most that is one invite every 10 s plus one revoke and invite every 110 s.
+  new socket after a jittered backoff (half to all of 1 s, doubling up to 30 s). After the first
+  login and ten retries in a row fail, the relay turns off and says so.
+- Invite retries. `invited` is the relay accepting an invite, before any phone scans it; a
+  phone pairing is `joined`. An invite the relay has not accepted is sent again on the same
+  socket every 10 s, with no limit on the count. The first four busy refusals resend it sooner,
+  after the backoff above (half to all of 1, 2, 4 and 8 s); later ones wait for the 10 s resend.
+  The busy counter is reset only by `invited`, not when the invite is renewed. Every 110 s the
+  Mac revokes an unused invite, accepted or not, and sends a new one with a new QR code, and
+  each new invite goes through the same resends. This lasts until the remote is turned off or
+  the relay session reaches its `expiresAt`, which the relay sets; four paired phones also end
+  it, as there is no place for another invite.
 - A `ready` without a device list changes no pairing. A device the relay revokes is forgotten
-  here and the QR code changes. Choosing the menu item again starts a new session.
+  here and the QR code changes. Choosing the menu item again shows the same panel while the
+  relay runs, and starts a new session once the relay has turned itself off (a refused login,
+  failed retries or an expired session).
 - 끊기 revokes the device at the relay and forgets its key here. 리모컨 끄기, closing the panel
   or ending the presentation sends `end`, deletes the relay session and forgets every key. A
   dropped connection is reopened with the same session; the phones keep their keys.
@@ -399,10 +405,24 @@ scripts/check.sh                                    # WebKit and core checks, sc
 
 `scripts/check.sh` prints PASS, FAIL or SKIP for each check:
 
-- The core bridge and store, presenter mode in WebKit (stage mode, notes, step cue, pen),
-  thumbnails, and screenshots of the main window in light and dark appearance under
-  `build/screenshots/`. The screenshot check shows the window on screen for a few seconds.
-  Set `REMARP_EXTRA_DECK` to a real deck to run the presenter check on it too.
+- EditFlowCheck: edits against the real core, including overlapping saves, typing during a
+  save, opening a deck, and a slow AI call that must not hold up other core calls.
+- PageEditCheck: a built Remarp HTML deck edited in place through the main window, saved into
+  the working copy and written back to the file (confirmed, cancelled, and against a file
+  changed elsewhere).
+- RehearsalCheck: presenting on one display is a rehearsal, with the audience slide in the
+  presenter window's preview.
+- CoreCheck: the core bridge and the deck store.
+- PresenterCheck: presenter mode in WebKit (stage mode, notes, step cue, pen). Set
+  `REMARP_EXTRA_DECK` to a real deck to run it on that deck too (PresenterDeck).
+- ThumbCheck: slide thumbnails.
+- ScreenshotCheck: screenshots of the main window in light and dark appearance under
+  `build/screenshots/`. It shows the window on screen for a few seconds.
+- StageKeysCheck: arrow keys in the main window step through the deck on the stage.
+- AuthCheck (`scripts/auth-check.sh`): the platform sign-in core check.
+- RemoteCheck: checking a deck URL before presenting it, against a site served on 127.0.0.1.
+- NotesEditCheck: editing speaker notes in the notes pane and the presenter window, saved into
+  the source or kept on this Mac.
 - RemoteProtocolCheck covers the phone remote's handshake, frames, tokens, address policy,
   commands, broadcast, reconnect, disconnect, and the close codes for an ended presentation and
   a remote turned off, on loopback.

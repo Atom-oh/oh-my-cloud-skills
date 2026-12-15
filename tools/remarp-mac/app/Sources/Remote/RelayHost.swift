@@ -34,7 +34,7 @@ import Foundation
         var retry: (Int) -> TimeInterval = { attempt in
             min(30, pow(2, Double(max(0, attempt - 1)))) * Double.random(in: 0.5...1)
         }
-        /// Consecutive failed logins (no `ready`) before the relay gives up and says so.
+        /// Retries after the first login, in a row without `ready`, before the relay gives up and says so.
         var maxAttempts = 10
         /// Seconds to wait for `ready` after the host op, and for `invited` after an invite.
         var answerTimeout: TimeInterval = 10

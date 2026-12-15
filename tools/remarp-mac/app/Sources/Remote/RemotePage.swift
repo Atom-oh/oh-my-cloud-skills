@@ -71,9 +71,9 @@ enum RemotePage {
   <span id="deck">연결 중…</span>
   <button id="timer" type="button" aria-label="경과 시간 00:00, 눌러서 일시정지">00:00</button>
 </header>
-<div id="banner" hidden></div>
+<div id="banner" role="alert" hidden></div>
 <main id="card">
-  <div class="top"><span id="pos">–</span><span id="cue"></span></div>
+  <div class="top" aria-live="polite"><span id="pos">–</span><span id="cue"></span></div>
   <h1 id="title"></h1>
   <section id="notes" class="empty" aria-label="발표자 노트">노트를 기다리는 중…</section>
   <section id="next" aria-label="다음 슬라이드">
@@ -81,7 +81,7 @@ enum RemotePage {
     <div><small>다음 슬라이드</small><span id="nextTitle">–</span></div>
   </section>
 </main>
-<p id="hint" hidden></p>
+<p id="hint" role="status" hidden></p>
 <footer>
   <div class="aux">
     <button type="button" data-c="first">처음부터</button>
