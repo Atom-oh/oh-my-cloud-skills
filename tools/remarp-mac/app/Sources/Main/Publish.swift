@@ -171,21 +171,22 @@ struct Publication: Codable {
         guard detail["slug"] as? String == target.slug,
               detail["customer"] == nil || detail["customer"] is NSNull || detail["customer"] is String,
               detail["customer"] as? String == target.customer, detail["takenDown"] as? Bool != true,
-              (detail["entry"] as? String ?? "index.html") == "index.html",
+              detail["entry"] == nil || detail["entry"] as? String == "index.html",
               let head = detail["headRev"] as? Int, head == (revision ?? 0) else {
             throw CoreError.failed("게시 대상이나 버전이 변경되었습니다. 목록을 새로고침하세요.")
         }
-        // A confirmed newer version supersedes the local hash, even for identical local files.
-        if state.pendingID == nil, head > state.revision {
+        // Only the next revision can be our pending commit. Replay it even after a local edit.
+        if head > 0, state.revision == head - 1, state.pendingID != nil, state.pendingFiles != nil {
+            do {
+                state = try await commit(path, state, stateFile)
+            } catch AccountError.server(409) {
+                // Another writer won. Require another confirmation, without replaying this conflict forever.
+                try JSONEncoder().encode(Publication(revision: head)).write(to: stateFile, options: .atomic)
+                throw AccountError.server(409)
+            }
+        } else if head != state.revision {
+            // The confirmed head supersedes both stale pending requests and cached hashes.
             state = Publication(revision: head)
-        }
-        // A lost response may have advanced the head. Replay the exact old request even
-        // after a local edit. Another writer's version will fail the old baseRev check.
-        if head == state.revision + 1, state.pendingID != nil, state.pendingFiles != nil {
-            state = try await commit(path, state, stateFile)
-        }
-        guard head == state.revision else {
-            throw CoreError.failed("서버에 다른 버전이 있습니다. 새 경로를 선택하세요.")
         }
         if state.publishedHash == digest { return }
         try await upload(files, path: path)

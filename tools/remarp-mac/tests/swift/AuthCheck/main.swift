@@ -365,6 +365,7 @@ func checkPublishing() async throws {
         case "/api/v1/decks/demo/uploads": return (200, Data(#"{"uploads":[]}"#.utf8))
         case "/api/v1/decks/demo/versions":
             let body = try JSONSerialization.jsonObject(with: request.httpBody!) as? [String: Any]
+            if body?["requestId"] as? String == "conflicting-request" { return (409, Data()) }
             check(body?["baseRev"] as? Int == publicHead, "update uses the confirmed remote base")
             return (201, try JSONSerialization.data(withJSONObject: ["rev": publicHead + 1, "vid": "v-demo"]))
         default: throw Unreachable()
@@ -382,6 +383,23 @@ func checkPublishing() async throws {
     try await publicPublisher.publish(files, title: "Demo", target: everyone, revision: 3, stateFile: publicState)
     check(publicNetwork.requests(to: "/api/v1/decks/demo/versions").count == 2,
           "confirmed newer version supersedes this Mac's cached hash")
+    let pending = Publication(revision: 2, pendingID: "conflicting-request", pendingHash: "old", pendingFiles: [])
+    for confirmed in [5, 1] {
+        publicHead = confirmed
+        try JSONEncoder().encode(pending).write(to: publicState)
+        try await publicPublisher.publish(files, title: "Demo", target: everyone, revision: confirmed, stateFile: publicState)
+        let saved = try JSONDecoder().decode(Publication.self, from: Data(contentsOf: publicState))
+        check(saved.revision == confirmed + 1 && saved.pendingID == nil, "unrelated pending base superseded")
+    }
+    publicHead = 3
+    try JSONEncoder().encode(pending).write(to: publicState)
+    do {
+        try await publicPublisher.publish(files, title: "Demo", target: everyone, revision: 3, stateFile: publicState)
+        check(false, "replay conflict requires reconfirmation")
+    } catch AccountError.server(409) {}
+    try await publicPublisher.publish(files, title: "Demo", target: everyone, revision: 3, stateFile: publicState)
+    let recovered = try JSONDecoder().decode(Publication.self, from: Data(contentsOf: publicState))
+    check(recovered.revision == 4, "reconfirmation after a competing commit can progress")
     let adminNetwork = FakeTransport(), adminWeb = FakeWeb()
     let admin = makeSession(adminNetwork, adminWeb, FakeKeychain())
     var added = false

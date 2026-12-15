@@ -167,7 +167,7 @@ import SwiftUI
             if let choice = try? selection.choice() {
                 Text(choice.revision == nil ? "새 게시" : "기존 덱 갱신").bold()
                 Text(choice.target.address(account.baseURL).absoluteString).textSelection(.enabled)
-            } else if !selection.slug.isEmpty && selection.directory?.canPublish == true {
+            } else if (selection.update != nil || !selection.slug.isEmpty) && selection.directory?.canPublish == true {
                 Text(validationMessage).foregroundStyle(.red)
             }
         }
