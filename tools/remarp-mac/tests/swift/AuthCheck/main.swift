@@ -1,6 +1,7 @@
 // Sign-in core (PKCE, authorize URL, callback, claims, base URL) and the account session (fakes only).
-// Run by scripts/auth-check.sh (no window, no network, no real Keychain).
+// Run by scripts/auth-check.sh with native UI fixtures, fake transport and fake Keychain.
 import AppKit
+import SwiftUI
 import AuthenticationServices
 import CryptoKit
 import PDFKit
@@ -173,8 +174,8 @@ let platformConfigJSON = Data(#"{"region":"ap-northeast-2","userPoolId":"p","cli
 let sessionBase = URL(string: "https://platform.example.com")!
 let sessionHost = "platform.example.com"
 
-func tokenResponse(name: String = "Owner", exp: TimeInterval, refresh: String? = nil) -> Data {
-    var object: [String: Any] = ["id_token": jwt(["sub": "u-1", "name": name, "email": "owner@example.com", "exp": exp]),
+func tokenResponse(name: String = "Owner", exp: TimeInterval, refresh: String? = nil, groups: [String] = []) -> Data {
+    var object: [String: Any] = ["id_token": jwt(["sub": "u-1", "name": name, "email": "owner@example.com", "exp": exp, "cognito:groups": groups]),
                                  "access_token": "access", "expires_in": 3600, "token_type": "Bearer"]
     if let refresh { object["refresh_token"] = refresh }
     return try! JSONSerialization.data(withJSONObject: object)
@@ -203,6 +204,119 @@ func waitUntil(_ condition: () -> Bool) async {
 }
 
 @MainActor
+func checkConfirmation(_ draft: Deck, targets: [PublishTarget]) throws {
+    func buttonRect(_ button: NSButton) -> NSRect {
+        // Button frames include exterior bezel/shadow insets. Compare the actual
+        // alignment rectangles in the window's common coordinate space.
+        let rect = button.alignmentRect(forFrame: button.frame)
+        return button.superview?.convert(rect, to: nil) ?? .zero
+    }
+    func actionAboveCancel(_ cancel: NSRect, _ action: NSRect) -> Bool {
+        !cancel.isEmpty && !action.isEmpty && action.minY >= cancel.maxY &&
+            action.minX < cancel.maxX && cancel.minX < action.maxX
+    }
+    func checkAddress(_ actions: PublishActions, _ expected: String) {
+        let field = actions.address
+        guard let cell = field.cell as? NSTextFieldCell, let font = field.font else {
+            check(false, "confirmation exposes address cell and font")
+            return
+        }
+        let drawing = cell.drawingRect(forBounds: field.bounds)
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byCharWrapping
+        let required = (expected as NSString).boundingRect(
+            with: NSSize(width: drawing.width, height: 10_000),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: font, .paragraphStyle: style]
+        )
+        check(field.stringValue == expected && drawing.height >= ceil(required.height)
+              && actions.bounds.contains(field.frame) && !field.frame.intersects(actions.publish.frame),
+              "full \(expected.count)-character address fits after wrapping (\(drawing.height) pt for \(ceil(required.height)) pt)")
+        check(cell.accessibilityLabel() == "최종 게시 주소" && cell.accessibilityValue() as? String == expected,
+              "AX address cell has label and complete \(expected.count)-character value")
+    }
+    let base = URL(string: "https://remarp.example.net")!
+    for original in targets {
+        for kind in ["remarp-html", "page", "html", "markdown"] {
+            var sample = draft
+            sample.kind = kind
+            sample.editable = kind != "remarp-html"
+            for mode in ["new", "update", "retry", "explicit"] {
+                let target: PublishTarget
+                if mode == "retry" || mode == "explicit" {
+                    let segment = String(repeating: mode == "retry" ? "n" : "w", count: 63)
+                    target = try PublishTarget(slug: segment, customer: original.customer.map { _ in segment })
+                } else {
+                    target = original
+                }
+                let address = target.address(base)
+                let deck = PublishDirectory.Deck(slug: target.slug, customer: target.customer, title: "Existing",
+                                                 headRev: 2, editable: true, takenDown: false)
+                let choice = PublishChoice(target: target, existing: mode == "new" ? nil : deck)
+                let alert = PublishConfirmation.confirmation(choice, address: address, draft: sample,
+                                                             count: 2, retry: mode == "retry")
+                guard let actions = alert.accessoryView as? PublishActions else {
+                    check(false, "confirmation contains explicit publish control")
+                    continue
+                }
+                let cancel = alert.buttons[0], publish = actions.publish
+                let exposesNotes = kind != "markdown"
+                check((alert.alertStyle == .critical) == exposesNotes &&
+                      alert.messageText.contains("발표자 노트") == exposesNotes &&
+                      alert.informativeText.hasPrefix("⚠️") == exposesNotes &&
+                      alert.informativeText.contains("원본 HTML 스크립트") == exposesNotes &&
+                      publish.title.contains("노트 노출") == exposesNotes,
+                      "warning follows source type \(kind) even for editable HTML")
+                let cancelRect = buttonRect(cancel)
+                let publishRect = buttonRect(publish)
+                check(actionAboveCancel(cancelRect, publishRect),
+                      "button order and alignment after layout: \(cancelRect), \(publishRect)")
+                check(alert.window.initialFirstResponder === cancel && publish.keyEquivalent.isEmpty,
+                      "cancel has initial focus after layout")
+                checkAddress(actions, address.absoluteString)
+                // Send real key events through the app's modal loop. Bound the test if
+                // a regression prevents Escape from dismissing an alert on the CI runner.
+                let exercise = Timer(timeInterval: 0.1, repeats: false) { _ in
+                    MainActor.assumeIsolated {
+                        checkAddress(actions, address.absoluteString)
+                        check(alert.window.initialFirstResponder === cancel && alert.window.firstResponder !== publish,
+                              "modal entry cannot focus publish")
+                        let first = buttonRect(cancel), second = buttonRect(publish)
+                        check(actionAboveCancel(first, second),
+                              "modal button order and alignment: \(first), \(second)")
+                        if mode == "explicit" {
+                            publish.performClick(nil)
+                            return
+                        }
+                        for (code, text) in [(49, " "), (36, "\r"), (53, "\u{1b}")] {
+                            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                                         timestamp: ProcessInfo.processInfo.systemUptime,
+                                                         windowNumber: alert.window.windowNumber, context: nil,
+                                                         characters: text, charactersIgnoringModifiers: text,
+                                                         isARepeat: false, keyCode: UInt16(code))!
+                            NSApp.postEvent(event, atStart: false)
+                        }
+                    }
+                }
+                let timeout = Timer(timeInterval: 2, repeats: false) { _ in
+                    MainActor.assumeIsolated { NSApp.abortModal() }
+                }
+                RunLoop.main.add(exercise, forMode: .modalPanel)
+                RunLoop.main.add(timeout, forMode: .modalPanel)
+                let response = PublishConfirmation.present(alert)
+                timeout.invalidate()
+                exercise.invalidate()
+                if mode == "explicit" {
+                    check(response == .alertSecondButtonReturn, "explicit button click confirms the simulated operation")
+                } else {
+                    check(response == .alertFirstButtonReturn, "Space and Return cannot publish, Escape cancels")
+                }
+            }
+        }
+    }
+}
+
+@MainActor
 func checkPublishing() async throws {
     let network = FakeTransport(), web = FakeWeb(), keychain = FakeKeychain()
     let session = makeSession(network, web, keychain)
@@ -216,13 +330,50 @@ func checkPublishing() async throws {
     try Data("Example".utf8).write(to: root.appendingPathComponent("index.html"))
     try Data("Private".utf8).write(to: folder.appendingPathComponent("data.json"))
     let files = try AudienceFile.snapshot(root)
+    try Data("Finder".utf8).write(to: root.appendingPathComponent("assets/.DS_Store"))
+    check(try AudienceFile.snapshot(root).map(\.path) == files.map(\.path), "Finder metadata excluded from manifest")
+    let hidden = root.appendingPathComponent("assets/.private")
+    try Data().write(to: hidden)
+    do {
+        _ = try AudienceFile.snapshot(root)
+        check(false, "hidden file refused")
+    } catch let error as CoreError {
+        check(error.localizedDescription.contains("숨김") && error.localizedDescription.contains("assets/.private"),
+              "hidden file refusal explains the cause and location")
+    }
+    try FileManager.default.removeItem(at: hidden)
     check(files.map(\.path) == ["assets/logo.svg", "index.html"], "only audience files are uploaded")
     let customer = try PublishTarget(slug: "demo", customer: "example")
     let everyone = try PublishTarget(slug: "demo", customer: nil)
+    let sampleDraft = try Deck(["id": "local", "generation": "one", "entry": root.appendingPathComponent("index.html").path,
+                                "title": "Demo", "editable": false] as [String: Any])
+    let confirmation = PublishConfirmation.confirmation(PublishChoice(target: everyone, existing: nil),
+                                                       address: everyone.address(sessionBase), draft: sampleDraft,
+                                                       count: files.count, retry: false)
+    let action = (confirmation.accessoryView as? PublishActions)?.publish
+    check(confirmation.messageText.contains("전체 공개") && action?.title.contains("전체 공개") == true
+          && action?.title.contains("노트 노출") == true && confirmation.alertStyle == .critical
+          && confirmation.informativeText.hasPrefix("⚠️") && confirmation.informativeText.contains("발표자 노트"),
+          "audience in title and action, embedded notes warning first")
+    try checkConfirmation(sampleDraft, targets: [everyone, customer])
+    for target in [everyone, customer] {
+        let message = PublishConfirmation.uncertainMessage(target, baseURL: sessionBase)
+        check(message.contains(target.scope) && message.contains(target.address(sessionBase).absoluteString),
+              "uncertain outcome identifies the exact audience and URL")
+    }
+    check(confirmation.buttons.first?.keyEquivalent == "\u{1b}" && action?.keyEquivalent == ""
+          && confirmation.window.defaultButtonCell !== action?.cell,
+          "Escape cancels and Return never defaults to publish")
     check(customer.address(sessionBase).absoluteString == "https://platform.example.com/example/demo/", "customer URL")
     check(everyone.address(sessionBase).absoluteString == "https://platform.example.com/demo/", "public URL")
     check((try? PublishTarget(slug: "../demo", customer: nil)) == nil, "unsafe target refused")
+    for reserved in ["login", "api", "admin", "assets", "common", "architecture-diagrams"] {
+        check((try? PublishTarget(slug: reserved, customer: nil)) == nil, "reserved target refused")
+    }
     check((try? Publisher(session, transport: network, current: { true })) == nil, "signed out cannot upload")
+    var canPublish = true, customerNames = [String]()
+    var customerStatus = 200
+    var uploadStatus = 200
     var head = 0, ids = [String](), created = false, expired = false
     network.handler = platform { request in
         func json(_ body: [String: Any]) throws -> (Int, Data) {
@@ -236,14 +387,28 @@ func checkPublishing() async throws {
         if path == "/oauth2/revoke" { return (200, Data()) }
         if path == "/blob" {
             check(request.value(forHTTPHeaderField: "X-Remarp-Token") == nil && request.httpBody == logo, "token-free logo PUT")
-            return (200, Data())
+            return (uploadStatus, Data())
         }
         check(request.value(forHTTPHeaderField: "X-Remarp-Token") != nil, "authenticated API")
         check(request.value(forHTTPHeaderField: "x-amz-content-sha256") == sha256Hex(request.httpBody ?? Data()), "payload hash")
         if expired { return (401, Data()) }
         let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         switch path {
-        case "/api/v1/customers": return try json(["customers": [["name": "example", "decks": 0]]])
+        case "/api/v1/workspace":
+            let rows: [[String: Any]] = [
+                ["slug": "demo", "customer": "example", "title": "Demo", "headRev": 3, "editable": true],
+                ["slug": "offline", "customer": "example", "title": "Archived talk", "headRev": 5, "editable": true, "takenDown": true],
+                ["slug": "reader", "customer": "example", "title": "Private", "headRev": 1, "editable": false],
+                ["slug": "next", "customer": "example", "title": "Next deck", "headRev": 1, "editable": true],
+                ["slug": "other", "customer": "second", "title": "Other", "headRev": 2, "editable": true],
+                ["slug": "locked", "title": "Read only", "headRev": 4, "editable": false],
+                ["slug": "unknown", "title": "Unknown", "headRev": 4],
+                ["slug": "hidden", "title": "Hidden", "headRev": 5, "editable": true, "takenDown": true]
+            ]
+            return try json(["canPublish": canPublish, "decks": rows])
+        case "/api/v1/customers":
+            if customerStatus != 200 { return (customerStatus, Data()) }
+            return try json(["customers": customerNames.map { ["name": $0] }])
         case "/api/v1/decks":
             check(body?["customer"] as? String == "example", "customer assigned on create")
             created = true
@@ -266,34 +431,263 @@ func checkPublishing() async throws {
     approve(web)
     try await session.signIn()
     let publisher = try Publisher(session, transport: network, current: { true })
-    check(try await publisher.customers() == ["example"], "customer selection")
+    var settings = config
+    settings.dashboardUrl = "https://dashboard.example.com"
+    check(settings.customerSettings?.absoluteString == "https://dashboard.example.com/#customers", "dashboard origin")
+    for invalid in ["http://dashboard.example.com", "https://user@example.com", "https://example.com/?x=1", "https://example.com/path"] {
+        settings.dashboardUrl = invalid
+        check(settings.customerSettings == nil, "unsafe dashboard rejected")
+    }
+    canPublish = false
+    var browser = PublishSelection()
+    browser.refresh(try await publisher.directory(), previous: nil)
+    browser.navigate(.everyone)
+    browser.slug = "fresh"
+    check((try? browser.choice()) == nil && network.requests(to: "/api/v1/customers").isEmpty, "no publisher access")
+    canPublish = true
+    browser.refresh(try await publisher.directory(), previous: nil)
+    check(browser.customers.isEmpty && browser.directory?.isAdmin == false, "empty non-admin listing")
+    customerNames = ["second", "example", "../invalid"]
+    let malformed = try await publisher.directory()
+    check(malformed.customers.isEmpty && malformed.customerFailure != nil, "malformed directory fails closed for customers")
+    customerNames = ["second", "example"]
+    let listing = try await publisher.directory()
+    for saved in [everyone, try PublishTarget(slug: "gone", customer: "example"), try PublishTarget(slug: "locked", customer: nil)] {
+        var restored = PublishSelection()
+        restored.refresh(listing, previous: saved)
+        check(restored.folder == .all && restored.selectionNotice != nil && (try? restored.choice()) == nil,
+              "unavailable saved target never becomes a new publication")
+    }
+    browser.refresh(listing, previous: nil)
+    check(try browser.choice().target == PublishTarget(slug: "fresh", customer: nil), "refresh preserves folder and new slug")
+    for deck in browser.decks {
+        browser.update = deck
+        check((try? browser.choice()) == nil, "locked or taken down deck refused")
+    }
+    browser.navigate(.all)
+    browser.query = "EXA"
+    check(browser.customers == ["example"] && (try? browser.choice()) == nil, "customer search and root cannot publish")
+    browser.navigate(.customer("example"))
+    check(browser.decks.map(\.slug) == ["demo", "offline", "reader", "next"], "exact folder only")
+    let table = PublishDeckTable()
+    let binding = Binding(get: { browser }, set: { browser = $0 })
+    let listWindow = NSWindow(contentViewController: table)
+    listWindow.setContentSize(NSSize(width: 540, height: 240))
+    table.display(binding)
+    listWindow.layoutIfNeeded()
+    for row in browser.decks.indices {
+        guard let cell = table.table.view(atColumn: 0, row: row, makeIfNecessary: true) as? PublishDeckCell else {
+            check(false, "publish table provides a native cell")
+            continue
+        }
+        cell.layoutSubtreeIfNeeded()
+        let rowRect = table.table.rect(ofRow: row)
+        for label in [cell.title, cell.slug, cell.status] {
+            let rect = label.convert(label.bounds, to: table.table)
+            check(rowRect.insetBy(dx: -1, dy: -1).contains(rect) && rect.width >= label.intrinsicContentSize.width,
+                  "row \(row) contains its complete title, slug and status")
+        }
+    }
+    func pressKey(_ code: UInt16, text: String? = nil, modifiers: NSEvent.ModifierFlags = []) {
+        let key = text ?? (code == 125 ? "\u{f701}" : "\u{f700}")
+        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
+                                     windowNumber: listWindow.windowNumber, context: nil, characters: key,
+                                     charactersIgnoringModifiers: key, isARepeat: false, keyCode: code)!
+        table.table.keyDown(with: event)
+    }
+    pressKey(125)
+    pressKey(125)
+    check(table.table.selectedRow == 3 && browser.update?.slug == "next", "down arrow skips suspended and read-only rows")
+    pressKey(126)
+    check(table.table.selectedRow == 0 && browser.update?.slug == "demo", "up arrow returns to editable deck")
+    pressKey(125, modifiers: .option)
+    check(table.table.selectedRow == 3 && browser.update?.slug == "next", "Option-Down jumps to the last editable deck")
+    pressKey(126, modifiers: .option)
+    pressKey(0, text: "a")
+    pressKey(35, text: "p")
+    check(table.table.selectedRow == 0 && browser.update?.slug == "demo", "type selection preserves the active deck on blocked matches")
+    for unavailable in [1, 2] {
+        check(!table.table.canChoose(unavailable) &&
+              table.tableView(table.table, typeSelectStringFor: nil, row: unavailable) == nil,
+              "blocked row excluded from mouse and type selection")
+        table.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        let rect = table.table.rect(ofRow: unavailable)
+        let point = table.table.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
+        let click = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [], timestamp: 0,
+                                       windowNumber: listWindow.windowNumber, context: nil,
+                                       eventNumber: 1, clickCount: 1, pressure: 1)!
+        table.table.mouseDown(with: click)
+        check(table.table.selectedRow == 0 && browser.update?.slug == "demo", "blocked click preserves the active deck")
+        table.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        check(try browser.choice().target == customer && table.table.selectedRow == 0,
+              "native table highlight and update target agree")
+        table.table.selectRowIndexes(IndexSet(integer: unavailable), byExtendingSelection: false)
+        check(table.table.selectedRowIndexes.isEmpty && browser.update == nil && (try? browser.choice()) == nil,
+              "native unavailable selection clears highlight and blocks the previous target")
+    }
+    browser.slug = "proposed"
+    table.table.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+    check(browser.slug.isEmpty && (try? browser.choice()) == nil, "inactive row cannot arm a typed new target")
+    table.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+    table.table.deselectAll(nil)
+    check(browser.update == nil && (try? browser.choice()) == nil, "native deselection disarms update")
+    // AppKit returns private NSTableRow proxies. Keep them opaque across the
+    // Objective-C AX boundary instead of forcing a Swift [NSAccessibilityRow] cast.
+    if let rows = table.table.value(forKey: "accessibilityRows") as? NSArray, rows.count == 4 {
+        for unavailable in [1, 2] {
+            table.table.setValue([rows[0]], forKey: "accessibilitySelectedRows")
+            check(try browser.choice().target == customer && table.table.selectedRow == 0,
+                  "AX selection sets the actual target")
+            table.table.setValue([rows[unavailable]], forKey: "accessibilitySelectedRows")
+            let selected = table.table.value(forKey: "accessibilitySelectedRows") as? NSArray
+            check(table.table.selectedRowIndexes.isEmpty && selected?.count == 0
+                  && browser.update == nil && (try? browser.choice()) == nil,
+                  "AX selection of unavailable row disarms publishing and clears AXSelectedRows")
+        }
+    } else {
+        check(false, "publish table exposes its accessibility rows")
+    }
+    listWindow.orderOut(nil)
+    browser.slug = "other"
     do {
-        try await publisher.publish(files, title: "Demo", target: customer, stateFile: state)
+        _ = try browser.choice()
+        check(false, "other customer slug cannot be created")
+    } catch let error as CoreError {
+        check(error.localizedDescription.contains("원래 폴더") && !error.localizedDescription.contains("second"),
+              "cross-folder conflict offers recovery without naming another customer")
+    }
+    browser.slug = "customer-only"
+    browser.navigate(.all)
+    browser.navigate(.everyone)
+    check(browser.slug.isEmpty && (try? browser.choice()) == nil, "customer slug never carries over to public")
+    browser.navigate(.customer("example"))
+    browser.update = browser.decks.first
+    browser.refresh(listing, previous: nil)
+    let choice = try browser.choice()
+    check(choice.target == customer && choice.revision == 3, "refresh retains immutable update")
+    let retryAlert = PublishConfirmation.confirmation(choice, address: customer.address(sessionBase),
+                                                     draft: sampleDraft, count: files.count, retry: true)
+    let retryAction = (retryAlert.accessoryView as? PublishActions)?.publish
+    check(retryAlert.messageText.contains("고객 전용") && retryAction?.title.contains("고객 전용 재시도") == true
+          && retryAction?.title.contains("노트 노출") == true
+          && retryAlert.informativeText.contains("이미 반영"), "retry confirms audience and previous commit status")
+    for code in [403, 500] {
+        customerStatus = code
+        let partial = try await publisher.directory()
+        if code == 403 {
+            check(partial.customerFailure?.contains("관리자") == true, "customer permission denial suggests asking an admin")
+        }
+        browser.refresh(partial, previous: nil)
+        if code == 403 {
+            do {
+                _ = try browser.choice()
+                check(false, "denied customer cannot be confirmed")
+            } catch let error as CoreError {
+                check(error.localizedDescription.contains("권한") && !error.localizedDescription.contains("새로고침"),
+                      "403 validation explains access instead of retrying the lookup")
+            }
+            table.display(binding)
+            table.table.selectRowIndexes(IndexSet(integer: 3), byExtendingSelection: false)
+            check(!table.table.isEnabled && table.table.selectedRow == 0 && browser.update?.slug == "demo"
+                  && browser.selectionNotice == nil && (try? browser.choice()) == nil,
+                  "403 keeps the remembered deck disabled and prevents changing targets")
+        }
+        check(partial.customerFailure != nil && browser.folder == .customer("example") && (try? browser.choice()) == nil,
+              "failed customer lookup preserves selection without making it public")
+        var explicit = PublishSelection()
+        explicit.refresh(partial, previous: nil)
+        explicit.navigate(.everyone)
+        explicit.slug = "fresh"
+        check(try explicit.choice().target.customer == nil, "explicit public choice still uses workspace permission")
+    }
+    customerStatus = 200
+    browser.refresh(try await publisher.directory(), previous: nil)
+    check(try browser.choice().target == customer, "retry restores the selected customer deck")
+    browser.navigate(.customer("second"))
+    check(browser.update == nil && (try? browser.choice()) == nil, "changing customer clears update")
+    browser.update = listing.decks.first
+    check((try? browser.choice()) == nil, "stale cross-customer selection refused")
+    customerNames = ["example"]
+    browser.refresh(try await publisher.directory(), previous: nil)
+    check(browser.folder == .all && browser.query == "EXA", "removed customer returns to root with search intact")
+    check(network.requests(to: "/api/v1/decks").isEmpty, "browsing makes no writes")
+    do {
+        try await publisher.publish(files, title: "Demo", target: customer, revision: 0, stateFile: state)
+        check(false, "missing update refused")
+    } catch AccountError.server(404) {}
+    check(!publisher.outcomeUnknown, "missing target is a definite failure")
+    check(network.requests(to: "/api/v1/decks").isEmpty, "missing update never falls back to create")
+    let preference = folder.appendingPathComponent("target.json")
+    try JSONEncoder().encode(everyone).write(to: preference)
+    let deleted = FakeTransport()
+    let creator = try Publisher(session, transport: deleted, current: { true })
+    for code in [400, 404] {
+        deleted.handler = { _ in (code, Data()) }
+        do {
+            try await creator.publish(files, title: "Demo", target: customer, revision: nil,
+                                      stateFile: state, preference: preference)
+            check(false, "deleted customer stops creation")
+        } catch let error as CoreError {
+            check(error.localizedDescription.contains("고객 폴더"), "new deck failure identifies customer folder")
+        }
+        check(try JSONDecoder().decode(PublishTarget.self, from: Data(contentsOf: preference)) == everyone,
+              "failed create leaves previous target intact")
+    }
+    let rejectedTargets: [(String, String)] = [
+        (#"{"slug":"demo","customer":"example","headRev":0,"takenDown":true}"#, "중단"),
+        (#"{"slug":"demo","customer":"another","headRev":0}"#, "공개 범위"),
+        (#"{"slug":"demo","customer":"example","headRev":2}"#, "버전")
+    ]
+    for (response, reason) in rejectedTargets {
+        deleted.handler = { _ in (200, Data(response.utf8)) }
+        do {
+            try await creator.publish(files, title: "Demo", target: customer, revision: 0, stateFile: state)
+            check(false, "changed target stops update")
+        } catch let error as CoreError {
+            check(error.localizedDescription.contains(reason) && !error.localizedDescription.contains("another"),
+                  "changed target identifies the cause without exposing another customer")
+        }
+    }
+    uploadStatus = 403
+    do {
+        try await publisher.publish(files, title: "Demo", target: customer, revision: nil, stateFile: state, preference: preference)
+        check(false, "upload rejection stops publishing")
+    } catch let error as CoreError {
+        check(error.localizedDescription.contains("업로드") && ids.isEmpty, "storage 403 is a retryable upload error")
+    }
+    uploadStatus = 200
+    do {
+        try await publisher.publish(files, title: "Demo", target: customer, revision: 0, stateFile: state, preference: preference)
         check(false, "lost response reported")
     } catch is Unreachable {}
+    check(publisher.outcomeUnknown, "lost commit response requires same-target retry")
+    check(try JSONDecoder().decode(PublishTarget.self, from: Data(contentsOf: preference)) == customer,
+          "created target retained for commit retry")
     do {
-        try await publisher.publish(files, title: "Demo", target: customer, stateFile: state)
+        try await publisher.publish(files, title: "Demo", target: customer, revision: head, stateFile: state)
         check(false, "routing failure reported")
     } catch AccountError.server(500) {}
-    try await publisher.publish(files, title: "Demo", target: customer, stateFile: state)
+    check(publisher.outcomeUnknown, "failed replay leaves the result unconfirmed")
+    try await publisher.publish(files, title: "Demo", target: customer, revision: head, stateFile: state)
+    check(!publisher.outcomeUnknown && publisher.confirmedPriorRevision == 1, "successful replay confirms an existing revision")
     let commits = network.requests(to: "/api/v1/decks/demo/versions")
     check(ids.count == 3 && Set(ids).count == 1 && UUID(uuidString: ids[0]) != nil &&
           Set(commits.compactMap(\.httpBody)).count == 1, "lost response and 500 retry identical request bytes")
     try Data("Changed".utf8).write(to: root.appendingPathComponent("index.html"))
     let updated = try AudienceFile.snapshot(root)
     do {
-        try await publisher.publish(updated, title: "Demo", target: customer, stateFile: state)
+        try await publisher.publish(updated, title: "Demo", target: customer, revision: head, stateFile: state)
         check(false, "second lost response reported")
     } catch is Unreachable {}
     try Data("Edited again".utf8).write(to: root.appendingPathComponent("index.html"))
     let latest = try AudienceFile.snapshot(root)
     let reopenedPublisher = try Publisher(session, transport: network, current: { true })
-    try await reopenedPublisher.publish(latest, title: "Demo", target: customer, stateFile: state)
+    try await reopenedPublisher.publish(latest, title: "Demo", target: customer, revision: head, stateFile: state)
     let retried = network.requests(to: "/api/v1/decks/demo/versions")
     check(ids.count == 6 && ids[3] == ids[4] && retried[3].httpBody == retried[4].httpBody &&
           ids[4] != ids[5] && head == 3, "edit after response loss replays saved request before committing a new UUID and base")
     do {
-        try await publisher.publish(files, title: "Demo", target: everyone, stateFile: state)
+        try await publisher.publish(files, title: "Demo", target: everyone, revision: head, stateFile: state)
         check(false, "customer cannot become public")
     } catch is CoreError {}
     check(ids.count == 6, "no commit after mismatch")
@@ -306,29 +700,99 @@ func checkPublishing() async throws {
             let detail: [String: Any] = ["slug": "demo", "headRev": publicHead, "customer": NSNull()]
             return (200, try JSONSerialization.data(withJSONObject: detail))
         case "/api/v1/decks/demo/uploads": return (200, Data(#"{"uploads":[]}"#.utf8))
-        case "/api/v1/decks/demo/versions": return (201, Data(#"{"rev":1,"vid":"v1-demo"}"#.utf8))
+        case "/api/v1/decks/demo/versions":
+            let body = try JSONSerialization.jsonObject(with: request.httpBody!) as? [String: Any]
+            if body?["requestId"] as? String == "conflicting-request" { return (409, Data()) }
+            check(body?["baseRev"] as? Int == publicHead, "update uses the confirmed remote base")
+            return (201, try JSONSerialization.data(withJSONObject: ["rev": publicHead + 1, "vid": "v-demo"]))
         default: throw Unreachable()
         }
     }
     let publicPublisher = try Publisher(session, transport: publicNetwork, current: { true })
-    try await publicPublisher.publish(files, title: "Demo", target: everyone, stateFile: publicState)
+    try await publicPublisher.publish(files, title: "Demo", target: everyone, revision: 0, stateFile: publicState)
     publicHead = 2
     do {
-        try await publicPublisher.publish(updated, title: "Demo", target: everyone, stateFile: publicState)
+        try await publicPublisher.publish(updated, title: "Demo", target: everyone, revision: 1, stateFile: publicState)
         check(false, "another writer advanced the head")
     } catch is CoreError {}
     check(publicNetwork.requests(to: "/api/v1/decks/demo/versions").count == 1, "public upload and stale revision refusal")
+    publicHead = 3
+    try await publicPublisher.publish(files, title: "Demo", target: everyone, revision: 3, stateFile: publicState)
+    check(publicNetwork.requests(to: "/api/v1/decks/demo/versions").count == 2,
+          "confirmed newer version supersedes this Mac's cached hash")
+    let pending = Publication(revision: 2, pendingID: "conflicting-request", pendingHash: "old", pendingFiles: [])
+    for confirmed in [5, 1] {
+        publicHead = confirmed
+        try JSONEncoder().encode(pending).write(to: publicState)
+        try await publicPublisher.publish(files, title: "Demo", target: everyone, revision: confirmed, stateFile: publicState)
+        let saved = try JSONDecoder().decode(Publication.self, from: Data(contentsOf: publicState))
+        check(saved.revision == confirmed + 1 && saved.pendingID == nil, "unrelated pending base superseded")
+    }
+    publicHead = 3
+    try JSONEncoder().encode(pending).write(to: publicState)
+    do {
+        try await publicPublisher.publish(files, title: "Demo", target: everyone, revision: 3, stateFile: publicState)
+        check(false, "replay conflict requires reconfirmation")
+    } catch AccountError.server(409) {}
+    try await publicPublisher.publish(files, title: "Demo", target: everyone, revision: 3, stateFile: publicState)
+    let recovered = try JSONDecoder().decode(Publication.self, from: Data(contentsOf: publicState))
+    check(recovered.revision == 4, "reconfirmation after a competing commit can progress")
+    publicNetwork.holdWhen = { $0.url?.path == "/api/v1/decks/demo/versions" }
+    for cancel in [true, false] {
+        publicNetwork.pending = nil
+        var currentDraft = true
+        let inFlight = try Publisher(session, transport: publicNetwork, current: { currentDraft })
+        let pendingState = folder.appendingPathComponent(UUID().uuidString)
+        let commitTask = Task {
+            try await inFlight.publish(files, title: "Demo", target: everyone, revision: publicHead, stateFile: pendingState)
+        }
+        await waitUntil { publicNetwork.pending != nil }
+        if cancel { commitTask.cancel() } else { currentDraft = false }
+        publicNetwork.pending?.resume()
+        do {
+            try await commitTask.value
+            check(false, "interrupted commit remains unconfirmed")
+        } catch {
+            check(inFlight.outcomeUnknown && FileManager.default.fileExists(atPath: pendingState.path),
+                  "cancellation or draft change during commit keeps retry state and uncertainty")
+        }
+    }
+    let adminNetwork = FakeTransport(), adminWeb = FakeWeb()
+    let admin = makeSession(adminNetwork, adminWeb, FakeKeychain())
+    var added = false
+    adminNetwork.handler = platform { request in
+        switch request.url?.path {
+        case "/oauth2/token": return (200, tokenResponse(exp: Date().timeIntervalSince1970 + 900, refresh: "fake", groups: ["admins"]))
+        case "/api/v1/workspace": return (200, Data(#"{"canPublish":true,"decks":[]}"#.utf8))
+        case "/api/v1/customers":
+            return (200, Data((added ? #"{"customers":[{"name":"new-client"}]}"# : #"{"customers":[]}"#).utf8))
+        default: throw Unreachable()
+        }
+    }
+    approve(adminWeb)
+    try await admin.signIn()
+    let manager = try Publisher(admin, transport: adminNetwork, current: { true })
+    var empty = PublishSelection()
+    empty.refresh(try await manager.directory(), previous: nil)
+    check(empty.directory?.isAdmin == true && empty.customers.isEmpty, "admin can manage an empty directory")
+    empty.slug = "draft-name"
+    added = true
+    empty.refresh(try await manager.directory(), previous: nil)
+    check(empty.customers == ["new-client"] && empty.slug == "draft-name", "return from management preserves draft")
     var valid = true
     let interrupted = try Publisher(session, transport: network, current: { valid })
     network.holdWhen = { $0.url?.path == "/blob" }
-    let task = Task { try await interrupted.publish(files, title: "Demo", target: customer, stateFile: state) }
+    let task = Task { try await interrupted.publish(files, title: "Demo", target: customer, revision: head, stateFile: state) }
     await waitUntil { network.pending != nil }
     valid = false
     network.pending?.resume()
-    do { try await task.value; check(false, "stale upload stopped") } catch AccountError.notSignedIn {}
+    do { try await task.value; check(false, "stale upload stopped") }
+    catch let error as CoreError {
+        check(error.localizedDescription.contains("초안") && !interrupted.outcomeUnknown, "changed draft has a distinct error")
+    }
     check(ids.count == 6, "changed draft during upload prevents a commit")
     network.pending = nil
-    let leaving = Task { try await publisher.publish(files, title: "Demo", target: customer, stateFile: state) }
+    let leaving = Task { try await publisher.publish(files, title: "Demo", target: customer, revision: head, stateFile: state) }
     await waitUntil { network.pending != nil }
     await session.signOut()
     network.pending?.resume()
@@ -338,7 +802,7 @@ func checkPublishing() async throws {
     network.holdWhen = nil
     expired = true
     do {
-        try await refreshed.publish(files, title: "Demo", target: customer, stateFile: state)
+        try await refreshed.publish(files, title: "Demo", target: customer, revision: head, stateFile: state)
         check(false, "rejected refresh stopped publishing")
     } catch AccountError.notSignedIn {}
     check(ids.count == 6 && FileManager.default.fileExists(atPath: state.path), "logout and expiry preserve state without another commit")

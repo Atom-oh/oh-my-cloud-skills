@@ -6,11 +6,16 @@ Accepted (2026-09-13), per the repository owner's request. Supersedes ADR-018's
 public/README/CHANGELOG language exclusions and the conflicting historical review
 rules identified below; preserves their dated rationale.
 
+**Superseded scope (2026-12-15):** [ADR-031](ADR-031-single-claude-ci-review.md)
+replaces the review-coverage clause (and ADR-026's amendment of it): required coverage
+is every listed patch of the latest HEAD, read by the one CI review. The other review,
+ownership, safety and language decisions below remain in force.
+
 The public guide site's English-only scope is superseded by
 [ADR-023](ADR-023-bilingual-public-guides.md). The "complete configured review
 coverage" requirement in Decision (unconditional coverage as a merge blocker,
 independent of the chair's verdict) is superseded by
-[ADR-026](ADR-026-chair-decides-on-degraded-coverage.md): the chair now decides,
+[ADR-026](ADR-026-chair-decides-on-degraded-coverage.md): the chair then decided,
 informed of coverage gaps beforehand. All other review, ownership, safety and
 language decisions below remain in force.
 
@@ -66,6 +71,7 @@ roster, required tests and security/acceptance thresholds.
 - [Semantic review gate](../../plugins/co-agent/skills/pr-autofix/scripts/review_gate.py),
   [CI review workflow](../../.github/workflows/pr-review.yml),
   [Codex validation workflow](../../.github/workflows/codex-validation.yml)
-- [PR panel defaults](../../scripts/pr-review/pr-review.defaults.json),
+- [Former PR panel defaults](https://github.com/Atom-oh/oh-my-cloud-skills/blob/e129063fe5ba3fc720c9aafaa1ab368d58a91995/scripts/pr-review/pr-review.defaults.json)
+  (removed by ADR-031),
   [co-agent defaults](../../plugins/co-agent/skills/co-agent/co-agent.defaults.json)
 - [Project-init upstream boundary](../reference/project-init-upstream-sync.md)

@@ -556,13 +556,12 @@ PATTERNS=("${HIGH_CONFIDENCE_PATTERNS[@]}" "${PROJECT_KEY_PATTERNS[@]}" "${GENER
 # no legitimate reason to contain anyway) are skipped for them.
 SKIP_FILES=('.claude/hooks/secret-scan.sh')
 
-# tests/pr-review/{test-lib,test-synthesize}.sh deliberately embed fake-credential
+# tests/pr-review/test-lib.sh deliberately embeds fake-credential
 # literals (AKIA.../sk-proj-.../ghp_...) as scrub_secrets() fixtures. A full-file skip
-# (an earlier version of this list) would make those files a permanent secret-scanning
-# blind spot — a REAL credential pasted into one later would never be caught. Instead,
-# strip only these exact known-fake literal strings before scanning those files, so
-# anything else in them still goes through the normal patterns below. One shared list —
-# both files draw from the same small fake-credential vocabulary.
+# (an earlier version of this list) would make it a permanent secret-scanning blind
+# spot — a REAL credential pasted into it later would never be caught. Instead, strip
+# only these exact known-fake literal strings before scanning it, so anything else in
+# it still goes through the normal patterns below.
 PR_REVIEW_TEST_FIXTURE_LITERALS=(
     'AKIAABCDEFGHIJKLMNOP'
     'ASIAABCDEFGHIJKLMNOP'
@@ -605,8 +604,7 @@ scan_content() {
         # scrub_secrets() fixture files — strip only the known-fake literal
         # values (see PR_REVIEW_TEST_FIXTURE_LITERALS above), then fall
         # through to the normal full-PATTERNS scan below on what's left.
-        tests/pr-review/test-lib.sh|*/tests/pr-review/test-lib.sh| \
-        tests/pr-review/test-synthesize.sh|*/tests/pr-review/test-synthesize.sh)
+        tests/pr-review/test-lib.sh|*/tests/pr-review/test-lib.sh)
             content="$(strip_pr_review_test_fixtures "$content")"
             ;;
     esac

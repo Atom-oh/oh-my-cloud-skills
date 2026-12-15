@@ -1,0 +1,212 @@
+import AppKit
+import SwiftUI
+
+@MainActor struct PublishBrowser: View {
+    let publisher: Publisher
+    let account: AccountSession
+    let previous: PublishTarget?
+    let finish: (PublishChoice?) -> Void
+
+    @State private var selection = PublishSelection()
+    @State private var request = 0
+    @State private var loading = true
+    @State private var failure: String?
+    @State private var returning = false
+    @State private var settingsError = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("게시 대상").font(.title2.bold())
+                Spacer()
+                if selection.directory?.isAdmin == true && failure == nil {
+                    Button("고객 설정 및 추가…", action: settings)
+                        .disabled(loading)
+                }
+                Button("새로고침", action: reload).disabled(loading)
+            }
+            if settingsError {
+                notice("브라우저를 열 수 없습니다. 고객 설정을 다시 시도하세요.")
+            } else if returning {
+                notice("웹에서 로그인 후 고객 관리 탭을 여세요. 돌아와 목록이 그대로면 새로고침하세요.")
+            }
+            if loading {
+                ProgressView("게시 대상 불러오는 중…").frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let failure {
+                VStack {
+                    notice(failure)
+                    Button("다시 시도", action: reload)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let directory = selection.directory {
+                if selection.folder == .all, let message = selection.selectionNotice { notice(message) }
+                if selection.folder == .all, let message = directory.customerFailure { notice(message) }
+                if !directory.canPublish {
+                    notice("게시 권한이 없습니다. 관리자에게 권한을 요청하세요.")
+                }
+                if selection.folder == .all {
+                    folders(directory)
+                } else {
+                    contents
+                }
+            }
+            Spacer(minLength: 0)
+            Divider()
+            HStack {
+                Spacer()
+                Button("취소") { finish(nil) }.keyboardShortcut(.cancelAction)
+                Button("게시 내용 확인") {
+                    if let choice = try? selection.choice() { finish(choice) }
+                }
+                .disabled(loading || failure != nil || (try? selection.choice()) == nil)
+            }
+        }
+        .padding(20)
+        .frame(width: 600, height: 520)
+        .task(id: request) {
+            do {
+                let listing = try await publisher.directory()
+                try Task.checkCancellation()
+                selection.refresh(listing, previous: previous)
+                loading = false
+            } catch {
+                guard !Task.isCancelled else { return }
+                failure = (error as? CoreError)?.localizedDescription ?? (error as? AccountError == .server(403)
+                    ? "게시 대상 목록을 볼 권한이 없습니다. 관리자에게 권한을 요청하세요." : "게시 대상 목록을 불러오지 못했습니다. " + AccountMenu.failureMessage(error))
+                loading = false
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if returning { reload() }
+        }
+    }
+
+    private func notice(_ message: String) -> some View {
+        Label(message, systemImage: "info.circle")
+            .foregroundStyle(.primary)
+            .fixedSize(horizontal: false, vertical: true)
+            .task(id: message) {
+                guard let window = NSApp.keyWindow else { return }
+                NSAccessibility.post(element: window, notification: .announcementRequested,
+                                     userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+            }
+    }
+
+    private func reload() {
+        returning = false
+        settingsError = false
+        loading = true
+        failure = nil
+        request += 1
+    }
+
+    private func settings() {
+        let url = account.customerSettings ?? account.baseURL.appendingPathComponent("login", isDirectory: true)
+        returning = NSWorkspace.shared.open(url)
+        settingsError = !returning
+    }
+
+    private func folders(_ directory: PublishDirectory) -> some View {
+        VStack(alignment: .leading) {
+            HStack {
+                Text(PublishFolder.all.name).bold().accessibilityAddTraits(.isHeader)
+                Spacer()
+                TextField("고객 검색", text: $selection.query)
+                    .accessibilityLabel("고객 검색")
+                    .disabled(directory.customers.isEmpty)
+                    .frame(width: 220)
+            }
+            List {
+                folder(.everyone, icon: "globe")
+                Text("고객 전용")
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                    .accessibilityAddTraits(.isHeader)
+                Group {
+                    if directory.customerFailure != nil {
+                        Text("고객 폴더를 선택할 수 없습니다.")
+                    } else if directory.customers.isEmpty {
+                        Text(directory.isAdmin ? "등록된 고객이 없습니다. 고객 설정에서 추가하세요."
+                            : directory.canPublish ? "등록된 고객이 없습니다." : "고객 목록을 볼 권한이 없습니다.")
+                    } else if selection.customers.isEmpty {
+                        Text("검색 결과가 없습니다.")
+                    }
+                    ForEach(selection.customers, id: \.self) { name in
+                        folder(.customer(name), icon: "folder.fill")
+                    }
+                }
+            }
+        }
+    }
+
+    private func folder(_ folder: PublishFolder, icon: String) -> some View {
+        Button {
+            selection.navigate(folder)
+        } label: {
+            HStack {
+                Label(folder.name, systemImage: icon)
+                Spacer()
+                Image(systemName: "chevron.right").foregroundStyle(.secondary)
+            }.contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+
+    private var contents: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Button { selection.navigate(.all) } label: {
+                    Label(PublishFolder.all.name, systemImage: "chevron.left")
+                }
+                Text(selection.folder == .everyone ? "/ " + selection.folder.name : "/ 고객 전용 / " + selection.folder.name).bold()
+            }
+            HStack {
+                Text("새 게시").font(.headline).accessibilityAddTraits(.isHeader)
+                TextField("새 덱 경로 (예: demo-deck)", text: $selection.slug)
+                    .accessibilityLabel("새 덱 경로")
+                    .onChange(of: selection.slug) { value in
+                        if !value.isEmpty { selection.selectionNotice = nil }
+                    }
+                    .disabled(selection.update != nil || !selection.canChooseDeck)
+                if selection.update != nil && selection.canChooseDeck {
+                    Button("기존 덱 선택 해제") { selection.selectRow(nil) }
+                }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                if customerUnavailable, let reason = selection.directory?.customerFailure {
+                    notice(reason)
+                } else if let reason = selection.selectionNotice {
+                    notice(reason)
+                } else if !selection.slug.isEmpty && selection.canChooseDeck && (try? selection.choice()) == nil {
+                    notice("경로 오류 · " + validationMessage)
+                }
+            }
+            .frame(minHeight: 36, alignment: .topLeading)
+            Text("기존 덱 갱신").font(.headline).accessibilityAddTraits(.isHeader)
+            if selection.decks.isEmpty {
+                Text("이 폴더에 표시할 덱이 없습니다.").frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                PublishDeckList(selection: $selection).frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                if let choice = try? selection.choice() {
+                    Text(choice.target.scope + (choice.revision == nil ? " · 새 게시" : " · 기존 덱 갱신")).bold()
+                    Text(choice.target.address(account.baseURL).absoluteString).textSelection(.enabled)
+                } else if customerUnavailable, let saved = selection.update {
+                    Text("고객 전용 · \(selection.folder.name) · 이전 선택 유지 중").bold()
+                    Text("\(saved.title) · \(saved.slug) · 게시할 수 없습니다.").lineLimit(1)
+                } else if selection.update != nil && selection.canChooseDeck {
+                    notice(validationMessage)
+                }
+            }
+            .frame(minHeight: 42, alignment: .topLeading)
+        }
+    }
+
+    private var customerUnavailable: Bool {
+        selection.folder != .everyone && selection.directory?.customerFailure != nil
+    }
+
+    private var validationMessage: String {
+        do { _ = try selection.choice(); return "" }
+        catch { return error.localizedDescription }
+    }
+}

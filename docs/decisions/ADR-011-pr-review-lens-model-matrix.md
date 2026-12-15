@@ -6,12 +6,17 @@ Accepted (2026-07-05); partially superseded by ADR-013 (Kiro tool grant), ADR-01
 (matrix/timeout design), and [ADR-021](ADR-021-english-docs-current-review-authority.md)
 (current review acceptance).
 
-**Current scope (2026-09-13):** deterministic prechecks and trusted-base review remain.
-The 16-cell matrix, `fs_read` grant, timeout values and coverage rules below describe
-the 2026-07-05 implementation. Current CI uses one full-scope prompt, the configured
-roster, semantic Critical/Major validation and complete configured coverage; separate
-Codex CI checks the PR HEAD. The appendix is dated review evidence, not instructions
-to restore old behavior or an exception to current security gates.
+**Superseded scope (2026-12-15):** [ADR-031](ADR-031-single-claude-ci-review.md) retires
+the CI review panel. The L1 deterministic precheck remains; the matrix, roster and
+coverage rules below are historical.
+
+**Scope as of 2026-09-13 (CI parts superseded by ADR-031):** deterministic prechecks and
+trusted-base review remain. The 16-cell matrix, `fs_read` grant, timeout values and
+coverage rules below describe the 2026-07-05 implementation. Current CI uses one
+full-scope prompt, the configured roster, semantic Critical/Major validation and
+complete configured coverage; separate Codex CI checks the PR HEAD. The appendix is
+dated review evidence, not instructions to restore old behavior or an exception to
+current security gates.
 
 ## Context
 

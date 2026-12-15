@@ -12,10 +12,9 @@ review runs. Older detail is in
   reject a legitimate head-generator/output update. Freshness runs with the head
   implementation in isolated CI; privileged L1 only validates PR data (PR #183).
 - A PASS token cannot excuse an active Major/Critical finding. Check the semantic
-  gate and CLI completion (PR #180). When your stdin includes a coverage-status
-  block listing a reviewer/input gap, PASS additionally requires stating why the
-  available evidence was enough despite that gap (ADR-026, PR #243) — never PASS
-  on missing coverage by default or by omission.
+  gate and CLI completion (PR #180). Missing coverage is never a PASS: the CI
+  review now makes it ERROR mechanically (ADR-031; the former chair rule was
+  ADR-026, PR #243).
 - A state transition must follow a verified side effect. Persist every resume
   handle; do not overwrite evidence before comparing it or advance after failed
   commit/push. Scanner diagnostics must not echo the matched secret (PR #158–159).

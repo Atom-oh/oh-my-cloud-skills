@@ -59,7 +59,8 @@ doc-sites/.docusaurus/
 # co-agent panel-readiness summary (written by /co-agent:setup — machine-local)
 .claude/co-agent-panel.local.json
 
-# pr-review lens×model matrix membership override (enabled/model per cell)
+# Former CI panel override, read by the removed panel_config.py (ADR-031); still ignored
+# so a leftover local copy is never committed.
 .claude/pr-review.local.json
 
 # kiro plugin personal settings (model/effort/toggle overrides)

@@ -2,10 +2,12 @@
 
 ## Status
 
-Accepted (2026-09-25), per the repository owner's request. Reverses ADR-021's
-"complete configured review coverage" requirement and the `coverage_error()` gate
-it introduced; restores and extends ADR-016's "stop overriding the model's verdict"
-principle to every coverage-degradation signal, not only `coverage-severe.flag`.
+Superseded by [ADR-031](ADR-031-single-claude-ci-review.md) (2026-12-15): CI no longer
+has a panel or chair, and missing coverage is ERROR. Originally accepted (2026-09-25),
+per the repository owner's request. Reversed ADR-021's "complete configured review
+coverage" requirement and the `coverage_error()` gate it introduced; restored and
+extended ADR-016's "stop overriding the model's verdict" principle to every
+coverage-degradation signal, not only `coverage-severe.flag`.
 
 ## Context
 

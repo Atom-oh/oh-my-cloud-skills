@@ -80,6 +80,7 @@ final class AccountSession {
     private let web: WebAuthenticator
     private let keychain: KeychainStoring
     private var config: PlatformConfig?
+    var customerSettings: URL? { config?.customerSettings }
     private var currentIdToken: String?
     private var currentClaims: IdClaims?
     private var refreshTask: Task<String, Error>?

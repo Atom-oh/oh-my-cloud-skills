@@ -18,13 +18,24 @@ MARKER = "<!-- oh-my-cloud-skills-pr-review -->"
 FOOTER = f"_Triggered by commit `{HEAD}` · workflow: `.github/workflows/pr-review.yml`_"
 
 
-def read(patch, offset, limit, tool_id=None):
-    """An assistant message carrying one Read call of a review patch, as the execution file records it."""
+def read(patch, offset, limit, tool_id=None, outcome="ok"):
+    """One Read call of a review patch and its result, as the execution file records them.
+
+    A successful tool_result carries no is_error field (observed in a real execution file);
+    outcome "error" marks it is_error, and "none" records the request with no result at all.
+    """
+    tool_id = tool_id or f"r{offset}{patch}"
     arguments = {"file_path": f"/runner/work/repo/.pr-review/{patch}"}
     if offset is not None:
         arguments.update(offset=offset, limit=limit)
-    return {"type": "assistant", "message": {"content": [
-        {"type": "tool_use", "id": tool_id or f"r{offset}{patch}", "name": "Read", "input": arguments}]}}
+    messages = [{"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "id": tool_id, "name": "Read", "input": arguments}]}}]
+    if outcome != "none":
+        result = {"type": "tool_result", "tool_use_id": tool_id, "content": "patch text"}
+        if outcome == "error":
+            result["is_error"] = True
+        messages.append({"type": "user", "message": {"content": [result]}})
+    return messages
 
 
 def chunk(path, body="@@ -0,0 +1 @@\n+x\n"):
@@ -85,10 +96,11 @@ class RenderReviewTests(unittest.TestCase):
         self.index.write_text(json.dumps({"head_sha": HEAD, "generated": ["packages/a"], "filtered": [],
                                           "files": [{"path": "a.py", "patch": "patches/0000.diff", "lines": 10},
                                                     {"path": "b.py", "patch": "patches/0001.diff", "lines": 4500}]}))
-        self.reads = [read("patches/0000.diff", 1, 2000), read("patches/0001.diff", 1, 2000),
-                      read("patches/0001.diff", 2001, 2000), read("patches/0001.diff", 4001, 2000)]
+        self.reads = (read("patches/0000.diff", 1, 2000) + read("patches/0001.diff", 1, 2000)
+                      + read("patches/0001.diff", 2001, 2000) + read("patches/0001.diff", 4001, 2000))
 
-    def render(self, structured=None, l1_failed=False, outcome="success", l1_started=True, reads=None, **extra_env):
+    def render(self, structured=None, l1_failed=False, outcome="success", l1_started=True, reads=None,
+               result_message=None, **extra_env):
         output = self.tmp / "github-output"
         output.write_text("")
         env = dict(os.environ, CLAUDE_OUTCOME=outcome, REVIEW_HEAD=HEAD, GITHUB_OUTPUT=str(output), **extra_env)
@@ -98,7 +110,8 @@ class RenderReviewTests(unittest.TestCase):
             execution = self.tmp / "execution.json"
             execution.write_text(structured if isinstance(structured, str) else json.dumps(
                 [{"type": "system", "subtype": "init"}] + (self.reads if reads is None else reads)
-                + [{"type": "result", "subtype": "success", "structured_output": structured}]))
+                + [dict({"type": "result", "subtype": "success", "is_error": False,
+                         "structured_output": structured}, **(result_message or {}))]))
             args += ["--execution-file", str(execution)]
         if l1_failed:
             (self.tmp / "l1.txt").write_text("manifest version mismatch\n")
@@ -146,17 +159,40 @@ class RenderReviewTests(unittest.TestCase):
                 self.assert_contract(body, "ERROR")
 
     def test_coverage_is_checked_against_the_actual_reads_not_the_models_count(self):
-        partial = self.reads[:3]
-        failed = self.reads[:3] + [read("patches/0001.diff", 4001, 2000, tool_id="t9"),
-                                   {"type": "user", "message": {"content": [
-                                       {"type": "tool_result", "tool_use_id": "t9", "is_error": True}]}}]
-        unbounded = [read("patches/0000.diff", None, None), read("patches/0001.diff", None, None)]
+        partial = self.reads[:6]
+        failed = self.reads[:6] + read("patches/0001.diff", 4001, 2000, outcome="error")
+        unbounded = read("patches/0000.diff", None, None) + read("patches/0001.diff", None, None)
         for reads in (partial, failed, unbounded, []):
             with self.subTest(reads=len(reads)):
                 result, body = self.render(self.review(), reads=reads)
                 self.assertEqual("error", result)
                 self.assertIn("b.py", body)
         self.assertEqual("pass", self.render(self.review())[0])
+
+    def test_a_read_without_a_successful_result_is_not_coverage(self):
+        unanswered = self.reads[:6] + read("patches/0001.diff", 4001, 2000, outcome="none")
+        result, body = self.render(self.review(), reads=unanswered)
+        self.assertEqual("error", result)
+        self.assert_contract(body, "ERROR")
+        self.assertIn("b.py", body)
+
+    def test_a_read_and_a_result_without_ids_do_not_match(self):
+        orphan = self.reads[:6] + [
+            {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Read", "input": {
+                "file_path": "/runner/work/repo/.pr-review/patches/0001.diff", "offset": 4001, "limit": 2000}}]}},
+            {"type": "user", "message": {"content": [{"type": "tool_result", "content": "x"}]}}]
+        result, body = self.render(self.review(), reads=orphan)
+        self.assertEqual("error", result)
+        self.assertIn("b.py", body)
+
+    def test_complete_output_from_a_failed_run_is_an_error(self):
+        for outcome, message in (("failure", None), ("success", {"subtype": "error_max_turns"}),
+                                 ("success", {"is_error": True})):
+            with self.subTest(outcome=outcome, message=message):
+                result, body = self.render(self.review(major=["a.py:1 bug"]), outcome=outcome,
+                                           result_message=message)
+                self.assertEqual("error", result)
+                self.assert_contract(body, "ERROR")
 
     def test_an_l1_failure_blocks_without_a_model_review(self):
         result, body = self.render(None, l1_failed=True, outcome="skipped")
@@ -195,6 +231,24 @@ class RenderReviewTests(unittest.TestCase):
         self.assert_contract(body, "BLOCKED")
         self.assertLessEqual(len(body.encode()), 60000)
         self.assertIn("### MAJOR\n1. mmm", body)
+
+    def test_many_long_blockers_stay_within_the_limit_and_keep_the_contract(self):
+        result, body = self.render(self.review(summary="s" * 8000, critical=["c" * 4000] * 10,
+                                               major=["m" * 4000] * 40, minor=["n" * 4000] * 40))
+        self.assertEqual("fail", result)
+        self.assert_contract(body, "BLOCKED")
+        self.assertLessEqual(len(body.encode()), 60000)
+        self.assertIn("10 CRITICAL and 40 MAJOR findings", body)
+        for name in ("CRITICAL", "MAJOR", "MINOR"):
+            self.assertEqual(1, body.splitlines().count(f"### {name}"))
+        self.assertIn("### CRITICAL\n1. ccc", body)
+
+    def test_too_many_blockers_for_any_listing_fall_back_to_counts(self):
+        result, body = self.render(self.review(major=["m" * 100] * 800))
+        self.assertEqual("fail", result)
+        self.assert_contract(body, "BLOCKED")
+        self.assertLessEqual(len(body.encode()), 60000)
+        self.assertIn("_800 more major findings omitted for length", body)
 
 
 class PublisherTests(unittest.TestCase):

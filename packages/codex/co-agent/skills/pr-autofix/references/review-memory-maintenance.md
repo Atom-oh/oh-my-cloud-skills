@@ -9,9 +9,13 @@ HEAD and make every push fail.
 ## Update steps
 
 - Append `MEMORY CANDIDATES` items **after de-duplication**, tagged with source `PR #N`.
-- Parse `PANEL-QUALITY: <cell>=<unsupported>/<total>` lines (the chair's fixed output
-  format) and increment the matching row of the "panel-cell judgment quality" table —
-  add the row if absent. Parse failure or a missing section → skip silently (fail-open).
+  A review comment without that section (this repository's CI review no longer emits
+  one, ADR-031) contributes nothing; the host may instead record a recurring real issue
+  or a false-positive pattern it verified during the pass. Missing section → skip
+  silently (fail-open).
+- Parse `PANEL-QUALITY: <cell>=<unsupported>/<total>` lines, where a consumer's chair
+  still emits them, and increment the matching row of the "panel-cell judgment quality"
+  table — add the row if absent. Parse failure or no such lines → skip silently.
 - Cap each section at its newest 30 lines and the whole file at 200 lines.
 - Commit and push it directly (plain `git`, not `land_delta.sh` — the memory file is a
   host edit outside the worktree/landed-file set that script tracks, and it hard-denies
@@ -24,7 +28,6 @@ HEAD and make every push fail.
 ## Threshold advisory (never auto-apply)
 
 After updating the table, if any cell reaches cumulative `unsupported >= 5` AND
-`unsupported/total >= 0.5`, tell the user to run
-`python3 scripts/pr-review/panel_config.py set <cell> enabled false --root .` and to
-write an ADR (ADR-012 precedent). Auto-disabling is forbidden — it collapses panel
-coverage and risks fail-closed.
+`unsupported/total >= 0.5`, tell the user to disable that cell in the project's review
+roster and to write an ADR (ADR-012 precedent). Auto-disabling is forbidden — it collapses
+panel coverage and risks fail-closed.

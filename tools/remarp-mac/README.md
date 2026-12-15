@@ -397,15 +397,55 @@ Open a file, choose 보기 ▸ 편집 패널 보기, edit the slide and save wit
 previews the saved build. Reopen it from 파일 ▸ 최근 작업본. All of these work offline
 for local decks. The original document and existing live version stay separate.
 
-Choose remarp ▸ 플랫폼에 로그인, then 파일 ▸ 초안 게시. Select 전체 공개 or a customer,
-enter a globally unique slug, and save the destination locally. Check the final address
-before choosing 지금 게시. This is the first step that uploads audience files. The app
-opens the returned destination in the system browser on request. Customer viewers enter
-their password there. The signed-in publisher session stays in native code.
+Before publishing, save the draft and check the preview. The local public directory
+needs an index.html and allows up to 2,000 regular files (100 MiB each, 1 GiB total).
+The app skips regular .DS_Store files. Move other hidden items and symbolic links
+outside that directory. In Finder, press Command-Shift-period to reveal hidden items.
+The deck path (slug, 새 덱 경로) uses 2–63 lowercase letters, digits and hyphens,
+starting with a letter or digit. The platform reserves customer names and system
+paths such as login, api, assets and admin.
 
-The app publishes the working copy’s public directory. Presentation-only HTML can include
-scripts and notes in the original file. Rebuilding creates an editable draft with separate
-notes. A new destination starts at revision zero. The platform fixes each slug’s customer
-at creation. Choose another slug if the destination has a conflicting revision or audience.
-After a lost response, retry the destination to finish the pending version using its saved
-manifest and request ID. Subsequent edits get a new version. Signing out retains local work.
+Choose remarp ▸ 플랫폼에 로그인, then 파일 ▸ 초안 게시. In the publish sheet, start at
+모든 폴더 and open 전체 공개 (누구나 열람) or search for a customer folder. Type a
+globally unique slug under 새 게시 or select an editable deck to update. 현재 버전
+shows its current server version. Use 기존 덱 선택 해제 to return to 새 게시.
+Changing folders clears the typed slug and the selected deck.
+Arrow keys skip read-only and suspended rows. If an accessibility action forces
+an unavailable row into the selection, the app clears the target for safety.
+Choose 게시 내용 확인, check the audience, action, file count and URL, then choose
+확인한 주소로 전체 공개 게시 or 확인한 주소로 고객 전용 게시. The app validates or
+creates the destination, remembers it and uploads the files. For HTML that may
+expose speaker notes, the title and button also warn about 노트 노출 가능.
+Check that viewers may read the notes.
+Use 취소 or Escape to cancel before upload. The confirmation ignores Return
+and the initial Space press. Choose the publish button explicitly to proceed.
+Customer viewers enter their password in the web browser.
+
+Admins (the platform's admins group) can open 고객 설정 및 추가 even when the
+customer list is empty. The app opens the HTTPS dashboardUrl origin from
+/config.json at /#customers. Older configurations
+use the platform's /login/ redirect. Sign in there and open 고객 관리. When you switch
+back from the settings link, the app refreshes folders and retains valid selections. Use
+새로고침 if the web browser opened in the background or the lookup failed.
+
+The publish sheet reads canPublish and decks from GET /api/v1/workspace. Each row supplies
+slug, title, headRev, optional customer, editable and optional takenDown. Only editable,
+active decks can be updated by publishers. GET /api/v1/customers supplies folder names.
+If that lookup fails, the sheet retains the selection and blocks customer
+publishing until a successful refresh.
+Public publishing still requires an explicitly chosen public destination.
+
+The app publishes the working copy’s public directory. Presentation-only HTML and
+directly edited Remarp HTML can include scripts and notes in the original file.
+Review the embedded notes before making either available to viewers.
+A new destination starts at revision zero. The platform fixes each slug’s customer
+at creation. If the version changed before upload, reopen 파일 ▸ 초안 게시 and
+check the latest version. A conflict during commit offers 목록 갱신 및 다시 선택
+to reload the folders and choose a destination again.
+Choose a new slug to change the audience.
+After a lost response, select the same deck. 이전 요청 재확인 identifies a pending
+commit. Choose the matching 전체 공개 재시도 or 고객 전용 재시도 action to check the earlier request
+using the saved manifest and request ID. Subsequent edits get a new version.
+Signing out retains local work.
+If you sign out or edit during a commit, the earlier version may already be live.
+Sign back in to the same account and check the current version before retrying.
