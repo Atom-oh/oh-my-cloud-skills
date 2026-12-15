@@ -49,6 +49,9 @@ export REMARP_COMPAT_JS="$PWD/app/compat.js"
 app_sources=()
 while IFS= read -r file; do app_sources+=("$file"); done < <(find app/Sources -name '*.swift' ! -path '*/App/main.swift' | sort)
 swift_check EditFlowCheck edit-flow-check "${app_sources[@]}" tests/swift/EditFlowCheck/main.swift -- "$PWD/tests/fixtures/steps.remarp.md"
+page="$work/page"
+cp -R tests/fixtures/page "$page"
+REMARP_LIBRARY="$work/page-library" swift_check PageEditCheck page-edit-check "${app_sources[@]}" tests/swift/PageEditCheck/main.swift -- "$page"
 swift_check RehearsalCheck rehearsal-check "${app_sources[@]}" tests/swift/RehearsalCheck/main.swift -- "$PWD/tests/fixtures/steps.remarp.md"
 if [[ "${1:-}" == --update-guards ]]; then
     echo "logs: $work"

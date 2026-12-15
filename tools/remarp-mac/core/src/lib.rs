@@ -10,7 +10,9 @@ use serde_json::{json, Value};
 
 pub mod agents;
 pub mod build;
+pub mod filemeta;
 pub mod htmldeck;
+pub mod htmledit;
 pub mod library;
 pub mod python;
 pub mod server;
@@ -50,6 +52,8 @@ fn dispatch(request: &Value) -> Result<Value, String> {
         "open" => library::Library::from_env().open(&text("id")),
         "reload" => library::Library::from_env().reload(&text("id")),
         "save" => library::Library::from_env().save(request),
+        "write_origin" => library::Library::from_env().write_origin(request),
+        "write_copy" => library::Library::from_env().write_copy(request),
         "delete" => library::Library::from_env().delete(&text("id")),
         "read_html" => htmldeck::read_html(&text("text")),
         "commit_probe" => library::Library::from_env().commit_probe(&text("id"), &text("generation"), &request["slides"]),

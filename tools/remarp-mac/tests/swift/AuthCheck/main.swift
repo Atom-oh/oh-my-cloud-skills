@@ -213,9 +213,10 @@ func checkConfirmation(_ draft: Deck, targets: [PublishTarget]) {
     }
     var cancelOnLeft: Bool?
     for target in targets {
-        for editable in [false, true] {
+        for kind in ["remarp-html", "page", "markdown"] {
             var sample = draft
-            sample.editable = editable
+            sample.kind = kind
+            sample.editable = kind != "remarp-html"
             for mode in ["new", "update", "retry", "explicit"] {
                 let deck = PublishDirectory.Deck(slug: target.slug, customer: target.customer, title: "Existing",
                                                  headRev: 2, editable: true, takenDown: false)
@@ -223,6 +224,12 @@ func checkConfirmation(_ draft: Deck, targets: [PublishTarget]) {
                 let alert = PublishConfirmation.confirmation(choice, address: target.address(sessionBase), draft: sample,
                                                              count: 2, retry: mode == "retry")
                 let cancel = alert.buttons[0], publish = alert.buttons[1]
+                let exposesNotes = kind != "markdown"
+                check((alert.alertStyle == .critical) == exposesNotes &&
+                      alert.messageText.contains("발표자 노트") == exposesNotes &&
+                      alert.informativeText.hasPrefix("⚠️") == exposesNotes &&
+                      publish.title.contains("노트 노출") == exposesNotes,
+                      "warning follows source type \(kind) even for editable HTML")
                 let cancelRect = buttonRect(cancel)
                 let publishRect = buttonRect(publish)
                 let left = cancelRect.midX < publishRect.midX

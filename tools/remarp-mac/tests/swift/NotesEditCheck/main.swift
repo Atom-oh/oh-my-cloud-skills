@@ -1,5 +1,5 @@
 // Editing speaker notes in the notes pane and the presenter window. A Markdown deck saves the
-// note into its source; a built HTML deck or a URL keeps it as an override in this Mac, as the
+// note into its source; a built HTML deck (edited as a page or presented as built) or a URL keeps it as an override in this Mac, as the
 // browser presenter keeps it in localStorage. Run by scripts/check.sh:
 //   notes-edit-check <deck.remarp.md> <built deck.html>
 import AppKit
@@ -76,7 +76,8 @@ MainActor.assumeIsolated {
         // (1) A built HTML deck: the edit is an override, shown at once, kept on reopen, revertible.
         await opener.open(html)
         await waitReady()
-        guard let deck = main.deck, !deck.editable else { check(false, "the HTML deck opens read-only"); exit(1) }
+        // A built HTML opens as a page deck: its text is editable, its notes (in the page's script) are not written.
+        guard let deck = main.deck, !deck.writesNotes else { check(false, "the HTML deck keeps note edits on this Mac"); exit(1) }
         let authored = deck.slides[0].notes
         check(main.notesPane.box.editButton.isEnabled, "the notes pane offers editing for an HTML deck")
         main.notesPane.box.beginEditing()

@@ -2,7 +2,28 @@ import Foundation
 
 enum DeckStoreError: LocalizedError, Equatable {
     case conflict
-    var errorDescription: String? { "작업본이 변경되었습니다. 다시 열어 확인하세요." }
+    /// The original HTML changed on disk since it was imported or last written.
+    case originChanged
+    var errorDescription: String? {
+        switch self {
+        case .conflict: return "작업본이 변경되었습니다. 다시 열어 확인하세요."
+        case .originChanged: return "원본 HTML이 가져온 뒤 다른 곳에서 바뀌었습니다."
+        }
+    }
+}
+
+/// What writing a page deck back to its HTML file did.
+struct OriginWrite {
+    /// False when the file already held the page, so nothing was written.
+    var written: Bool
+    /// The copy of the file as it was before the write, inside the working copy.
+    var backup: String?
+    /// Attributes the system records per file (provenance, a security agent's file id) that it
+    /// set anew on the replacement; the owner's attributes and the ACL were kept as they were.
+    var systemAttributes: [String] = []
+    /// Set when the file was replaced but its metadata could not be confirmed afterwards.
+    var warning: String?
+    var deck: Deck
 }
 
 /// Where working copies live. The cloud sharing work adds publish and share on top of this.
@@ -77,5 +98,40 @@ final class LocalDeckStore: DeckStore {
         guard let text = try await CoreBridge.call("address", ["entry": deck.entry.path]) as? String,
               let url = URL(string: text) else { throw CoreError.failed("로컬 재생 서버를 시작하지 못했습니다.") }
         return url
+    }
+}
+
+/// Page decks (a built Remarp HTML edited in place) go straight to the core; every store keeps
+/// working copies in the same library.
+extension DeckStore {
+    /// Replace text nodes of slide `index`: each edit names a node, its new text and the text it
+    /// had when the edit started (`was`).
+    func savePage(_ deck: Deck, index: Int, texts: [[String: Any]]) async throws -> Deck {
+        do {
+            return try Deck(await CoreBridge.call("save", ["id": deck.id, "generation": deck.generation, "index": index, "texts": texts]))
+        } catch CoreError.failed(let message) where message == DeckStoreError.conflict.errorDescription {
+            throw DeckStoreError.conflict
+        }
+    }
+
+    /// Write the page back to the file it came from; `force` replaces a file changed elsewhere.
+    func writeOrigin(_ deck: Deck, force: Bool) async throws -> OriginWrite {
+        let value: Any
+        do {
+            value = try await CoreBridge.call("write_origin", ["id": deck.id, "generation": deck.generation, "force": force])
+        } catch CoreError.failed(let message) where message == DeckStoreError.originChanged.errorDescription {
+            throw DeckStoreError.originChanged
+        } catch CoreError.failed(let message) where message == DeckStoreError.conflict.errorDescription {
+            throw DeckStoreError.conflict
+        }
+        guard let reply = value as? [String: Any], let deck = reply["deck"] else { throw CoreError.failed("코어 응답을 읽지 못했습니다.") }
+        return OriginWrite(written: reply["written"] as? Bool == true, backup: reply["backup"] as? String,
+                           systemAttributes: reply["system_attributes"] as? [String] ?? [],
+                           warning: reply["warning"] as? String, deck: try Deck(deck))
+    }
+
+    /// Save the page under another name; the original HTML is not touched.
+    func writeCopy(_ deck: Deck, to url: URL) async throws {
+        _ = try await CoreBridge.call("write_copy", ["id": deck.id, "generation": deck.generation, "path": url.path])
     }
 }
