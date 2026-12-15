@@ -99,9 +99,16 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
         let next = bytes.get(i + 1).copied().unwrap_or(0);
         if bytes[i..].starts_with(b"<!--") {
             flush(&mut tokens, text_start, i);
-            let close = find_ci(bytes, i + 4, b"-->").ok_or("닫히지 않은 HTML 주석이 있습니다.")?;
-            tokens.push(Token { kind: Kind::Opaque, start: i, end: close + 3 });
-            i = close + 3;
+            // `<!-->` and `<!--->` are complete (empty) comments.
+            let end = if bytes[i..].starts_with(b"<!-->") {
+                i + 5
+            } else if bytes[i..].starts_with(b"<!--->") {
+                i + 6
+            } else {
+                find_ci(bytes, i + 4, b"-->").ok_or("닫히지 않은 HTML 주석이 있습니다.")? + 3
+            };
+            tokens.push(Token { kind: Kind::Opaque, start: i, end });
+            i = end;
             text_start = i;
         } else if next == b'!' || next == b'?' {
             flush(&mut tokens, text_start, i);
@@ -140,14 +147,12 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
     Ok(tokens)
 }
 
-fn attribute(tag: &str, name: &str) -> Option<String> {
-    let pattern = format!(r#"(?is)\s{}\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#, regex::escape(name));
-    let re = Regex::new(&pattern).ok()?;
-    re.captures(tag).map(|c| c.get(1).or(c.get(2)).or(c.get(3)).map_or(String::new(), |m| m.as_str().to_string()))
-}
-
 fn classes(tag: &str) -> Vec<String> {
-    attribute(tag, "class").map(|c| c.split_whitespace().map(String::from).collect()).unwrap_or_default()
+    regex!(r#"(?is)\sclass\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#)
+        .captures(tag)
+        .and_then(|c| c.get(1).or(c.get(2)).or(c.get(3)))
+        .map(|m| m.as_str().split_whitespace().map(String::from).collect())
+        .unwrap_or_default()
 }
 
 /// Named references the editor decodes. A text node with any other reference stays read-only,
@@ -400,6 +405,13 @@ mod tests {
         assert_eq!(decode("A & B").as_deref(), Some("A & B"));
         assert_eq!(decode("&unknownthing;"), None);
         assert_eq!(decode("&#150;"), None);
+    }
+
+    #[test]
+    fn empty_comments_close_themselves() {
+        let page = r#"<div class="slide" data-remarp-id="s0"><p>a<!-->b<!--->c</p></div>"#;
+        let texts: Vec<_> = analyze(page).unwrap()[0].nodes.iter().map(|n| n.text.clone().unwrap()).collect();
+        assert_eq!(texts, ["a", "b", "c"]);
     }
 
     #[test]

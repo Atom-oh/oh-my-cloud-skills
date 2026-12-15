@@ -110,8 +110,8 @@ nodes differ from the file as imported; `<`, `>` and `&` you type are written as
 other references in an edited node (such as `&nbsp;`) are written as the characters they stand for.
 If the Markdown named in `remarp-source` sits beside the HTML, the app says so: it does not follow
 these edits, and building from it again overwrites them. Before
-the write the app copies the current file into the working copy's `backups/` folder (deleted
-together with the working copy), and it
+the write the app copies the current file into the working copy's `backups/` folder (one copy per
+write, deleted together with the working copy), and it
 replaces the file atomically (a temporary file in the same folder, then a rename). When the file
 changed elsewhere since the import or the last write, the app asks before replacing it; cancel
 leaves both the file and the working copy as they are, and 원본에서 새로고침 picks up the other

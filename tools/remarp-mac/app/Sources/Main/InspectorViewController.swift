@@ -73,6 +73,8 @@ import AppKit
             aiCaption, ai,
         ])
         column.orientation = .vertical
+        // Hidden rows (the source or the text list) stay attached, so their size constraints survive.
+        column.detachesHiddenViews = false
         column.alignment = .leading
         column.spacing = 8
         column.setCustomSpacing(16, after: sizeRow)

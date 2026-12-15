@@ -312,11 +312,15 @@ impl Library {
         let origin = PathBuf::from(meta["origin"].as_str().filter(|o| !o.is_empty()).ok_or(NO_ORIGIN)?);
         let base = meta["base"].as_str().ok_or("이 작업본에는 원본 HTML의 기준 내용이 기록되지 않았습니다. 원본에서 새로고침한 다음 다시 시도하세요.")?.to_string();
         let current = fs::read(&origin).map_err(|_| format!("원본 HTML을 찾을 수 없습니다: {}", origin.display()))?;
-        let changed = sha256_hex(&current) != base;
-        if changed && request["force"].as_bool() != Some(true) {
+        // A file that already holds the page (written here, or changed elsewhere to the same
+        // text) needs nothing; any other change since the base asks first.
+        if current != page.as_bytes() && sha256_hex(&current) != base && request["force"].as_bool() != Some(true) {
             return Err(ORIGIN_CHANGED.into());
         }
-        if !changed && current == page.as_bytes() {
+        if current == page.as_bytes() {
+            meta["base"] = json!(sha256_hex(&current));
+            meta["edited"] = json!(false);
+            write_json(&folder.join("head.json"), &meta)?;
             return Ok(json!({"written": false, "backup": null, "deck": self.view(&folder)?}));
         }
         let name = origin.file_name().ok_or("원본 파일 이름을 확인하세요.")?.to_string_lossy().into_owned();

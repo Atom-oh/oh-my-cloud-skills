@@ -256,6 +256,7 @@ fn read_html_lists_slides_and_references() {
     assert!(page["remote"].as_array().unwrap().iter().any(|v| v == "https://cdn.example/a.css"));
     let plain = remarp_core::htmldeck::read_html("<html><head></head><body>x</body></html>").unwrap();
     assert_eq!(plain["remarp"], false);
+    assert_eq!(plain["v1"], false, "a URL deck is remarp-url only when it is a built page, not v1");
 }
 
 #[test]

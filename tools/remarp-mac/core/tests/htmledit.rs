@@ -193,3 +193,15 @@ fn a_page_that_cannot_be_read_safely_opens_for_presenting_with_the_reason() {
         assert!(write(&lib, &deck, false).is_err());
     }
 }
+
+#[test]
+fn a_file_changed_elsewhere_to_the_saved_page_needs_no_write() {
+    let lib = library("page-same");
+    let html = fixture("page-same");
+    let deck = lib.import_path(&html).unwrap();
+    let saved = edit(&lib, &deck, 1, 0, "Same edit").unwrap();
+    fs::write(&html, read(&html).replacen("Second slide", "Same edit", 1)).unwrap();
+    let reply = write(&lib, &saved, false).unwrap();
+    assert_eq!(reply["written"], false);
+    assert_eq!(reply["deck"]["edited"], false);
+}
