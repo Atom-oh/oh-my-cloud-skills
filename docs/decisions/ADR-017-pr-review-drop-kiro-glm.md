@@ -6,6 +6,9 @@ Accepted (2026-08-14) — narrows the Kiro roster set by ADR-012/ADR-014; those 
 rationale (why a 3rd/4th vendor slot, why `--v3` is dropped, the `gpt-5.5`→`gpt-5.6-terra`
 bump) is unaffected and remains historical record.
 
+**Superseded scope (2026-12-15):** [ADR-031](ADR-031-single-claude-ci-review.md) retires
+the CI review panel; no CI cells remain.
+
 **Current scope (2026-09-13):** the default enabled CI cells remain `codex`,
 `kiro-opus` and `kiro-gpt`; `kiro-glm` remains a disabled known key. These are CI cells,
 not plugin procedures, generated entries or a shared co-agent roster. Intentional

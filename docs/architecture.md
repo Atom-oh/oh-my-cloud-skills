@@ -97,9 +97,9 @@ Mixed changes require every applicable gate in [review routing](reference/review
 AWS security mandates remain binding even when an implementation differs from them.
 
 PR acceptance requires a review of the latest HEAD, no unresolved Critical/Major
-findings, and all required checks. The semantic review gate validates final Issues;
-the chair, informed of any degraded coverage before it decides, judges whether that
-gap still permits PASS ([ADR-026](decisions/ADR-026-chair-decides-on-degraded-coverage.md)).
+findings, and all required checks. `render_review.py` computes the verdict from the
+review's structured result: a review that misses a listed patch, names another HEAD or
+did not finish successfully is ERROR ([ADR-031](decisions/ADR-031-single-claude-ci-review.md)).
 A lexical `VERDICT: PASS`, a missing review, or a local hook's fail-open result
 cannot establish acceptance.
 

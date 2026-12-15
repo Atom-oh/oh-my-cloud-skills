@@ -11,6 +11,10 @@ Accepted (2026-07-15) — amends the Kiro roster set by ADR-012 and co-agent's d
 codex model set by PR #112; both decisions' rationale (why a 3rd/4th vendor slot, why
 `--v3` is dropped) is unaffected and remains historical record.
 
+**Superseded scope (2026-12-15):** [ADR-031](ADR-031-single-claude-ci-review.md) retires
+the CI review panel. The co-agent default model migration recorded here is a separate,
+unaffected decision.
+
 **Current scope (2026-09-13):** this records two independent catalog migrations,
 not a shared model identifier for CI Codex, Kiro and the interactive co-agent.
 ADR-017 subsequently disabled `kiro-glm`; current values belong in each configuration

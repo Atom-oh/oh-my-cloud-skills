@@ -4,6 +4,9 @@
 
 Accepted (2026-07-06); roster amended by ADR-014 and ADR-017.
 
+**Superseded scope (2026-12-15):** [ADR-031](ADR-031-single-claude-ci-review.md) retires
+the CI review panel and its roster file; this roster history no longer describes CI.
+
 **Current scope (2026-09-13):** the rationale for replacing `kimi-k2.5` and removing
 CI's `--v3` is historical evidence. Models and per-lens counts below are not the live
 roster; consult `scripts/pr-review/pr-review.defaults.json`. The dated false-positive

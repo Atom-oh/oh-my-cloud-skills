@@ -5,6 +5,10 @@
 Accepted (2026-07-31); chair delivery amended by ADR-016 and host/review scope clarified
 by [ADR-021](ADR-021-english-docs-current-review-authority.md).
 
+**Superseded scope (2026-12-15):** [ADR-031](ADR-031-single-claude-ci-review.md) ends CI
+delivery of review memory: the CI review neither reads `review-memory.md` nor emits
+`MEMORY CANDIDATES`. The one committed file and the single local host writer remain.
+
 **Current scope (2026-09-13):** one committed memory file and a single authorized
 local host writer remain. The writer may be Claude Code or Codex; planner/implementer
 workers still must not write memory. ADR-016 moved the chair excerpt to stdin.

@@ -204,11 +204,10 @@ def main():
             data = args.report.read_bytes()
             if not data.strip() or len(data) > MAX_REVIEW_BYTES:
                 raise ValueError("Missing, empty or oversized review")
-            # ADR-026: the chair is told about degraded coverage before it decides
-            # (synthesize.sh's "=== REVIEW COVERAGE STATUS ===" block) and its
-            # resulting PASSED/BLOCKED verdict is trusted here, not re-checked
-            # against coverage state again. args.work_dir/args.diff_truncated are
-            # accepted for CLI compatibility but no longer consulted.
+            # The chair's PASSED/BLOCKED verdict is trusted here, not re-checked
+            # against coverage state: a consumer's harness tells the chair about
+            # degraded coverage before it decides. args.work_dir/args.diff_truncated
+            # are accepted for CLI compatibility but no longer consulted.
             result = (markdown_review if args.format == "markdown" else json_review)(data.decode("utf-8"))
     except (OSError, ValueError, TypeError, KeyError):
         result = decision("ERROR", "Review or required coverage evidence is missing or malformed")

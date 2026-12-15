@@ -6,6 +6,9 @@ Accepted (2026-07-08); supersedes ADR-011's Kiro `fs_read` grant and residual-ri
 acceptance. Truncation acceptance is amended by
 [ADR-021](ADR-021-english-docs-current-review-authority.md).
 
+**Superseded scope (2026-12-15):** [ADR-031](ADR-031-single-claude-ci-review.md) retires
+the CI review panel; CI has no Kiro path and no argv-embedded diff.
+
 **Current scope (2026-09-13):** capped argv delivery and no Kiro tool grant remain.
 The warn-only truncation treatment below is historical: incomplete required input
 cannot pass the semantic coverage gate. Later matrix, roster and coverage changes

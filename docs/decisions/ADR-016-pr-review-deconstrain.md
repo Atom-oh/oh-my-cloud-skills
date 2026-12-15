@@ -5,6 +5,10 @@
 Accepted (2026-08-14); verdict-only acceptance and warn-only missing coverage
 superseded by [ADR-021](ADR-021-english-docs-current-review-authority.md).
 
+**Superseded scope (2026-12-15):** [ADR-031](ADR-031-single-claude-ci-review.md) retires
+the panel, the chair and its fallback. CI verdicts come from the review's structured
+result.
+
 **Current scope (2026-09-13):** the single full-scope prompt, bounded chair fallback
 and memory-on-stdin remain. Timeout values below are historical; source owns current
 defaults. `verdict_of()` is only a compatibility parser: the semantic gate validates

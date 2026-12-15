@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- CI review: the retired panel scripts (`run-panel.sh`, `synthesize.sh`, `panel_config.py`,
+  `pr-review.defaults.json`, `publish_chair.py`, `specialist_roles.py`), their tests and the panel
+  runbook. `lib.sh` keeps only `scrub_secrets`; pr-autofix's `review_gate.py` stays for its consumer
+  workflow template.
+
 - aws-content-plugin: the `workshop-creator` skill and `workshop-agent` are no longer part of the public
   marketplace. Both moved to a separately maintained internal plugin. Their host registrations, generated
   Claude/Codex package copies, team-workflow trigger and public guide pages (English and Korean) are gone.
@@ -94,7 +99,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Codex panel with a Claude chair. Claude reads one complete patch per changed file, with no
   3,000-line cap, using read-only tools in a job with a read-only token. `render_review.py` computes
   the verdict: incomplete coverage or another HEAD is ERROR, any Critical/Major is BLOCKED. The
-  comment format that pr-autofix and pr-dash parse is unchanged.
+  comment format that pr-autofix and pr-dash parse is unchanged. ADR-031 records the decision
+  and marks ADR-026 and the panel-era rules of ADR-009 to ADR-021 as superseded.
 
 - Remove Kiro from Remarp extension AI generation (extension 0.3.1): the providers are
   Claude (default) and Codex, the `remarp.ai.kiro.*` settings are gone, and a stale
@@ -104,6 +110,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   explicit `-c` overrides while `--ignore-user-config` stays in force.
 
 ### Fixed
+
+- CI review: a Read call counts toward coverage only when a successful tool result answers it,
+  complete output from a run that did not finish successfully is ERROR, and the comment budget
+  now shortens Critical/Major text and the summary, ending with a counts-only layout.
 
 - Fix remarp-mac findings from the post-merge review of #334 and #335 (local review and the CI
   review of #336 to #339). Import now stages the archify spec files and icon maps a deck names,

@@ -5,6 +5,11 @@
 Accepted (2026-06-17); implementation details amended by ADR-011/013/016/017 and
 [ADR-021](ADR-021-english-docs-current-review-authority.md).
 
+**Superseded scope (2026-12-15):** [ADR-031](ADR-031-single-claude-ci-review.md)
+replaces the panel, the chair and the 3,000-line cap with one Claude Code Action review
+of complete per-file patches. Trusted-base execution and the external-provider data risk
+below remain current.
+
 **Current scope (2026-09-13):** the multi-AI panel, trusted-base execution and advisory
 peer findings remain. The roster, chair, timeout and diff-delivery details below are
 historical. Acceptance now requires semantic final-Issues validation, no unresolved

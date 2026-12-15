@@ -8,7 +8,7 @@
       "executable": false
     },
     "CLAUDE.md": {
-      "sha256": "ae5a4b20761468208762fba65e9923f49c2543ebfbeab5f193d5e7a69272ccf4",
+      "sha256": "1f81cea6fbde8d75fdd57274cc1ce86b11ecd483abbd9fe1bf3750a8190e6401",
       "executable": false
     },
     "agents/gate-chair.md": {
@@ -52,7 +52,7 @@
       "executable": false
     },
     "skills/co-agent/references/ai-cli-adapters.md": {
-      "sha256": "ca1b4cd25b0492637104912eaf165ece98395ce94d37f8f5293faea188828dd7",
+      "sha256": "33297379413f08a7d635a094f0cc91be5aee6236ffbec7bc8f9846fdfc5c23b3",
       "executable": false
     },
     "skills/co-agent/references/architecture-review-framework.md": {
@@ -180,7 +180,7 @@
       "executable": false
     },
     "skills/pr-autofix/references/review-memory-maintenance.md": {
-      "sha256": "ad55f8c0c9c7c6372eb17683478b10c34895121848dbc9299624636fe190809b",
+      "sha256": "8762a958bf06aff2796b2fda4b2c49d7d9b4a6ce9f61ef0d23ebbf894d9d54b3",
       "executable": false
     },
     "skills/pr-autofix/references/review-state.md": {
@@ -212,7 +212,7 @@
       "executable": false
     },
     "skills/pr-autofix/scripts/review_gate.py": {
-      "sha256": "c4b7b0c85784549c5dcf7ccda8e02d45073a57dcd87a936f8ee195ddbb925e03",
+      "sha256": "849915559a0f2f137b197d1ced57962c2c2c5e024374392939a22a264c2fc209",
       "executable": false
     },
     "skills/pr-autofix/scripts/review_state.jq": {
