@@ -18,5 +18,7 @@ enum ForeignSlides {
 /// lines the page's static text up with these to decide what can be edited in the file.
 struct ForeignFound {
     var slides: [Slide]
-    var texts: [[String: Any]] = []
+    /// The text WebKit showed, or nil when the page was not measured (too much text): such a
+    /// page opens for presenting with the usual notice, not as one with no safe text.
+    var texts: [[String: Any]]? = []
 }

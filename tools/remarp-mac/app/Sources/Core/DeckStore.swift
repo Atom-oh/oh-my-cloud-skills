@@ -77,7 +77,7 @@ final class LocalDeckStore: DeckStore {
         }
         var commit: [String: Any] = staged
         commit["slides"] = found.slides.map { ["title": $0.title, "notes": $0.notes] }
-        commit["texts"] = found.texts
+        if let texts = found.texts { commit["texts"] = texts }
         return try Deck(await CoreBridge.call("commit_probe", commit))
     }
 

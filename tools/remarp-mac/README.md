@@ -56,10 +56,14 @@ that finds the slides:
   one is shown at a time.
 - Otherwise, a page that scrolls (the window, or an inner scroll-snap column) is presented in
   scroll mode. Its slides are the blocks of its main column at least 160 points high, or a
-  quarter of the screen on a small window (stepping through single-child wrappers; fixed or sticky bars, `nav` and `aside` are
-  skipped), or else its outermost `section` and `article` elements. Moving scrolls the block to
+  quarter of the screen on a small window (stepping through single-child wrappers; fixed or
+  sticky bars, `nav` and `aside` are skipped), or else its outermost `section` and `article` elements. Moving scrolls the block to
   the top; the current slide is the last block whose top is above a third of the screen, or the
   last block once the page is scrolled to its end. Nothing on the page is hidden or restyled.
+  The 160-point threshold does not depend on the window, so the probe and the audience screen
+  find the same blocks, except blocks sized by the window (`vh`) near 160 points: those can count
+  differently on another screen. The slide list keeps the probe's count, so titles and notes
+  can then be one block off, and a draft conversion is refused.
 
 Titles come from `data-title` or the first heading. Notes come from `aside.notes`,
 `template.notes-src`, `data-notes` or `.notes`, read once in the language the page opens in.
@@ -193,7 +197,8 @@ the audience screen behind it; P or 화면 맞바꾸기 switches to the audience
 - The pen bar turns on the deck's own pen: laser, pen, highlighter, eraser and magnifier, with
   its colours. Draw on the current-slide preview and the ink appears on the audience slide.
   O, I, U and Y pick the pen, highlighter, eraser and magnifier, and C clears the slide.
-- A deck without the Remarp deck pen (an HTML page made by another tool) gets the app's own
+- A deck without the Remarp deck pen (an HTML page made by another tool, or a Remarp deck whose
+  `deck-pen.js` did not load) gets the app's own
   pen: laser, pen, highlighter and eraser, with the same keys and colours; the magnifier says it
   is not available. Nothing is added to the page. If the page is still loading when you turn the
   pen on, the cue says so and the pen stays off; press it again once the page has loaded. A native view over the audience deck draws the

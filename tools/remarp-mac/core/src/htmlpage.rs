@@ -53,10 +53,12 @@ pub fn nodes(page: &str) -> Result<Vec<Node>, String> {
         match &t.kind {
             Kind::Start { name, self_closing } => {
                 let inside = stack.last().map_or(false, |s| s.2);
-                // HTML ignores `/>` on its own elements. Inside an excluded subtree (SVG, MathML,
-                // a template, notes) a self-closed element is taken as closed, so it never leaves
-                // the subtree open; nothing in that subtree is listed either way.
-                if VOID.contains(&name.as_str()) || (*self_closing && inside) {
+                // HTML ignores `/>` on its own elements. Foreign content honours it, so a
+                // self-closed `svg` or `math` root is closed. Inside an excluded subtree (SVG,
+                // MathML, a template, notes) a self-closed element is also taken as closed, so it
+                // never leaves the subtree open; nothing in that subtree is listed either way.
+                let foreign_root = matches!(name.as_str(), "svg" | "math");
+                if VOID.contains(&name.as_str()) || (*self_closing && (inside || foreign_root)) {
                     continue;
                 }
                 let tag = &page[t.start..t.end];
@@ -209,7 +211,12 @@ impl Layout {
                 None => Row::Generated { text: r["t"].as_str().unwrap_or("").to_string() },
             })).collect::<Result<Vec<_>, String>>()
         }).collect::<Result<Vec<_>, String>>()?;
-        Ok(Layout { slides, outside: 0, nodes: value["nodes"].as_u64().ok_or_else(bad)? as usize })
+        let nodes = value["nodes"].as_u64().ok_or_else(bad)? as usize;
+        // Every row names a node of the page; `apply` checks the page still has `nodes` nodes.
+        if slides.iter().flatten().any(|r| matches!(r, Row::Node { node, .. } if *node >= nodes)) {
+            return Err(bad());
+        }
+        Ok(Layout { slides, outside: 0, nodes })
     }
 }
 
@@ -258,6 +265,8 @@ pub fn align(nodes: &[Node], shown: &[Shown], count: usize) -> Layout {
         // the same matched neighbours it pairs, in order, with text found only on screen. It is
         // listed read-only as a reference, in place of a row that claims a script made it.
         let mut undecodable = pending.iter().copied().filter(|&n| nodes[n].text.is_none()).collect::<Vec<_>>().into_iter();
+        // Text found only on screen is listed after the gap's file rows, in screen order.
+        let mut generated: Vec<(usize, Row)> = Vec::new();
         while j < pj {
             match (undecodable.next(), slide_of(j)) {
                 (Some(node), Some(s)) => {
@@ -268,17 +277,17 @@ pub fn align(nodes: &[Node], shown: &[Shown], count: usize) -> Layout {
                     pending.retain(|&p| p != node);
                     outside += 1;
                 }
-                (None, Some(s)) => slides[s].push(Row::Generated { text: shown[j].text.clone() }),
+                (None, Some(s)) => generated.push((s, Row::Generated { text: shown[j].text.clone() })),
                 (None, None) => {}
             }
             j += 1;
         }
-        if pi == nodes.len() {
-            place_pending(&mut pending, last, None, &mut slides, &mut outside);
-            break;
+        let here = if pi == nodes.len() { None } else { Some(slide_of(pj)) };
+        place_pending(&mut pending, last, here, &mut slides, &mut outside);
+        for (s, row) in generated {
+            slides[s].push(row);
         }
-        let here = slide_of(pj);
-        place_pending(&mut pending, last, Some(here), &mut slides, &mut outside);
+        let Some(here) = here else { break };
         let node = &nodes[pi];
         let k = a[pi].as_str();
         let (seen, dynamic) = on_screen.get(k).copied().unwrap_or((0, false));
@@ -442,5 +451,25 @@ mod tests {
         let page = "<body><p>a</p></body>";
         let layout = Layout { slides: vec![vec![Row::Node { node: 9, editable: true, reason: String::new() }]], outside: 0, nodes: 1 };
         assert!(apply(page, &layout, 0, &[json!({"node": 0, "text": "b", "was": "a"})]).is_err());
+        assert!(Layout::from_json(&layout.to_json()).is_err(), "a stored row past the page's nodes is refused");
+    }
+
+    #[test]
+    fn a_self_closed_svg_root_does_not_hide_later_text() {
+        let page = "<body><p>Before</p><svg viewBox=\"0 0 1 1\"/><math/><p>After</p></body>";
+        let texts: Vec<_> = nodes(page).unwrap().into_iter().map(|n| n.text.unwrap()).collect();
+        assert_eq!(texts, ["Before", "After"]);
+    }
+
+    #[test]
+    fn a_gap_lists_file_rows_before_screen_only_rows() {
+        let page = "<body><section><h2>Clock</h2><span>--:--</span><p>End</p></section></body>";
+        let list = nodes(page).unwrap();
+        let screen = shown(&[(0, "Clock", false), (0, "12:00", true), (0, "End", false)]);
+        let rows = texts(&align(&list, &screen, 1), &list);
+        let order: Vec<_> = rows[0].as_array().unwrap().iter().map(|r| r["text"].as_str().unwrap().to_string()).collect();
+        assert_eq!(order, ["Clock", "--:--", "12:00", "End"]);
+        assert_eq!(rows[0][1]["reason"], HIDDEN);
+        assert_eq!(rows[0][2]["reason"], GENERATED);
     }
 }
