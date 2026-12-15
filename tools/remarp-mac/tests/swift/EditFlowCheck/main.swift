@@ -21,6 +21,7 @@ MainActor.assumeIsolated {
         let notesHeight = main.inspector.notes.enclosingScrollView?.frame.height ?? 0
         check(notesHeight > 0 && abs(main.inspector.editorHeight / notesHeight - 1.6) < 0.05,
               "the source is sized against the notes (\(main.inspector.editorHeight) / \(notesHeight))")
+        check(main.inspector.narrowRows.isEmpty, "every shown row is as wide as the column \(main.inspector.narrowRows)")
 
         // (1) Two saves started together: one save, no false conflict, nothing typed is lost.
         main.inspector.notes.string = "첫 편집"

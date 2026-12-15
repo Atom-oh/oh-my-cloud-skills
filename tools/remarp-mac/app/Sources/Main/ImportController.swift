@@ -197,11 +197,12 @@ import AppKit
     func rebuild() async {
         // A Remarp page keeps its markup only as HTML: plain text would lose layout, nested tags,
         // scripts and animations. It is edited in place instead (or presented as built).
-        if let deck = main.deck, deck.isRemarpHTML {
+        guard isIdle, let deck = main.deck else { return }
+        if deck.isRemarpHTML {
             await refuseDraft(deck)
             return
         }
-        guard isIdle, let deck = main.deck, !deck.editable, main.stage.isReady,
+        guard !deck.editable, main.stage.isReady,
               Dialogs.alert("편집 가능한 초안으로 변환", "텍스트와 이미지를 새 작업본에 복사합니다. 원본 레이아웃과 애니메이션은 달라질 수 있습니다.",
                             ok: "변환", cancel: "취소"), await main.saveBeforeLeaving(),
               isIdle, main.deck == deck else { return }

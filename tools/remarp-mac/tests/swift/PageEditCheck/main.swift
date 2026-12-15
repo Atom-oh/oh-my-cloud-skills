@@ -42,6 +42,7 @@ MainActor.assumeIsolated {
         check(!main.inspector.textFields[9].isEditable, "a node with a legacy reference is read-only")
         check(!main.inspector.notes.isEditable && !main.inspector.suggestButton.isEnabled, "notes and AI rewrites are off for a page")
         check(abs(editorRatio(main) - 2.4) < 0.05, "the text list is sized against the notes (\(editorRatio(main)))")
+        check(main.inspector.narrowRows.isEmpty, "every shown row is as wide as the column \(main.inspector.narrowRows)")
 
         // Edit and save: the working copy changes, the file does not.
         type(3, "Hi <there>")
@@ -137,6 +138,14 @@ MainActor.assumeIsolated {
         await opener.rebuild()
         check(asked.last == "Remarp가 만든 HTML은 초안으로 바꾸지 않습니다" && main.deck?.id == id, "the draft conversion is refused")
 
+        // A Markdown slide after a page: the source and the AI row come back at full size.
+        let markdown = try? Deck(["id": "md", "generation": "g", "entry": html.path, "title": "md", "editable": true] as [String: Any])
+        check(markdown != nil, "a Markdown deck to show")
+        if let markdown {
+            main.inspector.load(EditBuffer(deck: markdown, index: 0), editable: true)
+            check(abs(editorRatio(main) - 1.6) < 0.05 && main.inspector.narrowRows.isEmpty,
+                  "after a page, a Markdown slide shows the source and every row at full size \(main.inspector.narrowRows)")
+        }
         print(failures == 0 ? "PASS" : "FAILED \(failures)")
         exit(failures == 0 ? 0 : 1)
     }

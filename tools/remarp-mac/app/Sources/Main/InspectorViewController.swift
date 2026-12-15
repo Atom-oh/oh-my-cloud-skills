@@ -17,11 +17,19 @@ import AppKit
     private(set) var textFields: [NSTextField] = []
     private let textList = NSStackView()
     private var sourceBox = NSScrollView(), textsBox = NSScrollView()
-    /// Height rules for the source or the text list, whichever is shown. A hidden row is detached
-    /// from the column (so it leaves no gap), which drops its constraints; they are added again.
-    private var sourceSize: [NSLayoutConstraint] = [], textsSize: [NSLayoutConstraint] = []
+    /// Width and height rules of the rows that are hidden for one kind of deck. A hidden row is
+    /// detached from the column (so it leaves no gap), which drops its constraints; `applyRules`
+    /// adds them again for every row that is shown.
+    private var rules: [(view: NSView, constraints: [NSLayoutConstraint])] = []
+    private var column = NSStackView()
     /// Height the shown box (source or text list) takes in the laid-out pane.
     var editorHeight: CGFloat { (textsBox.isHidden ? sourceBox : textsBox).frame.height }
+    /// Names of shown full-width rows that are not as wide as the column, after layout.
+    var narrowRows: [String] {
+        view.layoutSubtreeIfNeeded()
+        return rules.filter { !$0.view.isHidden && $0.view.frame.width.rounded() != column.frame.width.rounded() }
+            .map { String(describing: type(of: $0.view)) + "@\($0.view.frame.width)/\(column.frame.width)" }
+    }
     private let sourceCaption = NSTextField(labelWithString: "슬라이드 원본")
     private let notesCaption = NSTextField(labelWithString: "발표자 노트")
     private var hidesForPage: [NSView] = []
@@ -70,7 +78,7 @@ import AppKit
         style(notesCaption)
         let sizeCaption = caption("본문 글자 크기"), aiCaption = caption("AI 수정 제안"), aiSeparator = separator()
         hidesForPage = [sizeCaption, sizeRow, aiSeparator, aiCaption, ai]
-        let column = NSStackView(views: [
+        column = NSStackView(views: [
             sourceCaption, sourceBox, textsBox,
             notesCaption, notesBox,
             sizeCaption, sizeRow,
@@ -84,7 +92,7 @@ import AppKit
         column.setCustomSpacing(16, after: actions)
         column.translatesAutoresizingMaskIntoConstraints = false
         pane.addSubview(column)
-        for wide in [sourceBox, textsBox, notesBox, actions, ai] as [NSView] {
+        for wide in [notesBox, actions] as [NSView] {
             wide.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
         }
         NSLayoutConstraint.activate([
@@ -94,11 +102,15 @@ import AppKit
             column.bottomAnchor.constraint(lessThanOrEqualTo: pane.bottomAnchor, constant: -14),
             notesBox.heightAnchor.constraint(greaterThanOrEqualToConstant: 140),
         ])
-        sourceSize = [sourceBox.heightAnchor.constraint(greaterThanOrEqualToConstant: 220),
-                      sourceBox.heightAnchor.constraint(equalTo: notesBox.heightAnchor, multiplier: 1.6)]
-        textsSize = [textsBox.heightAnchor.constraint(equalTo: notesBox.heightAnchor, multiplier: 2.4)]
-        showEditor(page: false)
-        writeButton.isHidden = true
+        rules = [
+            (sourceBox, [sourceBox.widthAnchor.constraint(equalTo: column.widthAnchor),
+                         sourceBox.heightAnchor.constraint(greaterThanOrEqualToConstant: 220),
+                         sourceBox.heightAnchor.constraint(equalTo: notesBox.heightAnchor, multiplier: 1.6)]),
+            (textsBox, [textsBox.widthAnchor.constraint(equalTo: column.widthAnchor),
+                        textsBox.heightAnchor.constraint(equalTo: notesBox.heightAnchor, multiplier: 2.4)]),
+            (ai, [ai.widthAnchor.constraint(equalTo: column.widthAnchor)]),
+        ]
+        show(page: false)
         view = pane
     }
 
@@ -191,14 +203,17 @@ import AppKit
         return scroll
     }
 
-    /// Show the text list (a page deck) or the source, sized against the notes.
-    private func showEditor(page: Bool) {
-        NSLayoutConstraint.deactivate(sourceSize + textsSize)
+    /// Show the rows for a page deck (the text list and write button) or for a Markdown deck (the
+    /// source, size and AI rows), each shown row sized by its rules.
+    private func show(page: Bool) {
         sourceBox.isHidden = page
         textsBox.isHidden = !page
-        let shown = page ? textsBox : sourceBox
+        writeButton.isHidden = !page
+        hidesForPage.forEach { $0.isHidden = page }
         // The column attaches a row again as it is shown; constraints need it in the view tree.
-        if shown.superview != nil { NSLayoutConstraint.activate(page ? textsSize : sourceSize) }
+        for rule in rules where !rule.view.isHidden && rule.view.superview != nil {
+            NSLayoutConstraint.activate(rule.constraints)
+        }
     }
 
     func load(_ buffer: EditBuffer, editable: Bool) {
@@ -207,9 +222,7 @@ import AppKit
         source.string = buffer.body
         notes.string = buffer.notes
         let page = buffer.isPage
-        showEditor(page: page)
-        writeButton.isHidden = !page
-        hidesForPage.forEach { $0.isHidden = page }
+        show(page: page)
         sourceCaption.stringValue = page ? "슬라이드 텍스트 (⌥↩ 줄바꿈)" : "슬라이드 원본"
         notesCaption.stringValue = page ? "발표자 노트 (노트 창에서 고치면 이 Mac에만 저장)" : "발표자 노트"
         if page { fillTexts(buffer) }

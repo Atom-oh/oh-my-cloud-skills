@@ -332,7 +332,11 @@ impl Library {
         let name = origin.file_name().ok_or("원본 파일 이름을 확인하세요.")?.to_string_lossy().into_owned();
         let backups = folder.join("backups");
         fs::create_dir_all(&backups).map_err(io)?;
-        let stamp = std::time::SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis());
+        let mut stamp = std::time::SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis());
+        // Two writes in the same millisecond keep two backups.
+        while backups.join(format!("{stamp}-{name}")).exists() {
+            stamp += 1;
+        }
         let backup = backups.join(format!("{stamp}-{name}"));
         fs::write(&backup, &current).map_err(io)?;
         let replaced = replace_file(&origin, page.as_bytes(), &current, filemeta::copy)
@@ -347,6 +351,7 @@ impl Library {
         meta["base"] = json!(sha256_hex(page.as_bytes()));
         meta["edited"] = json!(false);
         write_json(&folder.join("head.json"), &meta)?;
+        prune_backups(&backups, &name);
         Ok(json!({"written": true, "backup": backup.to_string_lossy(), "system_attributes": replaced.system_attributes,
                   "warning": replaced.unverified, "deck": self.view(&folder)?}))
     }
@@ -744,6 +749,26 @@ impl Library {
         }
         update_sizes(&mut private, request, index)?;
         self.compile_generation(&folder, meta, &mut private, None)
+    }
+}
+
+/// How many backups of the original a working copy keeps; older ones go after each write.
+pub const BACKUPS_KEPT: usize = 10;
+
+/// Keep the newest `BACKUPS_KEPT` backups of `name` (`<ms>-<name>`, oldest first by name).
+fn prune_backups(backups: &Path, name: &str) {
+    let suffix = format!("-{name}");
+    let mut found: Vec<(u128, PathBuf)> = fs::read_dir(backups).into_iter().flatten().flatten()
+        .filter_map(|e| {
+            let file = e.file_name().to_string_lossy().into_owned();
+            let stamp = file.strip_suffix(&suffix)?.parse::<u128>().ok()?;
+            Some((stamp, e.path()))
+        })
+        .collect();
+    found.sort();
+    let excess = found.len().saturating_sub(BACKUPS_KEPT);
+    for (_, old) in found.into_iter().take(excess) {
+        let _ = fs::remove_file(old);
     }
 }
 

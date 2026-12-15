@@ -112,7 +112,7 @@ Line breaks typed into a page with CRLF line endings are written as CRLF.
 If the Markdown named in `remarp-source` sits beside the HTML, the app says so: it does not follow
 these edits, and building from it again overwrites them. Before
 the write the app copies the current file into the working copy's `backups/` folder (one copy per
-write, deleted together with the working copy), and it
+write; the newest 10 are kept, and all go with the working copy), and it
 replaces the file atomically (a temporary file in the same folder, then a rename). The new file
 gets the original's permissions, ACL and extended attributes, including the download quarantine
 and Finder tags, and they are compared before the rename; the file is read again just before it,

@@ -576,10 +576,16 @@ import UniformTypeIdentifiers
             guard replace else { return }
             do {
                 result = try await store.writeOrigin(deck, force: true)
+            } catch DeckStoreError.conflict {
+                await reopenAfterConflict(deck)
+                return
             } catch {
                 await offerCopy(deck, after: error)
                 return
             }
+        } catch DeckStoreError.conflict {
+            await reopenAfterConflict(deck)
+            return
         } catch {
             await offerCopy(deck, after: error)
             return
@@ -594,6 +600,21 @@ import UniformTypeIdentifiers
             Dialogs.alert("원본 HTML에 썼습니다", "\(name)을(를) 바꿨습니다. 권한, ACL, 확장 속성(격리 정보, 태그 포함)은 그대로입니다. 이전 파일은 여기에 백업했습니다:\n\(done.backup ?? "")\(system)")
         } else {
             Dialogs.alert("바꿀 내용이 없습니다", "\(name)은(는) 이미 저장한 텍스트와 같습니다.")
+        }
+    }
+
+    /// The working copy changed elsewhere (another window saved it) since this one loaded it: saving
+    /// under another name would send the same stale version, so offer to open the copy again.
+    private func reopenAfterConflict(_ deck: Deck) async {
+        guard Dialogs.alert("작업본이 바뀌었습니다", "다른 창에서 이 작업본을 저장했습니다. 원본 HTML에 쓰지 않았습니다. 작업본을 다시 열어 확인한 다음 다시 쓰세요.",
+                            ok: "다시 열기", cancel: "닫기", style: .warning) else { return }
+        do {
+            let fresh = try await store.open(id: deck.id)
+            let index = position
+            show(fresh)
+            loadStage(address: try await store.address(for: fresh), slide: index)
+        } catch {
+            Dialogs.alert("작업본을 다시 열지 못했습니다", error.localizedDescription, style: .warning)
         }
     }
 

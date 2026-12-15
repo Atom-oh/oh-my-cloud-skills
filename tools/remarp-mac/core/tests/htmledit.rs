@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use common::*;
-use remarp_core::library::{Library, ORIGIN_CHANGED, STALE};
+use remarp_core::library::{Library, BACKUPS_KEPT, ORIGIN_CHANGED, STALE};
 use serde_json::{json, Value};
 
 fn fixture(label: &str) -> PathBuf {
@@ -291,4 +291,22 @@ fn a_legacy_copy_of_a_page_not_made_with_remarp_is_left_alone() {
     let opened = lib.open(deck["id"].as_str().unwrap()).unwrap();
     assert_eq!(opened["kind"], "");
     assert_eq!(opened["generation"], deck["generation"]);
+}
+
+#[test]
+fn backups_keep_the_newest_writes_only() {
+    let lib = library("page-backups");
+    let html = fixture("page-backups");
+    let mut deck = lib.import_path(&html).unwrap();
+    for n in 0..BACKUPS_KEPT + 2 {
+        deck = edit(&lib, &deck, 0, 3, &format!("Hello {n}")).unwrap();
+        deck = write(&lib, &deck, false).unwrap()["deck"].clone();
+    }
+    let backups = lib.folder(deck["id"].as_str().unwrap()).unwrap().join("backups");
+    let mut kept: Vec<_> = fs::read_dir(&backups).unwrap().flatten().map(|e| e.path()).collect();
+    kept.sort();
+    assert_eq!(kept.len(), BACKUPS_KEPT, "{kept:?}");
+    // The newest backup holds the file as it was before the last write.
+    assert!(read(kept.last().unwrap()).contains(&format!(">Hello {} <", BACKUPS_KEPT)));
+    assert!(read(&html).contains(&format!(">Hello {} <", BACKUPS_KEPT + 1)));
 }
