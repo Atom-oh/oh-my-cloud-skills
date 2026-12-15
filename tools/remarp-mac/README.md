@@ -193,8 +193,9 @@ Tapping the time pauses the timer. 처음부터 goes to the first slide at its f
   it does for keys. Notes are the presenter's notes: the Markdown source, a built HTML deck's
   notes, or the edits kept on this Mac. Every deck the app presents works this way, including
   PDF, PPTX and URL decks.
-- The server listens only while the remote is on. It answers only addresses on this Mac or the
-  local network (private, link-local and loopback) and never relays anything outside it. Every
+- The server listens only while the remote is on. It answers only peers whose address is on this Mac
+  or in a private range (RFC 1918 private, link-local and loopback; a peer routed through a VPN
+  that uses those ranges also passes) and never relays anything outside it. Every
   address needs the session's random 128-bit token. A wrong token gets 401 and a path without
   one gets 404, and the token changes every presentation. A phone that joins receives
   its own device key and uses it to reconnect. The phone remote accepts up to four devices at once.

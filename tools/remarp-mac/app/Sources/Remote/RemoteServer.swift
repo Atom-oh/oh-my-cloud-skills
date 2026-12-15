@@ -119,7 +119,10 @@ import Network
         guard running else { return }
         running = false
         pinger?.invalidate(); pinger = nil
-        for link in links.values { close(link, code: Self.endedCode, reason: "ended") }
+        for link in links.values {
+            // A plain HTTP request still being read gets no WebSocket close frame, just the end of the connection.
+            if link.upgraded { close(link, code: Self.endedCode, reason: "ended") } else { link.connection.cancel() }
+        }
         links = [:]
         listener?.cancel(); listener = nil
         port = nil
@@ -277,6 +280,8 @@ import Network
             case .device(let existing):
                 key = existing
                 // The device came back (a reload, a lost Wi-Fi moment): its old socket is stale.
+                // The new link holds the key first, so closing the old one does not flicker the device list.
+                link.key = key
                 for other in links.values where other !== link && other.key == key { close(other, code: Self.replacedCode, reason: "replaced") }
             case .pairing:
                 guard !full else {
