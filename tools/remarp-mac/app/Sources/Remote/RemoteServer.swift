@@ -43,7 +43,7 @@ import Network
 
     private var listener: NWListener?
     private var links: [ObjectIdentifier: Link] = [:]
-    private var lastState: String?
+    private var lastState: String?, lastCompared: RemoteState?
     private var pinger: Timer?
     private(set) var running = false
 
@@ -127,6 +127,8 @@ import Network
     }
 
     var connectedDevices: [Device] { devices.filter(\.connected) }
+    /// No room for another device to join.
+    var full: Bool { connectedDevices.count >= maxDevices }
 
     /// Disconnect a device for good: its key stops working and the QR code changes.
     func disconnect(key: String) {
@@ -138,10 +140,14 @@ import Network
     }
 
     /// Send the card to every device whose card differs; a new device gets it on joining.
+    /// The elapsed time alone is no change: the page counts it on, and pausing is a change.
     func broadcast(_ state: RemoteState) {
+        var compared = state
+        compared.elapsed = 0
         let message = state.message()
-        guard message != lastState else { return }
-        lastState = message
+        lastState = message // a device that joins later gets the current time
+        guard compared != lastCompared else { return }
+        lastCompared = compared
         for link in links.values where link.upgraded && !link.closing { send(link, text: message) }
     }
 
@@ -244,7 +250,12 @@ import Network
             respond(link, RemoteProtocol.response(200, "OK", type: "text/html; charset=utf-8", body: Array(page.utf8),
                                                   extra: [RemoteProtocol.pagePolicy(host: request.header("host") ?? "")]))
         case .ping(let token):
-            respond(link, credential(token) != nil ? RemoteProtocol.response(204, "No Content") : refused)
+            // The page asks why its socket keeps failing: a new device may be over the limit.
+            switch credential(token) {
+            case nil: respond(link, refused)
+            case .pairing? where full: respond(link, RemoteProtocol.response(503, "Service Unavailable"))
+            default: respond(link, RemoteProtocol.response(204, "No Content"))
+            }
         case .thumbnail(let token):
             guard credential(token) != nil else { respond(link, refused); return }
             guard let jpeg = thumbnail else { respond(link, RemoteProtocol.response(404, "Not Found")); return }
@@ -254,6 +265,10 @@ import Network
             guard RemoteProtocol.sameOrigin(request.header("origin"), host: request.header("host")) else {
                 respond(link, RemoteProtocol.response(403, "Forbidden")); return
             }
+            // A request that is not a valid upgrade changes nothing, not even the device's live socket.
+            guard let answer = RemoteProtocol.handshake(request) else {
+                respond(link, RemoteProtocol.response(400, "Bad Request")); return
+            }
             let key: String
             switch credential {
             case .device(let existing):
@@ -261,7 +276,7 @@ import Network
                 // The device came back (a reload, a lost Wi-Fi moment): its old socket is stale.
                 for other in links.values where other !== link && other.key == key { close(other, code: Self.replacedCode, reason: "replaced") }
             case .pairing:
-                guard connectedDevices.count < maxDevices else {
+                guard !full else {
                     respond(link, RemoteProtocol.response(503, "Service Unavailable", body: Array("연결할 수 있는 기기 수를 넘었습니다.".utf8)))
                     return
                 }
@@ -272,10 +287,6 @@ import Network
                 key = RemoteProtocol.token()
                 devices.append(Device(key: key, name: RemoteProtocol.deviceName(request.header("user-agent")),
                                       address: link.address, since: Date(), connected: false))
-            }
-            guard let answer = RemoteProtocol.handshake(request) else {
-                if case .pairing = credential { devices.removeAll { $0.key == key } }
-                respond(link, RemoteProtocol.response(400, "Bad Request")); return
             }
             send(link, answer)
             link.upgraded = true

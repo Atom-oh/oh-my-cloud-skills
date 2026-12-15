@@ -29,6 +29,8 @@ func pure() {
     }
     check(P.acceptableHost("192.168.0.5:5000") && P.acceptableHost("127.0.0.1:1") && P.acceptableHost("localhost:9")
           && P.acceptableHost("[::1]:80"), "hosts that are local address literals are accepted")
+    check(!P.acceptableHost("127.0.0.1:x;y") && !P.acceptableHost("[::1]:80; z") && !P.acceptableHost("127.0.0.1:"),
+          "a Host port that is not digits is refused")
     check(!P.acceptableHost("evil.example:5000") && !P.acceptableHost("8.8.8.8:80") && !P.acceptableHost(nil),
           "a domain or public Host header is refused (DNS rebinding)")
     check(P.sameOrigin(nil, host: "1.2.3.4:5") && P.sameOrigin("http://1.2.3.4:5", host: "1.2.3.4:5")
@@ -102,31 +104,40 @@ func pure() {
 
 // MARK: The server on loopback
 
-final class Client {
+/// One long-lived receive loop per socket feeds an inbox: a receive() abandoned on a timeout
+/// would otherwise swallow the next message.
+@MainActor final class Client {
     let task: URLSessionWebSocketTask
     var welcome: String?
+    private var inbox: [[String: Any]] = []
+    private var done = false
     init(_ url: URL, origin: String? = nil) {
         var request = URLRequest(url: url)
         if let origin = origin { request.setValue(origin, forHTTPHeaderField: "Origin") }
         request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
         task = URLSession.shared.webSocketTask(with: request)
         task.resume()
+        let task = self.task
+        Task { @MainActor [weak self] in
+            while let message = try? await task.receive() {
+                guard case .string(let text) = message,
+                      let object = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] else { continue }
+                self?.inbox.append(object)
+            }
+            self?.done = true
+        }
     }
     /// The next JSON message whose type is `type`, or nil on close or after `timeout`.
-    func next(_ type: String, timeout: Double = 3) async -> [String: Any]? {
+    func next(_ type: String, timeout: Double = 3, where ok: ([String: Any]) -> Bool = { _ in true }) async -> [String: Any]? {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
-            let message: URLSessionWebSocketTask.Message? = await withTaskGroup(of: URLSessionWebSocketTask.Message?.self) { group in
-                group.addTask { try? await self.task.receive() }
-                group.addTask { try? await Task.sleep(nanoseconds: UInt64(timeout * 1e9)); return nil }
-                let first = await group.next() ?? nil
-                group.cancelAll()
-                return first
+            while !inbox.isEmpty {
+                let object = inbox.removeFirst()
+                if object["type"] as? String == "welcome" { welcome = object["key"] as? String }
+                if object["type"] as? String == type && ok(object) { return object }
             }
-            guard case .string(let text)? = message,
-                  let object = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] else { return nil }
-            if object["type"] as? String == "welcome" { welcome = object["key"] as? String }
-            if object["type"] as? String == type { return object }
+            if done { return nil }
+            try? await Task.sleep(nanoseconds: 20_000_000)
         }
         return nil
     }
@@ -188,9 +199,17 @@ func status(_ url: URL, headers: [String: String] = [:]) async -> Int {
     check(a?["index"] as? Int == 1 && b?["index"] as? Int == 1, "a change reaches every device")
     server.broadcast(state)
     check(await phone.next("state", timeout: 1) == nil, "an unchanged card is not sent again")
+    state.elapsed = 42; server.broadcast(state)
+    check(await phone.next("state", timeout: 1) == nil, "the elapsed time alone is not a change")
+    state.paused = true; server.broadcast(state)
+    check(await phone.next("state")?["elapsed"] as? Int == 42, "pausing is, and carries the time")
 
     // Reconnect: a reload or a lost Wi-Fi moment comes back with the device key.
     guard let key = phone.welcome else { check(false, "device key"); return }
+    let plain = await status(URL(string: "\(base)/ws/\(key)")!)
+    check(plain == 400 && server.connectedDevices.count == 2, "a GET without an upgrade leaves the device's socket alone")
+    state.title = "다시"; server.broadcast(state)
+    check(await phone.next("state")?["title"] as? String == "다시", "and the device still gets the card")
     phone.task.cancel(with: .goingAway, reason: nil)
     for _ in 0..<40 where server.connectedDevices.count != 1 { try? await Task.sleep(nanoseconds: 50_000_000) }
     check(server.connectedDevices.count == 1, "a device that leaves drops off the list")
@@ -200,13 +219,13 @@ func status(_ url: URL, headers: [String: String] = [:]) async -> Int {
     check(server.devices.count == 2 && server.connectedDevices.count == 2, "reconnecting does not add a device")
     let twin = Client(ws(key))
     _ = await twin.next("state")
-    _ = await back.next("state", timeout: 1.5)
+    _ = await back.next("none", timeout: 1.5)
     check(server.connectedDevices.count == 2 && back.task.closeCode.rawValue == Int(RemoteServer.replacedCode),
           "a second socket with the same key replaces the first, which is told so (\(back.task.closeCode.rawValue))")
 
     // Disconnect: the key stops working and the QR code changes; the other device stays.
     server.disconnect(key: key)
-    _ = await twin.next("state", timeout: 1.5)
+    _ = await twin.next("none", timeout: 1.5)
     check(twin.task.closeCode.rawValue == Int(RemoteServer.revokedCode), "the device hears it was disconnected (\(twin.task.closeCode.rawValue))")
     check(server.pairing != pairing, "the pairing token changes")
     let oldCode = await status(URL(string: "\(base)/r/\(pairing)")!), oldKey = await status(URL(string: "\(base)/ping/\(key)")!)
@@ -214,15 +233,17 @@ func status(_ url: URL, headers: [String: String] = [:]) async -> Int {
     let revoked = Client(ws(key))
     check(await revoked.next("welcome", timeout: 1.5) == nil, "the revoked key cannot reconnect")
     state.index = 2; server.broadcast(state)
-    check(await tablet.next("state")?["index"] as? Int == 2, "the other device keeps working")
+    check(await tablet.next("state", where: { $0["index"] as? Int == 2 }) != nil, "the other device keeps working")
 
     // A fifth device is refused while four are connected.
     server.maxDevices = 1
     let extra = Client(ws(server.pairing))
     check(await extra.next("welcome", timeout: 1.5) == nil, "more devices than allowed are refused")
+    let busy = await status(URL(string: "\(base)/ping/\(server.pairing)")!)
+    check(busy == 503, "ping tells a new device the limit is reached (\(busy))")
 
     server.stop()
-    _ = await tablet.next("state", timeout: 1.5)
+    _ = await tablet.next("none", timeout: 1.5)
     check(tablet.task.closeCode.rawValue == Int(RemoteServer.endedCode), "stopping tells the device the session ended")
     check(await status(URL(string: "\(base)/ping/\(server.pairing)")!) == -1, "nothing listens after stop")
 }

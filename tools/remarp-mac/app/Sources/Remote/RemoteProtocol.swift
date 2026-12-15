@@ -155,8 +155,19 @@ enum RemoteProtocol {
     /// another site that rebinds its domain to this Mac is refused before the token is checked.
     static func acceptableHost(_ host: String?) -> Bool {
         guard var host = host, !host.isEmpty else { return false }
-        if host.hasPrefix("[") { return host.firstIndex(of: "]").map { isLocal(String(host[...$0])) } ?? false }
-        if let colon = host.lastIndex(of: ":") { host = String(host[..<colon]) }
+        // An optional port, digits only, so the header can be written back into the page policy.
+        func port(_ rest: Substring) -> Bool {
+            rest.isEmpty || (rest.first == ":" && rest.count >= 2 && rest.count <= 6 && rest.dropFirst().allSatisfy(\.isASCII) &&
+                             rest.dropFirst().allSatisfy(\.isNumber))
+        }
+        if host.hasPrefix("[") {
+            guard let close = host.firstIndex(of: "]") else { return false }
+            return isLocal(String(host[...close])) && port(host[host.index(after: close)...])
+        }
+        if let colon = host.lastIndex(of: ":") {
+            guard port(host[colon...]) else { return false }
+            host = String(host[..<colon])
+        }
         return host == "localhost" || isLocal(host)
     }
 

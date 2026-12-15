@@ -143,6 +143,7 @@ enum RemotePage {
         // A refused handshake looks like any other failure to a script; ask the server.
         fetch('/ping/' + token, { cache: 'no-store' }).then(function (r) {
           if (r.status === 401) end('이 주소는 더 이상 쓸 수 없습니다. Mac에서 QR 코드를 다시 스캔하세요.');
+          else if (r.status === 503) banner('연결할 수 있는 기기 수를 넘었습니다. Mac에서 다른 기기의 연결을 끊으면 자동으로 연결합니다.', true);
         }).catch(function () {});
       }
       var delay = Math.min(5000, 400 * Math.pow(2, retry++));

@@ -55,7 +55,8 @@ import WebKit
             url = addresses.first
             alternatives = Array(addresses.dropFirst())
             if url == nil && shown == nil {
-                shown = "Wi‑Fi나 이더넷에 연결되어 있지 않습니다. 휴대폰과 같은 네트워크에 연결하세요."
+                shown = "이 Mac에 사설 로컬 네트워크 주소(10.x, 172.16–31.x, 192.168.x)가 없습니다. " +
+                    "휴대폰과 같은 Wi‑Fi나 이더넷에 연결하세요. 다른 주소 대역(예: 100.64.x)만 쓰는 네트워크에서는 리모컨을 쓸 수 없습니다."
             }
         }
         panel.show(url: url, problem: shown, alternatives: alternatives)

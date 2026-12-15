@@ -43,27 +43,38 @@ func holdsDisplayAwake() -> Bool {
     return listed && named
 }
 
-final class Phone {
+/// A loopback client in place of a phone. One receive loop feeds an inbox, so a wait that times
+/// out never leaves a receive() behind to swallow the next message.
+@MainActor final class Phone {
     let task: URLSessionWebSocketTask
     var key: String?
     var last: [String: Any]?
-    init(_ url: URL) { task = URLSession.shared.webSocketTask(with: url); task.resume() }
+    private var inbox: [[String: Any]] = []
+    private var done = false
+    init(_ url: URL) {
+        task = URLSession.shared.webSocketTask(with: url)
+        task.resume()
+        let task = self.task
+        Task { @MainActor [weak self] in
+            while let message = try? await task.receive() {
+                guard case .string(let text) = message,
+                      let object = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] else { continue }
+                self?.inbox.append(object)
+            }
+            self?.done = true
+        }
+    }
     /// Read messages until a card satisfies `ok`, or nil after `timeout`.
     func state(timeout: Double = 4, where ok: @escaping ([String: Any]) -> Bool = { _ in true }) async -> [String: Any]? {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
-            let left = deadline.timeIntervalSinceNow
-            let message: URLSessionWebSocketTask.Message? = await withTaskGroup(of: URLSessionWebSocketTask.Message?.self) { group in
-                group.addTask { try? await self.task.receive() }
-                group.addTask { try? await Task.sleep(nanoseconds: UInt64(max(left, 0.05) * 1e9)); return nil }
-                let first = await group.next() ?? nil
-                group.cancelAll()
-                return first
+            while !inbox.isEmpty {
+                let object = inbox.removeFirst()
+                if object["type"] as? String == "welcome" { key = object["key"] as? String }
+                if object["type"] as? String == "state" { last = object; if ok(object) { return object } }
             }
-            guard case .string(let text)? = message,
-                  let object = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] else { return nil }
-            if object["type"] as? String == "welcome" { key = object["key"] as? String }
-            if object["type"] as? String == "state" { last = object; if ok(object) { return object } }
+            if done { return nil }
+            try? await Task.sleep(nanoseconds: 20_000_000)
         }
         return nil
     }
@@ -262,7 +273,7 @@ final class Phone {
         // Ending the presentation by closing the presenter window ends the remote and the assertion.
         let port = page.port!
         s.presenter.performClose(nil)
-        _ = await again.state(timeout: 2)
+        _ = await again.state(timeout: 2) { _ in false }
         check(again.task.closeCode.rawValue == Int(RemoteServer.endedCode), "closing the presenter window tells the phone the session ended")
         check(main.session == nil && !holdsDisplayAwake(), "closing the presenter window releases the display assertion (\(assertions()))")
         let closed = try? await URLSession.shared.data(from: URL(string: "http://127.0.0.1:\(port)/ping/\(key)")!)
