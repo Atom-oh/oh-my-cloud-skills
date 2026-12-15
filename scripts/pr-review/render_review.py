@@ -101,10 +101,10 @@ def unread_patches(messages, files):
     """Listed files whose patch lines were not all returned by successful Read calls.
 
     A Read counts only when a tool_result answers its id without is_error: a request with no
-    recorded result, or a failed one, covers nothing.
+    recorded result, a failed one, or a block without an id covers nothing.
     """
     succeeded = {b.get("tool_use_id") for b in blocks(messages, "user")
-                 if b.get("type") == "tool_result" and b.get("is_error") is not True}
+                 if b.get("type") == "tool_result" and b.get("is_error") is not True} - {None}
     ranges = {}
     for b in blocks(messages, "assistant"):
         arguments = b.get("input") or {}

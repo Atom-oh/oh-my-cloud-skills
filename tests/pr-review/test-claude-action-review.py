@@ -176,6 +176,15 @@ class RenderReviewTests(unittest.TestCase):
         self.assert_contract(body, "ERROR")
         self.assertIn("b.py", body)
 
+    def test_a_read_and_a_result_without_ids_do_not_match(self):
+        orphan = self.reads[:6] + [
+            {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Read", "input": {
+                "file_path": "/runner/work/repo/.pr-review/patches/0001.diff", "offset": 4001, "limit": 2000}}]}},
+            {"type": "user", "message": {"content": [{"type": "tool_result", "content": "x"}]}}]
+        result, body = self.render(self.review(), reads=orphan)
+        self.assertEqual("error", result)
+        self.assertIn("b.py", body)
+
     def test_complete_output_from_a_failed_run_is_an_error(self):
         for outcome, message in (("failure", None), ("success", {"subtype": "error_max_turns"}),
                                  ("success", {"is_error": True})):
