@@ -39,7 +39,7 @@ import SwiftUI
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let directory = selection.directory {
                 if let message = selection.selectionNotice { notice(message) }
-                if let message = directory.customerFailure { notice(message) }
+                if selection.folder == .all, let message = directory.customerFailure { notice(message) }
                 if !directory.canPublish {
                     notice("게시 권한이 없습니다. 관리자에게 권한을 요청하세요.")
                 }
@@ -61,7 +61,7 @@ import SwiftUI
             }
         }
         .padding(20)
-        .frame(width: 580, height: 480)
+        .frame(width: 600, height: 520)
         .task(id: request) {
             do {
                 let listing = try await publisher.directory()
@@ -117,7 +117,7 @@ import SwiftUI
                 folder(.everyone, icon: "globe")
                 Section("고객 전용") {
                     if directory.customerFailure != nil {
-                        Text("고객 폴더 선택 불가")
+                        Text("고객 폴더를 선택할 수 없습니다.")
                     } else if directory.customers.isEmpty {
                         Text(directory.isAdmin ? "등록된 고객이 없습니다. 고객 설정에서 추가하세요."
                             : directory.canPublish ? "등록된 고객이 없습니다." : "고객 목록을 볼 권한이 없습니다.")
@@ -159,27 +159,37 @@ import SwiftUI
                     .onChange(of: selection.slug) { value in
                         if !value.isEmpty { selection.selectionNotice = nil }
                     }
-                    .disabled(selection.update != nil || selection.directory?.canPublish != true || customerUnavailable)
-                if selection.update != nil {
+                    .disabled(selection.update != nil || !selection.canChooseDeck)
+                if selection.update != nil && selection.canChooseDeck {
                     Button("기존 덱 선택 해제") { selection.selectRow(nil) }
                 }
             }
-            if !selection.slug.isEmpty && selection.directory?.canPublish == true && !customerUnavailable,
-               (try? selection.choice()) == nil {
-                notice("경로 오류 · " + validationMessage).foregroundStyle(.primary)
+            VStack(alignment: .leading, spacing: 2) {
+                if customerUnavailable, let reason = selection.directory?.customerFailure {
+                    notice(reason)
+                } else if !selection.slug.isEmpty && selection.canChooseDeck && (try? selection.choice()) == nil {
+                    notice("경로 오류 · " + validationMessage)
+                }
             }
+            .frame(minHeight: 36, alignment: .topLeading)
             Text("기존 덱 갱신").font(.headline).accessibilityAddTraits(.isHeader)
             if selection.decks.isEmpty {
                 Text("이 폴더에 표시할 덱이 없습니다.").frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 PublishDeckList(selection: $selection).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            if let choice = try? selection.choice() {
-                Text(choice.target.scope + (choice.revision == nil ? " · 새 게시" : " · 기존 덱 갱신")).bold()
-                Text(choice.target.address(account.baseURL).absoluteString).textSelection(.enabled)
-            } else if selection.update != nil && selection.directory?.canPublish == true && !customerUnavailable {
-                notice(validationMessage)
+            VStack(alignment: .leading, spacing: 4) {
+                if let choice = try? selection.choice() {
+                    Text(choice.target.scope + (choice.revision == nil ? " · 새 게시" : " · 기존 덱 갱신")).bold()
+                    Text(choice.target.address(account.baseURL).absoluteString).textSelection(.enabled)
+                } else if customerUnavailable, let saved = selection.update {
+                    Text("게시 보류 · 고객 전용 · \(selection.folder.name)").bold()
+                    Text("\(saved.title) · \(saved.slug)").lineLimit(1)
+                } else if selection.update != nil && selection.canChooseDeck {
+                    notice(validationMessage)
+                }
             }
+            .frame(minHeight: 42, alignment: .topLeading)
         }
     }
 

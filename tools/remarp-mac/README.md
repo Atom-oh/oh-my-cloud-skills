@@ -293,11 +293,12 @@ Choose remarp ▸ 플랫폼에 로그인, then 파일 ▸ 초안 게시. In the 
 globally unique slug under 새 게시 or select an editable deck to update. 현재 버전
 shows its current server version. Use 기존 덱 선택 해제 to return to 새 게시.
 Changing folders clears the typed slug and the selected deck.
-Selecting a read-only or suspended row clears the current target. Select an
-editable row or type a new slug before continuing.
+Arrow keys skip read-only and suspended rows. If an accessibility action forces
+an unavailable row into the selection, the app clears the target for safety.
 Choose 게시 내용 확인, check the audience, action, file count and URL, then choose
 전체 공개 게시 or 고객 전용 게시 to validate or create the destination, remember
-it and upload the files.
+it and upload the files. For HTML that may expose speaker notes, the title and
+button also warn about 노트 노출 가능. Check that viewers may read the notes.
 Use 취소 or Escape to cancel before upload.
 Customer viewers enter their password in the web browser.
 
@@ -311,7 +312,8 @@ back from the settings link, the app refreshes folders and retains valid selecti
 The publish sheet reads canPublish and decks from GET /api/v1/workspace. Each row supplies
 slug, title, headRev, optional customer, editable and optional takenDown. Only editable,
 active decks can be updated by publishers. GET /api/v1/customers supplies folder names.
-If that lookup fails, customer publishing is blocked until a successful refresh.
+If that lookup fails, the sheet retains the selection and blocks customer
+publishing until a successful refresh.
 Public publishing still requires an explicitly chosen public destination.
 
 The app publishes the working copy’s public directory. Presentation-only HTML can include

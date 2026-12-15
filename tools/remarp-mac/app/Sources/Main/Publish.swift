@@ -159,7 +159,7 @@ struct Publication: Codable {
             request.setValue(sha256Hex(request.httpBody ?? Data()), forHTTPHeaderField: "x-amz-content-sha256")
             // Only a version commit can make the audience files live. A lost response
             // or server failure after this point requires a retry at the same URL.
-            if suffix.hasSuffix("/versions") { outcomeUnknown = true }
+            if body != nil && suffix.hasSuffix("/versions") { outcomeUnknown = true }
             let (data, response) = try await transport.send(request)
             if (400...499).contains(response.statusCode) { outcomeUnknown = false }
             try checkSession()

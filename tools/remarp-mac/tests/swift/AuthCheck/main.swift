@@ -238,6 +238,7 @@ func checkPublishing() async throws {
                                                        address: everyone.address(sessionBase), draft: sampleDraft,
                                                        count: files.count, retry: false)
     check(confirmation.messageText.contains("전체 공개") && confirmation.buttons.last?.title.contains("전체 공개") == true
+          && confirmation.buttons.last?.title.contains("노트 노출") == true && confirmation.alertStyle == .warning
           && confirmation.informativeText.hasPrefix("⚠️") && confirmation.informativeText.contains("발표자 노트"),
           "audience in title and action, embedded notes warning first")
     for target in [everyone, customer] {
@@ -281,8 +282,8 @@ func checkPublishing() async throws {
         case "/api/v1/workspace":
             let rows: [[String: Any]] = [
                 ["slug": "demo", "customer": "example", "title": "Demo", "headRev": 3, "editable": true],
-                ["slug": "offline", "customer": "example", "title": "Offline", "headRev": 5, "editable": true, "takenDown": true],
-                ["slug": "reader", "customer": "example", "title": "Read only", "headRev": 1, "editable": false],
+                ["slug": "offline", "customer": "example", "title": "Archived talk", "headRev": 5, "editable": true, "takenDown": true],
+                ["slug": "reader", "customer": "example", "title": "Private", "headRev": 1, "editable": false],
                 ["slug": "next", "customer": "example", "title": "Next deck", "headRev": 1, "editable": true],
                 ["slug": "other", "customer": "second", "title": "Other", "headRev": 2, "editable": true],
                 ["slug": "locked", "title": "Read only", "headRev": 4, "editable": false],
@@ -372,19 +373,36 @@ func checkPublishing() async throws {
                   "row \(row) contains its complete title, slug and status")
         }
     }
-    func pressArrow(_ code: UInt16) {
-        let key = code == 125 ? "\u{f701}" : "\u{f700}"
-        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+    func pressKey(_ code: UInt16, text: String? = nil, modifiers: NSEvent.ModifierFlags = []) {
+        let key = text ?? (code == 125 ? "\u{f701}" : "\u{f700}")
+        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
                                      windowNumber: listWindow.windowNumber, context: nil, characters: key,
                                      charactersIgnoringModifiers: key, isARepeat: false, keyCode: code)!
         table.table.keyDown(with: event)
     }
-    pressArrow(125)
-    pressArrow(125)
+    pressKey(125)
+    pressKey(125)
     check(table.table.selectedRow == 3 && browser.update?.slug == "next", "down arrow skips suspended and read-only rows")
-    pressArrow(126)
+    pressKey(126)
     check(table.table.selectedRow == 0 && browser.update?.slug == "demo", "up arrow returns to editable deck")
+    pressKey(125, modifiers: .option)
+    check(table.table.selectedRow == 3 && browser.update?.slug == "next", "Option-Down jumps to the last editable deck")
+    pressKey(126, modifiers: .option)
+    pressKey(0, text: "a")
+    pressKey(35, text: "p")
+    check(table.table.selectedRow == 0 && browser.update?.slug == "demo", "type selection preserves the active deck on blocked matches")
     for unavailable in [1, 2] {
+        check(!table.tableView(table.table, shouldSelectRow: unavailable) &&
+              table.tableView(table.table, typeSelectStringFor: nil, row: unavailable) == nil,
+              "blocked row excluded from mouse and type selection")
+        table.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        let rect = table.table.rect(ofRow: unavailable)
+        let point = table.table.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
+        let click = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [], timestamp: 0,
+                                       windowNumber: listWindow.windowNumber, context: nil,
+                                       eventNumber: 1, clickCount: 1, pressure: 1)!
+        table.table.mouseDown(with: click)
+        check(table.table.selectedRow == 0 && browser.update?.slug == "demo", "blocked click preserves the active deck")
         table.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
         check(try browser.choice().target == customer && table.table.selectedRow == 0,
               "native table highlight and update target agree")
@@ -434,7 +452,8 @@ func checkPublishing() async throws {
     check(choice.target == customer && choice.revision == 3, "refresh retains immutable update")
     let retryAlert = PublishConfirmation.confirmation(choice, address: customer.address(sessionBase),
                                                      draft: sampleDraft, count: files.count, retry: true)
-    check(retryAlert.messageText.contains("고객 전용") && retryAlert.buttons.last?.title == "고객 전용 재시도"
+    check(retryAlert.messageText.contains("고객 전용") && retryAlert.buttons.last?.title.contains("고객 전용 재시도") == true
+          && retryAlert.buttons.last?.title.contains("노트 노출") == true
           && retryAlert.informativeText.contains("이미 반영"), "retry confirms audience and previous commit status")
     for code in [403, 500] {
         customerStatus = code
@@ -451,10 +470,11 @@ func checkPublishing() async throws {
                 check(error.localizedDescription.contains("권한") && !error.localizedDescription.contains("새로고침"),
                       "403 validation explains access instead of retrying the lookup")
             }
-            var denied = browser
-            denied.selectRow(denied.decks.first)
-            check(denied.update == nil && denied.selectionNotice == nil && (try? denied.choice()) == nil,
-                  "customer directory failure never blames the selected deck")
+            table.display(binding)
+            table.table.selectRowIndexes(IndexSet(integer: 3), byExtendingSelection: false)
+            check(!table.table.isEnabled && table.table.selectedRow == 0 && browser.update?.slug == "demo"
+                  && browser.selectionNotice == nil && (try? browser.choice()) == nil,
+                  "403 keeps the remembered deck disabled and prevents changing targets")
         }
         check(partial.customerFailure != nil && browser.folder == .customer("example") && (try? browser.choice()) == nil,
               "failed customer lookup preserves selection without making it public")

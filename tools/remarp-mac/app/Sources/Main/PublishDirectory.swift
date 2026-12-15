@@ -62,6 +62,15 @@ struct PublishSelection {
         directory?.decks.filter { PublishFolder($0.customer) == folder } ?? []
     }
 
+    var canChooseDeck: Bool {
+        guard let directory, directory.canPublish else { return false }
+        switch folder {
+        case .all: return false
+        case .everyone: return true
+        case .customer(let name): return directory.customerFailure == nil && directory.customers.contains(name)
+        }
+    }
+
     mutating func navigate(_ destination: PublishFolder) {
         if destination != folder { slug = "" }
         folder = destination
@@ -71,12 +80,11 @@ struct PublishSelection {
 
     /// A native row change must never leave a different deck or a typed slug armed.
     mutating func selectRow(_ deck: PublishDirectory.Deck?) {
+        guard canChooseDeck else { return }
         slug = ""
         update = nil
         selectionNotice = nil
         guard let deck else { return }
-        // The sheet already explains directory and account failures above the table.
-        guard directory?.canPublish == true, folder == .everyone || directory?.customerFailure == nil else { return }
         guard deck.available, decks.contains(deck) else {
             selectionNotice = deck.takenDown == true
                 ? "게시가 중단된 덱입니다. 다른 덱을 선택하세요."

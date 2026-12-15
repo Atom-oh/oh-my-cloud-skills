@@ -32,7 +32,10 @@ import SwiftUI
         let remote = choice.existing.map { "기존 덱 · \($0.title) (현재 버전 \($0.headRev))\n" } ?? ""
         let recovery = retry ? "이전 요청이 이미 반영되었는지 확인합니다. 파일이 변경되었다면 새 버전으로 게시합니다.\n\n" : ""
         let message = "\(warning)\(audience)\n\(address.absoluteString)\n\n\(recovery)\(remote)게시할 초안 · \(draft.title)\n파일 \(count)개"
-        return alert("\(scope) · \(action)", message, button: scope + (retry ? " 재시도" : " 게시"))
+        let button = scope + (retry ? " 재시도" : " 게시")
+        guard !warning.isEmpty else { return alert("\(scope) · \(action)", message, button: button) }
+        return alert("\(scope) · 발표자 노트 노출 주의\n\(action)", message,
+                     button: "노트 노출 가능 · " + button)
     }
 }
 
@@ -87,7 +90,8 @@ extension MainWindowController {
                                   style: .warning)
                     return
                 }
-                if Dialogs.alert("게시 완료", "\(target.scope) · 버전 \(revision)\n\(address.absoluteString)", ok: "브라우저에서 열기", cancel: "닫기") {
+                let completion = retry ? "이전 요청 재확인 완료" : "게시 완료"
+                if Dialogs.alert(completion, "\(target.scope) · 버전 \(revision)\n\(address.absoluteString)", ok: "브라우저에서 열기", cancel: "닫기") {
                     NSWorkspace.shared.open(address)
                 }
                 return
