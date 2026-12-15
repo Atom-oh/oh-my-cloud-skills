@@ -33,16 +33,14 @@ extension MainWindowController {
             guard current(), !Task.isCancelled,
                   Dialogs.alert("\(scope) · \(action)", "\(draft.title) · 파일 \(snapshot.count)개\n\(address.absoluteString)\(warning)",
                                 ok: "지금 게시", cancel: "취소", style: .warning) else { return }
-            try JSONEncoder().encode(target).write(to: preference, options: .atomic)
             setActivity("게시 중…")
             let state = metadata.appendingPathComponent("publish-" + sha256Hex(key + address.absoluteString) + ".json")
             do {
-                try await publisher.publish(snapshot, title: draft.title, target: target, revision: choice.revision, stateFile: state)
-            } catch let error where publisher.outcomeUnknown {
-                guard !Task.isCancelled else { return }
-                let reason = (error as? CoreError)?.localizedDescription ?? "서버에 게시가 완료되었을 수 있습니다."
+                try await publisher.publish(snapshot, title: draft.title, target: target, revision: choice.revision,
+                                            stateFile: state, preference: preference)
+            } catch _ where publisher.outcomeUnknown {
                 Dialogs.alert("게시 결과를 확인하지 못했습니다",
-                              reason + "\n같은 주소의 기존 덱을 다시 선택하고 게시해 이전 요청을 확인하세요.\n" + address.absoluteString,
+                              "서버에 게시가 완료되었을 수 있습니다.\n같은 계정으로 파일 ▸ 초안 게시를 다시 열고 같은 주소의 기존 덱을 선택해 재시도하세요.",
                               style: .warning)
                 return
             }
@@ -55,9 +53,9 @@ extension MainWindowController {
             var reason = (error as? CoreError)?.localizedDescription ?? AccountMenu.failureMessage(error)
             if case AccountError.server(let code) = error {
                 switch code {
-                case 400, 409: reason = "경로나 버전을 확인한 후 게시 대상을 다시 선택하세요."
+                case 400, 409: reason = "파일 ▸ 초안 게시를 다시 열어 경로와 최신 버전을 확인하세요."
                 case 403: reason = "게시 권한이 없습니다."
-                case 404: reason = "기존 덱을 찾을 수 없습니다."
+                case 404: reason = "게시 대상을 찾을 수 없습니다. 파일 ▸ 초안 게시를 다시 열어 폴더와 경로를 확인하세요."
                 default: reason += " (HTTP \(code))"
                 }
             }

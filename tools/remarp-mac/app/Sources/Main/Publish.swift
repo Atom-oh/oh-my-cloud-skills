@@ -23,8 +23,15 @@ struct PublishTarget: Codable, Equatable {
     let slug: String
     let customer: String?
 
+    // Platform api/src/slug.ts, restricted to names that match the slug format.
+    private static let reserved: Set<String> = [
+        "api", "assets", "hub", "download", "static", "meta", "decks", "blobs", "login", "admin",
+        "common", "architecture-diagrams", "eks-capabilities"
+    ]
+
     init(slug: String, customer: String?) throws {
         for name in [slug, customer].compactMap({ $0 }) {
+            guard !Self.reserved.contains(name) else { throw CoreError.failed("예약된 경로입니다. 다른 경로를 입력하세요.") }
             guard name.range(of: #"\A[a-z0-9][a-z0-9-]{1,62}\z"#, options: .regularExpression) != nil else {
                 throw CoreError.failed("경로는 영문 소문자 또는 숫자로 시작하는 2~63자의 영문 소문자, 숫자, 하이픈만 허용합니다.")
             }
@@ -57,7 +64,7 @@ struct AudienceFile {
                 let name = url.lastPathComponent.precomposedStringWithCanonicalMapping
                 let path = prefix + name
                 guard !name.hasPrefix(".") else {
-                    throw CoreError.failed("게시 폴더에 숨김 파일이나 폴더가 있습니다. 숨김 항목을 옮긴 후 다시 시도하세요.")
+                    throw CoreError.failed("게시할 수 없는 숨김 항목이 있습니다.\n\(path)\nFinder에서 ⌘⇧. 키로 숨김 항목을 표시하고 게시 폴더 밖으로 옮기세요.")
                 }
                 guard info.isSymbolicLink == false, !name.contains("\\"),
                       names.insert(path.uppercased().lowercased()).inserted else { throw CoreError.failed("게시 파일 경로를 확인하세요.") }
@@ -169,7 +176,8 @@ struct Publication: Codable {
         return listing
     }
 
-    func publish(_ files: [AudienceFile], title: String, target: PublishTarget, revision: Int?, stateFile: URL) async throws {
+    func publish(_ files: [AudienceFile], title: String, target: PublishTarget, revision: Int?,
+                 stateFile: URL, preference: URL? = nil) async throws {
         outcomeUnknown = false
         let path = "decks/" + target.slug
         let manifest = files.map { ["path": $0.path, "sha256": $0.hash] }
@@ -185,17 +193,25 @@ struct Publication: Codable {
             // POST is create-only. A conflict must never turn into an update or discard pending state.
             var create = ["slug": target.slug, "title": title]
             create["customer"] = target.customer
-            detail = try await api("decks", create)
+            do {
+                detail = try await api("decks", create)
+            } catch AccountError.server(409) {
+                throw CoreError.failed("이미 사용 중인 경로입니다. 파일 ▸ 초안 게시에서 다른 경로를 선택하세요.")
+            } catch AccountError.server(let code) where code == 400 || code == 404 {
+                let reason = target.customer == nil ? "새 덱 경로를 확인하세요." : "고객 폴더가 아직 있는지와 새 덱 경로를 확인하세요."
+                throw CoreError.failed("새 덱을 만들 수 없습니다. 파일 ▸ 초안 게시에서 \(reason)")
+            }
         }
         guard detail["slug"] as? String == target.slug,
               detail["customer"] == nil || detail["customer"] is NSNull || detail["customer"] is String,
               detail["customer"] as? String == target.customer, detail["takenDown"] as? Bool != true,
               detail["entry"] == nil || detail["entry"] as? String == "index.html",
               let head = detail["headRev"] as? Int, head == (revision ?? 0) else {
-            throw CoreError.failed("게시 대상이나 버전이 변경되었습니다. 목록을 새로고침하세요.")
+            throw CoreError.failed("게시 대상이나 버전이 변경되었습니다. 파일 ▸ 초안 게시를 다시 열어 경로와 최신 버전을 확인하세요.")
         }
+        if let preference { try JSONEncoder().encode(target).write(to: preference, options: .atomic) }
         // Only the next revision can be our pending commit. Replay it even after a local edit.
-        if head > 0, state.revision == head - 1, state.pendingID != nil, state.pendingFiles != nil {
+        if head > 0, state.revision == head - 1, state.pendingID != nil, state.pendingFiles != nil, state.pendingHash != nil {
             do {
                 state = try await commit(path, state, stateFile)
             } catch AccountError.server(409) {

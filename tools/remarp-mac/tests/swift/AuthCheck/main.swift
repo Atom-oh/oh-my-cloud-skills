@@ -222,7 +222,8 @@ func checkPublishing() async throws {
         _ = try AudienceFile.snapshot(root)
         check(false, "hidden file refused")
     } catch let error as CoreError {
-        check(error.localizedDescription.contains("숨김"), "hidden file refusal explains the cause")
+        check(error.localizedDescription.contains("숨김") && error.localizedDescription.contains("assets/.DS_Store"),
+              "hidden file refusal explains the cause and location")
     }
     try FileManager.default.removeItem(at: hidden)
     check(files.map(\.path) == ["assets/logo.svg", "index.html"], "only audience files are uploaded")
@@ -231,6 +232,9 @@ func checkPublishing() async throws {
     check(customer.address(sessionBase).absoluteString == "https://platform.example.com/example/demo/", "customer URL")
     check(everyone.address(sessionBase).absoluteString == "https://platform.example.com/demo/", "public URL")
     check((try? PublishTarget(slug: "../demo", customer: nil)) == nil, "unsafe target refused")
+    for reserved in ["login", "api", "admin", "assets", "common", "architecture-diagrams"] {
+        check((try? PublishTarget(slug: reserved, customer: nil)) == nil, "reserved target refused")
+    }
     check((try? Publisher(session, transport: network, current: { true })) == nil, "signed out cannot upload")
     var canPublish = true, customerNames = [String]()
     var customerStatus = 200
@@ -309,7 +313,7 @@ func checkPublishing() async throws {
     check(malformed.customers.isEmpty && malformed.customerFailure != nil, "malformed directory fails closed for customers")
     customerNames = ["second", "example"]
     let listing = try await publisher.directory()
-    for saved in [try PublishTarget(slug: "gone", customer: "example"), try PublishTarget(slug: "locked", customer: nil)] {
+    for saved in [everyone, try PublishTarget(slug: "gone", customer: "example"), try PublishTarget(slug: "locked", customer: nil)] {
         var restored = PublishSelection()
         restored.refresh(listing, previous: saved)
         check(restored.folder == .all && restored.selectionNotice != nil && (try? restored.choice()) == nil,
@@ -361,11 +365,29 @@ func checkPublishing() async throws {
     } catch AccountError.server(404) {}
     check(!publisher.outcomeUnknown, "missing target is a definite failure")
     check(network.requests(to: "/api/v1/decks").isEmpty, "missing update never falls back to create")
+    let preference = folder.appendingPathComponent("target.json")
+    try JSONEncoder().encode(everyone).write(to: preference)
+    let deleted = FakeTransport()
+    let creator = try Publisher(session, transport: deleted, current: { true })
+    for code in [400, 404] {
+        deleted.handler = { _ in (code, Data()) }
+        do {
+            try await creator.publish(files, title: "Demo", target: customer, revision: nil,
+                                      stateFile: state, preference: preference)
+            check(false, "deleted customer stops creation")
+        } catch let error as CoreError {
+            check(error.localizedDescription.contains("고객 폴더"), "new deck failure identifies customer folder")
+        }
+        check(try JSONDecoder().decode(PublishTarget.self, from: Data(contentsOf: preference)) == everyone,
+              "failed create leaves previous target intact")
+    }
     do {
-        try await publisher.publish(files, title: "Demo", target: customer, revision: nil, stateFile: state)
+        try await publisher.publish(files, title: "Demo", target: customer, revision: nil, stateFile: state, preference: preference)
         check(false, "lost response reported")
     } catch is Unreachable {}
     check(publisher.outcomeUnknown, "lost commit response requires same-target retry")
+    check(try JSONDecoder().decode(PublishTarget.self, from: Data(contentsOf: preference)) == customer,
+          "created target retained for commit retry")
     do {
         try await publisher.publish(files, title: "Demo", target: customer, revision: head, stateFile: state)
         check(false, "routing failure reported")
@@ -440,6 +462,26 @@ func checkPublishing() async throws {
     try await publicPublisher.publish(files, title: "Demo", target: everyone, revision: 3, stateFile: publicState)
     let recovered = try JSONDecoder().decode(Publication.self, from: Data(contentsOf: publicState))
     check(recovered.revision == 4, "reconfirmation after a competing commit can progress")
+    publicNetwork.holdWhen = { $0.url?.path == "/api/v1/decks/demo/versions" }
+    for cancel in [true, false] {
+        publicNetwork.pending = nil
+        var currentDraft = true
+        let inFlight = try Publisher(session, transport: publicNetwork, current: { currentDraft })
+        let pendingState = folder.appendingPathComponent(UUID().uuidString)
+        let commitTask = Task {
+            try await inFlight.publish(files, title: "Demo", target: everyone, revision: publicHead, stateFile: pendingState)
+        }
+        await waitUntil { publicNetwork.pending != nil }
+        if cancel { commitTask.cancel() } else { currentDraft = false }
+        publicNetwork.pending?.resume()
+        do {
+            try await commitTask.value
+            check(false, "interrupted commit remains unconfirmed")
+        } catch {
+            check(inFlight.outcomeUnknown && FileManager.default.fileExists(atPath: pendingState.path),
+                  "cancellation or draft change during commit keeps retry state and uncertainty")
+        }
+    }
     let adminNetwork = FakeTransport(), adminWeb = FakeWeb()
     let admin = makeSession(adminNetwork, adminWeb, FakeKeychain())
     var added = false

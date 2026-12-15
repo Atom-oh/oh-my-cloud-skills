@@ -28,7 +28,7 @@ import SwiftUI
             if settingsError {
                 Text("브라우저를 열 수 없습니다. 고객 설정을 다시 시도하세요.")
             } else if returning {
-                Text("웹에서 로그인 후 고객 관리 탭을 여세요. 돌아오면 목록을 새로고침합니다.")
+                Text("웹에서 로그인 후 고객 관리 탭을 여세요. 돌아와 목록이 그대로면 새로고침하세요.")
             }
             if loading {
                 ProgressView("게시 대상 불러오는 중…").frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -57,7 +57,6 @@ import SwiftUI
                 Button("게시 내용 확인") {
                     if let choice = try? selection.choice() { finish(choice) }
                 }
-                .keyboardShortcut(.defaultAction)
                 .disabled(loading || failure != nil || (try? selection.choice()) == nil)
             }
         }
@@ -100,7 +99,9 @@ import SwiftUI
             HStack {
                 Text(PublishFolder.all.name).bold()
                 Spacer()
-                TextField("고객 검색", text: $selection.query).frame(width: 220)
+                TextField("고객 검색", text: $selection.query)
+                    .accessibilityLabel("고객 검색")
+                    .frame(width: 220)
             }
             List {
                 folder(.everyone, icon: "globe")
@@ -144,6 +145,7 @@ import SwiftUI
             HStack {
                 Text("새 게시").font(.headline)
                 TextField("새 덱 경로 (예: demo-deck)", text: $selection.slug)
+                    .accessibilityLabel("새 덱 경로")
                     .disabled(selection.update != nil || selection.directory?.canPublish != true || customerUnavailable)
                 if selection.update != nil {
                     Button("기존 덱 선택 해제") { selection.update = nil }
@@ -153,20 +155,25 @@ import SwiftUI
             List {
                 if selection.decks.isEmpty { Text("이 폴더에 표시할 덱이 없습니다.") }
                 ForEach(selection.decks, id: \.slug) { deck in
+                    let status = deck.takenDown == true ? "게시 중단" : deck.editable == true ? "현재 버전 \(deck.headRev)" : "읽기 전용"
                     Button {
                         selection.update = deck
                     } label: {
                         HStack {
                             Image(systemName: selection.update == deck ? "checkmark.circle.fill" : "doc")
+                                .accessibilityHidden(true)
                             VStack(alignment: .leading) {
                                 Text(deck.title).lineLimit(1)
                                 Text(deck.slug).foregroundStyle(.secondary)
                             }
                             Spacer()
-                            Text(deck.takenDown == true ? "게시 중단" : deck.editable == true ? "현재 버전 \(deck.headRev)" : "읽기 전용")
+                            Text(status)
                         }.contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(Text("\(deck.title), \(deck.slug), \(status)"))
+                    .accessibilityAddTraits(selection.update == deck ? .isSelected : [])
+                    .accessibilityValue(selection.update == deck ? Text("선택됨") : Text("선택 안 됨"))
                     .disabled(!deck.available || selection.directory?.canPublish != true || customerUnavailable)
                 }
             }

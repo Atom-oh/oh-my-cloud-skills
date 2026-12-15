@@ -280,6 +280,13 @@ Open a file, choose 보기 ▸ 편집 패널 보기, edit the slide and save wit
 previews the saved build. Reopen it from 파일 ▸ 최근 작업본. All of these work offline
 for local decks. The original document and existing live version stay separate.
 
+Before publishing, save the draft and check the preview. The public directory needs
+an index.html and up to 2,000 regular files (100 MiB each, 1 GiB total). Move hidden
+items, including .DS_Store, and symbolic links outside that directory. In Finder,
+press Command-Shift-period to reveal hidden items. Deck paths use 2–63 lowercase
+letters, digits and hyphens, starting with a letter or digit. The platform reserves
+customer names and system paths such as login, api, assets and admin.
+
 Choose remarp ▸ 플랫폼에 로그인, then 파일 ▸ 초안 게시. In the publish sheet, start at
 모든 폴더 and open 전체 공개 (누구나 열람) or search for a customer folder. Type a
 globally unique slug under 새 게시 or select an editable deck to update. 현재 버전
@@ -288,10 +295,11 @@ Choose 게시 내용 확인, check the audience, action, file count and URL, the
 지금 게시 to save the destination and upload the files. 취소 stops before upload.
 Customer viewers enter their password in the web browser.
 
-Admins can open 고객 설정 및 추가 even when the customer list is empty. The app opens
+Admins (the platform's admins group) can open 고객 설정 및 추가 even when the customer list is empty. The app opens
 the HTTPS dashboardUrl origin from /config.json at /#customers. Older configurations
 use the platform's /login/ redirect. Sign in there and open 고객 관리. Returning to the
-app refreshes the folders and retains valid selections. Use 새로고침 to retry.
+app after switching away refreshes the folders and retains valid selections. Use
+새로고침 if the web browser opened in the background or the lookup failed.
 
 The publish sheet reads canPublish and decks from GET /api/v1/workspace. Each row supplies
 slug, title, headRev, optional customer, editable and optional takenDown. Only editable,
