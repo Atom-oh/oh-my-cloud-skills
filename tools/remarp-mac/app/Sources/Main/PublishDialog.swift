@@ -27,16 +27,25 @@ extension MainWindowController {
             let target = choice.target
             let address = target.address(account.baseURL)
             let snapshot = try await Task.detached { try AudienceFile.snapshot(folder) }.value
-            let scope = target.customer.map { "고객 전용 · " + $0 } ?? "전체 공개"
+            let scope = target.customer.map { "고객 전용 · " + $0 } ?? PublishFolder.everyone.name
             let warning = draft.editable ? "" : "\n원본 HTML의 스크립트와 내장 노트도 포함됩니다."
-            let action = choice.revision.map { "기존 덱 갱신 (버전 \($0))" } ?? "새 게시"
+            let action = choice.revision.map { "기존 덱 갱신 (현재 버전 \($0))" } ?? "새 게시"
             guard current(), !Task.isCancelled,
                   Dialogs.alert("\(scope) · \(action)", "\(draft.title) · 파일 \(snapshot.count)개\n\(address.absoluteString)\(warning)",
                                 ok: "지금 게시", cancel: "취소", style: .warning) else { return }
             try JSONEncoder().encode(target).write(to: preference, options: .atomic)
             setActivity("게시 중…")
             let state = metadata.appendingPathComponent("publish-" + sha256Hex(key + address.absoluteString) + ".json")
-            try await publisher.publish(snapshot, title: draft.title, target: target, revision: choice.revision, stateFile: state)
+            do {
+                try await publisher.publish(snapshot, title: draft.title, target: target, revision: choice.revision, stateFile: state)
+            } catch let error where publisher.outcomeUnknown {
+                guard !Task.isCancelled else { return }
+                let reason = (error as? CoreError)?.localizedDescription ?? "서버에 게시가 완료되었을 수 있습니다."
+                Dialogs.alert("게시 결과를 확인하지 못했습니다",
+                              reason + "\n같은 주소의 기존 덱을 다시 선택하고 게시해 이전 요청을 확인하세요.\n" + address.absoluteString,
+                              style: .warning)
+                return
+            }
             if Dialogs.alert("게시 완료", address.absoluteString, ok: "브라우저에서 열기", cancel: "닫기") {
                 NSWorkspace.shared.open(address)
             }
@@ -52,7 +61,7 @@ extension MainWindowController {
                 default: reason += " (HTTP \(code))"
                 }
             }
-            Dialogs.alert("게시 결과를 확인하지 못했습니다", reason + "\n초안은 이 Mac에 저장되어 있습니다.", style: .warning)
+            Dialogs.alert("게시하지 못했습니다", reason + "\n초안은 이 Mac에 저장되어 있습니다.", style: .warning)
         }
     }
 

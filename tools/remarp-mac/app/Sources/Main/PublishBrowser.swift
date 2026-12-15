@@ -38,6 +38,8 @@ import SwiftUI
                     Button("다시 시도", action: reload)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let directory = selection.directory {
+                if let notice = selection.selectionNotice { Text(notice) }
+                if let message = directory.customerFailure { Text(message) }
                 if !directory.canPublish {
                     Text("게시 권한이 없습니다. 관리자에게 권한을 요청하세요.")
                 }
@@ -69,8 +71,8 @@ import SwiftUI
                 loading = false
             } catch {
                 guard !Task.isCancelled else { return }
-                failure = error as? AccountError == .server(403)
-                    ? "목록을 볼 권한이 없습니다." : "목록을 불러오지 못했습니다. " + AccountMenu.failureMessage(error)
+                failure = (error as? CoreError)?.localizedDescription ?? (error as? AccountError == .server(403)
+                    ? "게시 대상 목록을 볼 권한이 없습니다." : "게시 대상 목록을 불러오지 못했습니다. " + AccountMenu.failureMessage(error))
                 loading = false
             }
         }
@@ -96,14 +98,16 @@ import SwiftUI
     private func folders(_ directory: PublishDirectory) -> some View {
         VStack(alignment: .leading) {
             HStack {
-                Text("전체").bold()
+                Text(PublishFolder.all.name).bold()
                 Spacer()
                 TextField("고객 검색", text: $selection.query).frame(width: 220)
             }
             List {
                 folder(.everyone, icon: "globe")
                 Section("고객 전용") {
-                    if directory.customers.isEmpty {
+                    if directory.customerFailure != nil {
+                        Text("고객 폴더를 사용할 수 없습니다.")
+                    } else if directory.customers.isEmpty {
                         Text(directory.isAdmin ? "등록된 고객이 없습니다. 고객 설정에서 추가하세요."
                             : directory.canPublish ? "등록된 고객이 없습니다." : "고객 목록을 볼 권한이 없습니다.")
                     } else if selection.customers.isEmpty {
@@ -133,15 +137,17 @@ import SwiftUI
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Button { selection.navigate(.all) } label: {
-                    Label("전체", systemImage: "chevron.left")
+                    Label(PublishFolder.all.name, systemImage: "chevron.left")
                 }
-                Text(selection.folder == .everyone ? "/ 전체 공개" : "/ 고객 전용 / " + selection.folder.name).bold()
+                Text(selection.folder == .everyone ? "/ " + selection.folder.name : "/ 고객 전용 / " + selection.folder.name).bold()
             }
             HStack {
-                Button("새 게시") { selection.update = nil }
-                    .disabled(selection.update == nil)
+                Text("새 게시").font(.headline)
                 TextField("새 덱 경로 (예: demo-deck)", text: $selection.slug)
-                    .disabled(selection.update != nil || selection.directory?.canPublish != true)
+                    .disabled(selection.update != nil || selection.directory?.canPublish != true || customerUnavailable)
+                if selection.update != nil {
+                    Button("기존 덱 선택 해제") { selection.update = nil }
+                }
             }
             Text("기존 덱 갱신").font(.headline)
             List {
@@ -157,11 +163,11 @@ import SwiftUI
                                 Text(deck.slug).foregroundStyle(.secondary)
                             }
                             Spacer()
-                            Text(deck.takenDown == true ? "게시 중단" : deck.editable == true ? "버전 \(deck.headRev)" : "읽기 전용")
+                            Text(deck.takenDown == true ? "게시 중단" : deck.editable == true ? "현재 버전 \(deck.headRev)" : "읽기 전용")
                         }.contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .disabled(!deck.available || selection.directory?.canPublish != true)
+                    .disabled(!deck.available || selection.directory?.canPublish != true || customerUnavailable)
                 }
             }
             if let choice = try? selection.choice() {
@@ -171,6 +177,10 @@ import SwiftUI
                 Text(validationMessage).foregroundStyle(.red)
             }
         }
+    }
+
+    private var customerUnavailable: Bool {
+        selection.folder != .everyone && selection.directory?.customerFailure != nil
     }
 
     private var validationMessage: String {

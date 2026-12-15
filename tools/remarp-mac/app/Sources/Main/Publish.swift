@@ -56,7 +56,10 @@ struct AudienceFile {
                 let info = try url.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey, .isRegularFileKey, .fileSizeKey])
                 let name = url.lastPathComponent.precomposedStringWithCanonicalMapping
                 let path = prefix + name
-                guard info.isSymbolicLink == false, !name.hasPrefix("."), !name.contains("\\"),
+                guard !name.hasPrefix(".") else {
+                    throw CoreError.failed("게시 폴더에 숨김 파일이나 폴더가 있습니다. 숨김 항목을 옮긴 후 다시 시도하세요.")
+                }
+                guard info.isSymbolicLink == false, !name.contains("\\"),
                       names.insert(path.uppercased().lowercased()).inserted else { throw CoreError.failed("게시 파일 경로를 확인하세요.") }
                 if info.isDirectory == true {
                     try visit(url, path + "/")
@@ -93,6 +96,7 @@ struct Publication: Codable {
     private let generation: Int
     private let subject: String
     private let current: () -> Bool
+    private(set) var outcomeUnknown = false
 
     init(_ session: AccountSession, transport: HTTPTransport, current: @escaping () -> Bool) throws {
         guard case .signedIn(let user) = session.state else { throw AccountError.notSignedIn }
@@ -106,7 +110,8 @@ struct Publication: Codable {
     private func checkSession() throws {
         try Task.checkCancellation()
         guard session.generation == generation, case .signedIn(let user) = session.state,
-              user.sub == subject, current() else { throw AccountError.notSignedIn }
+              user.sub == subject else { throw AccountError.notSignedIn }
+        guard current() else { throw CoreError.failed("초안이 바뀌어 게시를 멈췄습니다. 저장한 다음 다시 게시하세요.") }
     }
 
     private func api(_ suffix: String, _ body: [String: Any]? = nil) async throws -> [String: Any] {
@@ -122,7 +127,11 @@ struct Publication: Codable {
                 request.httpBody = try JSONSerialization.data(withJSONObject: body, options: .sortedKeys)
             }
             request.setValue(sha256Hex(request.httpBody ?? Data()), forHTTPHeaderField: "x-amz-content-sha256")
+            // Only a version commit can make the audience files live. A lost response
+            // or server failure after this point requires a retry at the same URL.
+            if suffix.hasSuffix("/versions") { outcomeUnknown = true }
             let (data, response) = try await transport.send(request)
+            if (400...499).contains(response.statusCode) { outcomeUnknown = false }
             try checkSession()
             if response.statusCode == 401 && attempt == 0 {
                 token = try await session.refresh()
@@ -141,17 +150,27 @@ struct Publication: Codable {
         guard case .signedIn(let user) = session.state else { throw AccountError.notSignedIn }
         listing.isAdmin = user.groups.contains("admins")
         if listing.canPublish || listing.isAdmin {
-            let response = try await api("customers")
-            guard let rows = response["customers"] as? [[String: Any]] else { throw AuthError.malformed }
-            listing.customers = rows.compactMap { row -> String? in
-                guard let name = row["name"] as? String else { return nil }
-                return try? PublishTarget(slug: name, customer: nil).slug
-            }.sorted()
+            do {
+                let response = try await api("customers")
+                guard let rows = response["customers"] as? [[String: Any]] else { throw AuthError.malformed }
+                listing.customers = try rows.map { row in
+                    guard let name = row["name"] as? String else { throw AuthError.malformed }
+                    return try PublishTarget(slug: name, customer: nil).slug
+                }.sorted()
+            } catch {
+                try checkSession()
+                if let accountError = error as? AccountError,
+                   accountError == .notSignedIn || accountError == .server(401) { throw error }
+                listing.customerFailure = error as? AccountError == .server(403)
+                    ? "고객 목록을 볼 권한이 없습니다."
+                    : "고객 목록을 불러오지 못했습니다. 새로고침하세요."
+            }
         }
         return listing
     }
 
     func publish(_ files: [AudienceFile], title: String, target: PublishTarget, revision: Int?, stateFile: URL) async throws {
+        outcomeUnknown = false
         let path = "decks/" + target.slug
         let manifest = files.map { ["path": $0.path, "sha256": $0.hash] }
         let digest = sha256Hex(try JSONSerialization.data(withJSONObject: manifest, options: .sortedKeys))
@@ -230,6 +249,7 @@ struct Publication: Codable {
               let vid = result["vid"] as? String, !vid.isEmpty else { throw AuthError.malformed }
         let committed = Publication(revision: rev, publishedHash: digest)
         try JSONEncoder().encode(committed).write(to: stateFile, options: .atomic)
+        outcomeUnknown = false
         return committed
     }
 }

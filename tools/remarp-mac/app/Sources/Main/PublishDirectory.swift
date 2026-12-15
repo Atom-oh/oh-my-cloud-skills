@@ -15,6 +15,7 @@ struct PublishDirectory: Decodable {
     let canPublish: Bool
     let decks: [Deck]
     var customers: [String] = []
+    var customerFailure: String?
     var isAdmin = false
 
     enum CodingKeys: CodingKey { case canPublish, decks }
@@ -27,8 +28,8 @@ enum PublishFolder: Equatable {
 
     var name: String {
         switch self {
-        case .all: return "전체"
-        case .everyone: return "전체 공개"
+        case .all: return "모든 폴더"
+        case .everyone: return "전체 공개 (누구나 열람)"
         case .customer(let name): return name
         }
     }
@@ -50,6 +51,7 @@ struct PublishSelection {
     var slug = ""
     var update: PublishDirectory.Deck?
     var directory: PublishDirectory?
+    var selectionNotice: String?
 
     var customers: [String] {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -63,19 +65,28 @@ struct PublishSelection {
     mutating func navigate(_ destination: PublishFolder) {
         folder = destination
         update = nil
+        selectionNotice = nil
     }
 
     mutating func refresh(_ listing: PublishDirectory, previous: PublishTarget?) {
-        if directory == nil, let previous {
-            folder = PublishFolder(previous.customer)
-            update = listing.decks.first { $0.slug == previous.slug && $0.customer == previous.customer }
-            if update == nil { slug = previous.slug }
-        }
+        let restore = directory == nil ? previous : nil
         directory = listing
-        if case .customer(let name) = folder, !listing.customers.contains(name) {
-            navigate(.all)
+        if let restore {
+            folder = PublishFolder(restore.customer)
+            update = listing.decks.first { $0.slug == restore.slug && $0.customer == restore.customer && $0.available }
         }
-        if let update, !decks.contains(update) { navigate(.all) }
+        if case .customer(let name) = folder, listing.customerFailure == nil, !listing.customers.contains(name) {
+            clearUnavailableTarget()
+        } else if let update, !decks.contains(update) {
+            clearUnavailableTarget()
+        } else if restore != nil && update == nil {
+            clearUnavailableTarget()
+        }
+    }
+
+    private mutating func clearUnavailableTarget() {
+        navigate(.all)
+        selectionNotice = "이전 게시 대상이 변경되었거나 사용할 수 없습니다. 폴더와 덱을 다시 선택하세요."
     }
 
     func choice() throws -> PublishChoice {
@@ -85,7 +96,9 @@ struct PublishSelection {
         case .all: throw CoreError.failed("게시할 폴더를 선택하세요.")
         case .everyone: customer = nil
         case .customer(let name):
-            guard directory.customers.contains(name) else { throw CoreError.failed("고객 목록을 새로고침하세요.") }
+            guard directory.customerFailure == nil, directory.customers.contains(name) else {
+                throw CoreError.failed("고객 목록을 새로고침하세요.")
+            }
             customer = name
         }
         if let update {

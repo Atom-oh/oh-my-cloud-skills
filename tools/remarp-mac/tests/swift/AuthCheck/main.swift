@@ -216,6 +216,15 @@ func checkPublishing() async throws {
     try Data("Example".utf8).write(to: root.appendingPathComponent("index.html"))
     try Data("Private".utf8).write(to: folder.appendingPathComponent("data.json"))
     let files = try AudienceFile.snapshot(root)
+    let hidden = root.appendingPathComponent("assets/.DS_Store")
+    try Data().write(to: hidden)
+    do {
+        _ = try AudienceFile.snapshot(root)
+        check(false, "hidden file refused")
+    } catch let error as CoreError {
+        check(error.localizedDescription.contains("숨김"), "hidden file refusal explains the cause")
+    }
+    try FileManager.default.removeItem(at: hidden)
     check(files.map(\.path) == ["assets/logo.svg", "index.html"], "only audience files are uploaded")
     let customer = try PublishTarget(slug: "demo", customer: "example")
     let everyone = try PublishTarget(slug: "demo", customer: nil)
@@ -224,6 +233,7 @@ func checkPublishing() async throws {
     check((try? PublishTarget(slug: "../demo", customer: nil)) == nil, "unsafe target refused")
     check((try? Publisher(session, transport: network, current: { true })) == nil, "signed out cannot upload")
     var canPublish = true, customerNames = [String]()
+    var customerStatus = 200
     var head = 0, ids = [String](), created = false, expired = false
     network.handler = platform { request in
         func json(_ body: [String: Any]) throws -> (Int, Data) {
@@ -253,7 +263,9 @@ func checkPublishing() async throws {
                 ["slug": "hidden", "title": "Hidden", "headRev": 5, "editable": true, "takenDown": true]
             ]
             return try json(["canPublish": canPublish, "decks": rows])
-        case "/api/v1/customers": return try json(["customers": customerNames.map { ["name": $0] }])
+        case "/api/v1/customers":
+            if customerStatus != 200 { return (customerStatus, Data()) }
+            return try json(["customers": customerNames.map { ["name": $0] }])
         case "/api/v1/decks":
             check(body?["customer"] as? String == "example", "customer assigned on create")
             created = true
@@ -293,7 +305,16 @@ func checkPublishing() async throws {
     browser.refresh(try await publisher.directory(), previous: nil)
     check(browser.customers.isEmpty && browser.directory?.isAdmin == false, "empty non-admin listing")
     customerNames = ["second", "example", "../invalid"]
+    let malformed = try await publisher.directory()
+    check(malformed.customers.isEmpty && malformed.customerFailure != nil, "malformed directory fails closed for customers")
+    customerNames = ["second", "example"]
     let listing = try await publisher.directory()
+    for saved in [try PublishTarget(slug: "gone", customer: "example"), try PublishTarget(slug: "locked", customer: nil)] {
+        var restored = PublishSelection()
+        restored.refresh(listing, previous: saved)
+        check(restored.folder == .all && restored.selectionNotice != nil && (try? restored.choice()) == nil,
+              "unavailable saved target never becomes a new publication")
+    }
     browser.refresh(listing, previous: nil)
     check(try browser.choice().target == PublishTarget(slug: "fresh", customer: nil), "refresh preserves folder and new slug")
     for deck in browser.decks {
@@ -311,6 +332,21 @@ func checkPublishing() async throws {
     browser.refresh(listing, previous: nil)
     let choice = try browser.choice()
     check(choice.target == customer && choice.revision == 3, "refresh retains immutable update")
+    for code in [403, 500] {
+        customerStatus = code
+        let partial = try await publisher.directory()
+        browser.refresh(partial, previous: nil)
+        check(partial.customerFailure != nil && browser.folder == .customer("example") && (try? browser.choice()) == nil,
+              "failed customer lookup preserves selection without making it public")
+        var explicit = PublishSelection()
+        explicit.refresh(partial, previous: nil)
+        explicit.navigate(.everyone)
+        explicit.slug = "fresh"
+        check(try explicit.choice().target.customer == nil, "explicit public choice still uses workspace permission")
+    }
+    customerStatus = 200
+    browser.refresh(try await publisher.directory(), previous: nil)
+    check(try browser.choice().target == customer, "retry restores the selected customer deck")
     browser.navigate(.customer("second"))
     check(browser.update == nil && (try? browser.choice()) == nil, "changing customer clears update")
     browser.update = listing.decks.first
@@ -323,16 +359,20 @@ func checkPublishing() async throws {
         try await publisher.publish(files, title: "Demo", target: customer, revision: 0, stateFile: state)
         check(false, "missing update refused")
     } catch AccountError.server(404) {}
+    check(!publisher.outcomeUnknown, "missing target is a definite failure")
     check(network.requests(to: "/api/v1/decks").isEmpty, "missing update never falls back to create")
     do {
         try await publisher.publish(files, title: "Demo", target: customer, revision: nil, stateFile: state)
         check(false, "lost response reported")
     } catch is Unreachable {}
+    check(publisher.outcomeUnknown, "lost commit response requires same-target retry")
     do {
         try await publisher.publish(files, title: "Demo", target: customer, revision: head, stateFile: state)
         check(false, "routing failure reported")
     } catch AccountError.server(500) {}
+    check(publisher.outcomeUnknown, "failed replay leaves the result unconfirmed")
     try await publisher.publish(files, title: "Demo", target: customer, revision: head, stateFile: state)
+    check(!publisher.outcomeUnknown, "successful replay resolves uncertainty")
     let commits = network.requests(to: "/api/v1/decks/demo/versions")
     check(ids.count == 3 && Set(ids).count == 1 && UUID(uuidString: ids[0]) != nil &&
           Set(commits.compactMap(\.httpBody)).count == 1, "lost response and 500 retry identical request bytes")
@@ -429,7 +469,10 @@ func checkPublishing() async throws {
     await waitUntil { network.pending != nil }
     valid = false
     network.pending?.resume()
-    do { try await task.value; check(false, "stale upload stopped") } catch AccountError.notSignedIn {}
+    do { try await task.value; check(false, "stale upload stopped") }
+    catch let error as CoreError {
+        check(error.localizedDescription.contains("초안") && !interrupted.outcomeUnknown, "changed draft has a distinct error")
+    }
     check(ids.count == 6, "changed draft during upload prevents a commit")
     network.pending = nil
     let leaving = Task { try await publisher.publish(files, title: "Demo", target: customer, revision: head, stateFile: state) }
