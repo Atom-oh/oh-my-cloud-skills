@@ -10,13 +10,14 @@ replaces the panel, the chair and the 3,000-line cap with one Claude Code Action
 of complete per-file patches. Trusted-base execution and the external-provider data risk
 below remain current.
 
-**Current scope (2026-09-13):** the multi-AI panel, trusted-base execution and advisory
-peer findings remain. The roster, chair, timeout and diff-delivery details below are
-historical. Acceptance now requires semantic final-Issues validation, no unresolved
-Critical/Major findings and complete configured coverage for the latest HEAD, plus
-separate PR-head Codex package CI and required checks. A verdict token alone is
-insufficient. Read `scripts/pr-review/` and the current CI runbook for live values;
-the dated residency discussion does not waive current security requirements.
+**Scope as of 2026-09-13 (CI parts superseded by ADR-031):** the multi-AI panel,
+trusted-base execution and advisory peer findings remain. The roster, chair, timeout and
+diff-delivery details below are historical. Acceptance now requires semantic
+final-Issues validation, no unresolved Critical/Major findings and complete configured
+coverage for the latest HEAD, plus separate PR-head Codex package CI and required
+checks. A verdict token alone is insufficient. Read `scripts/pr-review/` and the current
+CI runbook for live values; the dated residency discussion does not waive current
+security requirements.
 
 ## Context
 

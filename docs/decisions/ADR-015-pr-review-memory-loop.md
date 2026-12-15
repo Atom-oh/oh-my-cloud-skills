@@ -9,11 +9,12 @@ by [ADR-021](ADR-021-english-docs-current-review-authority.md).
 delivery of review memory: the CI review neither reads `review-memory.md` nor emits
 `MEMORY CANDIDATES`. The one committed file and the single local host writer remain.
 
-**Current scope (2026-09-13):** one committed memory file and a single authorized
-local host writer remain. The writer may be Claude Code or Codex; planner/implementer
-workers still must not write memory. ADR-016 moved the chair excerpt to stdin.
-Optional memory may be absent without blocking; required reviewer coverage may not.
-The agent counts, direct-Read path and specific landing sequence below are historical.
+**Scope as of 2026-09-13 (CI parts superseded by ADR-031):** one committed memory file
+and a single authorized local host writer remain. The writer may be Claude Code or
+Codex; planner/implementer workers still must not write memory. ADR-016 moved the chair
+excerpt to stdin. Optional memory may be absent without blocking; required reviewer
+coverage may not. The agent counts, direct-Read path and specific landing sequence below
+are historical.
 
 ## Context
 

@@ -15,12 +15,12 @@ codex model set by PR #112; both decisions' rationale (why a 3rd/4th vendor slot
 the CI review panel. The co-agent default model migration recorded here is a separate,
 unaffected decision.
 
-**Current scope (2026-09-13):** this records two independent catalog migrations,
-not a shared model identifier for CI Codex, Kiro and the interactive co-agent.
-ADR-017 subsequently disabled `kiro-glm`; current values belong in each configuration
-file and the runner configuration. [ADR-021](ADR-021-english-docs-current-review-authority.md)
-governs review acceptance and coverage; no roster or runtime change accompanies this
-documentation reconciliation.
+**Scope as of 2026-09-13 (CI parts superseded by ADR-031):** this records two
+independent catalog migrations, not a shared model identifier for CI Codex, Kiro and the
+interactive co-agent. ADR-017 subsequently disabled `kiro-glm`; current values belong in
+each configuration file and the runner configuration.
+[ADR-021](ADR-021-english-docs-current-review-authority.md) governs review acceptance
+and coverage; no roster or runtime change accompanies this documentation reconciliation.
 
 ## Context
 

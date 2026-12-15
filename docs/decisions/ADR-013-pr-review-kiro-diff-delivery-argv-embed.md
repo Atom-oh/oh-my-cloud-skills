@@ -9,10 +9,11 @@ acceptance. Truncation acceptance is amended by
 **Superseded scope (2026-12-15):** [ADR-031](ADR-031-single-claude-ci-review.md) retires
 the CI review panel; CI has no Kiro path and no argv-embedded diff.
 
-**Current scope (2026-09-13):** capped argv delivery and no Kiro tool grant remain.
-The warn-only truncation treatment below is historical: incomplete required input
-cannot pass the semantic coverage gate. Later matrix, roster and coverage changes
-are recorded by ADR-016/017/021; this ADR does not freeze ADR-011's other behavior.
+**Scope as of 2026-09-13 (CI parts superseded by ADR-031):** capped argv delivery and no
+Kiro tool grant remain. The warn-only truncation treatment below is historical:
+incomplete required input cannot pass the semantic coverage gate. Later matrix, roster
+and coverage changes are recorded by ADR-016/017/021; this ADR does not freeze ADR-011's
+other behavior.
 
 > Amendment (2026-09-12): the *decision* (zero tools, capped argv embed) stands, but the
 > *mechanism* named below — `--trust-tools=` (empty) — is ignored by kiro-cli 2.11.1 (it is

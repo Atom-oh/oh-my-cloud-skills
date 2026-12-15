@@ -9,12 +9,13 @@ bump) is unaffected and remains historical record.
 **Superseded scope (2026-12-15):** [ADR-031](ADR-031-single-claude-ci-review.md) retires
 the CI review panel; no CI cells remain.
 
-**Current scope (2026-09-13):** the default enabled CI cells remain `codex`,
-`kiro-opus` and `kiro-gpt`; `kiro-glm` remains a disabled known key. These are CI cells,
-not plugin procedures, generated entries or a shared co-agent roster. Intentional
-configuration exclusions are distinct from failed configured reviewers: every required
-cell must complete under [ADR-021](ADR-021-english-docs-current-review-authority.md).
-Do not disable a required check to make an incomplete review pass.
+**Scope as of 2026-09-13 (CI parts superseded by ADR-031):** the default enabled CI
+cells remain `codex`, `kiro-opus` and `kiro-gpt`; `kiro-glm` remains a disabled known
+key. These are CI cells, not plugin procedures, generated entries or a shared co-agent
+roster. Intentional configuration exclusions are distinct from failed configured
+reviewers: every required cell must complete under
+[ADR-021](ADR-021-english-docs-current-review-authority.md). Do not disable a required
+check to make an incomplete review pass.
 
 ## Context
 
