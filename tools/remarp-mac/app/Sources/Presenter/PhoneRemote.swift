@@ -2,36 +2,58 @@ import AppKit
 import IOKit.pwr_mgt
 import WebKit
 
-/// The phone remote of one presentation session: the server, its panel, and the card it sends.
-/// The session owns it, so ending the presentation ends the remote.
+/// The phone remote of one presentation session: how phones reach it, its panel, and the card
+/// it sends. The session owns it, so ending the presentation ends the remote.
 @MainActor final class PhoneRemote: NSObject, NSWindowDelegate {
-    let server = RemoteServer()
+    /// The local server (default), or the internet relay when the presenter chooses it.
+    enum Mode {
+        case local(RemoteServer.Bind)
+        case relay(RelayHost.Config)
+        var isRelay: Bool { if case .relay = self { return true } else { return false } }
+    }
+
+    let link: RemoteLink
     let panel = RemotePanel()
     let binding: RemoteServer.Bind
+    /// The local server, when that is the link.
+    var server: RemoteServer? { link as? RemoteServer }
+    var relay: RelayHost? { link as? RelayHost }
     private weak var session: PresentationController?
     private var problem: String?
     private var thumbIndex: Int?
     private var thumbWanted = -2
-    /// The address in the QR code, once the listener is ready.
+    /// The address in the QR code, once the listener (or the relay) is ready.
     private(set) var url: URL?
     var onEnd: (() -> Void)?
 
-    init(session: PresentationController, bind: RemoteServer.Bind = .lan) {
+    convenience init(session: PresentationController, bind: RemoteServer.Bind = .lan) {
+        self.init(session: session, mode: .local(bind))
+    }
+
+    init(session: PresentationController, mode: Mode) {
         self.session = session
-        self.binding = bind
+        switch mode {
+        case .local(let bind): binding = bind; link = RemoteServer()
+        case .relay(let config): binding = .lan; link = RelayHost(config)
+        }
         super.init()
         panel.delegate = self
+        panel.relay = mode.isRelay
         panel.onTurnOff = { [weak self] in self?.end() }
-        panel.onDisconnect = { [weak self] key in self?.server.disconnect(key: key) }
-        server.onCommand = { [weak self] command in self?.session?.handle(command) }
-        server.onChange = { [weak self] in self?.refresh() }
-        server.onFail = { [weak self] text in self?.problem = text; self?.refresh() }
+        panel.onDisconnect = { [weak self] key in self?.link.disconnect(key: key) }
+        link.onCommand = { [weak self] command in self?.session?.handle(command) }
+        link.onChange = { [weak self] in self?.refresh() }
+        link.onFail = { [weak self] text in self?.problem = text; self?.refresh() }
         // onFail(nil) arrives with .ready, which also reports the port through onChange.
     }
 
     func start() {
-        do { try server.start(binding) } catch {
-            problem = "리모컨 서버를 열지 못했습니다 (\(error.localizedDescription))."
+        if let relay = relay {
+            relay.start()
+        } else if let server = server {
+            do { try server.start(binding) } catch {
+                problem = "리모컨 서버를 열지 못했습니다 (\(error.localizedDescription))."
+            }
         }
         refresh()
     }
@@ -50,7 +72,14 @@ import WebKit
         var shown = problem
         url = nil
         var alternatives: [URL] = []
-        if let port = server.port {
+        if let relay = relay {
+            url = relay.inviteURL
+            panel.show(url: url, problem: shown, shown: relay.session?.phoneURL.absoluteString)
+            panel.show(devices: relay.listedDevices)
+            session?.remoteChanged()
+            return
+        }
+        if let server = server, let port = server.port {
             let addresses = hosts().compactMap { URL(string: "http://\($0):\(port)/r/\(server.pairing)") }
             url = addresses.first
             alternatives = Array(addresses.dropFirst())
@@ -60,7 +89,7 @@ import WebKit
             }
         }
         panel.show(url: url, problem: shown, alternatives: alternatives)
-        panel.show(devices: server.connectedDevices)
+        panel.show(devices: link.listedDevices)
         session?.remoteChanged()
     }
 
@@ -68,7 +97,7 @@ import WebKit
     func update(_ state: RemoteState) {
         var state = state
         state.nextThumb = thumbIndex == state.nextIndex ? thumbIndex : nil
-        server.broadcast(state)
+        link.broadcast(state)
     }
 
     /// The next-slide preview moved to `index`: take its picture once it has drawn.
@@ -78,7 +107,7 @@ import WebKit
         // may not draw; the phone then shows the next slide's title only.
         guard index >= 0, view.window?.isVisible == true else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self, weak view] in
-            guard let self = self, let view = view, self.thumbWanted == index, self.server.running else { return }
+            guard let self = self, let view = view, self.thumbWanted == index, self.link.running else { return }
             // Only the slide, without the letterbox around it in the preview.
             let rect = "(function () { var e = document.querySelector('.slide.active'); if (!e) return null; " +
                 "var r = e.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })()"
@@ -97,9 +126,13 @@ import WebKit
     private func snapshot(_ view: WKWebView, _ config: WKSnapshotConfiguration, _ index: Int) {
         view.takeSnapshot(with: config) { [weak self] image, _ in
             guard let self = self, self.thumbWanted == index, let image = image, let tiff = image.tiffRepresentation,
-                  let jpeg = NSBitmapImageRep(data: tiff)?.representation(using: .jpeg, properties: [.compressionFactor: 0.7])
-            else { return }
-            self.server.thumbnail = (index, jpeg)
+                  let bitmap = NSBitmapImageRep(data: tiff) else { return }
+            // The relay carries at most 96000 bytes; a busy slide gets a lower quality instead of no picture.
+            let limit = self.link.thumbnailLimit ?? Int.max
+            guard let jpeg = [0.7, 0.5, 0.35].lazy.compactMap({
+                bitmap.representation(using: .jpeg, properties: [.compressionFactor: $0])
+            }).first(where: { $0.count <= limit }) else { return }
+            self.link.thumbnail = (index, jpeg)
             self.thumbIndex = index
             self.session?.remoteChanged()
         }
@@ -107,7 +140,7 @@ import WebKit
 
     /// Turn the remote off: sockets close, the panel goes away and the session forgets it.
     func end() {
-        server.stop()
+        link.stop()
         panel.delegate = nil
         panel.close()
         onEnd?(); onEnd = nil
@@ -116,7 +149,7 @@ import WebKit
     func windowWillClose(_ notification: Notification) {
         guard notification.object as? NSWindow === panel else { return }
         panel.delegate = nil
-        server.stop()
+        link.stop()
         onEnd?(); onEnd = nil
     }
 }

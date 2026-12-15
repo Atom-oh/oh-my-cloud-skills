@@ -73,6 +73,7 @@ import AppKit
             item("발표자 화면 사용", #selector(DeckActions.togglePresenterView(_:))),
             .separator(),
             item("휴대폰 리모컨…", #selector(AppDelegate.showPhoneRemote(_:))),
+            item("휴대폰 리모컨 (인터넷 중계)…", #selector(AppDelegate.showPhoneRelay(_:))),
         ]))
         let window = NSMenu(title: "윈도우")
         bar.addItem(submenu(window, [

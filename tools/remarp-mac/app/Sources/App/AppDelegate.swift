@@ -8,6 +8,8 @@ import AppKit
     private var updates: AppUpdates?
     #endif
     private var account: AccountSession?
+    /// One no-redirect session for the relay's platform requests, kept for the app's life.
+    private lazy var relayNetwork = PlatformNetwork.session()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         ForeignSlides.probe = { await ForeignProbe.slides(at: $0) }
@@ -77,8 +79,24 @@ import AppKit
     /// 재생 ▸ 휴대폰 리모컨…: only while presenting; the session owns the remote.
     @objc func showPhoneRemote(_ sender: Any?) { main?.session?.showRemote() }
 
+    /// 재생 ▸ 휴대폰 리모컨 (인터넷 중계)…: never on by itself; needs a platform sign-in.
+    @objc func showPhoneRelay(_ sender: Any?) {
+        guard let account = account, case .signedIn = account.state else { return }
+        let network = relayNetwork
+        let config = RelayHost.Config(base: account.baseURL, token: { fresh in
+            fresh ? try await account.refresh() : try await account.idToken()
+        }, send: { try await network.send($0) })
+        main?.session?.showRemote(relay: config)
+    }
+
     @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        item.action == #selector(showPhoneRemote(_:)) ? main?.session != nil : true
+        switch item.action {
+        case #selector(showPhoneRemote(_:)): return main?.session != nil
+        case #selector(showPhoneRelay(_:)):
+            guard main?.session != nil, let account = account, case .signedIn = account.state else { return false }
+            return true
+        default: return true
+        }
     }
 
     /// Ending the session releases the display-sleep assertion and closes the remote's sockets.

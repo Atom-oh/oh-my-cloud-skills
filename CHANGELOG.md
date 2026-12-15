@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- remarp-mac: an internet relay for the phone remote (재생 ▸ 휴대폰 리모컨 (인터넷 중계)…), off
+  unless chosen and signed in. The Mac makes one outgoing WSS connection and opens no port. Each
+  QR code pairs one phone within 120 seconds, and notes, commands and previews are sealed end
+  to end with AES-256-GCM under a key that only the QR code carries.
 - remarp-mac: a phone remote for the current presentation (재생 ▸ 휴대폰 리모컨…), off by default.
   A phone on the same Wi‑Fi opens the QR code's address in its browser. It gets large previous
   and next buttons, swipes, 처음부터 and a black screen, and a presenter card: position, notes

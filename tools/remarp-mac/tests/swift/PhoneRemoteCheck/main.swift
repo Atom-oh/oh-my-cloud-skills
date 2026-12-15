@@ -229,9 +229,9 @@ func holdsDisplayAwake() -> Bool {
     for _ in 0..<40 where await js(web, "!document.getElementById('thumb').hidden && document.getElementById('thumb').complete && document.getElementById('thumb').naturalWidth > 0") as? Bool != true { await wait(0.1) }
     check(await js(web, "document.getElementById('thumb').naturalWidth") as? Int ?? 0 > 0, "the phone page shows the next slide's thumbnail")
     let path = await js(web, "location.pathname") as? String ?? ""
-    check(path.hasPrefix("/r/") && !path.contains(remote.server.pairing), "the page swaps the pairing token for its device key")
-    check(remote.server.connectedDevices.count == 2 && remote.server.connectedDevices.contains { $0.name == "iPhone" },
-          "the panel lists both clients (\(remote.server.connectedDevices.map(\.name)))")
+    check(path.hasPrefix("/r/") && !path.contains(remote.server!.pairing), "the page swaps the pairing token for its device key")
+    check(remote.server!.connectedDevices.count == 2 && remote.server!.connectedDevices.contains { $0.name == "iPhone" },
+          "the panel lists both clients (\(remote.server!.connectedDevices.map(\.name)))")
     _ = await js(web, "document.getElementById('go').click()")
     for _ in 0..<40 where s.cueInfo(step: true) != 1 { await wait(0.1) }
     check(s.cueInfo(step: true) == 1, "tapping 다음 on the page steps the deck")
@@ -249,15 +249,15 @@ func holdsDisplayAwake() -> Bool {
     }
 
     // Disconnecting the page's device: it is told, it stays away, the QR code changes.
-    let pairing = remote.server.pairing
-    if let device = remote.server.connectedDevices.first(where: { $0.name == "iPhone" }) {
-        remote.server.disconnect(key: device.key)
+    let pairing = remote.server!.pairing
+    if let device = remote.server!.connectedDevices.first(where: { $0.name == "iPhone" }) {
+        remote.server!.disconnect(key: device.key)
     }
     for _ in 0..<40 where (await text("banner")).isEmpty { await wait(0.1) }
     check(await text("banner").contains("연결을 끊었습니다"), "the disconnected page says so")
-    check(remote.server.pairing != pairing && remote.url?.absoluteString.contains(remote.server.pairing) == true
+    check(remote.server!.pairing != pairing && remote.url?.absoluteString.contains(remote.server!.pairing) == true
           && remote.panel.address.stringValue == remote.url?.absoluteString, "the QR code changes")
-    check(remote.server.connectedDevices.count == 1, "the other client stays connected")
+    check(remote.server!.connectedDevices.count == 1, "the other client stays connected")
     if let shots = shots { _ = await shoot(web, shots.appendingPathComponent("phone-remote-disconnected.png")) }
     // Scanning the new QR code in a tab that still stores a dead key joins with the new token.
     _ = await js(web, "sessionStorage.setItem('remarp-key', 'AAAAAAAAAAAAAAAAAAAAAA')")
