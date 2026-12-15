@@ -19,10 +19,15 @@ func check(_ ok: Bool, _ what: String) {
     view.cacheDisplay(in: view.bounds, to: rep)
     var sx = 0.0, sy = 0.0, n = 0.0
     let scaleX = view.bounds.width / CGFloat(rep.pixelsWide), scaleY = view.bounds.height / CGFloat(rep.pixelsHigh)
-    for y in stride(from: 0, to: rep.pixelsHigh, by: 2) {
+    // A horizontal stroke in the single-display rehearsal preview can be just one
+    // antialiased pixel tall. Sample every row and weight its coverage by alpha.
+    for y in 0..<rep.pixelsHigh {
         for x in stride(from: 0, to: rep.pixelsWide, by: 2) {
-            guard let c = rep.colorAt(x: x, y: y), c.alphaComponent > 0.5, c.redComponent > 0.6, c.greenComponent < 0.4 else { continue }
-            sx += Double(x); sy += Double(y); n += 1
+            guard let c = rep.colorAt(x: x, y: y), c.alphaComponent > 0, c.redComponent > 0.6, c.greenComponent < 0.4 else { continue }
+            let weight = Double(c.alphaComponent)
+            sx += Double(x) * weight
+            sy += Double(y) * weight
+            n += weight
         }
     }
     guard n > 0 else { return nil }
@@ -216,17 +221,23 @@ MainActor.assumeIsolated {
 
         // 3. A scrolling page: ink stays on its block as the page scrolls.
         guard let p = await present("scroll.html") else { check(false, "the scroll session starts"); exit(1) }
+        p.audience.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
         p.pen("mode", "pen"); await wait(400)
         _ = try? await p.player.evaluateJavaScript("__remarpApi().showSlide(1)"); await wait(600)
         guard let pink = p.inkView, let block = slideBox(p, slide: 1) else { check(false, "block 2 on screen"); exit(1) }
-        await drag(at(block, 0.4, 0.3), at(block, 0.6, 0.3), in: pink)
+        // Keep the stroke visible even after the 160 pt scroll on a small display.
+        let start = at(block, 0.4, 0.5)
+        let hitView = p.player.hitTest(pink.convert(start, to: p.player.superview))
+        check(hitView === pink, "scrolling deck routes the drag to ink (\(String(describing: hitView)), block \(block), ink \(pink.bounds))")
+        await drag(start, at(block, 0.6, 0.5), in: pink)
         check(p.nativeInk?.strokes[1]?.count == 1, "a stroke is kept for block 2")
-        d = await offset(p, expected: 0.5, 0.3, slide: 1)
+        d = await offset(p, expected: 0.5, 0.5, slide: 1)
         check((d ?? 1) < 0.02, "the ink is on block 2 (\(d ?? -1))")
         let top = slideBox(p, slide: 1)?.minY ?? 0
         _ = try? await p.player.evaluateJavaScript("window.scrollBy(0, 160)"); await wait(500)
         let moved2 = (slideBox(p, slide: 1)?.minY ?? top) - top
-        d = await offset(p, expected: 0.5, 0.3, slide: 1)
+        d = await offset(p, expected: 0.5, 0.5, slide: 1)
         log["scrolled"] = d ?? -1
         log["scrolledBy"] = moved2
         check(moved2 < -100 && (d ?? 1) < 0.02, "after scrolling \(Int(moved2)) pt the ink moves with its block (\(d ?? -1))")
