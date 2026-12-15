@@ -204,7 +204,7 @@ func waitUntil(_ condition: () -> Bool) async {
 }
 
 @MainActor
-func checkConfirmation(_ draft: Deck, targets: [PublishTarget]) {
+func checkConfirmation(_ draft: Deck, targets: [PublishTarget]) throws {
     func buttonRect(_ button: NSButton) -> NSRect {
         // Button frames include exterior bezel/shadow insets. Compare the actual
         // alignment rectangles in the window's common coordinate space.
@@ -215,16 +215,45 @@ func checkConfirmation(_ draft: Deck, targets: [PublishTarget]) {
         !cancel.isEmpty && !action.isEmpty && action.minY >= cancel.maxY &&
             action.minX < cancel.maxX && cancel.minX < action.maxX
     }
-    for target in targets {
+    func checkAddress(_ actions: PublishActions, _ expected: String) {
+        let field = actions.address
+        guard let cell = field.cell as? NSTextFieldCell, let font = field.font else {
+            check(false, "confirmation exposes address cell and font")
+            return
+        }
+        let drawing = cell.drawingRect(forBounds: field.bounds)
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byCharWrapping
+        let required = (expected as NSString).boundingRect(
+            with: NSSize(width: drawing.width, height: 10_000),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: font, .paragraphStyle: style]
+        )
+        check(field.stringValue == expected && drawing.height >= ceil(required.height)
+              && actions.bounds.contains(field.frame) && !field.frame.intersects(actions.publish.frame),
+              "full \(expected.count)-character address fits after wrapping (\(drawing.height) pt for \(ceil(required.height)) pt)")
+        check(cell.accessibilityLabel() == "최종 게시 주소" && cell.accessibilityValue() as? String == expected,
+              "AX address cell has label and complete \(expected.count)-character value")
+    }
+    let base = URL(string: "https://remarp.example.net")!
+    for original in targets {
         for kind in ["remarp-html", "page", "markdown"] {
             var sample = draft
             sample.kind = kind
             sample.editable = kind != "remarp-html"
             for mode in ["new", "update", "retry", "explicit"] {
+                let target: PublishTarget
+                if mode == "retry" || mode == "explicit" {
+                    let segment = String(repeating: mode == "retry" ? "n" : "w", count: 63)
+                    target = try PublishTarget(slug: segment, customer: original.customer.map { _ in segment })
+                } else {
+                    target = original
+                }
+                let address = target.address(base)
                 let deck = PublishDirectory.Deck(slug: target.slug, customer: target.customer, title: "Existing",
                                                  headRev: 2, editable: true, takenDown: false)
                 let choice = PublishChoice(target: target, existing: mode == "new" ? nil : deck)
-                let alert = PublishConfirmation.confirmation(choice, address: target.address(sessionBase), draft: sample,
+                let alert = PublishConfirmation.confirmation(choice, address: address, draft: sample,
                                                              count: 2, retry: mode == "retry")
                 guard let actions = alert.accessoryView as? PublishActions else {
                     check(false, "confirmation contains explicit publish control")
@@ -243,12 +272,12 @@ func checkConfirmation(_ draft: Deck, targets: [PublishTarget]) {
                       "button order and alignment after layout: \(cancelRect), \(publishRect)")
                 check(alert.window.initialFirstResponder === cancel && publish.keyEquivalent.isEmpty,
                       "cancel has initial focus after layout")
-                check(actions.address.stringValue == target.address(sessionBase).absoluteString,
-                      "confirmation shows exact address after layout")
+                checkAddress(actions, address.absoluteString)
                 // Send real key events through the app's modal loop. Bound the test if
                 // a regression prevents Escape from dismissing an alert on the CI runner.
                 let exercise = Timer(timeInterval: 0.1, repeats: false) { _ in
                     MainActor.assumeIsolated {
+                        checkAddress(actions, address.absoluteString)
                         check(alert.window.initialFirstResponder === cancel && alert.window.firstResponder !== publish,
                               "modal entry cannot focus publish")
                         let first = buttonRect(cancel), second = buttonRect(publish)
@@ -325,7 +354,7 @@ func checkPublishing() async throws {
           && action?.title.contains("노트 노출") == true && confirmation.alertStyle == .critical
           && confirmation.informativeText.hasPrefix("⚠️") && confirmation.informativeText.contains("발표자 노트"),
           "audience in title and action, embedded notes warning first")
-    checkConfirmation(sampleDraft, targets: [everyone, customer])
+    try checkConfirmation(sampleDraft, targets: [everyone, customer])
     for target in [everyone, customer] {
         let message = PublishConfirmation.uncertainMessage(target, baseURL: sessionBase)
         check(message.contains(target.scope) && message.contains(target.address(sessionBase).absoluteString),

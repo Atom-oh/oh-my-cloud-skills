@@ -12,9 +12,12 @@ import SwiftUI
         let width: CGFloat = 340
         let label = NSTextField(wrappingLabelWithString: url.absoluteString)
         label.lineBreakMode = .byCharWrapping
+        label.maximumNumberOfLines = 0
         label.preferredMaxLayoutWidth = width
         label.setAccessibilityLabel("최종 게시 주소")
-        let height = ceil(label.fittingSize.height)
+        label.cell?.setAccessibilityLabel("최종 게시 주소")
+        label.cell?.setAccessibilityValue(url.absoluteString)
+        let height = Self.addressHeight(label, width: width)
         address = label
         publish = NSButton(title: title, target: nil, action: nil)
         super.init(frame: NSRect(x: 0, y: 0, width: width, height: height + 48))
@@ -29,6 +32,26 @@ import SwiftUI
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    // The intrinsic size can undercount the last fragment of an unbroken URL.
+    // Measure the cell and the actual glyph layout inside its drawing margins.
+    private static func addressHeight(_ label: NSTextField, width: CGFloat) -> CGFloat {
+        let bounds = NSRect(x: 0, y: 0, width: width, height: 10_000)
+        let cell = label.cell
+        let drawingWidth = cell?.drawingRect(forBounds: bounds).width ?? width
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = label.lineBreakMode
+        let font = label.font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        let text = NSTextStorage(string: label.stringValue, attributes: [.font: font, .paragraphStyle: paragraph])
+        let layout = NSLayoutManager()
+        let container = NSTextContainer(size: NSSize(width: drawingWidth, height: bounds.height))
+        layout.addTextContainer(container)
+        text.addLayoutManager(layout)
+        layout.ensureLayout(for: container)
+        let glyphHeight = layout.usedRect(for: container).height
+        let cellHeight = cell?.cellSize(forBounds: bounds).height ?? 0
+        return ceil(max(glyphHeight, cellHeight, label.fittingSize.height)) + 4
+    }
 
     @objc private func confirm() {
         guard let window, NSApp.modalWindow === window else { return }
