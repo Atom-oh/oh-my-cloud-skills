@@ -133,6 +133,11 @@ func holdsDisplayAwake() -> Bool {
     guard let remote = s.remote, let page = remote.url else { check(false, "the remote opens an address"); return }
     check(remote.panel.isVisible && remote.panel.qr.image != nil && remote.panel.address.stringValue == page.absoluteString,
           "the panel shows the QR code and the address (\(page))")
+    if s.audience.isVisible, let audienceScreen = s.audience.screen, NSScreen.screens.count > 1 {
+        check(remote.panel.screen != audienceScreen, "with a second display the QR panel opens away from the audience's")
+    } else {
+        print("info one display or no audience window: the panel placement check does not apply")
+    }
     check(page.host == "127.0.0.1" && page.path.hasPrefix("/r/"), "the address carries the pairing token")
     if let shots = shots, let view = remote.panel.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
         view.cacheDisplay(in: view.bounds, to: rep)

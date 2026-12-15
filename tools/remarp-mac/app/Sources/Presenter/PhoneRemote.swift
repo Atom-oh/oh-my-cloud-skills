@@ -63,8 +63,21 @@ import WebKit
     }
 
     func showPanel() {
-        if !panel.isVisible { panel.center() }
+        if !panel.isVisible { place() }
         panel.makeKeyAndOrderFront(nil)
+    }
+
+    /// Center the panel on a display the audience does not see. Its QR code lets anyone who sees
+    /// it join, so with a second display it never opens on the audience's, even when the audience
+    /// window is key (전체 화면만). With one display there is no other place.
+    private func place() {
+        let audience = session?.audience
+        guard let shown = audience?.isVisible == true ? audience?.screen : nil,
+              let target = NSScreen.screens.first(where: { $0 != shown && $0 == session?.presenter.screen })
+                ?? NSScreen.screens.first(where: { $0 != shown })
+        else { panel.center(); return }
+        let area = target.visibleFrame, size = panel.frame.size
+        panel.setFrameOrigin(NSPoint(x: area.midX - size.width / 2, y: area.midY - size.height / 2))
     }
 
     /// The host a phone reaches: this Mac's first local-network address (or loopback in checks).
