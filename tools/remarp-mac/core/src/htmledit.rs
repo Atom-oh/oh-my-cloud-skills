@@ -192,7 +192,9 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
             if !context.is_empty() && breakout {
                 uncertain = true;
             }
-            if !self_closing && (!context.is_empty() || FOREIGN.contains(&name.as_str())) {
+            // Void HTML elements (<br>, <img>) have no end tag, so they are not tracked as open.
+            let void = VOID.contains(&name.as_str()) && !FOREIGN.contains(&name.as_str());
+            if !self_closing && !void && (!context.is_empty() || FOREIGN.contains(&name.as_str())) {
                 context.push(name.clone());
             }
             tokens.push(Token { kind: Kind::Start { name: name.clone(), self_closing }, start: i, end });
@@ -539,6 +541,9 @@ mod tests {
         assert_eq!(texts(page), ["a", "b"]);
         let page = r#"<div class="slide" data-remarp-id="s0"><p>a<svg><math></svg><![CDATA[x > y]]></p></div>"#;
         assert_eq!(texts(page), ["a", "y]]>"]);
+        // A void element under <foreignObject> is not left open: the page stays well formed.
+        let page = r#"<div class="slide" data-remarp-id="s0"><p>a<svg><foreignObject><div>c<br>d</div></foreignObject></svg><![CDATA[x > y]]></p></div>"#;
+        assert_eq!(texts(page), ["a", "c", "d", "y]]>"]);
         // A plain <font> does not end foreign content; one with color, face or size does.
         let page = r#"<div class="slide" data-remarp-id="s0"><p>a<svg><font><![CDATA[x > y]]></font></svg>b</p></div>"#;
         assert_eq!(analyze(page).unwrap_err(), refused, "a CDATA in a <font> is not in a plain SVG container");
