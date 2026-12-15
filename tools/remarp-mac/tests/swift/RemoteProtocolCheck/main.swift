@@ -240,15 +240,28 @@ func status(_ url: URL, headers: [String: String] = [:]) async -> Int {
     check(await tablet.next("state", where: { $0["index"] as? Int == 2 }) != nil, "the other device keeps working")
 
     // A fifth device is refused while four are connected.
+    let spare = Client(ws(server.pairing))
+    _ = await spare.next("state")
+    guard let spareKey = spare.welcome, let tabletKey = tablet.welcome else { check(false, "device keys"); return }
+    spare.task.cancel(with: .goingAway, reason: nil)
+    for _ in 0..<40 where server.connectedDevices.count != 1 { try? await Task.sleep(nanoseconds: 50_000_000) }
     server.maxDevices = 1
+    let rejoin = Client(ws(spareKey))
+    check(await rejoin.next("welcome", timeout: 1.5) == nil && server.connectedDevices.count == 1,
+          "a device that left cannot rejoin while the others fill the limit")
+    let rejoinPing = await status(URL(string: "\(base)/ping/\(spareKey)")!)
+    check(rejoinPing == 503, "and its ping says the limit is reached (\(rejoinPing))")
+    let tabletAgain = Client(ws(tabletKey))
+    check(await tabletAgain.next("welcome", timeout: 1.5) != nil && server.connectedDevices.count == 1,
+          "a connected device may still replace its own socket at the limit")
     let extra = Client(ws(server.pairing))
     check(await extra.next("welcome", timeout: 1.5) == nil, "more devices than allowed are refused")
     let busy = await status(URL(string: "\(base)/ping/\(server.pairing)")!)
     check(busy == 503, "ping tells a new device the limit is reached (\(busy))")
 
     server.stop()
-    _ = await tablet.next("none", timeout: 1.5)
-    check(tablet.task.closeCode.rawValue == Int(RemoteServer.endedCode), "stopping tells the device the session ended")
+    _ = await tabletAgain.next("none", timeout: 1.5)
+    check(tabletAgain.task.closeCode.rawValue == Int(RemoteServer.endedCode), "stopping tells the device the session ended")
     check(await status(URL(string: "\(base)/ping/\(server.pairing)")!) == -1, "nothing listens after stop")
 }
 

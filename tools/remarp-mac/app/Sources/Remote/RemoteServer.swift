@@ -258,6 +258,8 @@ import Network
             switch credential(token) {
             case nil: respond(link, refused)
             case .pairing? where full: respond(link, RemoteProtocol.response(503, "Service Unavailable"))
+            case .device(let key)? where full && !devices.contains(where: { $0.key == key && $0.connected }):
+                respond(link, RemoteProtocol.response(503, "Service Unavailable"))
             default: respond(link, RemoteProtocol.response(204, "No Content"))
             }
         case .thumbnail(let token):
@@ -278,6 +280,12 @@ import Network
             let key: String
             switch credential {
             case .device(let existing):
+                // Keys of devices that left stay valid, but rejoining counts toward the limit;
+                // a device whose socket is live may replace it.
+                guard !full || devices.contains(where: { $0.key == existing && $0.connected }) else {
+                    respond(link, RemoteProtocol.response(503, "Service Unavailable", body: Array("연결할 수 있는 기기 수를 넘었습니다.".utf8)))
+                    return
+                }
                 key = existing
                 // The device came back (a reload, a lost Wi-Fi moment): its old socket is stale.
                 // The new link holds the key first, so closing the old one does not flicker the device list.
