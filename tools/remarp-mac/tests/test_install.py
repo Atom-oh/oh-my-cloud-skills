@@ -321,6 +321,15 @@ class Install(unittest.TestCase):
         self.assertEqual(self.installed(), "0.2.0")
         self.assertEqual(self.leftovers(), [])
 
+    def test_a_starting_run_keeps_its_lock(self):
+        self.publish(self.release("remarp-v0.3.0"))
+        (self.apps / ".remarp-install.lock").mkdir(parents=True)
+        result = self.run_install()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("another remarp install is starting", result.stderr)
+        self.assertTrue((self.apps / ".remarp-install.lock").is_dir())
+        self.assertIsNone(self.installed())
+
     def test_rate_limit_is_reported(self):
         self.server.api_status = 403
         result = self.run_install()

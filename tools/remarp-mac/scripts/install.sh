@@ -80,9 +80,13 @@ take_lock() {
   if ! mkdir "$lock" 2>/dev/null; then
     owner="$(cat "$lock/pid" 2>/dev/null || true)"
     # A live owner holds the lock; one older than an hour is a crashed run whose PID was reused.
-    if [ -n "$owner" ] && kill -0 "$owner" 2>/dev/null && [ -z "$(find "$lock" -maxdepth 0 -mmin +60)" ]; then
-      fail "another remarp install (process $owner) is running."
-    fi
+    # A lock without a PID yet belongs to a run that is just starting, unless it is a minute old.
+    case "$owner" in
+      ''|*[!0-9]*) [ -n "$(find "$lock" -maxdepth 0 -mmin +1)" ] || fail "another remarp install is starting." ;;
+      *) if kill -0 "$owner" 2>/dev/null && [ -z "$(find "$lock" -maxdepth 0 -mmin +60)" ]; then
+           fail "another remarp install (process $owner) is running."
+         fi ;;
+    esac
     rm -rf "$lock"
     mkdir "$lock" || fail "could not lock $dest."
   fi

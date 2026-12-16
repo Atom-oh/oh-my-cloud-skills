@@ -28,7 +28,7 @@ team_id=$(sed -n 's/^team_id="\([A-Z0-9]*\)"$/\1/p' scripts/install.sh)
 [[ "$(git rev-parse -q --verify "refs/tags/$tag^{commit}" || true)" == "$(git rev-parse HEAD)" ]] \
     || fail "Check out $tag first."
 git fetch --quiet origin main
-git diff --quiet origin/main -- scripts/install.sh \
+git diff --quiet "$tag" origin/main -- scripts/install.sh \
     || fail "scripts/install.sh at $tag differs from main, which is what users run."
 (cd build/release && shasum -a 256 -c SHA256SUMS)
 work=$(mktemp -d "$PWD/build/publish.XXXXXXXX")
@@ -41,6 +41,14 @@ codesign --verify --deep --strict \
     || fail "build/release/$zip is not signed by team $team_id. Run finalize-release.sh first."
 spctl --assess --type execute -vv "$work/app/remarp.app" 2>&1 | grep -Fq "source=Notarized Developer ID" \
     || fail "build/release/$zip is not notarized. Run finalize-release.sh first."
+# Before any write, the installer's own trust block must accept the app users will download.
+{
+    grep -E '^(bundle_id|team_id)=' scripts/install.sh
+    echo 'fail() { printf "%s\n" "$*" >&2; exit 1; }'
+    sed -n '/^# >>> trust/,/^# <<< trust/p' scripts/install.sh
+    echo 'verify_trust "$1"'
+} > "$work/trust.sh"
+sh "$work/trust.sh" "$work/app/remarp.app" || fail "The installer would refuse build/release/$zip."
 
 draft=$(gh release view "$tag" --repo "$repo" --json isDraft --jq .isDraft) \
     || fail "Cannot read release $tag. Check the tag and gh auth status."
@@ -61,8 +69,8 @@ cmp build/release/SHA256SUMS "$work/release/SHA256SUMS"
     || fail "$tag has assets that SHA256SUMS does not list."
 if [[ "$published" == false ]]; then
     confirm "Replace the draft notes with $notes and publish $tag as a stable release?"
-    # The plugin marketplace's v* release stays the repository's Latest; the installer reads tags.
-    gh release edit "$tag" --repo "$repo" --notes-file "$notes" --draft=false --latest=false
+    # GitHub marks it Latest, replacing the ad hoc 0.2.0; the installer itself reads tags, not Latest.
+    gh release edit "$tag" --repo "$repo" --notes-file "$notes" --draft=false
 fi
 
 offered=""

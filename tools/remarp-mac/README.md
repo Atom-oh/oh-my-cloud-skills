@@ -591,8 +591,8 @@ keeps its PID through the update and cleanup.
    recomputes checksums.
 5. Write the public release notes to a file, then run
    `bash scripts/publish-release.sh remarp-vX.Y.Z /absolute/path/notes.md` with authenticated GitHub CLI. It asks
-   before each GitHub write. It checks that the local ZIP is the notarized app and that the tag's
-   installer equals `main`. It uploads the ZIP and `SHA256SUMS` to the draft and downloads every
+   before each GitHub write. It checks that the local ZIP is the notarized app, that the
+   installer's own trust block accepts it, and that the tag's installer equals `main`. It uploads the ZIP and `SHA256SUMS` to the draft and downloads every
    asset back: each must be listed in `SHA256SUMS` with matching bytes, the CI VSIX included. Then
    it replaces the draft's instructions with the notes and publishes the release.
    `scripts/appcast.py` checks the published tag, stable status, ZIP digest, product, public key
@@ -601,8 +601,9 @@ keeps its PID through the update and cleanup.
    `https://github.com/Atom-oh/oh-my-cloud-skills/releases/download/remarp-stable/appcast.xml`.
    The previous feed is kept as `build/release/appcast-before-<tag>.xml`; copy it elsewhere
    before the next release empties `build/release/`. The script polls the feed address for about
-   two and a half minutes until it serves the new bytes, then runs the public one-line installer
-   into a throwaway home. If a step fails, fix the cause and run the same command again: a
+   two and a half minutes until it serves the new bytes. It then waits the same way until the raw
+   `main` address serves the checked-out installer and runs it into a throwaway home. GitHub marks
+   the new app release Latest; the installer reads tags, not that mark. If a step fails, fix the cause and run the same command again: a
    published release is checked rather than published again, and a feed that already offers the
    version is not signed again. Verify a real upgrade on a second Mac. A corrective app release
    must increase both versions.
