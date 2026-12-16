@@ -357,9 +357,12 @@ pub fn analyze(text: &str) -> Result<Vec<PageSlide>, String> {
                         let excluded = name == "template"
                             || cls.iter().any(|c| c == "notes" || c.starts_with("notes-"))
                             || stack.last().map_or(false, |s| s.2);
-                        let label = match cls.first() {
-                            Some(c) => format!("{name}.{c}"),
-                            None => name.clone(),
+                        // The app's line-break span keeps its element's label, so a row keeps
+                        // its name after a saved line break.
+                        let label = match (is_breaks_marker(tag), stack.last(), cls.first()) {
+                            (true, Some(s), _) => s.1.clone(),
+                            (_, _, Some(c)) => format!("{name}.{c}"),
+                            _ => name.clone(),
                         };
                         stack.push((name.clone(), label, excluded));
                     }
@@ -442,11 +445,20 @@ pub(crate) fn eol(page: &str, start: usize, end: usize) -> &'static str {
 pub(crate) const BREAKS_OPEN: &str = r#"<span data-remarp-breaks style="all:unset;white-space:pre-line;text-wrap-mode:inherit">"#;
 pub(crate) const BREAKS_CLOSE: &str = "</span>";
 
+/// Whether an open tag is the app's line-break span (`BREAKS_OPEN`, however its style was written).
+pub(crate) fn is_breaks_marker(tag: &str) -> bool {
+    tag.starts_with("<span data-remarp-breaks")
+}
+
 /// The bytes that replace node `start..end` with `new` (decoded text). With `breaks` (the app saw
 /// that the node's element collapses line breaks) and a line break in `new`, the text goes into a
 /// `BREAKS_OPEN` span, unless the node already sits in one, so the breaks show as typed.
 pub(crate) fn replacement(page: &str, start: usize, end: usize, new: &str, breaks: bool) -> String {
-    let wrapped = page[..start].ends_with(BREAKS_OPEN) && page[end..].starts_with(BREAKS_CLOSE);
+    // The node's range excludes its surrounding whitespace, so whitespace may sit between it and
+    // the span's tags (a hand-indented file); the stage treats that as inside the span too.
+    let ws = |c: char| c.is_ascii_whitespace();
+    let wrapped = page[..start].trim_end_matches(ws).ends_with(BREAKS_OPEN)
+        && page[end..].trim_start_matches(ws).starts_with(BREAKS_CLOSE);
     if breaks && new.contains('\n') && !wrapped {
         format!("{BREAKS_OPEN}{}{BREAKS_CLOSE}", encode(new))
     } else {
@@ -528,6 +540,12 @@ mod tests {
         assert_eq!(edit(&pre, 0, "a", "a\nb", false).unwrap(), page("<pre>a\nb</pre>"));
         // No break typed: no span, whatever the flag.
         assert_eq!(edit(&p, 0, "Hello", "Hi", true).unwrap(), page("<p>  Hi <em>deep</em> tail</p>"));
+        // The row keeps its element's label after the span is written.
+        assert_eq!(analyze(&out).unwrap()[0].nodes[1].label, "em");
+        // A hand-indented span is recognised: whitespace between it and the text, no second span.
+        let indented = page(&format!("<p><em>{BREAKS_OPEN}\n  one\ntwo\n{BREAKS_CLOSE}</em></p>"));
+        let kept = edit(&indented, 0, "one\ntwo", "one\ntwo\nthree", true).unwrap();
+        assert_eq!(kept.matches(BREAKS_OPEN).count(), 1);
     }
 
     #[test]

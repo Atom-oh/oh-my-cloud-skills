@@ -67,9 +67,11 @@ pub fn nodes(page: &str) -> Result<Vec<Node>, String> {
                     || EXCLUDED.contains(&name.as_str())
                     || RAW_TEXT.contains(&name.as_str())
                     || cls.iter().any(|c| c == "notes" || c.starts_with("notes-"));
-                let label = match cls.first() {
-                    Some(c) => format!("{name}.{c}"),
-                    None => name.clone(),
+                // The app's line-break span keeps its element's label (see htmledit).
+                let label = match (htmledit::is_breaks_marker(tag), stack.last(), cls.first()) {
+                    (true, Some(s), _) => s.1.clone(),
+                    (_, _, Some(c)) => format!("{name}.{c}"),
+                    _ => name.clone(),
                 };
                 stack.push((name.clone(), label, excluded));
             }
@@ -405,6 +407,7 @@ mod tests {
         assert_eq!(out, page.replace("<b>bold</b>", &format!("<b>{}bo\nld{}</b>", htmledit::BREAKS_OPEN, htmledit::BREAKS_CLOSE)));
         let again = apply(&out, &layout, 0, &[serde_json::json!({"node": 2, "text": "bold", "was": "bo\nld", "breaks": true})]).unwrap();
         assert_eq!(again.matches(htmledit::BREAKS_OPEN).count(), 1, "the span is kept, not doubled");
+        assert_eq!(nodes(&out).unwrap()[2].label, "b", "the row keeps its element's label");
     }
 
     #[test]

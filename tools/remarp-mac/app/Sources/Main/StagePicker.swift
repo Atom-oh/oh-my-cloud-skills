@@ -33,7 +33,6 @@ import WebKit
     private var markedNode: Int?
     /// Characters that make a text run render other than as typed in Markdown.
     private static let syntax = CharacterSet(charactersIn: "*_`[]<>&\\#|~!\n\r")
-    private var refreshing: Task<Void, Never>?
     /// Whether picking is on (the inspector is open on an editable deck, not presenting).
     private(set) var active = false
     /// Last outcome, for checks and the status bar.
@@ -66,8 +65,15 @@ import WebKit
             main.stage.pickOverlay.mark = nil
             return
         }
-        main.stage.whenReady { [weak self] in Task { await self?.refresh() } }
+        // One refresh per readiness, however many updates came before it.
+        guard !refreshQueued else { return }
+        refreshQueued = true
+        main.stage.whenReady { [weak self] in
+            self?.refreshQueued = false
+            Task { await self?.refresh() }
+        }
     }
+    private var refreshQueued = false
 
     /// The stage was (re)loaded or moved to another slide: forget the old list.
     func invalidate() {
@@ -267,12 +273,23 @@ import WebKit
             contentWorld: EditPick.world)
     }
 
+    /// Give the inspector's buffer the rows of the mapped slide that collapse line breaks, after it
+    /// was replaced on the same slide (a revert or a discarded edit).
+    func syncBreaks() {
+        guard let buffer = main.inspector.buffer, buffer.isPage, buffer.index == slide, isMapped,
+              main.deck?.generation == generation else { return }
+        main.inspector.setWrapsBreaks(collapses)
+    }
+
     /// Show every row of the inspector's buffer on the stage: after a reload (unsaved text comes
     /// back), and after a revert (the file's text comes back). A Markdown deck shows its source
     /// as typed, or the saved text again.
     func showAll() async {
         guard let buffer = main.inspector.buffer else { return }
         if buffer.isPage {
+            // A revert or discard replaces the buffer: give the new one the rows that collapse
+            // breaks, so a break typed afterwards is saved in the span the stage shows.
+            syncBreaks()
             for row in buffer.texts.indices where nodeOf[row] != nil {
                 await show(row: row, text: buffer.texts[row])
             }

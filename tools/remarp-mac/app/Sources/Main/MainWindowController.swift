@@ -428,6 +428,8 @@ import UniformTypeIdentifiers
         guard let deck = deck else { return }
         let kept = inspector.selectedRow
         inspector.load(EditBuffer(deck: deck, index: position), editable: deck.editable)
+        // The new buffer saves a typed break in the span the stage shows, as before the revert.
+        picker.syncBreaks()
         inspector.select(row: kept, focus: false)
         // The slide shows the file's text again.
         Task { await picker.showAll(); await picker.markSelected() }

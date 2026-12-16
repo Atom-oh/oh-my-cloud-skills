@@ -133,9 +133,15 @@ lang: ko
 setvbuf(stdout, nil, _IOLBF, 0)
 // Launched without its scratch folder (LaunchServices reopening the bundle after a crash, or a
 // double click), the check does nothing and exits normally instead of failing on a missing argument.
-guard CommandLine.arguments.count >= 2, Bundle.main.bundleIdentifier == "dev.remarp.check.editselect" else {
+guard CommandLine.arguments.count >= 2 else {
     print("usage: edit-select-check <empty scratch folder> [evidence dir], from its test bundle")
     exit(3)
+}
+// Given its folder but not run from its bundle (a broken Info.plist copy): a failure, not a skip,
+// so the harness cannot drop out of CI unnoticed.
+guard Bundle.main.bundleIdentifier == "dev.remarp.check.editselect" else {
+    print("FAIL not running from the dev.remarp.check.editselect test bundle (\(Bundle.main.bundleIdentifier ?? "none"))")
+    exit(1)
 }
 MainActor.assumeIsolated {
     let app = NSApplication.shared
