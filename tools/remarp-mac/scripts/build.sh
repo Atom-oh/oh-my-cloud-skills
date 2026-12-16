@@ -10,6 +10,13 @@ if [[ "${1:-}" == --update-test ]]; then
     dest="$PWD/build/update-test.app"
     : "${REMARP_PUBLIC_KEY:?Test builds require a temporary public key}"
 fi
+# REMARP_CHANNEL=personal points the app at the personal feed (scripts/release-personal.sh).
+channel="${REMARP_CHANNEL:-stable}"
+case "$channel" in
+    stable) ;;
+    personal) personal_feed=https://github.com/Atom-oh/oh-my-cloud-skills/releases/download/remarp-personal/appcast.xml ;;
+    *) echo "REMARP_CHANNEL is stable or personal, not $channel." >&2; exit 1 ;;
+esac
 # Start from an empty bundle so files dropped from the app never linger in it.
 rm -rf "$dest"
 mkdir -p "$dest/Contents/MacOS" "$dest/Contents/Resources/app"
@@ -33,6 +40,8 @@ MACOSX_DEPLOYMENT_TARGET=13.0 cargo build --release --quiet --manifest-path core
 core_lib="core/target/release/libremarp_core.a"
 xcrun swiftc -swift-version 5 -target "${arch}-apple-macosx13.0" app/Sources/Presenter/SessionClock.swift tests/swift/ClockCheck.swift -o build/clock-check
 build/clock-check
+xcrun swiftc -swift-version 5 -target "${arch}-apple-macosx13.0" app/Sources/App/UpdateChannel.swift tests/swift/UpdateChannelCheck.swift -o build/update-channel-check
+build/update-channel-check
 sources=()
 while IFS= read -r file; do sources+=("$file"); done < <(find app/Sources -name '*.swift' | sort)
 xcrun swiftc -swift-version 5 -Osize -whole-module-optimization -target "${arch}-apple-macosx13.0" \
@@ -51,6 +60,9 @@ build/layout-check
 cp app/Info.plist "$dest/Contents/"
 if [[ -n "${REMARP_PUBLIC_KEY:-}" ]]; then
     plutil -insert SUPublicEDKey -string "$REMARP_PUBLIC_KEY" "$dest/Contents/Info.plist"
+fi
+if [[ "$channel" == personal ]]; then
+    plutil -replace SUFeedURL -string "$personal_feed" "$dest/Contents/Info.plist"
 fi
 # App icon: drawn by scripts/make-icon.swift, rebuilt only when that script changes.
 icon="$PWD/build/AppIcon.icns"

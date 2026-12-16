@@ -1,8 +1,8 @@
 #!/bin/sh
 # Install or update remarp for Apple Silicon from the personal channel (no Apple developer
-# account). The platform serves this file unchanged, from a pinned commit, at:
-#
-#   curl -fsSL https://presentation.atomai.click/mac/install.sh | sh
+# account). The platform is to serve this file unchanged, from a pinned commit, at
+# https://presentation.atomai.click/mac/install.sh, which answers 404 until a commit is pinned.
+# Until the first personal release is published the script stops before downloading anything.
 #
 # Plain POSIX sh with tools every Mac has (curl, osascript, codesign, ditto, plutil, shasum);
 # no gh, jq, Python or developer tools, and no GitHub sign-in. The ZIP comes only from a
@@ -181,7 +181,7 @@ function run(argv) {
 JXA
 )" || fail "could not read the release list."
   [ "$picked" != error ] || fail "the release list from GitHub is not in the expected form."
-  [ -n "$picked" ] || fail "No personal remarp release yet (remarp-personal-v$min_version or later)."
+  [ -n "$picked" ] || fail "No personal remarp release has been published yet (remarp-personal-v$min_version or later). Nothing was downloaded or changed; keep using the remarp you have."
   tag="$(printf '%s\n' "$picked" | sed -n 1p)"
   digest="$(printf '%s\n' "$picked" | sed -n 2p)"
   sums="$(printf '%s\n' "$picked" | sed -n 3p)"
