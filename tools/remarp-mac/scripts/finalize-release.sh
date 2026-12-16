@@ -53,4 +53,4 @@ spctl --assess --type execute "$app"
 ditto -c -k --keepParent "$app" "$work/$zip"
 mv "$work/$zip" "build/release/$zip"
 (cd build/release && shasum -a 256 -- *.zip *.vsix > SHA256SUMS)
-echo "Next: bash scripts/publish-release.sh $tag (uploads these assets to the draft, publishes it and the signed feed)."
+echo "Next: bash scripts/publish-release.sh $tag <release-notes.md> (uploads these assets to the draft, publishes it and the signed feed)."

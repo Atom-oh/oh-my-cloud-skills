@@ -590,7 +590,7 @@ keeps its PID through the update and cleanup.
    hardened runtime, submits for notarization, staples and verifies the result, then repacks and
    recomputes checksums.
 5. Write the public release notes to a file, then run
-   `bash scripts/publish-release.sh remarp-vX.Y.Z <notes.md>` with authenticated GitHub CLI. It asks
+   `bash scripts/publish-release.sh remarp-vX.Y.Z /absolute/path/notes.md` with authenticated GitHub CLI. It asks
    before each GitHub write. It checks that the local ZIP is the notarized app and that the tag's
    installer equals `main`. It uploads the ZIP and `SHA256SUMS` to the draft and downloads every
    asset back: each must be listed in `SHA256SUMS` with matching bytes, the CI VSIX included. Then
@@ -600,17 +600,21 @@ keeps its PID through the update and cleanup.
    to the dedicated `remarp-stable` release, which it creates once as non-latest. The app reads
    `https://github.com/Atom-oh/oh-my-cloud-skills/releases/download/remarp-stable/appcast.xml`.
    The previous feed is kept as `build/release/appcast-before-<tag>.xml`; copy it elsewhere
-   before the next release empties `build/release/`. The script polls that address for about
+   before the next release empties `build/release/`. The script polls the feed address for about
    two and a half minutes until it serves the new bytes, then runs the public one-line installer
    into a throwaway home. If a step fails, fix the cause and run the same command again: a
    published release is checked rather than published again, and a feed that already offers the
    version is not signed again. Verify a real upgrade on a second Mac. A corrective app release
    must increase both versions.
 
-   To withdraw a bad release, rename the kept feed to `appcast.xml` in an empty folder, upload it
-   with `gh release upload remarp-stable <folder>/appcast.xml --clobber`, then run
-   `gh release edit remarp-vX.Y.Z --draft=true`. The installer takes the highest published
-   release whatever the feed says, so do both.
+   To withdraw a bad release, copy the kept feed as `appcast.xml` into an empty folder, upload it
+   with `gh release upload remarp-stable <folder>/appcast.xml --clobber --repo Atom-oh/oh-my-cloud-skills`,
+   then run `gh release edit remarp-vX.Y.Z --draft=true --repo Atom-oh/oh-my-cloud-skills`. The
+   installer takes the highest published release whatever the feed says, so do both. Macs that
+   already updated keep the bad version until a corrective release reaches them. The first
+   release (0.3.0) has no kept feed: only return it to draft and leave `remarp-stable` in place,
+   because no earlier copy has an updater and the next release reads that feed to check its
+   version increase.
 
 ## Publish a draft
 
