@@ -42,6 +42,8 @@ swift_check() { # name output sources... -- args...
         result "$name" FAIL "terminated by signal $((rc - 128))"
         cat "$work/$name.log"
         echo "stopping: $name crashed; no further checks run (logs: $work)"
+        # The fixture server of the remote checks, if it is running, goes with this run.
+        [[ -n "${server:-}" ]] && { kill "$server" 2>/dev/null; wait "$server" 2>/dev/null; }
         exit 1
     fi
     # Diagnostic lines a check prints for the CI log (where rendered text was found, ...).

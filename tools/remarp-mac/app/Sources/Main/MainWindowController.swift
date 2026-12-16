@@ -355,11 +355,13 @@ import UniformTypeIdentifiers
                     self.stage.show(slide: self.position)
                     return
                 }
-                if settledOn == nil || settledOn == index {
+                // Said once per stuck state, so a pick's own message is not replaced by it.
+                if settledOn == nil {
                     self.stuckOn = index
                     self.picker.stageElsewhere()
                     return
                 }
+                if settledOn == index { return }
             }
             guard !self.hasUnsavedEdits, !self.notesPane.box.isEditing else { return }
             self.follow(slide: index)

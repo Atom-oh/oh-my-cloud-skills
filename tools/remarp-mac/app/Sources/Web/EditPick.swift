@@ -95,9 +95,15 @@ enum EditPick {
         n.data = w.lead + n.data + w.trail;
         wraps[i] = null;
       }
+      /* The text is the only content of a line-break span (whitespace around it allowed, as the
+         core allows a hand-indented span). */
       function inMarker(n) {
         var p = n.parentElement;
-        return !!(p && p.hasAttribute('data-remarp-breaks') && p.childNodes.length === 1);
+        if (!(p && p.hasAttribute('data-remarp-breaks'))) return false;
+        for (var c = p.firstChild; c; c = c.nextSibling) {
+          if (c !== n && !(c.nodeType === 3 && !trim(c.data))) return false;
+        }
+        return true;
       }
       /* One box per line the text occupies, so a wrapped text is outlined line by line and the
          outline never covers neighbouring text on its first or last line. */
