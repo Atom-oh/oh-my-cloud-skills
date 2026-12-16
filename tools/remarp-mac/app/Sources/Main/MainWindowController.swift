@@ -219,6 +219,7 @@ import UniformTypeIdentifiers
         // The same slide shown again (after a save or reload) keeps its selected text.
         let kept = inspector.buffer?.index == index ? inspector.selectedRow : nil
         position = index
+        stageEpoch += 1
         sidebar.select(index)
         stage.show(slide: index)
         picker.invalidate()
@@ -229,6 +230,12 @@ import UniformTypeIdentifiers
         if !(notesPane.box.isEditing && notesPane.box.editingIndex == index) { notesPane.box.cancel() }
         stage.whenReady { [weak self] in
             guard let self = self, self.position == index else { return }
+            // A freshly loaded page may still move to its own first slide (its start-up script, its
+            // #n address): for a moment the app puts its slide back instead of following that.
+            if self.settleAfterLoad {
+                self.settleAfterLoad = false
+                self.settleUntil = Date().addingTimeInterval(1.5)
+            }
             self.showNotes(index)
         }
         refreshStatus()
@@ -238,6 +245,7 @@ import UniformTypeIdentifiers
     func loadStage(address: URL, slide index: Int) {
         guard let deck = deck else { return }
         stage.load(deck, address: address)
+        settleAfterLoad = true
         showSlide(min(index, max(0, deck.slides.count - 1)))
     }
 
@@ -322,6 +330,8 @@ import UniformTypeIdentifiers
         guard !probing, deck != nil, session == nil, stage.isReady, saving == nil, !hasUnsavedEdits,
               window?.isVisible == true else { return }
         probing = true
+        // A reply made before the app showed another slide or loaded the stage is stale.
+        let epoch = stageEpoch
         let probe = "!\(DeckJS.ready) ? null : " +
             "[\(DeckJS.api).currentSlide, window.__remarpPresenter ? __remarpPresenter.cue() : null]"
         stage.deckView.evaluateJavaScript(probe) { [weak self] value, _ in
@@ -329,7 +339,11 @@ import UniformTypeIdentifiers
             self.probing = false
             guard let reply = value as? [Any], let index = (reply.first as? NSNumber)?.intValue,
                   let deck = self.deck, deck.slides.indices.contains(index), index != self.position,
-                  !self.hasUnsavedEdits, !self.notesPane.box.isEditing else { return }
+                  !self.hasUnsavedEdits, !self.notesPane.box.isEditing, epoch == self.stageEpoch else { return }
+            if Date() < self.settleUntil {
+                self.stage.show(slide: self.position)
+                return
+            }
             self.follow(slide: index)
             let cue = reply.count > 1 ? reply[1] as? [String: Any] : nil
             self.notesPane.notes.follow((cue?["step"] as? NSNumber)?.intValue, last: (cue?["more"] as? Bool) == false)
@@ -350,9 +364,17 @@ import UniformTypeIdentifiers
     }
 
     /// The deck moved to `index` on its own: update everything but the stage.
+    /// Bumped whenever the app shows a slide, so a stage report asked for before is dropped.
+    private var stageEpoch = 0
+    /// Set by a stage load; the load's first ready slide starts the settling time below.
+    private var settleAfterLoad = false
+    /// Until then the stage's own slide is put back to the app's instead of followed.
+    private var settleUntil = Date.distantPast
+
     private func follow(slide index: Int) {
         guard let deck = deck else { return }
         position = index
+        stageEpoch += 1
         sidebar.select(index)
         picker.invalidate()
         inspector.load(EditBuffer(deck: deck, index: index), editable: deck.editable)

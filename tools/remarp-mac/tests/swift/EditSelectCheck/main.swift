@@ -645,28 +645,77 @@ MainActor.assumeIsolated {
         // Changing slides with unsaved text saves it first.
         await opener.open(page)
         await ready()
+        guard let base = main.deck, base.slides.count == 2 else { check(false, "the page deck reopens with two slides"); exit(1) }
+        var want0 = base.slides[0].texts.map(\.text), want1 = base.slides[1].texts.map(\.text)
         replaceAll(row(sameRows[3]), "슬라이드를 바꾸기 전")
+        want0[sameRows[3]] = "슬라이드를 바꾸기 전"
         main.selectSlide(1)
         for _ in 0..<50 where main.position != 1 { await wait(100) }
         check(main.deck?.slides[0].texts[sameRows[3]].text == "슬라이드를 바꾸기 전", "a slide change saves the unsaved text")
         await ready()
+        /// The slide the stage itself shows, read in the page's world.
+        @MainActor func stageSlide() async -> Int? {
+            (try? await main.stage.deckView.evaluateJavaScript("\(DeckJS.api).currentSlide") as? NSNumber)?.intValue
+        }
+        /// The window, its inspector and the stage all on slide `k`, after the reload has settled.
+        @MainActor func onSlide(_ k: Int) async -> String? {
+            await wait(2000)
+            let shown = await stageSlide()
+            return main.position == k && main.inspector.buffer?.index == k && shown == k ? nil
+                : "position \(main.position) buffer \(main.inspector.buffer?.index ?? -1) stage \(shown ?? -1) picker \(main.picker.mapping)"
+        }
+        let settled = await onSlide(1)
+        check(settled == nil, "after the save's reload the window, inspector and stage stay on slide 1 \(settled ?? "")")
+        check(await visibleTexts() == ["두 번째", same], "the stage shows the second slide (\(await visibleTexts()))")
+        // (1) The same text on two slides: typing on slide 1 changes slide 1's node only.
         let second = await dom().texts
-        check(second.contains("두 번째"), "the stage shows the second slide")
-        // Typing on slide 1 changes slide 1's node only: slide 0's copies of the same text stay.
-        guard main.inspector.textViews.indices.contains(1) else { check(false, "slide 1's rows"); exit(1) }
+        guard main.inspector.buffer?.index == 1, main.inspector.textViews.indices.contains(1) else { check(false, "slide 1's rows"); exit(1) }
         replaceAll(row(1), "다른 슬라이드")
         await wait(300)
         let afterSwitch = await dom().texts
         var wantSwitch = second
         if let last = wantSwitch.lastIndex(of: same) { wantSwitch[last] = "다른 슬라이드" }
         check(afterSwitch == wantSwitch && main.picker.node(forRow: 1) != nil,
-              "an update lands on the shown slide's node only \(afterSwitch.filter { $0.count < 20 })")
+              "with the same text on two slides an update lands on the shown slide's node only \(afterSwitch.filter { $0.count < 20 })")
         if afterSwitch != wantSwitch {
             let listed = try? await main.stage.deckView.callAsyncJavaScript("return window.__rpEdit ? __rpEdit.listed() : null",
                                                                             arguments: [:], in: nil, contentWorld: EditPick.world)
             print("     slide switch: picker \(main.picker.mapping); buffer \(main.inspector.buffer?.index ?? -1) position \(main.position); stage \(String(describing: listed))")
         }
-        main.revertEdits()
+        // (2) and (3) Fast switching: slide 1's unsaved edit is kept (saved on the way), slide 0 is
+        // edited and left at once, and every step changes only the slide that was chosen.
+        want1[1] = "다른 슬라이드"
+        main.selectSlide(0)
+        for _ in 0..<500 where main.position != 0 || main.inspector.buffer?.index != 0 { await wait(10) }
+        check(main.deck?.slides[1].texts.map(\.text) == want1 && main.deck?.slides[0].texts.map(\.text) == want0,
+              "leaving slide 1 keeps its unsaved edit, saved into slide 1 only")
+        guard main.inspector.buffer?.index == 0, main.inspector.textViews.indices.contains(sameRows[0]) else { check(false, "slide 0's rows after a fast switch"); exit(1) }
+        replaceAll(row(sameRows[0]), "빠른 전환")
+        want0[sameRows[0]] = "빠른 전환"
+        main.selectSlide(1)
+        for _ in 0..<500 where main.position != 1 { await wait(10) }
+        await ready()
+        let fast = await onSlide(1)
+        check(fast == nil, "after a fast switch the window, inspector and stage are on slide 1 \(fast ?? "")")
+        check(main.deck?.slides[0].texts.map(\.text) == want0 && main.deck?.slides[1].texts.map(\.text) == want1,
+              "the fast switch saved slide 0's edit into slide 0 only and kept slide 1's")
+        check(main.inspector.buffer?.texts == want1, "slide 1's editors show its saved edit (\(main.inspector.buffer?.texts ?? []))")
+        check(await visibleTexts() == ["두 번째", "다른 슬라이드"], "the preview of slide 1 shows its own edit (\(await visibleTexts()))")
+        guard main.inspector.textViews.indices.contains(1) else { check(false, "slide 1's rows after a fast switch"); exit(1) }
+        let beforeFast = await dom().texts
+        replaceAll(row(1), "마지막 한 번")
+        want1[1] = "마지막 한 번"
+        await wait(300)
+        let fastDom = await dom().texts
+        var wantFast = beforeFast
+        if let last = wantFast.lastIndex(of: "다른 슬라이드") { wantFast[last] = "마지막 한 번" }
+        check(beforeFast.filter { $0 == "다른 슬라이드" }.count == 1 && fastDom == wantFast, "the preview changes slide 1's node only (\(fastDom.filter { $0.count < 20 }))")
+        check(await main.saveIfNeeded(), "the last edit saves")
+        await main.writeOrigin()
+        await opener.open(page)
+        await ready()
+        check(main.deck?.slides[0].texts.map(\.text) == want0 && main.deck?.slides[1].texts.map(\.text) == want1,
+              "reopened, each slide has only its own edits (\(main.deck?.slides[1].texts.map(\.text) ?? []))")
 
         // ---- An HTML page Remarp did not build: the same text on two slides.
         let generalOriginal = bytes(general)
@@ -786,9 +835,12 @@ MainActor.assumeIsolated {
             """
             return try? await (view ?? main.stage.deckView).callAsyncJavaScript(js, arguments: ["text": subtitleBroken], in: nil, contentWorld: .page) as? [String: Double]
         }
+        /// The break is shown: "(" starts a line below "…앞에서", at the paragraph's left edge. The
+        /// first part may itself wrap at the deck's 53% width; that is the deck's layout, reported
+        /// in the line-box count, not a break the edit added.
         func twoLines(_ l: [String: Double]?) -> Bool {
-            guard let l, let pt = l["parenTop"], let ft = l["firstTop"], let lt = l["lastTop"], let pl = l["parenLeft"], let fl = l["firstLeft"] else { return false }
-            return abs(lt - ft) < 1 && pt > lt + 1 && abs(pl - fl) < 2
+            guard let l, let pt = l["parenTop"], let lt = l["lastTop"], let pl = l["parenLeft"], let fl = l["firstLeft"] else { return false }
+            return pt > lt + 1 && abs(pl - fl) < 2
         }
         func layoutNote(_ l: [String: Double]?) -> String {
             guard let l else { return "not found" }

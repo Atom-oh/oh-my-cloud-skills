@@ -173,8 +173,15 @@ the same `data-remarp-breaks` span the save will write (see below), so the stage
 the saved file will. The page is not reloaded and its animations keep running. 되돌리기 and a discarded
 edit put the file's text back on the stage. Every update names the node list it was made against,
 and that list is replaced on each load and slide change, so an update meant for one slide never
-lands on another. The file is written only by 저장 and 원본 HTML에 쓰기…, through the same core
-path as before.
+lands on another. Before writing, the app checks that the window, the inspector and the listed
+nodes are all on the same slide, and on a Remarp page the stage checks that the node is inside
+that slide's element. If either check fails, the preview is left unchanged, and the status bar
+says "미리보기의 슬라이드가 편집 중인 슬라이드와 달라 미리보기에 반영하지 않았습니다. 저장하면
+편집한 슬라이드에만 씁니다." No other node is chosen in its place. The edit stays in the inspector, and
+saving writes it into the slide being edited. After a save reloads the stage, the stage may move
+to its own first slide while the page starts. For 1.5 seconds the app moves it back to the chosen
+slide instead of following it. A slide report the app asked for before a slide change is ignored.
+The file is written only by 저장 and 원본 HTML에 쓰기…, through the same core path as before.
 
 A Markdown deck previews a change inside one run of text the same way, before saving. A change
 that adds Markdown or HTML syntax (`*`, `_`, `` ` ``, `[`, `]`, `<`, `>`, `&`, `\`, `#`, `|`, `~`,
@@ -531,7 +538,9 @@ scripts/check.sh                                    # WebKit and core checks, sc
   a Markdown deck) and sends events to its own window only. It covers picking on the stage and the
   selected editor, the editors' height, Return, IME, paste, undo and ⌘S (the menu binding, and the keystroke when its window is key),
   the live preview and its
-  revert, typed line breaks (line boxes on the stage before and after saving, reopening and
+  revert, slide isolation (the same phrase on two slides, a save followed by a slide change, fast
+  switching that keeps the earlier slide's unsaved edit, each checked in the preview, after saving
+  and after reopening), typed line breaks (line boxes on the stage before and after saving, reopening and
   presenting, the `data-remarp-breaks` span in the file, removing breaks and editing again), the
   Markdown preview before saving, and that picking is off with the inspector closed or while
   presenting. It writes numbered PNG captures and `edit-select.json`.

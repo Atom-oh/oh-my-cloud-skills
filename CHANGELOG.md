@@ -39,7 +39,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   after saving: when the element collapses breaks, only the edited text is wrapped in
   `<span data-remarp-breaks style="all:unset;white-space:pre-line;text-wrap-mode:inherit">`, which
   the deck's own `span` rules do not restyle. A Markdown deck previews a change
-  within one run of text before saving; structural changes show after saving. `check.sh` stops at
+  within one run of text before saving; structural changes show after saving. A preview update is
+  refused, never redirected, unless the edited node is known to be on the slide being edited, and
+  a save's stage reload no longer moves the editor back to the first slide. `check.sh` stops at
   the first harness that crashes, and the update-test job uploads the check evidence.
 
 - remarp-mac: HTML pages made by other tools (by hand or by Claude, with no `remarp.md` and no

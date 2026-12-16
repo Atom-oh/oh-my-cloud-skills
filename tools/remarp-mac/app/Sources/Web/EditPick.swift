@@ -18,7 +18,7 @@ enum EditPick {
       if (window.__rpEdit) return;
       var OPAQUE = /^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT|TEXTAREA|TITLE|XMP|IFRAME|NOEMBED|NOFRAMES)$/;
       var SLIDES = '.slide[data-remarp-id], .rp-block > .slide[data-rp-id]';
-      var cache = [], saved = [], wraps = [], token = null;
+      var cache = [], saved = [], wraps = [], token = null, listMode = null, listSlide = -1;
       function excluded(el, html) {
         for (; el && el !== document.body; el = el.parentElement) {
           if (OPAQUE.test(el.tagName)) return true;
@@ -132,7 +132,7 @@ enum EditPick {
             if (wraps[i]) unwrap(i);
             if (document.contains(n) && n.data !== saved[i]) n.data = saved[i];
           });
-          cache = []; saved = []; wraps = []; token = tok;
+          cache = []; saved = []; wraps = []; token = tok; listMode = mode; listSlide = slide;
           if (!scope) return { texts: [], pre: [] };
           var walk = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
           for (var n = walk.nextNode(); n; n = walk.nextNode()) {
@@ -173,9 +173,15 @@ enum EditPick {
            edit the same way). With `breaks` and a line break in the text, the text goes into the
            span the core will write, so the slide shows the lines as the saved file will. null puts
            the node back exactly as it was loaded. */
-        set: function (i, text, tok, breaks) {
+        set: function (i, text, tok, breaks, slide) {
           var n = cache[i];
           if (tok !== token || !n || !document.contains(n)) return false;
+          /* A Remarp slide's node is written only while it is inside the slide the app edits;
+             anything uncertain is refused rather than written to another slide. */
+          if (listMode !== 'html') {
+            var own = slide === listSlide ? document.querySelectorAll(SLIDES)[slide] : null;
+            if (!own || !own.contains(n)) return false;
+          }
           var was = saved[i];
           if (text === null) { unwrap(i); if (n.data !== was) n.data = was; return true; }
           var lead = was.match(/^[\t\n\f\r ]*/)[0], trail = was.match(/[\t\n\f\r ]*$/)[0];

@@ -269,16 +269,29 @@ import WebKit
         guard active, let buffer = main.inspector.buffer, buffer.isPage, buffer.index == slide,
               main.deck?.generation == generation, let d = nodeOf[row], buffer.textNodes.indices.contains(row),
               buffer.textNodes[row].editable else { return }
+        // Only a node known to be this slide's row is written; otherwise the preview is left alone.
+        guard main.position == buffer.index, rowOf[d].map({ $0.slide == buffer.index && $0.row == row }) ?? false else {
+            report("미리보기의 슬라이드가 편집 중인 슬라이드와 달라 미리보기에 반영하지 않았습니다. 저장하면 편집한 슬라이드에만 씁니다.", keep: true)
+            return
+        }
         let original = EditPick.key(buffer.textNodes[row].text) == EditPick.key(text)
-        await set(node: d, text: original ? nil : text, breaks: collapses.contains(row))
+        let index = buffer.index, sent = token
+        if await set(node: d, text: original ? nil : text, breaks: collapses.contains(row), slide: index) == false,
+           main.inspector.buffer?.index == index, token == sent {
+            report("미리보기의 슬라이드가 편집 중인 슬라이드와 달라 미리보기에 반영하지 않았습니다. 저장하면 편집한 슬라이드에만 씁니다.", keep: true)
+            return
+        }
         if main.inspector.selectedRow == row { scheduleMark() }
     }
 
-    private func set(node d: Int, text: String?, breaks: Bool) async {
-        _ = try? await main.stage.deckView.callAsyncJavaScript(
-            "return window.__rpEdit ? __rpEdit.set(i, text, token, breaks) : false",
-            arguments: ["i": d, "text": text.map { $0 as Any } ?? NSNull(), "token": token, "breaks": breaks], in: nil,
-            contentWorld: EditPick.world)
+    /// False when the stage refused the write (another list, or a node outside slide `slide`).
+    @discardableResult
+    private func set(node d: Int, text: String?, breaks: Bool, slide index: Int) async -> Bool? {
+        let reply = try? await main.stage.deckView.callAsyncJavaScript(
+            "return window.__rpEdit ? __rpEdit.set(i, text, token, breaks, slide) : false",
+            arguments: ["i": d, "text": text.map { $0 as Any } ?? NSNull(), "token": token, "breaks": breaks, "slide": index],
+            in: nil, contentWorld: EditPick.world)
+        return reply as? Bool
     }
 
     /// Give the inspector's buffer the rows of the mapped slide that collapse line breaks, after it
@@ -304,7 +317,7 @@ import WebKit
             return
         }
         guard isMapped, buffer.index == slide else { return }
-        for d in ranges.keys.sorted() { await set(node: d, text: nil, breaks: false) }
+        for d in ranges.keys.sorted() { await set(node: d, text: nil, breaks: false, slide: slide) }
         mapSource(buffer.savedBodyText)
         if buffer.body != buffer.savedBodyText { await showSource(buffer.body) }
     }
@@ -328,7 +341,7 @@ import WebKit
     /// node at once. Anything else (a new paragraph, list item, emphasis, link) is left to the
     /// save, which rebuilds the slide; the status bar says so once.
     func showSource(_ new: String) async {
-        guard active, isMapped, let buffer = main.inspector.buffer, !buffer.isPage, buffer.index == slide,
+        guard active, isMapped, let buffer = main.inspector.buffer, !buffer.isPage, buffer.index == slide, main.position == slide,
               main.deck?.generation == generation else { return }
         if sourceStale { return }
         let old = source as NSString, now = new as NSString
@@ -350,7 +363,7 @@ import WebKit
         }
         ranges[d] = run
         source = new
-        await set(node: d, text: text == texts[d] ? nil : text, breaks: false)
+        await set(node: d, text: text == texts[d] ? nil : text, breaks: false, slide: slide)
         // The outline follows the run being typed in; typing elsewhere clears it.
         if markedNode == d {
             let value = try? await main.stage.deckView.callAsyncJavaScript(
