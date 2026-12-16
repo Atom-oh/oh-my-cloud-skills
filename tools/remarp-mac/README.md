@@ -483,8 +483,9 @@ curl -fsSL https://raw.githubusercontent.com/Atom-oh/oh-my-cloud-skills/main/too
 
 The script is plain `sh` and uses only tools every Mac has; it needs no GitHub account, `gh`,
 `jq` or developer tools. It reads the repository's public release list and takes the highest
-published `remarp-vX.Y.Z` release from 0.3.0 on. Drafts, pre-releases, other products' tags and
-the `remarp-stable` feed release are skipped. The ad hoc 0.2.0 has no updater and is never
+published `remarp-vX.Y.Z` release from 0.3.0 on. Drafts, pre-releases, other products' tags,
+personal-channel `remarp-personal-vX.Y.Z` releases and the `remarp-stable` and `remarp-personal`
+feed releases are skipped. The ad hoc 0.2.0 has no updater and is never
 offered. The ZIP is downloaded only from that release's GitHub Releases address. Before
 anything is replaced it must match GitHub's SHA-256 digest and the release's `SHA256SUMS`.
 The app inside must carry the bundle identifier `studio.reactive.presenter`, the tag's version,
@@ -497,14 +498,13 @@ stops it before anything is downloaded.
 The app goes to `~/Applications/remarp.app`. A copy that is the same version or newer, for
 example one Sparkle already updated, is left as it is. A copy there on another update feed, such
 as a personal-channel build, is refused without changes; to switch, quit it, move it to the Trash
-and run the command again. A copy in `/Applications` is not inspected: after installing, the
-script names it so you can keep one. Before replacing an older copy, the
-script stops if remarp or its updater runs from it. It stages the new app beside the old one
-and swaps them with two renames. On a failure or an interruption it puts the old app back.
-Settings and working copies in `~/Library` and the sign-in in Keychain are not touched. A 0.2.0
-copy that the earlier installer put in `/Applications` stays there; after installing, the script
-reminds you of it. Keep one copy: quit the other and move it to the Trash. Afterwards the app updates itself (see
-"In-app updates").
+and run the command again. Before replacing an older copy, the script stops if remarp or its
+updater runs from it. It stages the new app beside the old one and swaps them with two renames.
+On a failure or an interruption it puts the old app back. Settings and working copies in
+`~/Library` and the sign-in in Keychain are not touched. A copy in `/Applications`, such as a
+0.2.0 that the earlier installer put there, is not inspected or changed; after installing, the
+script names it. Keep one copy: quit the other and move it to the Trash. Afterwards the app
+updates itself (see "In-app updates").
 
 Run the same command again to finish an interrupted install or to update an older copy. It
 never replaces a copy of the same version: to reinstall, quit remarp, move
@@ -521,11 +521,11 @@ than the ad hoc 0.3.0 (2) builds already in use, so it is 0.3.1 (3) or later.
 ## Personal channel (no Apple developer account)
 
 A second, separate channel serves Macs without the notarized build. Its installer is
-`scripts/install-personal.sh`, plain POSIX `sh` with the same tools and the same safe swap as
-`scripts/install.sh`. The platform is to serve that file unchanged from a pinned commit at
-`https://presentation.atomai.click/mac/install.sh`. That address answers 404 until the platform
-pins a commit, and the installer has nothing to install until the first personal release is
-published; until both happen, there is nothing to run.
+`scripts/install-personal.sh`: plain POSIX `sh`, the same tools as `scripts/install.sh` except
+`spctl`, and the same lock, swap and rollback code. The platform is to serve that file unchanged
+from a pinned commit at `https://presentation.atomai.click/mac/install.sh`. That address answers
+404 until the platform pins a commit, and the installer has nothing to install until the first
+personal release is published; until both happen, there is nothing to run.
 
 The installer takes the highest published `remarp-personal-vX.Y.Z` release from 0.3.1 on and
 ignores `remarp-vX.Y.Z`, drafts, pre-releases and other tags. The ZIP comes only from that
@@ -539,16 +539,23 @@ The app is not notarized and the script does not ask Gatekeeper. It never remove
 any other attribute. Files that `curl` downloads have no quarantine attribute, so macOS does not
 run its first-launch check on them.
 
-The installer updates a copy where it is: `~/Applications/remarp.app`, or else
-`/Applications/remarp.app` when that folder is writable. Copies updated in place include an ad hoc
-0.3.0 (2); only a Mac without a copy gets a fresh install in `~/Applications`. It refuses a copy that is not remarp and
-a copy signed by Apple's certificate chain, such as the notarized build, which updates itself on
-the stable channel. It also refuses while
-remarp runs from that copy, and it never quits the app. When no personal release is published
-yet, it stops after reading the release list, before downloading remarp: "Nothing was
-downloaded or changed; keep using the remarp you have." Settings in `~/Library` and the Keychain item are not touched. The first launch
-after an ad hoc build may ask once for access to the saved sign-in, because the app's signature
-changed. Allow it, or sign in again. Afterwards Sparkle updates the app from the personal feed only.
+Where it installs and what it refuses:
+
+- It updates `~/Applications/remarp.app` when that exists. Otherwise it updates
+  `/Applications/remarp.app` in place when that copy exists and `/Applications` is writable. In
+  every other case it installs into `~/Applications`, and then names any copy left in
+  `/Applications` ("Another copy remains at …"). An ad hoc 0.3.0 (2) is updated like any older
+  copy.
+- It refuses a copy that is not remarp, and a copy signed through Apple's certificate chain, such
+  as the notarized build, which updates itself on the stable channel. It refuses while remarp runs
+  from the copy it would replace, and it never quits the app.
+- When no personal release is published yet, it stops after reading the release list, before
+  downloading remarp: "Nothing was downloaded or changed; keep using the remarp you have."
+- Settings in `~/Library` and the Keychain item are not touched. The first launch after an ad hoc
+  build may ask once for access to the saved sign-in, because the app's signature changed. Allow
+  it, or sign in again.
+
+Afterwards Sparkle updates the app from the personal feed only.
 
 ## Package the app and VS Code extension
 
@@ -568,7 +575,8 @@ keeps the bundle layout. The VSIX names the extension version from its manifest.
 The signed Apple Silicon distribution checks its channel's feed every 24 hours while running,
 even when signed out: `remarp-stable` for notarized builds, `remarp-personal` for personal ones.
 The app accepts only the archive at its own channel's release address (`app/Sources/App/UpdateChannel.swift`;
-`tests/test_update_channel.py` ties that table to the feed writer, the build and both installers). Use **remarp → 업데이트 확인…** for a manual check.
+`tests/test_update_channel.py` ties that table to the feed writer, the build switch and each
+installer's `feed_url` pin). Use **remarp → 업데이트 확인…** for a manual check.
 **업데이트 자동 설치** opts into background download and installation on quit. Uncheck it
 to stop future automatic downloads. A previously staged update may still install at quit.
 Save drafts and notes, finish publishing and end the presentation before checking or restarting.
@@ -612,7 +620,8 @@ its constants swapped, replaces an ad hoc 0.3.0 (2) on the stable feed with 0.3.
 changes nothing. Sparkle refuses a changed archive. It then updates to 0.3.2 (4), and the result
 still meets the pinned leaf. The final installer run leaves the newer copy in place.
 `tests/test_install_personal.py` covers the refusals: ad hoc, another certificate, a changed
-executable or `Info.plist`, and a missing pin. It also checks the shipped pins and that the swap
+executable or `Info.plist`, and a missing pin. It also checks the format of the shipped pins,
+that the two channels' Sparkle keys differ, and that the swap
 helpers (lock, recovery, cleanup) and the swap and rollback in `main()` are identical to
 `scripts/install.sh`. With 0.3.0 (2) installed and running and only 0.2.0 published, or nothing,
 it checks that neither installer requests more than the release list, quits or replaces anything.
@@ -677,7 +686,9 @@ The personal channel needs no Apple developer account and no CI secret. Its keys
 from the stable channel's and from any other product's; do not reuse another app's certificate
 or Sparkle key.
 
-Steps 1 and 2 are done for the current pins; repeat them only to replace a lost key.
+Step 1 is done, and both public values are pinned in `scripts/install-personal.sh`. The
+platform hand-off at the end of step 2 is still to do once this change is on `main`. Repeat step 1
+only to replace a lost key.
 
 1. Once, on the release Mac: in Keychain Access choose Certificate Assistant ▸ Create a
    Certificate. Name it exactly `Remarp Personal`, with Identity Type Self-Signed Root and
@@ -692,9 +703,12 @@ Steps 1 and 2 are done for the current pins; repeat them only to replace a lost 
 2. Pin the public values in a reviewed pull request to `main`: the SHA-1 (upper case, no spaces)
    as `signer_sha1` and the output of
    `build/Sparkle-2.11.0/bin/generate_keys --account remarp-personal -p` as
-   `sparkle_key` in `scripts/install-personal.sh`. After the merge, give the platform that
-   commit's SHA and the SHA-256 of the file's bytes so it serves exactly that file. Do this again
-   whenever `scripts/install-personal.sh` changes, before the next release.
+   `sparkle_key` in `scripts/install-personal.sh`. After the merge, send the platform team the
+   commit and the file's SHA-256 for its `macInstallerCommit` and `macInstallerSha256` settings,
+   so it serves exactly that file:
+   `git rev-parse origin/main` and
+   `git show origin/main:tools/remarp-mac/scripts/install-personal.sh | shasum -a 256`. Do this
+   again whenever `scripts/install-personal.sh` changes, before the next release.
 3. Increase both versions in `app/Info.plist` above the personal feed's item. The first item must
    be newer than the ad hoc 0.3.0 (2). Merge to `main`, check out `origin/main` with a clean tree
    and run `bash scripts/release-personal.sh --dry-run`. It checks the Mac, `gh` sign-in, the
@@ -712,14 +726,21 @@ Steps 1 and 2 are done for the current pins; repeat them only to replace a lost 
      `build/release-personal/appcast-before-<tag>.xml` and waits until the feed serves the new
      bytes;
    - checks the platform's installer. When it serves the checkout's file, the script runs it into a
-     throwaway home. When it answers 404, the script says so and stops successfully. Another HTTP
+     throwaway home, with `shared_dir` pointed away so a copy in `/Applications` is left alone. When it answers 404, the script says so and stops successfully. Another HTTP
      answer stops the run with "Rerun this script later"; different bytes stop it with a request
      to pin this commit. Both happen after the release and feed are public.
 
    A rerun finishes that check only while `origin/main` is still the release commit. After a later
-   merge, check by hand: fetch the served file, compare it with
-   `git show <tag>:tools/remarp-mac/scripts/install-personal.sh`, and run it with a throwaway
-   `HOME`.
+   merge, check by hand from `tools/remarp-mac`, with the release tag for `<tag>`. The `sed` line
+   keeps the check away from a copy in `/Applications`:
+
+   ```sh
+   work=$(mktemp -d)
+   curl --proto =https -fsSL https://presentation.atomai.click/mac/install.sh -o "$work/served.sh"
+   git show <tag>:tools/remarp-mac/scripts/install-personal.sh | cmp - "$work/served.sh"
+   sed "s|^shared_dir=\"/Applications\"\$|shared_dir=\"$work/none\"|" "$work/served.sh" > "$work/check.sh"
+   mkdir "$work/home" && HOME="$work/home" sh < "$work/check.sh"
+   ```
 5. If a step fails, fix the cause and run the same command again. A tag on HEAD is reused and a
    tag on another commit stops the run. A draft gets its assets replaced. A published release
    keeps its assets: the script checks that its app meets the pin and has this build number,
