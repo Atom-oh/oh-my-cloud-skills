@@ -150,9 +150,9 @@ main() {
     installed_id="$(plist_value CFBundleIdentifier "$app_path/Contents/Info.plist" || true)"
     [ "$installed_id" = "$bundle_id" ] \
       || fail "$app_path is not remarp ($installed_id); move it away and run the installer again."
-    # The notarized channel updates itself; do not move it to an unnotarized build.
+    # An Apple-signed copy (the notarized channel) updates itself; do not move it to this channel.
     if codesign --verify -R="anchor apple generic" "$app_path" 2>/dev/null; then
-      fail "$app_path is the notarized remarp, which updates itself. Nothing was changed."
+      fail "$app_path is signed by an Apple-issued certificate, like the notarized remarp, which updates itself. Nothing was changed."
     fi
   fi
 
@@ -248,12 +248,12 @@ JXA
     mv "$app_path" "$stage/rejected.app"
     fail "the installed copy did not verify."
   fi
-  rm -rf "$previous"
+  rm -rf "$previous" || say "Could not remove $previous; move it to the Trash."
 
   say "Installed remarp $version in $app_path"
   say "Settings and working copies in ~/Library and the sign-in in Keychain were not touched."
   if [ "$dest" != "$shared_dir" ] && [ -d "$shared_dir/remarp.app" ]; then
-    say "Another copy remains at $shared_dir/remarp.app. It does not update; quit it and move it to the Trash."
+    say "Another copy remains at $shared_dir/remarp.app. Keep one: quit the copy you do not use and move it to the Trash."
   fi
   if ! xcode-select -p >/dev/null 2>&1 && ! [ -x /opt/homebrew/bin/python3 ]; then
     say "Note: opening Markdown decks needs python3 (xcode-select --install, or brew install python)."

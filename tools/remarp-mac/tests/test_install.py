@@ -260,7 +260,7 @@ class Install(unittest.TestCase):
         self.assertEqual(self.installed(), "0.3.0")
         self.assertEqual(plistlib.loads(prefs.read_bytes()), {"SUAutomaticallyUpdate": True})
         self.assertEqual((library / "remarp.md").read_text(), "# deck")
-        self.assertIn(f"An older copy remains at {self.legacy}", result.stdout)
+        self.assertIn(f"Another copy remains at {self.legacy}", result.stdout)
         self.assertTrue(self.legacy.exists())
 
     def test_other_app_at_the_destination_is_refused(self):

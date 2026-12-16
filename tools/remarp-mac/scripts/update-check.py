@@ -177,7 +177,11 @@ print(key.publicKey.rawRepresentation.base64EncodedString())
     assert subprocess.check_output(["defaults", "read", bundle, "SUAutomaticallyUpdate"], text=True).strip() == "1"
     print("PASS independent settings and caches", flush=True)
     install_then_update(work, template, url, site, key, bundle, marker)
-    personal_install_then_update(work, template, url, site, key, session_id(), marker)
+    personal = session_id()
+    try:
+        personal_install_then_update(work, template, url, site, key, personal, marker)
+    finally:
+        cleanup(personal)
     key.unlink()
     server.shutdown()
 
@@ -362,7 +366,6 @@ def personal_install_then_update(work, template, url, site, key, bundle, marker)
         run("codesign", "--verify", "--deep", "--strict", "-R=" + requirement, installed)
     install("newer than the latest personal release 0.3.1")
     assert build_number() == "4"
-    cleanup(bundle)
     print("PASS personal installer then Sparkle update", flush=True)
 
 

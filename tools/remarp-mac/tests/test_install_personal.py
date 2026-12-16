@@ -69,7 +69,7 @@ class ShippedPersonalPins(unittest.TestCase):
             'asset="remarp-macos-arm64.zip"',
         ]:
             self.assertIn("\n" + line + "\n", self.text)
-        # Empty until the operator pins the real certificate and key; the script then refuses.
+        # An empty pin makes the script refuse before any download (verify_pins).
         self.assertRegex(self.text, r'\nsigner_sha1="([0-9A-F]{40})?"\n')
         self.assertRegex(self.text, r'\nsparkle_key="([A-Za-z0-9+/]{43}=)?"\n')
         official_key = re.search(r'\nsparkle_key="([^"]*)"\n', OFFICIAL.read_text()).group(1)
@@ -101,6 +101,10 @@ class ShippedPersonalPins(unittest.TestCase):
             with self.subTest(function=name):
                 self.assertIsNotNone(function(self.text, name))
                 self.assertEqual(function(self.text, name), function(official, name))
+        # The two renames, the check of the installed copy and the rollback in main().
+        swap = re.compile(r'^  running_from "\$app_path" && fail.*?^  rm -rf "\$previous"[^\n]*\n', re.M | re.S)
+        self.assertIsNotNone(swap.search(self.text))
+        self.assertEqual(swap.search(self.text).group(0), swap.search(official).group(0))
 
     def test_does_not_present_the_unreleased_address_as_a_command(self):
         self.assertNotRegex(self.text, r"curl [^\n]*presentation\.atomai\.click[^\n]*\| *sh")

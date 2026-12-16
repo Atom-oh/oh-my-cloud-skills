@@ -245,12 +245,12 @@ JXA
     mv "$app_path" "$stage/rejected.app"
     fail "the installed copy did not verify."
   fi
-  rm -rf "$previous"
+  rm -rf "$previous" || say "Could not remove $previous; move it to the Trash."
 
   say "Installed remarp $version in $app_path"
   say "Settings and working copies in ~/Library and the sign-in in Keychain were not touched."
   if [ -d "$legacy_app" ]; then
-    say "An older copy remains at $legacy_app. It does not update; quit it and move it to the Trash."
+    say "Another copy remains at $legacy_app. Keep one: quit the copy you do not use and move it to the Trash."
   fi
   if ! xcode-select -p >/dev/null 2>&1 && ! [ -x /opt/homebrew/bin/python3 ]; then
     say "Note: opening Markdown decks needs python3 (xcode-select --install, or brew install python)."
