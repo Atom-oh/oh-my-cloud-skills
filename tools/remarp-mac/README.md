@@ -491,10 +491,13 @@ The app inside must carry the bundle identifier `studio.reactive.presenter`, the
 the stable Sparkle feed and the public key pinned in the script, an arm64 executable and a
 minimum macOS version this Mac meets. It must also be signed with Developer ID by the team
 pinned in the script and notarized. Gatekeeper must accept it as `Notarized Developer ID`. The
-script has no option to skip a check and never removes the quarantine attribute.
+script has no option to skip a check and never removes the quarantine attribute. An empty pin
+stops it before anything is downloaded.
 
 The app goes to `~/Applications/remarp.app`. A copy that is the same version or newer, for
-example one Sparkle already updated, is left as it is. Before replacing an older copy, the
+example one Sparkle already updated, is left as it is. A copy on another update feed, such as a
+personal-channel build, is refused without changes; to switch, quit it, move it to the Trash and
+run the command again. Before replacing an older copy, the
 script stops if remarp or its updater runs from it. It stages the new app beside the old one
 and swaps them with two renames. On a failure or an interruption it puts the old app back.
 Settings and working copies in `~/Library` and the sign-in in Keychain are not touched. A 0.2.0

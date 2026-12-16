@@ -11,7 +11,9 @@ import re
 SCRIPT = Path(__file__).resolve().parent / "install.sh"
 PERSONAL = Path(__file__).resolve().parent / "install-personal.sh"
 TEST_BUNDLE = re.compile(r"studio\.reactive\.presenter\.test\.[a-f0-9]{32}")
-ADHOC_TRUST = '''verify_trust() {
+ADHOC_TRUST = '''verify_pins() { :; }
+
+verify_trust() {
   codesign --verify --deep --strict -R="identifier \\"$bundle_id\\"" "$1" \\
     || fail "Invalid ad hoc test signature."
 }'''

@@ -48,7 +48,13 @@ def security(*args):
 
 @contextmanager
 def keychain(folder, *names):
-    """Yields (keychain path, {name: SHA-1}); the keychain is gone afterwards."""
+    """Yields (keychain path, {name: SHA-1}); the keychain is gone afterwards.
+
+    No trust setting is added, on purpose: users' Macs have none either. codesign signs with an
+    identity that find-identity lists as CSSMERR_TP_NOT_TRUSTED, and the pinned-leaf requirement
+    verifies without it; the macOS jobs (test_install_personal.py, update-check.py) show both
+    on every run.
+    """
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     pins = {}

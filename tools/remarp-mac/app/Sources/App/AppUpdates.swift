@@ -58,11 +58,13 @@ import Sparkle
         let version = item.displayVersionString
         let installed = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         let feed = Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String
-        var expected = UpdateChannel.expectedArchive(feed: feed, version: version)
         #if UPDATE_TEST
-        if let feed, feed.hasPrefix("http://127.0.0.1:") {
-            expected = String(feed.dropLast("appcast.xml".count)) + UpdateChannel.archive
-        }
+        let loopback = feed?.hasPrefix("http://127.0.0.1:") == true
+        let expected: String? = loopback
+            ? String(feed!.dropLast("appcast.xml".count)) + UpdateChannel.archive
+            : UpdateChannel.expectedArchive(feed: feed, version: version)
+        #else
+        let expected = UpdateChannel.expectedArchive(feed: feed, version: version)
         #endif
         guard canRestart(), let installed, let expected,
               version.range(of: #"^[0-9]+\.[0-9]+\.[0-9]+$"#, options: .regularExpression) != nil,

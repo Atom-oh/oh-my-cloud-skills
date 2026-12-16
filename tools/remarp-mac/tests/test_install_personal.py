@@ -225,6 +225,24 @@ class DowngradeGuard(unittest.TestCase):
                 with self.subTest(releases=len(releases), where=where.name):
                     self.check(script, where, releases, "No installable remarp release yet")
 
+    def test_stable_installer_leaves_a_personal_copy_alone(self):
+        apps = self.home / "Applications"
+        apps.mkdir()
+        personal = write_app(apps, self.stub, None, self.bundle, "0.3.1", "3",
+                             "https://github.com/Atom-oh/oh-my-cloud-skills/releases/download/remarp-personal/appcast.xml")
+        subprocess.run(["codesign", "--force", "--sign", "-", personal], check=True, capture_output=True)
+        before = tree_digest(personal)
+        (self.site / "releases.json").write_text(json.dumps([
+            {"tag_name": "remarp-v0.4.0", "draft": False, "prerelease": False,
+             "assets": [{"name": ZIP, "digest": "sha256:" + "0" * 64}, {"name": "SHA256SUMS"}]}]))
+        script = fixture.render(self.base, self.bundle, KEY, legacy=self.shared / "remarp.app")
+        result = subprocess.run(["/bin/sh"], input=script, env=dict(os.environ, HOME=str(self.home)),
+                                capture_output=True, text=True, timeout=120)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("updates from another feed", result.stderr)
+        self.assertEqual(self.server.requests, ["/releases.json"])
+        self.assertEqual(tree_digest(personal), before)
+
     def test_personal_installer(self):
         script = fixture.render_personal(self.base, self.bundle, KEY, "A" * 40, shared=self.shared)
         for releases in [self.publish_only_0_2_0(), []]:
@@ -397,14 +415,16 @@ class PersonalInstall(unittest.TestCase):
                 self.assertEqual(tree_digest(old), before)
                 self.assertEqual(sorted(p.name for p in self.apps.iterdir()), ["remarp.app"])
 
-    def test_missing_pin_refuses(self):
+    def test_missing_pin_refuses_before_any_download(self):
         self.publish(self.release("remarp-personal-v0.3.1", "pinned-0.3.1"))
+        self.server.requests.clear()
         script = fixture.render_personal(self.base, self.bundle, KEY, self.signer, shared=self.shared)
         script = script.replace(f'signer_sha1="{self.signer}"', 'signer_sha1=""')
         result = subprocess.run(["/bin/sh"], input=script, env=dict(os.environ, HOME=str(self.home)),
                                 capture_output=True, text=True, timeout=180)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Missing Remarp Personal certificate pin", result.stderr)
+        self.assertEqual(self.server.requests, [])
         self.assertIsNone(self.installed())
 
     def test_a_newer_installed_copy_is_never_downgraded(self):

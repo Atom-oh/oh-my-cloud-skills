@@ -22,9 +22,9 @@ releases_api="https://api.github.com/repos/Atom-oh/oh-my-cloud-skills/releases?p
 download_base="https://github.com/Atom-oh/oh-my-cloud-skills/releases/download"
 feed_url="https://github.com/Atom-oh/oh-my-cloud-skills/releases/download/remarp-personal/appcast.xml"
 bundle_id="studio.reactive.presenter"
-# Pin the certificate's SHA-1 and the personal Sparkle public key before the first release.
-signer_sha1=""
-sparkle_key=""
+# The "Remarp Personal" certificate's SHA-1 and the remarp-personal Sparkle public key.
+signer_sha1="B9E8B208DED5EB7B3257368E3BD49E140580B12B"
+sparkle_key="qKQiBmFM8mu+nrqFLNRvh7dUXEemKAoKU/mzI/evaL0="
 min_version="0.3.1"
 shared_dir="/Applications"
 curl_protocols="=https"
@@ -48,6 +48,11 @@ fetch() {
 }
 
 # >>> trust: the personal signature policy, checked again by scripts/release-personal.sh.
+# verify_pins runs before any download, so an unpinned installer fetches nothing.
+verify_pins() {
+  printf '%s' "$signer_sha1" | grep -Eq '^[0-9A-F]{40}$' || fail "Missing Remarp Personal certificate pin."
+}
+
 verify_trust() {
   printf '%s' "$signer_sha1" | grep -Eq '^[0-9A-F]{40}$' || fail "Missing Remarp Personal certificate pin."
   codesign --verify --deep --strict -R="identifier \"$bundle_id\" and certificate leaf = H\"$signer_sha1\"" "$1" \
@@ -80,7 +85,7 @@ take_lock() {
     # A lock without a PID yet belongs to a run that is just starting, unless it is a minute old.
     case "$owner" in
       ''|*[!0-9]*) [ -n "$(find "$lock" -maxdepth 0 -mmin +1)" ] || fail "another remarp install is starting." ;;
-      *) if kill -0 "$owner" 2>/dev/null && [ -z "$(find "$lock" -maxdepth 0 -mmin +60)" ]; then
+      *) if ps -p "$owner" >/dev/null 2>&1 && [ -z "$(find "$lock" -maxdepth 0 -mmin +60)" ]; then
            fail "another remarp install (process $owner) is running."
          fi ;;
     esac
@@ -117,6 +122,8 @@ main() {
   os="$(sw_vers -productVersion)"
   version_ge "$os" 13.0 || fail "remarp needs macOS 13 or later (this Mac runs $os)."
   [ -n "${HOME:-}" ] && [ -d "$HOME" ] || fail "HOME is not set."
+  verify_pins
+  printf '%s' "$sparkle_key" | grep -Eq '^[A-Za-z0-9+/]{43}=$' || fail "Missing Remarp Sparkle public key pin."
 
   # Update a copy where it is: ~/Applications first, else a writable /Applications copy.
   dest="$HOME/Applications"

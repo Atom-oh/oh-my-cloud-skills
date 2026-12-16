@@ -339,7 +339,10 @@ def personal_install_then_update(work, template, url, site, key, bundle, marker)
     env.pop("REMARP_LIBRARY", None)
     for case, expected, build in [("tampered archive", "Code=4005", "3"), ("signed update", "restarted", "4")]:
         print(case, flush=True)
-        archive.write_bytes(good + (b"x" if case == "tampered archive" else b""))
+        # Same length, one bit flipped: only the EdDSA signature can catch it.
+        middle = len(good) // 2
+        archive.write_bytes(good[:middle] + bytes([good[middle] ^ 1]) + good[middle + 1:]
+                            if case == "tampered archive" else good)
         marker.unlink(missing_ok=True)
         with subprocess.Popen([installed / "Contents/MacOS" / TEST_EXECUTABLE], env=env) as process:
             try:
