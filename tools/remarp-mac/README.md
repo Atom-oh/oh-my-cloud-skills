@@ -178,9 +178,15 @@ nodes are all on the same slide, and on a Remarp page the stage checks that the 
 that slide's element. If either check fails, the preview is left unchanged, and the status bar
 says "미리보기의 슬라이드가 편집 중인 슬라이드와 달라 미리보기에 반영하지 않았습니다. 저장하면
 편집한 슬라이드에만 씁니다." No other node is chosen in its place. The edit stays in the inspector, and
-saving writes it into the slide being edited. After a save reloads the stage, the stage may move
-to its own first slide while the page starts. For 1.5 seconds the app moves it back to the chosen
-slide instead of following it. A slide report the app asked for before a slide change is ignored.
+saving writes it into the slide being edited. After the app shows a slide (a sidebar click, or a
+save that reloads the stage), it waits for the stage to report that slide. Until then, a different
+slide on the stage is taken as the page still starting up or not moving: the app asks the stage
+again, keeps the inspector on the chosen slide, and writes nothing to the preview. Text typed
+meanwhile shows once the stage gets there. If the stage has not moved after 2 seconds, the status bar
+says "미리보기가 선택한 슬라이드로 넘어가지 않아 입력한 내용을 미리보기에 반영하지 않습니다.
+저장하면 선택한 슬라이드에만 씁니다." Once the stage has shown the chosen slide, the window follows
+moves the deck makes by itself, as before. A slide report the app asked for before a slide change
+is ignored.
 The file is written only by 저장 and 원본 HTML에 쓰기…, through the same core path as before.
 
 A Markdown deck previews a change inside one run of text the same way, before saving. A change

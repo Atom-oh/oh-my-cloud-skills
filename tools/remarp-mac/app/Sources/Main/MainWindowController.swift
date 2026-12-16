@@ -220,6 +220,8 @@ import UniformTypeIdentifiers
         let kept = inspector.buffer?.index == index ? inspector.selectedRow : nil
         position = index
         stageEpoch += 1
+        stageConfirmed = false
+        unconfirmedSince = Date()
         sidebar.select(index)
         stage.show(slide: index)
         picker.invalidate()
@@ -230,12 +232,7 @@ import UniformTypeIdentifiers
         if !(notesPane.box.isEditing && notesPane.box.editingIndex == index) { notesPane.box.cancel() }
         stage.whenReady { [weak self] in
             guard let self = self, self.position == index else { return }
-            // A freshly loaded page may still move to its own first slide (its start-up script, its
-            // #n address): for a moment the app puts its slide back instead of following that.
-            if self.settleAfterLoad {
-                self.settleAfterLoad = false
-                self.settleUntil = Date().addingTimeInterval(1.5)
-            }
+            self.probeConfirm(index)
             self.showNotes(index)
         }
         refreshStatus()
@@ -245,7 +242,6 @@ import UniformTypeIdentifiers
     func loadStage(address: URL, slide index: Int) {
         guard let deck = deck else { return }
         stage.load(deck, address: address)
-        settleAfterLoad = true
         showSlide(min(index, max(0, deck.slides.count - 1)))
     }
 
@@ -327,7 +323,7 @@ import UniformTypeIdentifiers
     private var probing = false
     /// Follow a slide change the deck made by itself. Unsaved inspector edits are never replaced.
     private func followStage() {
-        guard !probing, deck != nil, session == nil, stage.isReady, saving == nil, !hasUnsavedEdits,
+        guard !probing, deck != nil, session == nil, stage.isReady, saving == nil,
               window?.isVisible == true else { return }
         probing = true
         // A reply made before the app showed another slide or loaded the stage is stale.
@@ -338,12 +334,20 @@ import UniformTypeIdentifiers
             guard let self = self else { return }
             self.probing = false
             guard let reply = value as? [Any], let index = (reply.first as? NSNumber)?.intValue,
-                  let deck = self.deck, deck.slides.indices.contains(index), index != self.position,
-                  !self.hasUnsavedEdits, !self.notesPane.box.isEditing, epoch == self.stageEpoch else { return }
-            if Date() < self.settleUntil {
-                self.stage.show(slide: self.position)
+                  let deck = self.deck, deck.slides.indices.contains(index), epoch == self.stageEpoch else { return }
+            if index == self.position {
+                if !self.stageConfirmed { self.confirmStage() }
                 return
             }
+            // Until the stage has shown the slide the app chose, a different slide is the page
+            // starting up (its own first slide, its #n address) or not moving at all: ask again
+            // rather than move the window, so the inspector never jumps to a slide nobody chose.
+            if !self.stageConfirmed {
+                self.stage.show(slide: self.position)
+                if Date().timeIntervalSince(self.unconfirmedSince) > 2 { self.picker.stageElsewhere() }
+                return
+            }
+            guard !self.hasUnsavedEdits, !self.notesPane.box.isEditing else { return }
             self.follow(slide: index)
             let cue = reply.count > 1 ? reply[1] as? [String: Any] : nil
             self.notesPane.notes.follow((cue?["step"] as? NSNumber)?.intValue, last: (cue?["more"] as? Bool) == false)
@@ -366,15 +370,32 @@ import UniformTypeIdentifiers
     /// The deck moved to `index` on its own: update everything but the stage.
     /// Bumped whenever the app shows a slide, so a stage report asked for before is dropped.
     private var stageEpoch = 0
-    /// Set by a stage load; the load's first ready slide starts the settling time below.
-    private var settleAfterLoad = false
-    /// Until then the stage's own slide is put back to the app's instead of followed.
-    private var settleUntil = Date.distantPast
+    /// The stage has reported the slide the app last showed. Until then the stage's own slide is
+    /// not followed and the picker writes nothing to it.
+    private(set) var stageConfirmed = false
+    private var unconfirmedSince = Date.distantPast
+    /// Ask the stage right after it is ready, and every 100 ms for a second (an adapter moves a
+    /// page with key presses after a short delay), instead of waiting for the next poll.
+    private func probeConfirm(_ index: Int, tries: Int = 10) {
+        let epoch = stageEpoch
+        stage.deckView.evaluateJavaScript("!\(DeckJS.ready) ? null : \(DeckJS.api).currentSlide") { [weak self] value, _ in
+            guard let self = self, epoch == self.stageEpoch, !self.stageConfirmed else { return }
+            if (value as? NSNumber)?.intValue == index { return self.confirmStage() }
+            guard tries > 1 else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.probeConfirm(index, tries: tries - 1) }
+        }
+    }
+    private func confirmStage() {
+        stageConfirmed = true
+        // Text typed while the stage was still on its way shows now.
+        Task { await picker.showAll() }
+    }
 
     private func follow(slide index: Int) {
         guard let deck = deck else { return }
         position = index
         stageEpoch += 1
+        stageConfirmed = true
         sidebar.select(index)
         picker.invalidate()
         inspector.load(EditBuffer(deck: deck, index: index), editable: deck.editable)

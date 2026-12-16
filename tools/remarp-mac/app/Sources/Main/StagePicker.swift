@@ -270,6 +270,8 @@ import WebKit
               main.deck?.generation == generation, let d = nodeOf[row], buffer.textNodes.indices.contains(row),
               buffer.textNodes[row].editable else { return }
         // Only a node known to be this slide's row is written; otherwise the preview is left alone.
+        // The stage is still on its way to this slide: the text shows once it is there.
+        guard main.stageConfirmed else { return }
         guard main.position == buffer.index, rowOf[d].map({ $0.slide == buffer.index && $0.row == row }) ?? false else {
             report("미리보기의 슬라이드가 편집 중인 슬라이드와 달라 미리보기에 반영하지 않았습니다. 저장하면 편집한 슬라이드에만 씁니다.", keep: true)
             return
@@ -283,6 +285,14 @@ import WebKit
         }
         if main.inspector.selectedRow == row { scheduleMark() }
     }
+
+    /// The stage has not shown the chosen slide for a while (a page that does not move): say once
+    /// that typing does not show on it, until the next pick.
+    func stageElsewhere() {
+        guard active, lastMessage != Self.elsewhere else { return }
+        report(Self.elsewhere, keep: true)
+    }
+    static let elsewhere = "미리보기가 선택한 슬라이드로 넘어가지 않아 입력한 내용을 미리보기에 반영하지 않습니다. 저장하면 선택한 슬라이드에만 씁니다."
 
     /// False when the stage refused the write (another list, or a node outside slide `slide`).
     @discardableResult
@@ -342,6 +352,7 @@ import WebKit
     /// save, which rebuilds the slide; the status bar says so once.
     func showSource(_ new: String) async {
         guard active, isMapped, let buffer = main.inspector.buffer, !buffer.isPage, buffer.index == slide, main.position == slide,
+              main.stageConfirmed,
               main.deck?.generation == generation else { return }
         if sourceStale { return }
         let old = source as NSString, now = new as NSString

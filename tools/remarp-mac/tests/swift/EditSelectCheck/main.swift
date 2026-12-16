@@ -41,6 +41,15 @@ let pageHTML = """
   <p>\(same)</p>
 </div>
 </div>
+<script>
+/* Keys move the slides, as a built deck's runtime does (the app's adapter drives it with them). */
+document.addEventListener('keydown', function (e) {
+  var s = [].slice.call(document.querySelectorAll('.slide')), i = s.findIndex(function (x) { return x.classList.contains('active'); });
+  if (e.key === 'Home') i = 0; else if (e.key === 'ArrowRight') i = Math.min(s.length - 1, i + 1);
+  else if (e.key === 'ArrowLeft') i = Math.max(0, i - 1); else return;
+  s.forEach(function (x, j) { x.classList.toggle('active', j === i); });
+});
+</script>
 </body>
 </html>
 """
