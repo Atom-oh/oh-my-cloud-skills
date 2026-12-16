@@ -199,7 +199,8 @@ for attempt in $(seq 1 20); do
     sleep 15
 done
 echo "The feed serves the signed appcast for $tag."
-code=$(curl --proto =https -sSL -o "$work/install.sh" -w '%{http_code}' "$served" || echo 000)
+# curl prints 000 itself when it cannot connect; only its exit status needs to be ignored here.
+code=$(curl --proto =https -sSL -o "$work/install.sh" -w '%{http_code}' "$served" || true)
 if [[ "$code" == 404 ]]; then
     echo "$served answers 404: the platform has not pinned an installer commit yet."
     echo "Released $tag. Once the platform serves this commit's installer, rerun this script while"

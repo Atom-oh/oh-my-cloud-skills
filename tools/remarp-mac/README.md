@@ -515,7 +515,7 @@ Until the Developer ID team and Sparkle key are pinned in `scripts/install.sh` o
 script stops with "Missing Remarp Developer ID team pin." (or, with only the team pinned,
 "Missing Remarp Sparkle public key pin.") before reading the release list. After
 that, and until the first notarized release is published, it stops with "No installable remarp
-release yet" before it downloads remarp or changes anything. The first release must be newer
+release yet" before it downloads remarp or replaces anything. The first release must be newer
 than the ad hoc 0.3.0 (2) builds already in use, so it is 0.3.1 (3) or later.
 
 ## Personal channel (no Apple developer account)
@@ -621,7 +621,7 @@ changes nothing. Sparkle refuses a changed archive. It then updates to 0.3.2 (4)
 still meets the pinned leaf. The final installer run leaves the newer copy in place.
 `tests/test_install_personal.py` covers the refusals: ad hoc, another certificate, a changed
 executable or `Info.plist`, and a missing pin. It also checks the format of the shipped pins,
-that the two channels' Sparkle keys differ, and that the swap
+that the two channels' Sparkle keys differ once both are pinned, and that the swap
 helpers (lock, recovery, cleanup) and the swap and rollback in `main()` are identical to
 `scripts/install.sh`. With 0.3.0 (2) installed and running and only 0.2.0 published, or nothing,
 it checks that neither installer requests more than the release list, quits or replaces anything.
@@ -697,7 +697,8 @@ only to replace a lost key.
    that. From `tools/remarp-mac`, run `bash scripts/sparkle.sh` and
    `build/Sparkle-2.11.0/bin/generate_keys --account remarp-personal`. Back up the certificate
    with its private key (Keychain Access ▸ File ▸ Export Items, as a password-protected `.p12`) and the
-   Sparkle key (`generate_keys --account remarp-personal -x <file>`; restore with `-f <file>`)
+   Sparkle key (`build/Sparkle-2.11.0/bin/generate_keys --account remarp-personal -x <file>`;
+   restore with `-f <file>`)
    securely, and restore both the same way on a new release Mac. Without them no further update
    can carry this channel's pins; plan a replacement with new pins and a reinstall.
 2. Pin the public values in a reviewed pull request to `main`: the SHA-1 (upper case, no spaces)
@@ -705,10 +706,17 @@ only to replace a lost key.
    `build/Sparkle-2.11.0/bin/generate_keys --account remarp-personal -p` as
    `sparkle_key` in `scripts/install-personal.sh`. After the merge, send the platform team the
    commit and the file's SHA-256 for its `macInstallerCommit` and `macInstallerSha256` settings,
-   so it serves exactly that file:
-   `git rev-parse origin/main` and
-   `git show origin/main:tools/remarp-mac/scripts/install-personal.sh | shasum -a 256`. Do this
-   again whenever `scripts/install-personal.sh` changes, before the next release.
+   so it serves exactly that file. Fetch first so the values are current; `shasum` runs only when
+   `git show` found the file, so a missing file cannot produce a hash:
+
+   ```sh
+   git fetch origin main
+   git rev-parse origin/main
+   file="$(mktemp -d)/install.sh"
+   git show origin/main:tools/remarp-mac/scripts/install-personal.sh > "$file" && shasum -a 256 "$file"
+   ```
+
+   Do this again whenever `scripts/install-personal.sh` changes, before the next release.
 3. Increase both versions in `app/Info.plist` above the personal feed's item. The first item must
    be newer than the ad hoc 0.3.0 (2). Merge to `main`, check out `origin/main` with a clean tree
    and run `bash scripts/release-personal.sh --dry-run`. It checks the Mac, `gh` sign-in, the
@@ -721,7 +729,7 @@ only to replace a lost key.
    - tags HEAD `remarp-personal-vX.Y.Z`, creates a non-latest draft with the ZIP and
      `SHA256SUMS`, downloads the assets back and checks them, and publishes the draft without
      marking it Latest;
-   - last, signs the feed with `scripts/appcast.py --channel personal` (the `remarp-personal`
+   - as the last write, signs the feed with `scripts/appcast.py --channel personal` (the `remarp-personal`
      key), uploads it to the non-latest `remarp-personal` release, keeps the previous feed as
      `build/release-personal/appcast-before-<tag>.xml` and waits until the feed serves the new
      bytes;
@@ -731,16 +739,27 @@ only to replace a lost key.
      to pin this commit. Both happen after the release and feed are public.
 
    A rerun finishes that check only while `origin/main` is still the release commit. After a later
-   merge, check by hand from `tools/remarp-mac`, with the release tag for `<tag>`. The `sed` line
-   keeps the check away from a copy in `/Applications`:
+   merge, check by hand from `tools/remarp-mac`. Set `tag` and `version` to the release. The block
+   stops at the first failed step. It runs only the served bytes that match the tag. The `sed` line
+   keeps the check away from a copy in `/Applications`, and the block checks that the substitution
+   took:
 
    ```sh
-   work=$(mktemp -d)
-   curl --proto =https -fsSL https://presentation.atomai.click/mac/install.sh -o "$work/served.sh"
-   git show <tag>:tools/remarp-mac/scripts/install-personal.sh | cmp - "$work/served.sh"
-   sed "s|^shared_dir=\"/Applications\"\$|shared_dir=\"$work/none\"|" "$work/served.sh" > "$work/check.sh"
-   mkdir "$work/home" && HOME="$work/home" sh < "$work/check.sh"
+   (
+     set -e
+     tag=remarp-personal-vX.Y.Z version=X.Y.Z work=$(mktemp -d)
+     curl --proto =https -fsSL https://presentation.atomai.click/mac/install.sh -o "$work/served.sh"
+     git show "$tag:tools/remarp-mac/scripts/install-personal.sh" | cmp - "$work/served.sh"
+     sed "s|^shared_dir=\"/Applications\"\$|shared_dir=\"$work/none\"|" "$work/served.sh" > "$work/check.sh"
+     grep -Fqx "shared_dir=\"$work/none\"" "$work/check.sh"
+     mkdir "$work/home"
+     HOME="$work/home" sh < "$work/check.sh"
+     test "$(plutil -extract CFBundleShortVersionString raw "$work/home/Applications/remarp.app/Contents/Info.plist")" = "$version"
+   )
    ```
+
+   Then confirm a real Sparkle update from the previous personal build on a second Mac.
+
 5. If a step fails, fix the cause and run the same command again. A tag on HEAD is reused and a
    tag on another commit stops the run. A draft gets its assets replaced. A published release
    keeps its assets: the script checks that its app meets the pin and has this build number,
