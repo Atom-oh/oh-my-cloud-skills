@@ -99,8 +99,11 @@ recover() {
   elif codesign --verify --deep --strict "$app_path" 2>/dev/null; then
     rm -rf "$previous"
   else
-    mv "$app_path" "$stage/incomplete.app" && mv "$previous" "$app_path" \
-      || fail "could not restore $previous."
+    mv "$app_path" "$stage/incomplete.app" || fail "could not move the incomplete $app_path aside."
+    if ! mv "$previous" "$app_path"; then
+      mv "$stage/incomplete.app" "$app_path"
+      fail "could not restore $previous."
+    fi
     say "Restored the remarp that an interrupted install had set aside."
   fi
 }

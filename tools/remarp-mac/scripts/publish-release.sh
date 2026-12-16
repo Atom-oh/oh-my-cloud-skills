@@ -25,7 +25,8 @@ confirm() {
 
 team_id=$(sed -n 's/^team_id="\([A-Z0-9]*\)"$/\1/p' scripts/install.sh)
 [[ "$team_id" =~ ^[A-Z0-9]{10}$ ]] || fail "Pin the Developer ID team in scripts/install.sh first."
-[[ "$(git describe --exact-match --tags HEAD 2>/dev/null)" == "$tag" ]] || fail "Check out $tag first."
+[[ "$(git rev-parse -q --verify "refs/tags/$tag^{commit}" || true)" == "$(git rev-parse HEAD)" ]] \
+    || fail "Check out $tag first."
 git fetch --quiet origin main
 git diff --quiet origin/main -- scripts/install.sh \
     || fail "scripts/install.sh at $tag differs from main, which is what users run."
@@ -36,11 +37,14 @@ trap 'rm -rf "$work"' EXIT
 # The local ZIP must be the notarized app from finalize-release.sh, not the CI candidate.
 ditto -x -k "build/release/$zip" "$work/app"
 codesign --verify --deep --strict \
-    -R="anchor apple generic and certificate leaf[subject.OU] = \"$team_id\"" "$work/app/remarp.app"
+    -R="anchor apple generic and certificate leaf[subject.OU] = \"$team_id\"" "$work/app/remarp.app" \
+    || fail "build/release/$zip is not signed by team $team_id. Run finalize-release.sh first."
 spctl --assess --type execute -vv "$work/app/remarp.app" 2>&1 | grep -Fq "source=Notarized Developer ID" \
     || fail "build/release/$zip is not notarized. Run finalize-release.sh first."
 
-if [[ "$(gh release view "$tag" --repo "$repo" --json isDraft --jq .isDraft)" == true ]]; then
+draft=$(gh release view "$tag" --repo "$repo" --json isDraft --jq .isDraft) \
+    || fail "Cannot read release $tag. Check the tag and gh auth status."
+if [[ "$draft" == true ]]; then
     [[ -f "$notes" ]] || fail "Give the release notes file that replaces the draft's instructions."
     confirm "Upload the notarized $zip and SHA256SUMS to the $tag draft?"
     gh release upload "$tag" --repo "$repo" --clobber "build/release/$zip" build/release/SHA256SUMS
