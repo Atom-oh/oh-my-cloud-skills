@@ -16,7 +16,8 @@ import time
 import uuid
 
 from appcast import ASSET, PRODUCT, SIGN, TEST_EXECUTABLE, TEST_NAME, sign
-from install_fixture import render
+from install_fixture import render, render_personal
+import throwaway_identity
 
 
 def run(*args, **kwargs):
@@ -176,6 +177,11 @@ print(key.publicKey.rawRepresentation.base64EncodedString())
     assert subprocess.check_output(["defaults", "read", bundle, "SUAutomaticallyUpdate"], text=True).strip() == "1"
     print("PASS independent settings and caches", flush=True)
     install_then_update(work, template, url, site, key, bundle, marker)
+    personal = session_id()
+    try:
+        personal_install_then_update(work, template, url, site, key, personal, marker)
+    finally:
+        cleanup(personal)
     key.unlink()
     server.shutdown()
 
@@ -263,6 +269,104 @@ def install_then_update(work, template, url, site, key, bundle, marker):
     assert (installed.parent / "TestLibrary/launch-2").exists()
     assert (installed.parent / "TestLibrary/launch-3").exists()
     print("PASS installer then Sparkle update", flush=True)
+
+
+def personal_install_then_update(work, template, url, site, key, bundle, marker):
+    """install-personal.sh over the ad hoc 0.3.0 (2), then Sparkle 0.3.1 (3) -> 0.3.2 (4).
+
+    Both builds are signed by a throwaway "Remarp Personal" certificate whose keychain is deleted
+    before anything runs, so the pinned leaf is checked with no keychain and no trust setting.
+    """
+    print("personal installer", flush=True)
+    # Runs after the stable phase, so the loopback site's files are replaced, not shared.
+    work = work / "personal"
+    work.mkdir()
+    feed_url = url + "/appcast.xml"
+    home = work / "home"
+    installed = home / "Applications/remarp.app"
+    public = plistlib.loads((template / "Contents/Info.plist").read_bytes())["SUPublicEDKey"]
+    marker.unlink(missing_ok=True)
+
+    def prepare(app, version, build):
+        run("ditto", template, app)
+        plist = app / "Contents/Info.plist"
+        info = plistlib.loads(plist.read_bytes())
+        info.update(CFBundleIdentifier=bundle, CFBundleName=TEST_NAME, CFBundleDisplayName=TEST_NAME,
+                    CFBundleExecutable=TEST_EXECUTABLE, SUFeedURL=feed_url,
+                    UpdateTestMarker=str(marker), UpdateTestFinalBuild="4",
+                    CFBundleShortVersionString=version, CFBundleVersion=build)
+        info.pop("CFBundleURLTypes")
+        plist.write_bytes(plistlib.dumps(info))
+        return app
+
+    # What is installed today: an ad hoc 0.3.0 (2) on the stable feed.
+    old = prepare(installed, "0.3.0", "2")
+    info = plistlib.loads((old / "Contents/Info.plist").read_bytes())
+    info["SUFeedURL"] = "https://github.com/Atom-oh/oh-my-cloud-skills/releases/download/remarp-stable/appcast.xml"
+    (old / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
+    run("codesign", "--force", "--deep", "--sign", "-", old)
+    signed = work / "signed"
+    with throwaway_identity.keychain(work / "identity", "Remarp Personal Test") as (keychain, pins):
+        signer = pins["Remarp Personal Test"]
+        for version, build in [("0.3.1", "3"), ("0.3.2", "4")]:
+            app = prepare(signed / version / "remarp.app", version, build)
+            run("bash", "scripts/sign-personal.sh", app, signer, keychain)
+    tag = "remarp-personal-v0.3.1"
+    (site / "download" / tag).mkdir(parents=True)
+    run("ditto", "-c", "-k", "--keepParent", signed / "0.3.1/remarp.app", site / "download" / tag / ASSET)
+    digest = hashlib.sha256((site / "download" / tag / ASSET).read_bytes()).hexdigest()
+    (site / "download" / tag / "SHA256SUMS").write_text(f"{digest}  {ASSET}\n")
+    (site / "releases.json").write_text(json.dumps([
+        {"tag_name": tag, "draft": False, "prerelease": False,
+         "assets": [{"name": ASSET, "digest": "sha256:" + digest}, {"name": "SHA256SUMS"}]}]))
+    requirement = f'identifier "{bundle}" and certificate leaf = H"{signer}"'
+
+    def install(expected):
+        script = render_personal(url, bundle, public, signer, shared=work / "no-shared")
+        result = subprocess.run(["/bin/sh"], input=script, env=dict(os.environ, HOME=str(home)),
+                                capture_output=True, text=True, timeout=300)
+        print(result.stdout + result.stderr, flush=True)
+        assert result.returncode == 0 and expected in result.stdout, expected
+
+    def build_number():
+        return plistlib.loads((installed / "Contents/Info.plist").read_bytes())["CFBundleVersion"]
+
+    install("Installed remarp 0.3.1")
+    assert build_number() == "3"
+    run("codesign", "--verify", "--deep", "--strict", "-R=" + requirement, installed)
+    install("up to date")
+    archive = site / ASSET
+    run("ditto", "-c", "-k", "--keepParent", signed / "0.3.2/remarp.app", archive)
+    sign(site, "remarp-personal-v0.3.2", channel="personal", test_url=url, test_key=key, test_app="remarp")
+    good = archive.read_bytes()
+    env = os.environ.copy()
+    env.pop("REMARP_LIBRARY", None)
+    for case, expected, build in [("tampered archive", "Code=4005", "3"), ("signed update", "restarted", "4")]:
+        print(case, flush=True)
+        # Same length, one bit flipped: only the EdDSA signature can catch it.
+        middle = len(good) // 2
+        archive.write_bytes(good[:middle] + bytes([good[middle] ^ 1]) + good[middle + 1:]
+                            if case == "tampered archive" else good)
+        marker.unlink(missing_ok=True)
+        with subprocess.Popen([installed / "Contents/MacOS" / TEST_EXECUTABLE], env=env) as process:
+            try:
+                for _ in range(120):
+                    if marker.exists():
+                        break
+                    time.sleep(0.5)
+                result = marker.read_text() if marker.exists() else "timeout"
+                print(result, flush=True)
+                assert expected in result, result
+                process.wait(timeout=10)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+        assert build_number() == build
+        # Sparkle keeps the personal signature: the installer's anchor still holds.
+        run("codesign", "--verify", "--deep", "--strict", "-R=" + requirement, installed)
+    install("newer than the latest personal release 0.3.1")
+    assert build_number() == "4"
+    print("PASS personal installer then Sparkle update", flush=True)
 
 
 def main():

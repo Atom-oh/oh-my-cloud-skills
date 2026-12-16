@@ -45,6 +45,11 @@ fetch() {
 }
 
 # >>> trust: the production signature policy. Tests replace only this block (install_fixture.py).
+# verify_pins runs before any download, so an unpinned installer fetches nothing.
+verify_pins() {
+  printf '%s' "$team_id" | grep -Eq '^[A-Z0-9]{10}$' || fail "Missing Remarp Developer ID team pin."
+}
+
 verify_trust() {
   printf '%s' "$team_id" | grep -Eq '^[A-Z0-9]{10}$' || fail "Missing Remarp Developer ID team pin."
   codesign --verify --deep --strict -R="anchor apple generic and identifier \"$bundle_id\" and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = \"$team_id\"" "$1" \
@@ -83,7 +88,7 @@ take_lock() {
     # A lock without a PID yet belongs to a run that is just starting, unless it is a minute old.
     case "$owner" in
       ''|*[!0-9]*) [ -n "$(find "$lock" -maxdepth 0 -mmin +1)" ] || fail "another remarp install is starting." ;;
-      *) if kill -0 "$owner" 2>/dev/null && [ -z "$(find "$lock" -maxdepth 0 -mmin +60)" ]; then
+      *) if ps -p "$owner" >/dev/null 2>&1 && [ -z "$(find "$lock" -maxdepth 0 -mmin +60)" ]; then
            fail "another remarp install (process $owner) is running."
          fi ;;
     esac
@@ -120,6 +125,8 @@ main() {
   os="$(sw_vers -productVersion)"
   version_ge "$os" 13.0 || fail "remarp needs macOS 13 or later (this Mac runs $os)."
   [ -n "${HOME:-}" ] && [ -d "$HOME" ] || fail "HOME is not set."
+  verify_pins
+  printf '%s' "$sparkle_key" | grep -Eq '^[A-Za-z0-9+/]{43}=$' || fail "Missing Remarp Sparkle public key pin."
 
   dest="$HOME/Applications"
   app_path="$dest/remarp.app"
@@ -170,7 +177,7 @@ function run(argv) {
 JXA
 )" || fail "could not read the release list."
   [ "$picked" != error ] || fail "the release list from GitHub is not in the expected form."
-  [ -n "$picked" ] || fail "No installable remarp release yet. The first is the notarized $min_version; 0.2.0 has no updater and is not offered."
+  [ -n "$picked" ] || fail "No installable remarp release yet; nothing was downloaded or changed. 0.2.0 has no updater and is not offered."
   tag="$(printf '%s\n' "$picked" | sed -n 1p)"
   digest="$(printf '%s\n' "$picked" | sed -n 2p)"
   sums="$(printf '%s\n' "$picked" | sed -n 3p)"
@@ -185,6 +192,11 @@ JXA
     installed_id="$(plist_value CFBundleIdentifier "$app_path/Contents/Info.plist" || true)"
     [ "$installed_id" = "$bundle_id" ] \
       || fail "$app_path is not remarp ($installed_id); move it away and run the installer again."
+    # A personal-channel copy updates itself from its own feed; switching is the user's choice.
+    installed_feed="$(plist_value SUFeedURL "$app_path/Contents/Info.plist" || true)"
+    if [ -n "$installed_feed" ] && [ "$installed_feed" != "$feed_url" ]; then
+      fail "$app_path updates from another feed ($installed_feed). Nothing was changed. To switch to this channel, quit it, move it to the Trash and run the installer again."
+    fi
     installed="$(plist_value CFBundleShortVersionString "$app_path/Contents/Info.plist" || true)"
     if [ -n "$installed" ] && version_ge "$installed" "$version"; then
       if [ "$installed" = "$version" ]; then
@@ -233,12 +245,12 @@ JXA
     mv "$app_path" "$stage/rejected.app"
     fail "the installed copy did not verify."
   fi
-  rm -rf "$previous"
+  rm -rf "$previous" || say "Could not remove $previous; move it to the Trash."
 
   say "Installed remarp $version in $app_path"
   say "Settings and working copies in ~/Library and the sign-in in Keychain were not touched."
   if [ -d "$legacy_app" ]; then
-    say "An older copy remains at $legacy_app. It does not update; quit it and move it to the Trash."
+    say "Another copy remains at $legacy_app. Keep one: quit the copy you do not use and move it to the Trash."
   fi
   if ! xcode-select -p >/dev/null 2>&1 && ! [ -x /opt/homebrew/bin/python3 ]; then
     say "Note: opening Markdown decks needs python3 (xcode-select --install, or brew install python)."

@@ -20,7 +20,7 @@ fail() { echo "$1" >&2; exit 1; }
 confirm() {
     local answer
     read -r -p "$1 [y/N] " answer </dev/tty
-    [[ "$answer" == y ]] || fail "Stopped. Nothing further was changed."
+    [[ "$answer" == [yY] ]] || fail "Stopped. Nothing further was changed."
 }
 
 team_id=$(sed -n 's/^team_id="\([A-Z0-9]*\)"$/\1/p' scripts/install.sh)

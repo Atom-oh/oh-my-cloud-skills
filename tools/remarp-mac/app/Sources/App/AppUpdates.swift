@@ -57,15 +57,16 @@ import Sparkle
                  updateCheck: SPUUpdateCheck) throws {
         let version = item.displayVersionString
         let installed = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-        let root = "https://github.com/Atom-oh/oh-my-cloud-skills/releases/download/remarp-v" + version
-        var expected = root + "/remarp-macos-arm64.zip"
+        let feed = Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String
         #if UPDATE_TEST
-        if let feed = Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String,
-           feed.hasPrefix("http://127.0.0.1:") {
-            expected = String(feed.dropLast("appcast.xml".count)) + "remarp-macos-arm64.zip"
-        }
+        let loopback = feed?.hasPrefix("http://127.0.0.1:") == true
+        let expected: String? = loopback
+            ? String(feed!.dropLast("appcast.xml".count)) + UpdateChannel.archive
+            : UpdateChannel.expectedArchive(feed: feed, version: version)
+        #else
+        let expected = UpdateChannel.expectedArchive(feed: feed, version: version)
         #endif
-        guard canRestart(), let installed,
+        guard canRestart(), let installed, let expected,
               version.range(of: #"^[0-9]+\.[0-9]+\.[0-9]+$"#, options: .regularExpression) != nil,
               version.compare(installed, options: .numeric) == .orderedDescending,
               item.fileURL?.absoluteString == expected else { throw CocoaError(.userCancelled) }
