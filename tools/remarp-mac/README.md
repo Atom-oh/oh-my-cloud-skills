@@ -543,8 +543,8 @@ Where it installs and what it refuses:
 
 - It updates `~/Applications/remarp.app` when that exists. Otherwise it updates
   `/Applications/remarp.app` in place when that copy exists and `/Applications` is writable. In
-  every other case it installs into `~/Applications`, and then names any copy left in
-  `/Applications` ("Another copy remains at …"). An ad hoc 0.3.0 (2) is updated like any older
+  every other case it installs into `~/Applications`. After any install into `~/Applications` it
+  names a copy left in `/Applications` ("Another copy remains at …"). An ad hoc 0.3.0 (2) is updated like any older
   copy.
 - It refuses a copy that is not remarp, and a copy signed through Apple's certificate chain, such
   as the notarized build, which updates itself on the stable channel. It refuses while remarp runs
@@ -686,13 +686,15 @@ The personal channel needs no Apple developer account and no CI secret. Its keys
 from the stable channel's and from any other product's; do not reuse another app's certificate
 or Sparkle key.
 
-Step 1 is done, and both public values are pinned in `scripts/install-personal.sh`. The
-platform hand-off at the end of step 2 is still to do once this change is on `main`. Repeat step 1
-only to replace a lost key.
+If `signer_sha1` and `sparkle_key` in `scripts/install-personal.sh` are already pinned, skip
+step 1 and the pull request in step 2; still send the platform hand-off whenever the file changes.
 
 1. Once, on the release Mac: in Keychain Access choose Certificate Assistant ▸ Create a
    Certificate. Name it exactly `Remarp Personal`, with Identity Type Self-Signed Root and
-   Certificate Type Code Signing. Read its SHA-1 with
+   Certificate Type Code Signing. Choose "Let me override defaults" and set a long validity period:
+   the default is one year, and macOS may refuse to sign with an expired certificate, which would
+   force new pins and a reinstall. Check the end date with
+   `security find-certificate -c "Remarp Personal" -p | openssl x509 -noout -enddate`. Read its SHA-1 with
    `security find-certificate -c "Remarp Personal" -Z`. Do not mark it trusted; nothing needs
    that. From `tools/remarp-mac`, run `bash scripts/sparkle.sh` and
    `build/Sparkle-2.11.0/bin/generate_keys --account remarp-personal`. Back up the certificate
@@ -707,13 +709,17 @@ only to replace a lost key.
    `sparkle_key` in `scripts/install-personal.sh`. After the merge, send the platform team the
    commit and the file's SHA-256 for its `macInstallerCommit` and `macInstallerSha256` settings,
    so it serves exactly that file. Fetch first so the values are current; `shasum` runs only when
-   `git show` found the file, so a missing file cannot produce a hash:
+   `git show` found the file, and a failed fetch stops the block before it prints anything stale:
 
    ```sh
-   git fetch origin main
-   git rev-parse origin/main
-   file="$(mktemp -d)/install.sh"
-   git show origin/main:tools/remarp-mac/scripts/install-personal.sh > "$file" && shasum -a 256 "$file"
+   (
+     set -e
+     git fetch origin main
+     git rev-parse origin/main
+     file="$(mktemp -d)/install-personal.sh"
+     git show origin/main:tools/remarp-mac/scripts/install-personal.sh > "$file"
+     shasum -a 256 "$file"
+   )
    ```
 
    Do this again whenever `scripts/install-personal.sh` changes, before the next release.
@@ -722,7 +728,8 @@ only to replace a lost key.
    and run `bash scripts/release-personal.sh --dry-run`. It checks the Mac, `gh` sign-in, the
    checkout, both pins against the Keychain (by SHA-1 and the certificate name), the version
    increase and the tag, release and feed state. Then it prints each write it would make.
-4. Run `bash scripts/release-personal.sh /absolute/path/notes.md` and confirm once. Then it:
+4. Run `bash scripts/release-personal.sh /absolute/path/notes.md` with the notes file outside the
+   checkout (an untracked file there fails the clean-tree check), and confirm once. Then it:
    - builds with `REMARP_CHANNEL=personal`, signs with `scripts/sign-personal.sh` (nested Sparkle
      code first, no hardened runtime, no `--deep`) and runs the installer's own trust block on the
      result, writing `build/release-personal/`;
@@ -748,17 +755,19 @@ only to replace a lost key.
    (
      set -e
      tag=remarp-personal-vX.Y.Z version=X.Y.Z work=$(mktemp -d)
-     curl --proto =https -fsSL https://presentation.atomai.click/mac/install.sh -o "$work/served.sh"
+     curl --proto '=https' -fsSL https://presentation.atomai.click/mac/install.sh -o "$work/served.sh"
      git show "$tag:tools/remarp-mac/scripts/install-personal.sh" | cmp - "$work/served.sh"
      sed "s|^shared_dir=\"/Applications\"\$|shared_dir=\"$work/none\"|" "$work/served.sh" > "$work/check.sh"
      grep -Fqx "shared_dir=\"$work/none\"" "$work/check.sh"
      mkdir "$work/home"
      HOME="$work/home" sh < "$work/check.sh"
-     test "$(plutil -extract CFBundleShortVersionString raw "$work/home/Applications/remarp.app/Contents/Info.plist")" = "$version"
-   )
+     plist="$work/home/Applications/remarp.app/Contents/Info.plist"
+     test "$(plutil -extract CFBundleShortVersionString raw "$plist")" = "$version"
+   ) && echo "PASS: the served installer installs the release" || echo "FAIL: see the output above"
    ```
 
-   Then confirm a real Sparkle update from the previous personal build on a second Mac.
+   From the second personal release on, also confirm a real Sparkle update from the previous
+   personal build on a second Mac.
 
 5. If a step fails, fix the cause and run the same command again. A tag on HEAD is reused and a
    tag on another commit stops the run. A draft gets its assets replaced. A published release
