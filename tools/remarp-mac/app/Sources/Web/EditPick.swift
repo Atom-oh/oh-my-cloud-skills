@@ -33,25 +33,24 @@ enum EditPick {
       function trim(t) { return t.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, ''); }
       function box(r) { return { x: r.left, y: r.top, w: r.width, h: r.height }; }
       function rangeOf(n) { var r = document.createRange(); r.selectNodeContents(n); return r; }
-      /* Range rects in view coordinates. Some WebKit versions leave an ancestor's CSS `zoom`
-         (ReactiveFit) out of Range rects but not out of element rects; the element's own box,
-         measured both ways, gives the correction (none where the two agree). */
+      /* Text rects in view coordinates. Older WebKit (macOS 15) reports rects inside an element
+         with CSS `zoom` (ReactiveFit's fit-box) divided by the effective zoom; newer WebKit
+         includes the zoom. The zoomed box's own width tells which: legacy reports it without its
+         zoom. Legacy rects are scaled back by the effective zoom; otherwise nothing changes. */
       function calibrate(n) {
-        var el = n.parentElement;
-        if (!el) return function (r) { return r; };
-        var er = el.getBoundingClientRect(), probe = document.createRange();
-        probe.selectNode(el);
-        var rr = probe.getBoundingClientRect();
-        if (!(rr.width > 0 && rr.height > 0 && er.width > 0 && er.height > 0)
-            || (Math.abs(rr.width - er.width) < 0.5 && Math.abs(rr.height - er.height) < 0.5
-                && Math.abs(rr.left - er.left) < 0.5 && Math.abs(rr.top - er.top) < 0.5)) {
-          return function (r) { return r; };
+        var same = function (r) { return r; }, zeff = 1, top = null;
+        for (var a = n.parentElement; a; a = a.parentElement) {
+          var z = parseFloat(getComputedStyle(a).zoom);
+          if (z > 0 && Math.abs(z - 1) > 0.001) { zeff *= z; top = a; }
         }
-        var sx = er.width / rr.width, sy = er.height / rr.height;
+        if (!top || !top.parentElement || !(top.offsetWidth > 0) || !(top.parentElement.offsetWidth > 0)) return same;
+        var zTop = parseFloat(getComputedStyle(top).zoom);
+        var scale = top.parentElement.getBoundingClientRect().width / top.parentElement.offsetWidth;
+        var ratio = top.getBoundingClientRect().width / (top.offsetWidth * scale);
+        if (!(ratio > 0) || Math.abs(ratio - zTop) <= Math.abs(ratio - 1)) return same;
         return function (r) {
-          var left = er.left + (r.left - rr.left) * sx, top = er.top + (r.top - rr.top) * sy;
-          return { left: left, top: top, width: r.width * sx, height: r.height * sy,
-                   right: left + r.width * sx, bottom: top + r.height * sy };
+          return { left: r.left * zeff, top: r.top * zeff, width: r.width * zeff, height: r.height * zeff,
+                   right: r.right * zeff, bottom: r.bottom * zeff };
         };
       }
       function rectsOf(n) {

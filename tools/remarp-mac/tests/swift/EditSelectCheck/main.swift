@@ -247,13 +247,14 @@ MainActor.assumeIsolated {
           if (n.data.trim() !== text) continue;
           const r = document.createRange(); r.selectNodeContents(n); let b = r.getBoundingClientRect();
           if (!(b.width > 0)) continue;
-          // Where it is on screen: a Range rect can leave out an ancestor's CSS zoom in some
-          // WebKit versions; the element's own box, measured both ways, corrects it.
-          const el = n.parentElement, er = el.getBoundingClientRect(), p = document.createRange();
-          p.selectNode(el); const pr = p.getBoundingClientRect();
-          if (pr.width > 0 && pr.height > 0) {
-            const sx = er.width / pr.width, sy = er.height / pr.height;
-            b = { left: er.left + (b.left - pr.left) * sx, top: er.top + (b.top - pr.top) * sy, width: b.width * sx, height: b.height * sy };
+          // Where it is on screen: older WebKit reports rects inside CSS zoom divided by the
+          // effective zoom (the zoomed box's own width shows it); scale those back.
+          let zeff = 1, top = null;
+          for (let a = n.parentElement; a; a = a.parentElement) { const z = parseFloat(getComputedStyle(a).zoom); if (z > 0 && Math.abs(z - 1) > 0.001) { zeff *= z; top = a; } }
+          if (top && top.parentElement && top.offsetWidth > 0 && top.parentElement.offsetWidth > 0) {
+            const zt = parseFloat(getComputedStyle(top).zoom), sc = top.parentElement.getBoundingClientRect().width / top.parentElement.offsetWidth;
+            const ratio = top.getBoundingClientRect().width / (top.offsetWidth * sc);
+            if (Math.abs(ratio - zt) > Math.abs(ratio - 1)) b = { left: b.left * zeff, top: b.top * zeff, width: b.width * zeff, height: b.height * zeff };
           }
           if (seen++ === k) return [b.left + b.width / 2, b.top + b.height / 2];
         }
