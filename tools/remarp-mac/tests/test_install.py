@@ -221,7 +221,7 @@ class Install(unittest.TestCase):
 
     def test_production_trust_refuses_an_ad_hoc_app(self):
         self.publish(self.release("remarp-v0.3.0"))
-        result = self.run_install(adhoc=False)
+        result = self.run_install(adhoc=False, team="")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Missing Remarp Developer ID team pin", result.stderr)
         result = self.run_install(adhoc=False, team="ABCDE12345")

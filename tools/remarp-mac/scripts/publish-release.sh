@@ -57,7 +57,8 @@ cmp build/release/SHA256SUMS "$work/release/SHA256SUMS"
     || fail "$tag has assets that SHA256SUMS does not list."
 if [[ "$published" == false ]]; then
     confirm "Replace the draft notes with $notes and publish $tag as a stable release?"
-    gh release edit "$tag" --repo "$repo" --notes-file "$notes" --draft=false
+    # The plugin marketplace's v* release stays the repository's Latest; the installer reads tags.
+    gh release edit "$tag" --repo "$repo" --notes-file "$notes" --draft=false --latest=false
 fi
 
 offered=""
