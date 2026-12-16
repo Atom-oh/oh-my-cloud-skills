@@ -101,7 +101,11 @@ import WebKit
             arguments: ["mode": mode, "slide": index, "token": fresh], in: nil, contentWorld: EditPick.world) as? [String: Any]
         // A save or reload may have started meanwhile: the list must be of the shown document.
         guard token == fresh, main.stage.isReady, main.deck?.generation == deck.generation,
-              main.inspector.buffer?.index == index else { return }
+              main.inspector.buffer?.index == index else {
+            // The list was read for another state: forget it, so the next pick reads a new one.
+            if token == fresh { token = "" }
+            return
+        }
         let dom = reply?["texts"] as? [String] ?? []
         let pre = reply?["pre"] as? [Bool] ?? []
         generation = deck.generation

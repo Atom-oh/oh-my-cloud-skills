@@ -44,6 +44,38 @@ let pageHTML = """
 </body>
 </html>
 """
+/// A title slide built like a real Korean deck: an absolutely placed subtitle paragraph (one
+/// text node, inline style), a nowrap heading above it and a three-line block below at top:76%.
+let subtitle = "키는 나눠 주지 않고, 정책은 파일로, 막을 것은 앞에서 (Claude Code v2.1.319, Bedrock 기준)"
+let subtitleBroken = "키는 나눠 주지 않고, 정책은 파일로, 막을 것은 앞에서\n(Claude Code v2.1.319, Bedrock 기준)"
+let subtitleHTML = """
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <title>부제</title>
+  <meta name="generator" content="remarp">
+  <meta name="remarp-version" content="1">
+  <style>body{margin:0;background:#0f1b2d;font-family:-apple-system,sans-serif;color:#fff}
+  .slide-deck:lang(ko){word-break:keep-all;overflow-wrap:break-word;text-wrap:pretty}
+  .slide{display:none;position:relative;width:1280px;height:720px;overflow:hidden;transform:scale(0.75);transform-origin:0 0;background:#0f1b2d}
+  .slide.active{display:block}
+  .slide h1{white-space:nowrap}</style>
+</head>
+<body>
+<div class="slide-deck" lang="ko">
+<div class="slide active" data-remarp-id="s0">
+  <h1 style="position:absolute; left:5%; top:48%; margin:0; font-size:2.6rem;">Bedrock에서 Claude Code 안전하게 쓰기</h1>
+  <p style="position:absolute; left:5%; top:62%; font-size:1.3rem; color:rgba(255,255,255,0.8); width:53%; margin:0;">\(subtitle)</p>
+  <div style="position:absolute; left:5%; top:76%; font-size:1rem; line-height:1.5;">이름<br>직함<br>팀</div>
+</div>
+<div class="slide" data-remarp-id="s1">
+  <h2>둘째</h2>
+</div>
+</div>
+</body>
+</html>
+"""
 /// The general fixture deck (tests/fixtures/general/jsdeck.html) with its first slide's sentence
 /// repeated on the last slide.
 let generalHTML = """
@@ -155,12 +187,14 @@ MainActor.assumeIsolated {
     let evidence = CommandLine.arguments.count > 2 ? URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true) : nil
     if let evidence { try? FileManager.default.createDirectory(at: evidence, withIntermediateDirectories: true) }
     let fm = FileManager.default
-    for dir in ["page", "general", "md"] { try? fm.createDirectory(at: root.appendingPathComponent(dir), withIntermediateDirectories: true) }
+    for dir in ["page", "general", "md", "subtitle"] { try? fm.createDirectory(at: root.appendingPathComponent(dir), withIntermediateDirectories: true) }
     let page = root.appendingPathComponent("page/deck.html"), general = root.appendingPathComponent("general/deck.html")
     let md = root.appendingPathComponent("md/deck.remarp.md")
     try! pageHTML.write(to: page, atomically: true, encoding: .utf8)
     try! generalHTML.write(to: general, atomically: true, encoding: .utf8)
     try! markdown.write(to: md, atomically: true, encoding: .utf8)
+    let subtitlePage = root.appendingPathComponent("subtitle/deck.html")
+    try! subtitleHTML.write(to: subtitlePage, atomically: true, encoding: .utf8)
 
     let main = MainWindowController()
     let opener = ImportController(main: main)
@@ -618,12 +652,15 @@ MainActor.assumeIsolated {
         await ready()
         let second = await dom().texts
         check(second.contains("두 번째"), "the stage shows the second slide")
-        // A late update for slide 1's buffer cannot reach slide 0's nodes: the token is the new list's.
-        await main.picker.show(row: 1, text: "다른 슬라이드")
-        await wait(200)
+        // Typing on slide 1 changes slide 1's node only: slide 0's copies of the same text stay.
+        guard main.inspector.textViews.indices.contains(1) else { check(false, "slide 1's rows"); exit(1) }
+        replaceAll(row(1), "다른 슬라이드")
+        await wait(300)
         let afterSwitch = await dom().texts
-        check(afterSwitch.filter { $0 == "슬라이드를 바꾸기 전" }.count == 1 && afterSwitch.contains("다른 슬라이드"),
-              "an update lands on the shown slide's node only \(afterSwitch)")
+        var wantSwitch = second
+        if let last = wantSwitch.lastIndex(of: same) { wantSwitch[last] = "다른 슬라이드" }
+        check(afterSwitch == wantSwitch && main.picker.node(forRow: 1) != nil,
+              "an update lands on the shown slide's node only \(afterSwitch.filter { $0.count < 20 })")
         main.revertEdits()
 
         // ---- An HTML page Remarp did not build: the same text on two slides.
@@ -718,6 +755,126 @@ MainActor.assumeIsolated {
         await wait(800)
         check(main.picker.active, "picking comes back after the presentation")
 
+
+        // ---- A Korean subtitle: Return and Shift+Return as real key events through the app.
+        await opener.open(subtitlePage)
+        await ready()
+        /// The subtitle's lines on a stage: where "(" starts against the first character, the
+        /// paragraph's bottom against the block below it and the slide's bottom.
+        @MainActor func subtitleLayout(in view: WKWebView? = nil) async -> [String: Double]? {
+            let js = """
+            const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+            for (let n = w.nextNode(); n; n = w.nextNode()) {
+              if (n.data.trim() !== text) continue;
+              const at = (i) => { const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1); return r.getBoundingClientRect(); };
+              const lead = n.data.length - n.data.trimStart().length;
+              const first = at(lead), paren = at(n.data.indexOf('(')), last = at(n.data.indexOf('앞에서') + 2);
+              const r = document.createRange(); r.selectNodeContents(n);
+              const tops = new Set([...r.getClientRects()].filter(b => b.width > 0).map(b => Math.round(b.top)));
+              const p = n.parentElement.closest('p'), slide = p.closest('.slide');
+              const below = p.parentElement.querySelector('div');
+              return { lines: tops.size, firstLeft: first.left, firstTop: first.top, parenLeft: paren.left, parenTop: paren.top,
+                       lastTop: last.top, pBottom: p.getBoundingClientRect().bottom, belowTop: below.getBoundingClientRect().top,
+                       slideBottom: slide.getBoundingClientRect().bottom };
+            }
+            return null;
+            """
+            return try? await (view ?? main.stage.deckView).callAsyncJavaScript(js, arguments: ["text": subtitleBroken], in: nil, contentWorld: .page) as? [String: Double]
+        }
+        func twoLines(_ l: [String: Double]?) -> Bool {
+            guard let l, let pt = l["parenTop"], let ft = l["firstTop"], let lt = l["lastTop"], let pl = l["parenLeft"], let fl = l["firstLeft"] else { return false }
+            return abs(lt - ft) < 1 && pt > lt + 1 && abs(pl - fl) < 2
+        }
+        func layoutNote(_ l: [String: Double]?) -> String {
+            guard let l else { return "not found" }
+            let overlap = (l["pBottom"] ?? 0) > (l["belowTop"] ?? 0) ? "overlaps the block below" : "clear of the block below"
+            let clipped = (l["pBottom"] ?? 0) > (l["slideBottom"] ?? 0) ? ", clipped by the slide" : ""
+            return "\(Int(l["lines"] ?? 0)) line boxes, \(overlap) (p bottom \(Int(l["pBottom"] ?? 0)), below top \(Int(l["belowTop"] ?? 0)))\(clipped)"
+        }
+        guard let subPoint = await point(of: subtitle, 0) else { check(false, "the subtitle is on the stage"); exit(1) }
+        await click(subPoint)
+        guard let subRow = main.inspector.selectedRow else { check(false, "clicking the subtitle selects its editor"); exit(1) }
+        let sv = row(subRow)
+        check(main.window?.firstResponder === sv && sv.string == subtitle, "clicking the subtitle focuses its editor")
+        let cut = (subtitle as NSString).range(of: " (Claude")
+        /// Return as the keyboard sends it, through the app's whole event path (menus, the window's
+        /// key equivalents, the text view), to this app's own window.
+        @MainActor func sendReturn(_ flags: NSEvent.ModifierFlags) -> Bool {
+            guard let window = main.window else { return false }
+            var menuTook = false
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                guard let e = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                                               windowNumber: window.windowNumber, context: nil, characters: "\r",
+                                               charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36) else { return false }
+                if type == .keyDown { menuTook = app.mainMenu?.performKeyEquivalent(with: e) == true }
+                if !menuTook { app.sendEvent(e) }
+            }
+            return !menuTook
+        }
+        for (flags, name) in [(NSEvent.ModifierFlags(), "Return"), (NSEvent.ModifierFlags.shift, "Shift+Return")] {
+            replaceAll(sv, subtitle)
+            await endOfUserAction(sv)
+            sv.setSelectedRange(NSRange(location: cut.location, length: 1))
+            check(sendReturn(flags), "\(name) is not taken by a menu")
+            await wait(300)
+            check(sv.string == subtitleBroken, "\(name) in the subtitle inserts a line break (\(sv.string.debugDescription))")
+            check(main.window?.firstResponder === sv, "\(name) leaves the cursor in the editor")
+            let l = await subtitleLayout()
+            check(twoLines(l), "\(name): the stage shows \"…막을 것은 앞에서\" and \"(Claude Code …)\" as two lines (\(layoutNote(l)))")
+        }
+        // Korean input: the input method commits the syllable first; Return then breaks the line.
+        // (The check cannot drive the system Korean input method itself.)
+        replaceAll(sv, subtitle)
+        await endOfUserAction(sv)
+        sv.setSelectedRange(NSRange(location: cut.location, length: 1))
+        sv.setMarkedText("ㄱ", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        check(sv.hasMarkedText(), "a composition is in progress in the subtitle")
+        sv.insertText("ㄱ", replacementRange: NSRange(location: NSNotFound, length: 0))
+        check(!sv.hasMarkedText() && sv.string.contains("앞에서ㄱ(Claude"), "the composition commits in place")
+        check(sendReturn([]), "Return after the composition is not taken by a menu")
+        await wait(300)
+        check(sv.string == subtitleBroken.replacingOccurrences(of: "앞에서\n", with: "앞에서ㄱ\n"),
+              "Return after the composition inserts a line break (\(sv.string.debugDescription))")
+        // A multi-line paste over the whole text.
+        let subBoard = NSPasteboard(name: NSPasteboard.Name("remarp.edit-select-check.\(UUID().uuidString)"))
+        subBoard.clearContents()
+        subBoard.setString(subtitleBroken, forType: .string)
+        replaceAll(sv, subtitle)
+        await endOfUserAction(sv)
+        sv.selectAll(nil)
+        _ = sv.readSelection(from: subBoard)
+        subBoard.releaseGlobally()
+        await wait(300)
+        check(sv.string == subtitleBroken, "a two-line paste keeps its line break")
+        let previewLayout = await subtitleLayout()
+        check(twoLines(previewLayout), "the pasted subtitle shows as two lines (\(layoutNote(previewLayout)))")
+        log["subtitlePreview"] = layoutNote(previewLayout)
+        await capture("10-subtitle-preview")
+        // Saved, written back, reopened and presented: still two lines.
+        check(await main.saveIfNeeded(), "the subtitle saves")
+        await ready()
+        let savedLayout = await subtitleLayout()
+        check(twoLines(savedLayout), "after the save the subtitle is two lines (\(layoutNote(savedLayout)))")
+        await main.writeOrigin()
+        check(bytes(subtitlePage).contains("<span data-remarp-breaks style=\"all:unset;white-space:pre-line;text-wrap-mode:inherit\">키는 나눠 주지 않고, 정책은 파일로, 막을 것은 앞에서\n(Claude Code v2.1.319, Bedrock 기준)</span></p>"),
+              "the written subtitle holds the line break in the span")
+        await opener.open(subtitlePage)
+        await ready()
+        let reopenedLayout = await subtitleLayout()
+        check(twoLines(reopenedLayout), "the reopened subtitle is two lines (\(layoutNote(reopenedLayout)))")
+        log["subtitleReopened"] = layoutNote(reopenedLayout)
+        await capture("11-subtitle-reopened")
+        main.present(nil)
+        for _ in 0..<50 where main.session == nil { await wait(100) }
+        await wait(1500)
+        if let player = main.session?.player {
+            let shown = await subtitleLayout(in: player)
+            check(twoLines(shown), "the presentation shows the subtitle as two lines (\(layoutNote(shown)))")
+            log["subtitlePresented"] = layoutNote(shown)
+        } else { check(false, "the subtitle deck presents") }
+        main.session?.stop()
+        await wait(800)
+
         log["failures"] = failures
         if let evidence, let data = try? JSONSerialization.data(withJSONObject: log, options: [.prettyPrinted, .sortedKeys]) {
             try? data.write(to: evidence.appendingPathComponent("edit-select.json"))
@@ -725,6 +882,6 @@ MainActor.assumeIsolated {
         print(failures == 0 ? "all checks passed" : "\(failures) checks failed")
         exit(failures == 0 ? 0 : 1)
     }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 180) { print("FAIL timeout"); exit(1) }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 300) { print("FAIL timeout"); exit(1) }
 }
 NSApplication.shared.run()

@@ -153,9 +153,13 @@ subsequence of equal texts), so a phrase that occurs several times, or sits insi
 formatting (`<strong><em>…</em></strong>`), selects its own row. On a page Remarp did not build,
 the rows of every slide take part, but only rows of the slide being shown can be picked. On a
 very large slide or page (more than 12 million text pairs to compare) only texts that occur once are
-matched. Text the core does not list (made by a script) or that is read-only gets a dashed
-dark-on-light outline, and the status bar says why ("이 텍스트는 읽기 전용입니다: 문자 참조가 있어 앱에서
-고칠 수 없습니다", or "…파일에서 찾지 못해 고칠 수 없습니다") until the next pick; VoiceOver announces it.
+matched. Text that cannot be edited here gets a dashed dark-on-light outline, and the status bar
+says why until the next pick; VoiceOver announces it. A read-only row the core names a reason for
+(on a page Remarp did not build) shows "이 텍스트는 읽기 전용입니다: " and that reason. Text the core
+does not list (made by a script), or a row the stage cannot match to its node, shows "이 텍스트는
+파일에서 찾지 못해 고칠 수 없습니다." That includes a built page's text with a character reference
+the app cannot write back (`&copy` without `;`): the stage shows it decoded and the row keeps the
+raw source, so the two are not paired.
 
 On a Markdown deck the clicked text is located in the saved source by the order of the slide's
 texts. If the source was changed since and the same occurrence is not found, the first
