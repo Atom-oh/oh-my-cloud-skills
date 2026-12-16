@@ -44,6 +44,8 @@ swift_check() { # name output sources... -- args...
         echo "stopping: $name crashed; no further checks run (logs: $work)"
         exit 1
     fi
+    # Diagnostic lines a check prints for the CI log (where rendered text was found, ...).
+    grep -h '^     rendered box' "$work/$name.log" 2>/dev/null || true
     case "$rc" in
         0) result "$name" PASS ;;
         3) result "$name" SKIP "$(tail -1 "$work/$name.log")" ;;

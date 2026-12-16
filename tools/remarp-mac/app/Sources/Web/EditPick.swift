@@ -151,6 +151,12 @@ enum EditPick {
           if (caret && caret.startContainer.nodeType === 3) {
             var i = cache.indexOf(caret.startContainer);
             if (i >= 0 && contains(cache[i], x, y)) at = i;
+            /* Where rects disagree with the rendering (zoomed content in some WebKit versions),
+               WebKit's own hit test still names the element under the point. */
+            if (at < 0 && i >= 0) {
+              var under = document.elementFromPoint(x, y), own = cache[i].parentElement;
+              if (under && own && (under === own || own.contains(under))) at = i;
+            }
           }
           for (var j = 0; at < 0 && j < cache.length; j++) {
             if (document.contains(cache[j]) && contains(cache[j], x, y)) at = j;

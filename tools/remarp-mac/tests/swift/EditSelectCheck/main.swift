@@ -294,6 +294,67 @@ MainActor.assumeIsolated {
               v.count == 3, let tops = v[0] as? [NSNumber], let wrapped = v[1] as? Bool, let styled = v[2] as? Bool else { return nil }
         return (tops.map(\.doubleValue), wrapped, styled)
     }
+    /// Where the `k`-th shown node equal to `text` really renders, in the deck view's points:
+    /// the pixels that change when only that text is made transparent (WebKit snapshots), so
+    /// the outline is checked against the screen, not against the coordinates it came from.
+    /// Also prints the node's rects and the CSS zoom of its ancestors, for diagnosis.
+    @MainActor func renderedBox(of text: String, _ k: Int) async -> CGRect? {
+        let web = main.stage.deckView
+        func shot() async -> (data: [UInt8], w: Int, h: Int)? {
+            let config = WKSnapshotConfiguration()
+            config.snapshotWidth = NSNumber(value: Double(web.bounds.width * 2))
+            guard let image = try? await web.takeSnapshot(configuration: config),
+                  let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+            var data = [UInt8](repeating: 0, count: cg.width * cg.height * 4)
+            guard let ctx = CGContext(data: &data, width: cg.width, height: cg.height, bitsPerComponent: 8, bytesPerRow: cg.width * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+            return (data, cg.width, cg.height)
+        }
+        let js = """
+        let seen = 0; const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        for (let n = w.nextNode(); n; n = w.nextNode()) {
+          if (n.data.trim() !== text) continue;
+          const r = document.createRange(); r.selectNodeContents(n);
+          if (![...r.getClientRects()].some(b => b.width > 0)) continue;
+          if (seen++ !== k) continue;
+          const el = n.parentElement;
+          if (hide) {
+            el.style.setProperty('transition', 'none', 'important');
+            el.style.setProperty('color', 'transparent', 'important');
+            el.style.setProperty('-webkit-text-fill-color', 'transparent', 'important');
+          } else {
+            el.style.removeProperty('color'); el.style.removeProperty('-webkit-text-fill-color');
+            el.style.removeProperty('transition');
+          }
+          const zooms = []; for (let a = el; a; a = a.parentElement) { const z = getComputedStyle(a).zoom; if (z && z !== '1' && z !== 'normal') zooms.push(a.tagName + '.' + a.className + '=' + z); }
+          const b = r.getBoundingClientRect(), e = el.getBoundingClientRect();
+          return 'range ' + [b.left, b.top, b.width, b.height].map(Math.round) + ' element ' + [e.left, e.top, e.width, e.height].map(Math.round) + ' zoom ' + zooms.join(' ');
+        }
+        return null;
+        """
+        guard let before = await shot() else { return nil }
+        let info = try? await web.callAsyncJavaScript(js, arguments: ["text": text, "k": k, "hide": true], in: nil, contentWorld: .page) as? String
+        await wait(200)
+        let after = await shot()
+        _ = try? await web.callAsyncJavaScript(js, arguments: ["text": text, "k": k, "hide": false], in: nil, contentWorld: .page)
+        guard let after = after, after.w == before.w, after.h == before.h else { return nil }
+        var minX = Int.max, minY = Int.max, maxX = -1, maxY = -1
+        for y in 0..<before.h {
+            for x in 0..<before.w {
+                let i = (y * before.w + x) * 4
+                let d = abs(Int(before.data[i]) - Int(after.data[i])) + abs(Int(before.data[i + 1]) - Int(after.data[i + 1]))
+                    + abs(Int(before.data[i + 2]) - Int(after.data[i + 2]))
+                if d > 40 { minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y) }
+            }
+        }
+        guard maxX >= 0 else { print("     rendered box of \(text): no pixels changed; \(info ?? "not found")"); return nil }
+        let scale = web.bounds.width / CGFloat(before.w)
+        let box = CGRect(x: CGFloat(minX) * scale, y: CGFloat(minY) * scale,
+                         width: CGFloat(maxX - minX + 1) * scale, height: CGFloat(maxY - minY + 1) * scale)
+        print("     rendered box of \(text): \(box); \(info ?? "")")
+        return box
+    }
     /// The stage as WebKit renders it (no outline: that is a native view), as RGBA bytes.
     @MainActor func stagePixels() async -> [UInt8]? {
         let config = WKSnapshotConfiguration()
@@ -379,6 +440,11 @@ MainActor.assumeIsolated {
         check(main.inspector.rows[picked].selected && main.inspector.rows[picked].label.stringValue.hasPrefix("● 선택됨"),
               "the row is marked in the inspector")
         check(main.stage.pickOverlay.mark != nil, "the stage outlines the picked text")
+        if let marks = main.stage.pickOverlay.mark, let seen = await renderedBox(of: same, 2) {
+            let outline = marks.dropFirst().reduce(marks[0]) { $0.union($1) }
+            check(abs(outline.midX - seen.midX) < 8 && abs(outline.midY - seen.midY) < 8,
+                  "the outline sits on the rendered text (outline \(outline), rendered \(seen))")
+        } else { check(false, "the picked text is found in the rendered stage") }
         await capture("02-selected-nested-copy")
 
         // Live preview: typed text, markup characters as text, line break, IME, paste, undo, redo.
@@ -597,8 +663,9 @@ MainActor.assumeIsolated {
         check(main.window?.firstResponder === main.inspector.source, "the cursor moves into the source")
         // The outline is where the text is on screen (zoomed slide content included).
         let mdMark = main.stage.pickOverlay.mark?.first
-        check(mdMark.map { abs($0.midX - mdPoint.x) < 6 && abs($0.midY - mdPoint.y) < 6 } == true,
-              "the outline covers the picked text on screen (\(mdMark.map { "\($0)" } ?? "none") at \(mdPoint))")
+        let mdSeen = await renderedBox(of: "같은 줄입니다.", 1)
+        check(mdMark != nil && mdSeen != nil && abs(mdMark!.midX - mdSeen!.midX) < 8 && abs(mdMark!.midY - mdSeen!.midY) < 8,
+              "the outline sits on the rendered text (outline \(mdMark.map { "\($0)" } ?? "none"), rendered \(mdSeen.map { "\($0)" } ?? "none"), clicked \(mdPoint))")
         await capture("08-markdown")
 
         // Markdown live preview: the selected run changes on the stage before saving; IME too.
