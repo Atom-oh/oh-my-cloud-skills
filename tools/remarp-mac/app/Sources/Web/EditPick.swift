@@ -163,6 +163,12 @@ enum EditPick {
           return { index: at, rect: at >= 0 ? rectOf(at) : null };
         },
         rect: function (i, tok) { return tok === token ? rectOf(i) : null; },
+        /* For checks: the listed texts, the list's token and which slide element it came from. */
+        listed: function () {
+          var slides = document.querySelectorAll(SLIDES), scope = cache.length ? cache[0].parentElement : null, at = -1;
+          for (var k = 0; scope && k < slides.length; k++) if (slides[k].contains(scope)) at = k;
+          return { token: token, slide: at, slides: slides.length, texts: cache.map(function (c) { return trim(c.data); }) };
+        },
         /* Show `text` in node `i`, keeping the whitespace around it as written (the core trims an
            edit the same way). With `breaks` and a line break in the text, the text goes into the
            span the core will write, so the slide shows the lines as the saved file will. null puts

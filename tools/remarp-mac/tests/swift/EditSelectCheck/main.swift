@@ -58,7 +58,7 @@ let subtitleHTML = """
   <meta name="remarp-version" content="1">
   <style>body{margin:0;background:#0f1b2d;font-family:-apple-system,sans-serif;color:#fff}
   .slide-deck:lang(ko){word-break:keep-all;overflow-wrap:break-word;text-wrap:pretty}
-  .slide{display:none;position:relative;width:1280px;height:720px;overflow:hidden;transform:scale(0.75);transform-origin:0 0;background:#0f1b2d}
+  .slide{display:none;position:relative;width:100vw;height:56.25vw;max-height:100vh;overflow:hidden;transform:scale(0.98);transform-origin:50% 0;background:#0f1b2d}
   .slide.active{display:block}
   .slide h1{white-space:nowrap}</style>
 </head>
@@ -661,6 +661,11 @@ MainActor.assumeIsolated {
         if let last = wantSwitch.lastIndex(of: same) { wantSwitch[last] = "다른 슬라이드" }
         check(afterSwitch == wantSwitch && main.picker.node(forRow: 1) != nil,
               "an update lands on the shown slide's node only \(afterSwitch.filter { $0.count < 20 })")
+        if afterSwitch != wantSwitch {
+            let listed = try? await main.stage.deckView.callAsyncJavaScript("return window.__rpEdit ? __rpEdit.listed() : null",
+                                                                            arguments: [:], in: nil, contentWorld: EditPick.world)
+            print("     slide switch: picker \(main.picker.mapping); buffer \(main.inspector.buffer?.index ?? -1) position \(main.position); stage \(String(describing: listed))")
+        }
         main.revertEdits()
 
         // ---- An HTML page Remarp did not build: the same text on two slides.
@@ -793,7 +798,10 @@ MainActor.assumeIsolated {
         }
         guard let subPoint = await point(of: subtitle, 0) else { check(false, "the subtitle is on the stage"); exit(1) }
         await click(subPoint)
-        guard let subRow = main.inspector.selectedRow else { check(false, "clicking the subtitle selects its editor"); exit(1) }
+        guard let subRow = main.inspector.selectedRow else {
+            check(false, "clicking the subtitle selects its editor (clicked \(subPoint) in \(main.stage.deckView.bounds.size); \(main.picker.lastMessage ?? "no message"); \(main.picker.mapping))")
+            exit(1)
+        }
         let sv = row(subRow)
         check(main.window?.firstResponder === sv && sv.string == subtitle, "clicking the subtitle focuses its editor")
         let cut = (subtitle as NSString).range(of: " (Claude")

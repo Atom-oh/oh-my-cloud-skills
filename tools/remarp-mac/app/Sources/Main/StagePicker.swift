@@ -46,6 +46,8 @@ import WebKit
     }
 
     var isMapped: Bool { !token.isEmpty }
+    /// For checks: the mapped list's token, slide and row-to-node map.
+    var mapping: String { "token \(token.prefix(8)) slide \(slide) generation \(generation.prefix(8)) nodeOf \(nodeOf.sorted { $0.key < $1.key })" }
     /// The DOM node aligned with row `row` of the shown slide, for checks.
     func node(forRow row: Int) -> Int? { nodeOf[row] }
 
