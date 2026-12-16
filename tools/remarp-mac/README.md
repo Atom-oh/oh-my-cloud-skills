@@ -256,17 +256,28 @@ Tapping the time pauses the timer. 처음부터 goes to the first slide at its f
   notes, or the edits kept on this Mac. Every deck the app presents works this way, including
   PDF, PPTX and URL decks.
 - The server listens only while the remote is on. It answers only peers whose address is on this Mac
-  or in a private range (RFC 1918 private, link-local and loopback), refuses connections over
+  or in a private range (RFC 1918 private IPv4, IPv6 unique local `fc00::/7`, link-local and loopback, including
+  IPv4-mapped forms), refuses connections over
   this Mac's cellular and VPN tunnel interfaces, and never relays anything outside it. Every
   address needs the session's random 128-bit token. A wrong token gets 401 and a path without
   one gets 404, and the token changes every presentation. A phone that joins receives
   its own device key and uses it to reconnect. The phone remote accepts up to four devices at once.
-- The panel lists the connected devices. 끊기 disconnects one: its key stops working and the QR
-  code changes, while the other devices stay connected. 리모컨 끄기 or closing the panel turns
-  the remote off, and ending the presentation does too. The phone then says so and stops
-  reconnecting. After a dropped connection (Wi‑Fi roaming or the phone locking) it reconnects by itself.
-- Anyone who sees the QR code can join, so with a second display the panel opens on a display
-  other than the audience's, also in 전체 화면만. With a single display it opens on that display.
+- The panel lists the devices, each with the time it joined (`HH:mm 등록`). In local mode the
+  heading is 연결된 기기 and lists the connected phones; a phone whose screen locked drops out of
+  the list until it reconnects by itself, and its key keeps working. In relay mode the heading
+  is 등록된 기기 and also lists paired phones that are offline, marked 오프라인. 끊기 disconnects
+  one: its key stops working and the QR code changes, while the other devices stay connected.
+- 리모컨 끄기 or closing the panel turns the remote off, and ending the presentation does too.
+  In local mode the phone then stops reconnecting and says which happened: "Mac에서 리모컨을
+  껐습니다" when only the remote was turned off (close code 4003), "발표가 끝났습니다" when the
+  presentation ended (4000). The relay has a single `end`, so a relay phone cannot tell the two
+  apart. Only a phone connected at that moment gets the message. A phone that was locked or off
+  the network keeps showing "다시 연결하는 중…" and retrying every few seconds when it wakes,
+  until its page is closed. After a dropped connection (Wi‑Fi roaming or the phone locking)
+  while the remote is on, it reconnects by itself.
+- Anyone who sees the QR code can join, and the panel's help says so. With a second display the
+  panel opens on a display other than the audience's, also in 전체 화면만. With a single display,
+  which includes a mirrored projector, it opens on that display, where the audience may see it.
 - The page asks the browser to keep the screen on. Phones grant the Wake Lock API only on secure
   (`https`) pages, and an address on the local network is not one. There, a tap starts a muted
   looping video instead, and a browser that allows neither shows a hint to turn off auto-lock.
@@ -281,7 +292,7 @@ Tapping the time pauses the timer. 처음부터 goes to the first slide at its f
 재생 ▸ 휴대폰 리모컨 (인터넷 중계)… connects the phone through the platform's relay instead,
 for a phone that is not on the Mac's network. It is never on by itself: the presenter chooses
 it for one presentation, and the item is available only while presenting and signed in to the
-platform (계정 ▸ 로그인). Choosing it turns a local remote off, and the other way round. The
+platform (remarp ▸ 플랫폼에 로그인…). Choosing it turns a local remote off, and the other way round. The
 local mode above is unchanged.
 
 - The Mac creates a relay session with its platform sign-in (`POST /api/v1/remote/sessions`)
@@ -289,10 +300,13 @@ local mode above is unchanged.
   started, so nothing on the Mac is reachable from the internet. The phone opens the relay's
   https page from the QR code.
 - Each QR code is for one phone: a fresh 16-byte device id, a 32-byte one-time invite and a
-  32-byte key, all in the URL fragment, which a browser never sends to a server. The relay
-  only receives the device id and the SHA-256 of the invite, admits one phone with it within
-  120 seconds, and four phones at most. After a phone pairs the panel shows a new QR code, and
-  the Mac replaces an unused one before its 120 seconds run out, withdrawing the old invite
+  32-byte key, all in the URL fragment, which a browser never sends to a server. The Mac gives
+  the relay only the device id and the SHA-256 of the invite, and the relay stores that hash.
+  To pair, the phone sends the raw one-time invite to the relay once; the relay checks it
+  against the hash and admits one phone with it within 120 s, and four phones at most. The key
+  never leaves the fragment. Each QR code has its own key, so every phone has a different key;
+  there is no key shared by the presentation. After a phone pairs the panel shows a new QR code, and
+  the Mac replaces an unused one before its 120 s run out, withdrawing the old invite
   first because the relay counts it toward the four devices.
 - Everything between the Mac and a phone is sealed end to end with AES-256-GCM under that
   phone's key. A box is `nonce(12) || ciphertext || tag(16)` with a random nonce, and its AAD
@@ -302,22 +316,39 @@ local mode above is unchanged.
   match, and runs a command id once, so a resend never acts twice.
 - A device counts as connected only after a sealed message from it opens. Its page says hello
   after each connect, and again when the relay reports that the Mac is back. The state card is
-  the same as the local mode's, shortened to 22000 bytes by cutting the notes. The next-slide
-  picture follows the card as up to eight sealed chunks (96000 JPEG bytes), once per picture or
+  the same as the local mode's, shortened to 22,000 bytes by cutting the notes. The next-slide
+  picture follows the card as up to eight sealed chunks (96,000 JPEG bytes), once per picture or
   join. Frames to the phones are paced at 16 a second, under the relay's 40 a second per session.
-- Relay errors are `{op:"error",code,request,reason,device?,seq?}`, and the Mac acts on the
-  request and reason, never on timing. `offline` for a data frame drops that phone's queued
-  frames and marks it offline; the other phones, the session and the QR code stay. A
-  `collision` on an invite makes a new QR code only when the device is the one waiting.
-  `capacity` says all four places are taken. `denied` for the host login turns the relay off
-  with a sign-in message and is not retried. `limit` for the login (`rate`, `contention`,
-  `service`) while logging in, and a login or invite with no answer within 10 s open a new socket after a
-  jittered backoff (half to all of 1 s, doubling up to 30 s) and stop after ten tries; an invite refused as
-  busy is sent again up to four times. `invalid` and errors without a request or reason are
-  only counted, as is a late `limit` for the login once ready: nothing is resent, no invite
-  changes and the session continues. A `ready` without a device list changes no pairing. A device the
-  relay revokes is forgotten here and the QR code changes. Choosing the menu item again starts
-  a new session.
+- Relay errors are `{op:"error",code,request,reason,device?,seq?}`. The Mac acts on the request
+  and reason, never on timing:
+
+  | Code | Request | Reason | What the Mac does |
+  |---|---|---|---|
+  | `offline` | `data` | any | Drops that phone's queued frames and marks it offline. The other phones, the session and the QR code stay. |
+  | `denied` | `invite` | `collision` | Makes a new QR code, only when the device is the one waiting. |
+  | `denied` | `host` | any | Turns the relay off with a sign-in message. Not retried. |
+  | `limit` | `invite` | `capacity` | Says all four places are taken, only when the device is the one waiting (or none is named); otherwise only counted. |
+  | `limit` | `host` | any (`rate`, `contention`, `service`) | While logging in, opens a new socket after a backoff (see below). Once ready, only counted. |
+  | `limit` | `invite` | any other (busy) | Resends the invite after a backoff for the first four; later ones wait for the 10 s resend. |
+  | any | either or both missing | | An older relay, whatever the code. While logging in, opens a new socket after a backoff; once ready, only counted. |
+  | `invalid`, or anything else | any | any | Only counted. Nothing is resent, no invite changes and the session continues. |
+
+- Login retries. A login with no `ready` within 10 s, a busy login and a dropped socket open a
+  new socket after a jittered backoff (half to all of 1 s, doubling up to 30 s). After the first
+  login and ten retries in a row fail, the relay turns off and says so.
+- Invite retries. `invited` is the relay accepting an invite, before any phone scans it; a
+  phone pairing is `joined`. An invite the relay has not accepted is sent again on the same
+  socket every 10 s, with no limit on the count. The first four busy refusals resend it sooner,
+  after the backoff above (half to all of 1, 2, 4 and 8 s); later ones wait for the 10 s resend.
+  The busy counter is reset only by `invited`, not when the invite is renewed. Every 110 s the
+  Mac revokes an unused invite, accepted or not, and sends a new one with a new QR code, and
+  each new invite goes through the same resends. This lasts until the remote is turned off or
+  the relay session reaches its `expiresAt`, which the relay sets; four paired phones also end
+  it, as there is no place for another invite.
+- A `ready` without a device list changes no pairing. A device the relay revokes is forgotten
+  here and the QR code changes. Choosing the menu item again shows the same panel while the
+  relay runs, and starts a new session once the relay has turned itself off (a refused login,
+  failed retries or an expired session).
 - 끊기 revokes the device at the relay and forgets its key here. 리모컨 끄기, closing the panel
   or ending the presentation sends `end`, deletes the relay session and forgets every key. A
   dropped connection is reopened with the same session; the phones keep their keys.
@@ -327,11 +358,12 @@ local mode above is unchanged.
   checks the socket's generation. The device and session are checked again right before a
   command reaches the presenter.
 
-Threat model. The relay sees the session id, device ids, the invite hash, sizes and timing of
-boxes and when phones connect. It cannot read notes, titles or pictures, forge or alter a
+Threat model. The relay sees the session id, device ids, the invite hash, the one-time invite
+when a phone pairs with it, sizes and timing of boxes and when phones connect. It never sees a
+key. It cannot read notes, titles or pictures, forge or alter a
 command, replay one, or move a box to another device, direction or position. It can drop or
 delay traffic, refuse service, and end or revoke a session. A person who sees the QR code can
-pair within its 120 seconds, the same as with the local QR code; 끊기 removes such a device.
+pair within its 120 s, the same as with the local QR code; 끊기 removes such a device.
 The phone page itself comes from the relay's origin, so whoever controls that origin could
 serve a page that leaks the key: end-to-end encryption protects against a relay that only
 forwards, not against a compromised page origin.
@@ -376,36 +408,57 @@ cargo test --manifest-path core/Cargo.toml         # the Rust core
 scripts/check.sh                                    # WebKit and core checks, screenshots
 ```
 
-`scripts/check.sh` prints PASS, FAIL or SKIP for each check: the core bridge and store,
-presenter mode in WebKit (stage mode, notes, step cue, pen), thumbnails, and screenshots of the
-main window in light and dark appearance under `build/screenshots/`. RemoteProtocolCheck covers the phone remote's
-handshake, frames, tokens, address policy, commands, broadcast, reconnect and disconnect on
-loopback. PhoneRemoteCheck runs the app sources as a bundle with a test-only identifier
-(`studio.reactive.presenter.test.remote.<uuid>`), with its home folder under the check's
-temporary folder. It presents the steps fixture and binds the remote to loopback, driving it
-with a WebSocket client and a 390×844 WebKit page. It saves `phone-remote*.png` screenshots and
-checks the display-sleep assertion for its own PID only, including a run killed with SIGKILL. RelayCheck runs the internet relay against a
-mock relay on 127.0.0.1 and fake phones, with no real server or account: the contract's
-AES-GCM vector, pairing, invite reuse and expiry, the four-device limit, encryption, AAD and
-seq refusals, duplicate commands, the relay's acks (five quick taps, a late or lost ack and a
-resend, a phone that reconnects), chunked previews, ping, each error kind (late errors for a
-revoked phone, collisions, refused and busy logins with backoff and its limit, older relays'
-errors), late commands after a revoke, an end or a replaced socket, reconnect, revoke and end. It
-saves `phone-relay-panel.png`. The screenshot check shows
-the window on screen for a few seconds. Set `REMARP_EXTRA_DECK` to a real deck to run the
-presenter check on it too. ForeignDeckCheck covers HTML pages not made with Remarp using the fixtures
-in `tests/fixtures/foreign/`. Set `REMARP_FOREIGN_DECKS` to a colon-separated list of real deck
-files or `https` addresses to open them too and print their slide and note counts.
-GeneralHTMLCheck opens the pages in `tests/fixtures/general/` (a scrolling page, one whose last
-block is shorter than the screen, sections that fit on one screen, scroll-snap sections, a deck
-driven by its own script, relative CSS, JS and images, canvas and CSS animation, and script-built
-text), edits one text in each through the inspector and writes it back. It compares the slide in
-WebKit before and after outside the edited element (and a clock the page ticks itself), checks
-that only the node's bytes changed, that the page's other files and the backup match the original,
-and that the page's own scripts and animations still run. PenCheck runs from a test bundle
-(`dev.remarp.check.pen`) and sends mouse events to its own windows only: ink alignment after a
-resize, a screen swap and slide moves, on a scrolling page, the eraser and clear, and clicks
-reaching the page with the pen off. Set `REMARP_EVIDENCE` to a folder to keep their snapshots and
+`scripts/check.sh` prints PASS, FAIL or SKIP for each check:
+
+- EditFlowCheck: edits against the real core, including overlapping saves, typing during a
+  save, opening a deck, and a slow AI call that must not hold up other core calls.
+- PageEditCheck: a built Remarp HTML deck edited in place through the main window, saved into
+  the working copy and written back to the file (confirmed, cancelled, and against a file
+  changed elsewhere).
+- RehearsalCheck: presenting on one display is a rehearsal, with the audience slide in the
+  presenter window's preview.
+- CoreCheck: the core bridge and the deck store.
+- PresenterCheck: presenter mode in WebKit (stage mode, notes, step cue, pen). Set
+  `REMARP_EXTRA_DECK` to a real deck to run it on that deck too (PresenterDeck).
+- ThumbCheck: slide thumbnails.
+- ScreenshotCheck: screenshots of the main window in light and dark appearance under
+  `build/screenshots/`. It shows the window on screen for a few seconds.
+- StageKeysCheck: arrow keys in the main window step through the deck on the stage.
+- AuthCheck (`scripts/auth-check.sh`): the platform sign-in core check.
+- RemoteCheck: checking a deck URL before presenting it, against a site served on 127.0.0.1.
+- NotesEditCheck: editing speaker notes in the notes pane and the presenter window, saved into
+  the source or kept on this Mac.
+- RemoteProtocolCheck covers the phone remote's handshake, frames, tokens, address policy,
+  commands, broadcast, reconnect, disconnect, and the close codes for an ended presentation and
+  a remote turned off, on loopback.
+- PhoneRemoteCheck runs the app sources as a bundle with a test-only identifier
+  (`studio.reactive.presenter.test.remote.<uuid>`), with its home folder under the check's
+  temporary folder. It presents the steps fixture and binds the remote to loopback, driving it
+  with a WebSocket client and a 390×844 WebKit page. It saves `phone-remote*.png` screenshots
+  and checks the display-sleep assertion for its own PID only, including a run killed with
+  SIGKILL. With a second display it also checks that the QR panel opens away from the audience's.
+- RelayCheck runs the internet relay against a mock relay on 127.0.0.1 and fake phones, with no
+  real server or account: the contract's AES-GCM vector, pairing, invite reuse and expiry, the
+  four-device limit, encryption, AAD and seq refusals, duplicate commands, the relay's acks
+  (five quick taps, a late or lost ack and a resend, a phone that reconnects), chunked previews,
+  ping, each error kind (late errors for a revoked phone, collisions, refused and busy logins
+  with backoff and its limit, older relays' errors), late commands after a revoke, an end or a
+  replaced socket, reconnect, revoke and end. It saves `phone-relay-panel.png`.
+- ForeignDeckCheck covers HTML pages not made with Remarp using the fixtures in
+  `tests/fixtures/foreign/`. Set `REMARP_FOREIGN_DECKS` to a colon-separated list of real deck
+  files or `https` addresses to open them too and print their slide and note counts.
+- GeneralHTMLCheck opens the pages in `tests/fixtures/general/` (a scrolling page, one whose
+  last block is shorter than the screen, sections that fit on one screen, scroll-snap sections,
+  a deck driven by its own script, relative CSS, JS and images, canvas and CSS animation, and
+  script-built text), edits one text in each through the inspector and writes it back. It
+  compares the slide in WebKit before and after outside the edited element (and a clock the
+  page ticks itself), checks that only the node's bytes changed, that the page's other files and
+  the backup match the original, and that the page's own scripts and animations still run.
+- PenCheck runs from a test bundle (`dev.remarp.check.pen`) and sends mouse events to its own
+  windows only: ink alignment after a resize, a screen swap and slide moves, on a scrolling
+  page, the eraser and clear, and clicks reaching the page with the pen off.
+
+Set `REMARP_EVIDENCE` to a folder to keep the GeneralHTMLCheck and PenCheck snapshots and
 measurements.
 
 ## Platform sign-in

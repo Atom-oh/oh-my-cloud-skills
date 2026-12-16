@@ -7,7 +7,7 @@ enum RemotePage {
 <!doctype html>
 <html lang="ko"><head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>remarp 리모컨</title>
@@ -26,7 +26,8 @@ enum RemotePage {
   #timer { font: 600 20px ui-monospace, Menlo, monospace; color: var(--text); background: var(--card); border: 1px solid var(--line);
            border-radius: 10px; padding: 4px 10px; }
   #timer.paused { color: var(--accent); }
-  main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 4px 16px 10px; }
+  #timer.paused::before { content: "⏸ "; }
+  main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 4px 16px 10px; overflow-y: auto; }
   .top { display: flex; align-items: baseline; gap: 12px; }
   #pos { font: 700 34px/1.1 -apple-system, system-ui, sans-serif; letter-spacing: -0.5px; }
   #pos small { font-size: 18px; color: var(--dim); font-weight: 600; }
@@ -59,7 +60,14 @@ enum RemotePage {
            touch-action: manipulation; }
   button:active { filter: brightness(1.35); transform: scale(.985); }
   button:disabled { opacity: .4; }
-  #black.on { background: var(--warn); border-color: var(--warn); color: #fff; }
+  /* White on #c62f35 is 5.4:1, enough for the 15 px label (--warn is 3.9:1). */
+  #black.on { background: #c62f35; border-color: #c62f35; color: #fff; }
+  /* Short screens (landscape, large text): the card scrolls and the buttons shrink instead of overlapping. */
+  @media (max-height: 560px) {
+    #notes { min-height: 48px; }
+    .nav button { height: 64px; font-size: 20px; }
+    .aux button { height: 40px; }
+  }
   #wake { position: fixed; width: 1px; height: 1px; opacity: .01; pointer-events: none; left: 0; bottom: 0; }
 </style>
 </head>
@@ -67,11 +75,11 @@ enum RemotePage {
 <header>
   <span id="dot" aria-hidden="true"></span>
   <span id="deck">연결 중…</span>
-  <button id="timer" type="button" aria-label="경과 시간, 눌러서 일시정지">00:00</button>
+  <button id="timer" type="button" aria-label="경과 시간 00:00, 눌러서 일시정지">00:00</button>
 </header>
-<div id="banner" hidden></div>
+<div id="banner" role="alert" hidden></div>
 <main id="card">
-  <div class="top"><span id="pos">–</span><span id="cue"></span></div>
+  <div class="top" aria-live="polite"><span id="pos">–</span><span id="cue"></span></div>
   <h1 id="title"></h1>
   <section id="notes" class="empty" aria-label="발표자 노트">노트를 기다리는 중…</section>
   <section id="next" aria-label="다음 슬라이드">
@@ -79,7 +87,7 @@ enum RemotePage {
     <div><small>다음 슬라이드</small><span id="nextTitle">–</span></div>
   </section>
 </main>
-<p id="hint" hidden></p>
+<p id="hint" role="status" hidden></p>
 <footer>
   <div class="aux">
     <button type="button" data-c="first">처음부터</button>
@@ -136,6 +144,7 @@ enum RemotePage {
       socket = null; dot('off'); setEnabled(false);
       if (event.code === 4000) return end('발표가 끝났습니다. 다시 발표하면 Mac에서 새 QR 코드를 스캔하세요.');
       if (event.code === 4001) return end('Mac에서 이 기기의 연결을 끊었습니다. 다시 쓰려면 새 QR 코드를 스캔하세요.');
+      if (event.code === 4003) return end('Mac에서 리모컨을 껐습니다. 다시 쓰려면 Mac에서 새 QR 코드를 스캔하세요.');
       if (event.code === 4002) return end('다른 탭에서 이 리모컨을 열었습니다. 이 탭은 닫아도 됩니다.', true);
       failures += 1;
       banner('Mac과 연결이 끊겼습니다. 다시 연결하는 중…');
@@ -153,6 +162,8 @@ enum RemotePage {
   // Stop for good. `keep`: the device key still works in another tab, so only this tab stops.
   function end(text, keep) {
     finished = true; banner(text, true); dot('off'); setEnabled(false);
+    var t = $('timer');
+    t.disabled = true; t.setAttribute('aria-label', '경과 시간 ' + t.textContent + ', 연결 끊김');
     if (!keep) sessionStorage.removeItem('remarp-key');
   }
 
@@ -176,10 +187,12 @@ enum RemotePage {
 
   function pad(n) { return n < 10 ? '0' + n : '' + n; }
   function tickTimer() {
-    if (!state) return;
+    if (!state || finished) return;
     var s = baseElapsed + (state.paused ? 0 : Math.floor((Date.now() - receivedAt) / 1000));
     var h = Math.floor(s / 3600), text = (h ? h + ':' : '') + pad(Math.floor(s / 60) % 60) + ':' + pad(s % 60);
     if ($('timer').textContent !== text) $('timer').textContent = text;
+    var label = (state.paused ? '일시정지됨 ' : '경과 시간 ') + text + (state.paused ? ', 눌러서 계속' : ', 눌러서 일시정지');
+    if ($('timer').getAttribute('aria-label') !== label) $('timer').setAttribute('aria-label', label);
   }
 
   var shownNotes = null, shownStep = null;

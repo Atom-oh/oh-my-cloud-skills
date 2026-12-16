@@ -133,7 +133,7 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
         blank.wantsLayer = true
         blank.layer?.backgroundColor = NSColor.black.cgColor
         blank.autoresizingMask = [.width, .height]
-        remoteLabel.textColor = .secondaryLabelColor
+        remoteLabel.textColor = .labelColor
         remoteLabel.isHidden = true // a hidden view leaves the row's layout alone until the remote is on
     }
     func penToolbar() -> NSView {
@@ -564,7 +564,7 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
         presenter.orderOut(nil); audience.orderOut(nil)
         player.stopLoading(); next.stopLoading()
         try? lease?.close(); lease = nil
-        remote?.end(); remote = nil
+        remote?.end(presentationEnded: true); remote = nil
         awake?.release(); awake = nil
         finish?(); finish = nil
     }

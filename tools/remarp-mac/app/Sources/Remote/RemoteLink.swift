@@ -18,7 +18,12 @@ import Foundation
     func broadcast(_ state: RemoteState)
     /// Revoke a device; it has to scan a new QR code to come back.
     func disconnect(key: String)
-    func stop()
+    /// Turn the link off. `ended`: the presentation ended, rather than only the remote.
+    func stop(ended: Bool)
+}
+
+extension RemoteLink {
+    func stop() { stop(ended: true) }
 }
 
 extension RemoteServer: RemoteLink {

@@ -156,8 +156,9 @@ import WebKit
     }
 
     /// Turn the remote off: sockets close, the panel goes away and the session forgets it.
-    func end() {
-        link.stop()
+    /// `ended`: the presentation ended too, which the phone says instead of "the remote is off".
+    func end(presentationEnded: Bool = false) {
+        link.stop(ended: presentationEnded)
         panel.delegate = nil
         panel.close()
         onEnd?(); onEnd = nil
@@ -166,7 +167,7 @@ import WebKit
     func windowWillClose(_ notification: Notification) {
         guard notification.object as? NSWindow === panel else { return }
         panel.delegate = nil
-        link.stop()
+        link.stop(ended: false)
         onEnd?(); onEnd = nil
     }
 }

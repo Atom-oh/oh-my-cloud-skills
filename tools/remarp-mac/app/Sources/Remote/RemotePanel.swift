@@ -18,14 +18,24 @@ import CoreImage
     private var keys: [String] = []
     /// The internet relay instead of the local network: other help, and the address without its secrets.
     var relay = false {
-        didSet { help.stringValue = relay ? Self.relayHelp : Self.localHelp; title = relay ? "휴대폰 리모컨 (인터넷 중계)" : "휴대폰 리모컨" }
+        didSet {
+            help.stringValue = relay ? Self.relayHelp : Self.localHelp
+            title = relay ? "휴대폰 리모컨 (인터넷 중계)" : "휴대폰 리모컨"
+            // Relay mode also lists paired phones that are offline.
+            devicesTitle.stringValue = relay ? "등록된 기기" : "연결된 기기"
+            empty.stringValue = relay ? "등록된 기기가 없습니다." : "연결된 기기가 없습니다."
+        }
     }
+    private let devicesTitle = NSTextField(labelWithString: "연결된 기기")
+    private let heading = NSTextField(labelWithString: RemotePanel.scanHeading)
+    static let scanHeading = "휴대폰 카메라로 QR 코드를 스캔하세요"
 
-    static let localHelp = "휴대폰과 이 Mac이 같은 Wi‑Fi에 있어야 합니다. 주소는 이번 발표에서만 쓸 수 있고, 발표를 끝내거나 " +
-        "이 창을 닫으면 닫힙니다. 처음 켜면 macOS가 로컬 네트워크나 수신 연결을 허용할지 물을 수 있습니다. " +
+    static let localHelp = "휴대폰과 이 Mac이 같은 Wi‑Fi에 있어야 합니다. QR 코드를 본 사람은 누구나 연결할 수 있으니 청중에게 " +
+        "보여 주지 마세요. 주소는 이번 발표에서만 쓸 수 있습니다. 발표를 끝내거나 이 창을 닫으면 리모컨이 꺼집니다. 처음 켜면 macOS가 로컬 네트워크나 수신 연결을 허용할지 물을 수 있습니다. " +
         "허용해야 휴대폰이 연결됩니다."
-    static let relayHelp = "휴대폰이 다른 네트워크에 있어도 됩니다. QR 코드에는 이 발표 전용 암호화 키가 들어 있어 중계 서버는 " +
-        "노트와 미리보기를 읽을 수 없습니다. QR 코드는 2분 동안 한 대만 쓸 수 있고, 다른 사람에게 보여 주지 마세요. " +
+    static let relayHelp = "휴대폰이 다른 네트워크에 있어도 됩니다. QR 코드를 다른 사람에게 보여 주지 마세요. QR 코드 하나로 " +
+        "2분 안에 휴대폰 한 대만 연결할 수 있습니다. 노트와 미리보기는 휴대폰마다 다른 키로 암호화되어, 메시지를 전달만 하는 " +
+        "중계 서버는 읽을 수 없습니다. 휴대폰은 연결할 때 일회용 초대 코드를 한 번 보내지만 키는 보내지 않습니다. " +
         "발표를 끝내거나 이 창을 닫으면 중계도 끝납니다."
     var onTurnOff: (() -> Void)?
 
@@ -38,36 +48,38 @@ import CoreImage
         hidesOnDeactivate = false
         // Above the audience window (screen-saver level), so 전체 화면만 does not hide it.
         level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
-        let heading = NSTextField(labelWithString: "휴대폰 카메라로 QR 코드를 스캔하세요")
         heading.font = .boldSystemFont(ofSize: 14)
         qr.imageScaling = .scaleProportionallyUpOrDown
+        qr.setAccessibilityLabel("휴대폰 리모컨 연결 QR 코드")
         qr.widthAnchor.constraint(equalToConstant: 220).isActive = true
         qr.heightAnchor.constraint(equalToConstant: 220).isActive = true
         address.isSelectable = true
         address.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
         address.lineBreakMode = .byTruncatingMiddle
-        help.font = .systemFont(ofSize: 11)
-        help.textColor = .secondaryLabelColor
-        status.font = .systemFont(ofSize: 12)
-        status.textColor = .systemRed
+        // labelColor: the help carries the security guidance, and secondaryLabelColor is below 4.5:1 in light mode.
+        help.font = .systemFont(ofSize: 12)
+        help.textColor = .labelColor
+        status.font = .boldSystemFont(ofSize: 12)
+        // labelColor: systemRed text is about 3:1 in light mode.
+        status.textColor = .labelColor
         status.isHidden = true
-        let devicesTitle = NSTextField(labelWithString: "연결된 기기")
         devicesTitle.font = .boldSystemFont(ofSize: 12)
         list.orientation = .vertical; list.alignment = .leading; list.spacing = 6
-        empty.textColor = .secondaryLabelColor
+        empty.textColor = .labelColor
         list.addArrangedSubview(empty)
         let off = NSButton(title: "리모컨 끄기", target: self, action: #selector(turnOff))
-        others.font = .monospacedSystemFont(ofSize: 10, weight: .regular)
-        others.textColor = .secondaryLabelColor
+        others.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        others.textColor = .labelColor
         others.isSelectable = true
         others.isHidden = true
-        let column = NSStackView(views: [heading, qr, address, others, help, status, devicesTitle, list, off])
+        // The problem, when there is one, comes before the help: it says what to do now.
+        let column = NSStackView(views: [heading, qr, address, others, status, help, devicesTitle, list, off])
         column.orientation = .vertical; column.alignment = .centerX; column.spacing = 10
         column.edgeInsets = NSEdgeInsets(top: 16, left: 18, bottom: 16, right: 18)
         for view in [others, help, status, devicesTitle, list] as [NSView] {
             view.widthAnchor.constraint(equalTo: column.widthAnchor, constant: -36).isActive = true
         }
-        column.setCustomSpacing(16, after: status)
+        column.setCustomSpacing(16, after: help)
         contentView = column
         column.widthAnchor.constraint(equalToConstant: 360).isActive = true
         fit()
@@ -90,9 +102,14 @@ import CoreImage
         if let url = url {
             address.stringValue = shown ?? url.absoluteString
             qr.image = Self.code(url.absoluteString)
+            heading.stringValue = Self.scanHeading
+            qr.isHidden = false
         } else {
             address.stringValue = ""
             qr.image = nil
+            // No QR code to scan: no empty square under a "scan" heading.
+            heading.stringValue = "아직 QR 코드가 없습니다"
+            qr.isHidden = true
         }
         status.stringValue = problem ?? ""
         status.isHidden = problem == nil
@@ -106,15 +123,19 @@ import CoreImage
         let time = DateFormatter()
         time.dateFormat = "HH:mm"
         for (row, device) in devices.enumerated() {
-            let name = NSTextField(labelWithString: "\(device.name) · \(device.address) · \(time.string(from: device.since))부터")
+            let name = NSTextField(labelWithString: "\(device.name) · \(device.address) · \(time.string(from: device.since)) 등록")
             name.lineBreakMode = .byTruncatingTail
             let cut = NSButton(title: "끊기", target: self, action: #selector(disconnect(_:)))
             cut.tag = row
             cut.controlSize = .small
+            cut.setAccessibilityLabel("\(device.name) \(time.string(from: device.since)) 등록 기기 연결 끊기")
             let row = NSStackView(views: [name, cut])
-            row.orientation = .horizontal; row.spacing = 8
+            row.orientation = .horizontal; row.spacing = 8; row.distribution = .fill
             name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            name.setContentHuggingPriority(.defaultLow, for: .horizontal)
             list.addArrangedSubview(row)
+            // Full width, so every row's 끊기 sits at the same trailing edge.
+            row.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
         }
         fit()
     }

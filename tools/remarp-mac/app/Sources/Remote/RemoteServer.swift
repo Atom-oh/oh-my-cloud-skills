@@ -21,7 +21,7 @@ import Network
 
     /// Close codes the phone page understands: the session ended, this device was disconnected,
     /// or another tab came in with this device's key. The page stops reconnecting on each.
-    static let endedCode: UInt16 = 4000, revokedCode: UInt16 = 4001, replacedCode: UInt16 = 4002
+    static let endedCode: UInt16 = 4000, revokedCode: UInt16 = 4001, replacedCode: UInt16 = 4002, offCode: UInt16 = 4003
 
     private(set) var pairing = RemoteProtocol.token()
     private(set) var port: UInt16?
@@ -96,7 +96,8 @@ import Network
             onChange?()
         case .waiting(let error), .failed(let error):
             onFail?(Self.explain(error))
-            if case .failed = state { stop() }
+            // The listener failed: only the remote stops, the presentation goes on.
+            if case .failed = state { stop(ended: false) }
         default: break
         }
     }
@@ -114,14 +115,15 @@ import Network
         }
     }
 
-    /// Close every socket with a reason the page shows, then the listener.
-    func stop() {
+    /// Close every socket with a reason the page shows, then the listener. `ended` false: only the
+    /// remote was turned off (리모컨 끄기, the panel closed) and the presentation goes on.
+    func stop(ended: Bool) {
         guard running else { return }
         running = false
         pinger?.invalidate(); pinger = nil
         for link in links.values {
             // A plain HTTP request still being read gets no WebSocket close frame, just the end of the connection.
-            if link.upgraded { close(link, code: Self.endedCode, reason: "ended") } else { link.connection.cancel() }
+            if link.upgraded { close(link, code: ended ? Self.endedCode : Self.offCode, reason: ended ? "ended" : "off") } else { link.connection.cancel() }
         }
         links = [:]
         listener?.cancel(); listener = nil
