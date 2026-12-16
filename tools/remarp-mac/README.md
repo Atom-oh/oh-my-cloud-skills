@@ -495,14 +495,15 @@ script has no option to skip a check and never removes the quarantine attribute.
 stops it before anything is downloaded.
 
 The app goes to `~/Applications/remarp.app`. A copy that is the same version or newer, for
-example one Sparkle already updated, is left as it is. A copy on another update feed, such as a
-personal-channel build, is refused without changes; to switch, quit it, move it to the Trash and
-run the command again. Before replacing an older copy, the
+example one Sparkle already updated, is left as it is. A copy there on another update feed, such
+as a personal-channel build, is refused without changes; to switch, quit it, move it to the Trash
+and run the command again. A copy in `/Applications` is not inspected: after installing, the
+script names it so you can keep one. Before replacing an older copy, the
 script stops if remarp or its updater runs from it. It stages the new app beside the old one
 and swaps them with two renames. On a failure or an interruption it puts the old app back.
 Settings and working copies in `~/Library` and the sign-in in Keychain are not touched. A 0.2.0
 copy that the earlier installer put in `/Applications` stays there; after installing, the script
-reminds you of it. Quit it and move it to the Trash. Afterwards the app updates itself (see
+reminds you of it. Keep one copy: quit the other and move it to the Trash. Afterwards the app updates itself (see
 "In-app updates").
 
 Run the same command again to finish an interrupted install or to update an older copy. It
@@ -511,7 +512,8 @@ never replaces a copy of the same version: to reinstall, quit remarp, move
 `python3` (Xcode Command Line Tools or Homebrew); built HTML decks and URLs open without it.
 
 Until the Developer ID team and Sparkle key are pinned in `scripts/install.sh` on `main`, the
-script stops with "Missing Remarp Developer ID team pin." before reading the release list. After
+script stops with "Missing Remarp Developer ID team pin." (or, with only the team pinned,
+"Missing Remarp Sparkle public key pin.") before reading the release list. After
 that, and until the first notarized release is published, it stops with "No installable remarp
 release yet" before it downloads remarp or changes anything. The first release must be newer
 than the ad hoc 0.3.0 (2) builds already in use, so it is 0.3.1 (3) or later.
@@ -538,8 +540,8 @@ any other attribute. Files that `curl` downloads have no quarantine attribute, s
 run its first-launch check on them.
 
 The installer updates a copy where it is: `~/Applications/remarp.app`, or else
-`/Applications/remarp.app` when that folder is writable. A fresh install goes to
-`~/Applications`. This includes an ad hoc 0.3.0 (2) copy. It refuses a copy that is not remarp and
+`/Applications/remarp.app` when that folder is writable. Copies updated in place include an ad hoc
+0.3.0 (2); only a Mac without a copy gets a fresh install in `~/Applications`. It refuses a copy that is not remarp and
 a copy signed by Apple's certificate chain, such as the notarized build, which updates itself on
 the stable channel. It also refuses while
 remarp runs from that copy, and it never quits the app. When no personal release is published
@@ -667,8 +669,7 @@ It also checks that the stable installer leaves a personal-channel copy unchange
    installer takes the highest published release whatever the feed says, so do both. Macs that
    already updated keep the bad version until a corrective release reaches them. The first
    release has no kept feed: only return it to draft and leave `remarp-stable` in place,
-   because no earlier copy has an updater and the next release reads that feed to check its
-   version increase.
+   because the next release reads that feed to check its version increase.
 
 ## Personal release procedure
 
@@ -684,31 +685,41 @@ Steps 1 and 2 are done for the current pins; repeat them only to replace a lost 
    `security find-certificate -c "Remarp Personal" -Z`. Do not mark it trusted; nothing needs
    that. From `tools/remarp-mac`, run `bash scripts/sparkle.sh` and
    `build/Sparkle-2.11.0/bin/generate_keys --account remarp-personal`. Back up the certificate
-   with its private key and the Sparkle key securely. Losing either means users must reinstall
-   with a new installer pin.
+   with its private key (Keychain Access ▸ File ▸ Export Items, as a password-protected `.p12`) and the
+   Sparkle key (`generate_keys --account remarp-personal -x <file>`; restore with `-f <file>`)
+   securely, and restore both the same way on a new release Mac. Without them no further update
+   can carry this channel's pins; plan a replacement with new pins and a reinstall.
 2. Pin the public values in a reviewed pull request to `main`: the SHA-1 (upper case, no spaces)
    as `signer_sha1` and the output of
    `build/Sparkle-2.11.0/bin/generate_keys --account remarp-personal -p` as
    `sparkle_key` in `scripts/install-personal.sh`. After the merge, give the platform that
-   commit's SHA and the SHA-256 of the file's bytes so it serves exactly that file.
+   commit's SHA and the SHA-256 of the file's bytes so it serves exactly that file. Do this again
+   whenever `scripts/install-personal.sh` changes, before the next release.
 3. Increase both versions in `app/Info.plist` above the personal feed's item. The first item must
    be newer than the ad hoc 0.3.0 (2). Merge to `main`, check out `origin/main` with a clean tree
    and run `bash scripts/release-personal.sh --dry-run`. It checks the Mac, `gh` sign-in, the
    checkout, both pins against the Keychain (by SHA-1 and the certificate name), the version
    increase and the tag, release and feed state. Then it prints each write it would make.
-4. Run `bash scripts/release-personal.sh /absolute/path/notes.md` and confirm once. It builds
-   with `REMARP_CHANNEL=personal`, signs with `scripts/sign-personal.sh` (nested Sparkle code
-   first, no hardened runtime, no `--deep`), and runs the installer's own trust block on the
-   result. It writes `build/release-personal/` and tags HEAD `remarp-personal-vX.Y.Z`. It creates a
-   non-latest draft with the ZIP and `SHA256SUMS`, downloads the assets back and checks them, and
-   publishes the draft without marking it Latest. Last, `scripts/appcast.py --channel personal`
-   signs the feed with the `remarp-personal` key, and the script uploads it to the non-latest
-   `remarp-personal` release. It keeps the previous feed as
-   `build/release-personal/appcast-before-<tag>.xml`, waits until the feed serves the new bytes,
-   and checks the platform's installer. When that installer equals the checkout's, the script runs
-   it into a throwaway home. When it answers 404, the script says so and stops successfully. Any
-   other answer, or different bytes, fails the run after the release and feed are already public;
-   ask the platform to pin this commit and rerun the command to finish the check.
+4. Run `bash scripts/release-personal.sh /absolute/path/notes.md` and confirm once. Then it:
+   - builds with `REMARP_CHANNEL=personal`, signs with `scripts/sign-personal.sh` (nested Sparkle
+     code first, no hardened runtime, no `--deep`) and runs the installer's own trust block on the
+     result, writing `build/release-personal/`;
+   - tags HEAD `remarp-personal-vX.Y.Z`, creates a non-latest draft with the ZIP and
+     `SHA256SUMS`, downloads the assets back and checks them, and publishes the draft without
+     marking it Latest;
+   - last, signs the feed with `scripts/appcast.py --channel personal` (the `remarp-personal`
+     key), uploads it to the non-latest `remarp-personal` release, keeps the previous feed as
+     `build/release-personal/appcast-before-<tag>.xml` and waits until the feed serves the new
+     bytes;
+   - checks the platform's installer. When it serves the checkout's file, the script runs it into a
+     throwaway home. When it answers 404, the script says so and stops successfully. Another HTTP
+     answer stops the run with "Rerun this script later"; different bytes stop it with a request
+     to pin this commit. Both happen after the release and feed are public.
+
+   A rerun finishes that check only while `origin/main` is still the release commit. After a later
+   merge, check by hand: fetch the served file, compare it with
+   `git show <tag>:tools/remarp-mac/scripts/install-personal.sh`, and run it with a throwaway
+   `HOME`.
 5. If a step fails, fix the cause and run the same command again. A tag on HEAD is reused and a
    tag on another commit stops the run. A draft gets its assets replaced. A published release
    keeps its assets: the script checks that its app meets the pin and has this build number,
@@ -720,7 +731,8 @@ as `appcast.xml` into an empty folder and upload it with
 `gh release upload remarp-personal <folder>/appcast.xml --clobber --repo Atom-oh/oh-my-cloud-skills`.
 Then run `gh release edit remarp-personal-vX.Y.Z --draft=true --repo Atom-oh/oh-my-cloud-skills`.
 Do both: the installer reads releases and the app reads the feed. Macs that already updated keep
-the bad version until a corrective release, which must increase both versions, reaches them.
+the bad version until a corrective release reaches them, so its versions must be above the
+withdrawn ones, not only above the restored feed item.
 The first personal release has no kept feed: only return it to draft and leave `remarp-personal`
 in place, because the next release reads that feed to check its version increase.
 

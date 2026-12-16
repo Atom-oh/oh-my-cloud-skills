@@ -202,7 +202,8 @@ echo "The feed serves the signed appcast for $tag."
 code=$(curl --proto =https -sSL -o "$work/install.sh" -w '%{http_code}' "$served" || echo 000)
 if [[ "$code" == 404 ]]; then
     echo "$served answers 404: the platform has not pinned an installer commit yet."
-    echo "Released $tag. Once the platform serves this commit's installer, rerun this script to check it."
+    echo "Released $tag. Once the platform serves this commit's installer, rerun this script while"
+    echo "origin/main is still $head, or check it by hand (README, Personal release procedure)."
     exit 0
 fi
 [[ "$code" == 200 ]] || fail "$served answered HTTP $code. Rerun this script later."
