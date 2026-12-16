@@ -61,6 +61,9 @@ import UniformTypeIdentifiers
     var hasStoredSession: (() -> Bool)?
     var onSignOut: (() -> Void)?
     private var accountState: AccountSession.State = .signedOut
+    /// Picks text on the stage for the inspector and shows typed text there (see StagePicker).
+    private(set) lazy var picker = StagePicker(main: self)
+    private var inspectorShown: NSKeyValueObservation?
 
     init() {
         contentHost.view = NSView()
@@ -97,6 +100,9 @@ import UniformTypeIdentifiers
         inspectorItem.isCollapsed = true
         sidebarItem.viewController.view.widthAnchor.constraint(greaterThanOrEqualToConstant: 140).isActive = true
         layoutContent()
+        inspectorShown = inspectorItem.observe(\.isCollapsed) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.picker.update() }
+        }
         window.contentViewController = split
         window.toolbar = toolbar.toolbar
         placeWindow(window)
@@ -140,6 +146,9 @@ import UniformTypeIdentifiers
         inspector.onAnimate = { [weak self] name in self?.animate(with: name) }
         inspector.onSettings = { [weak self] in self?.showAgentSettings(nil) }
         inspector.onWriteOrigin = { [weak self] in Task { await self?.writeOrigin() } }
+        inspector.onNodeText = { [weak self] row, text in Task { await self?.picker.show(row: row, text: text) } }
+        inspector.onSelectRow = { [weak self] _ in Task { await self?.picker.markSelected() } }
+        inspector.onSourceText = { [weak self] text in Task { await self?.picker.showSource(text) } }
         NSLayoutConstraint.activate([
             stageSplit.topAnchor.constraint(equalTo: deckArea.topAnchor),
             stageSplit.leadingAnchor.constraint(equalTo: deckArea.leadingAnchor),
@@ -200,20 +209,33 @@ import UniformTypeIdentifiers
             ? "발표 전용 덱입니다. 원본(.md)이나 프로젝트 폴더를 가져오면 편집할 수 있습니다."
             : "편집 패널 보이기/숨기기 (⌥⌘I)"
         if deck?.editable != true { inspectorItem.isCollapsed = true }
+        picker.update()
         refreshStatus()
     }
 
     /// Show slide `index` in the sidebar, stage and notes.
     func showSlide(_ index: Int) {
         guard let deck = deck, deck.slides.indices.contains(index) else { return }
+        // The same slide shown again (after a save or reload) keeps its selected text.
+        let kept = inspector.buffer?.index == index ? inspector.selectedRow : nil
         position = index
+        stageEpoch += 1
+        stageConfirmed = false
+        unconfirmedSince = Date()
+        stuckOn = nil
         sidebar.select(index)
         stage.show(slide: index)
+        picker.invalidate()
         inspector.load(EditBuffer(deck: deck, index: index), editable: deck.editable)
+        inspector.select(row: kept, focus: false)
+        picker.update()
         // The same slide shown again (after a save or reload) keeps a note being typed.
         if !(notesPane.box.isEditing && notesPane.box.editingIndex == index) { notesPane.box.cancel() }
         stage.whenReady { [weak self] in
             guard let self = self, self.position == index else { return }
+            // The 2 s of asking count from a loaded page, not from the start of a slow load.
+            self.unconfirmedSince = Date()
+            self.probeConfirm(index)
             self.showNotes(index)
         }
         refreshStatus()
@@ -304,17 +326,44 @@ import UniformTypeIdentifiers
     private var probing = false
     /// Follow a slide change the deck made by itself. Unsaved inspector edits are never replaced.
     private func followStage() {
-        guard !probing, deck != nil, session == nil, stage.isReady, saving == nil, !hasUnsavedEdits,
+        guard !probing, deck != nil, session == nil, stage.isReady, saving == nil,
               window?.isVisible == true else { return }
         probing = true
+        // A reply made before the app showed another slide or loaded the stage is stale.
+        let epoch = stageEpoch
         let probe = "!\(DeckJS.ready) ? null : " +
             "[\(DeckJS.api).currentSlide, window.__remarpPresenter ? __remarpPresenter.cue() : null]"
         stage.deckView.evaluateJavaScript(probe) { [weak self] value, _ in
             guard let self = self else { return }
             self.probing = false
             guard let reply = value as? [Any], let index = (reply.first as? NSNumber)?.intValue,
-                  let deck = self.deck, deck.slides.indices.contains(index), index != self.position,
-                  !self.hasUnsavedEdits, !self.notesPane.box.isEditing else { return }
+                  let deck = self.deck, deck.slides.indices.contains(index), epoch == self.stageEpoch else { return }
+            if index == self.position {
+                if !self.stageConfirmed { self.confirmStage() }
+                return
+            }
+            // Until the stage has shown the slide the app chose, a different slide is the page
+            // starting up (its own first slide, its #n address) or not moving at all: ask again
+            // rather than move the window, so the inspector never jumps to a slide nobody chose.
+            if !self.stageConfirmed {
+                // Asked again for 2 s; after that the page is left alone (no endless key presses
+                // into a deck that numbers its slides differently) and the status bar says so.
+                // A page that stays put for longer and then moves (the user scrolled or clicked in
+                // it) is followed: that move was made on the stage, in view.
+                let settledOn = self.stuckOn
+                if Date().timeIntervalSince(self.unconfirmedSince) <= 2 {
+                    self.stage.show(slide: self.position)
+                    return
+                }
+                // Said once per stuck state, so a pick's own message is not replaced by it.
+                if settledOn == nil {
+                    self.stuckOn = index
+                    self.picker.stageElsewhere()
+                    return
+                }
+                if settledOn == index { return }
+            }
+            guard !self.hasUnsavedEdits, !self.notesPane.box.isEditing else { return }
             self.follow(slide: index)
             let cue = reply.count > 1 ? reply[1] as? [String: Any] : nil
             self.notesPane.notes.follow((cue?["step"] as? NSNumber)?.intValue, last: (cue?["more"] as? Bool) == false)
@@ -334,12 +383,42 @@ import UniformTypeIdentifiers
         notesPane.notes.follow((cue?["step"] as? NSNumber)?.intValue, last: (cue?["more"] as? Bool) == false)
     }
 
+    /// Bumped whenever the app shows a slide, so a stage report asked for before is dropped.
+    private var stageEpoch = 0
+    /// The stage has reported the slide the app last showed. Until then the stage's own slide is
+    /// not followed and the picker writes nothing to it.
+    private(set) var stageConfirmed = false
+    private var unconfirmedSince = Date.distantPast
+    /// The slide an unconfirmed stage stayed on after the app stopped asking.
+    private var stuckOn: Int?
+    /// Ask the stage right after it is ready, and every 100 ms for a second (an adapter moves a
+    /// page with key presses after a short delay), instead of waiting for the next poll.
+    private func probeConfirm(_ index: Int, tries: Int = 10) {
+        let epoch = stageEpoch
+        stage.deckView.evaluateJavaScript("!\(DeckJS.ready) ? null : \(DeckJS.api).currentSlide") { [weak self] value, _ in
+            guard let self = self, epoch == self.stageEpoch, !self.stageConfirmed else { return }
+            if (value as? NSNumber)?.intValue == index { return self.confirmStage() }
+            guard tries > 1 else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.probeConfirm(index, tries: tries - 1) }
+        }
+    }
+    private func confirmStage() {
+        stageConfirmed = true
+        picker.stageArrived()
+        // Text typed while the stage was still on its way shows now.
+        Task { await picker.showAll() }
+    }
+
     /// The deck moved to `index` on its own: update everything but the stage.
     private func follow(slide index: Int) {
         guard let deck = deck else { return }
         position = index
+        stageEpoch += 1
+        stageConfirmed = true
         sidebar.select(index)
+        picker.invalidate()
         inspector.load(EditBuffer(deck: deck, index: index), editable: deck.editable)
+        picker.update()
         notesPane.box.cancel()
         showNotes(index)
         refreshStatus()
@@ -409,7 +488,13 @@ import UniformTypeIdentifiers
 
     func revertEdits() {
         guard let deck = deck else { return }
+        let kept = inspector.selectedRow
         inspector.load(EditBuffer(deck: deck, index: position), editable: deck.editable)
+        // The new buffer saves a typed break in the span the stage shows, as before the revert.
+        picker.syncBreaks()
+        inspector.select(row: kept, focus: false)
+        // The slide shows the file's text again.
+        Task { await picker.showAll(); await picker.markSelected() }
         refreshStatus()
     }
 
@@ -822,6 +907,7 @@ import UniformTypeIdentifiers
                 let session = PresentationController(entry: deck.entry, address: address, slides: NoteOverrides.slides(of: deck)) { [weak self] in
                     guard let self = self else { return }
                     self.session = nil
+                    self.picker.update()
                     self.showWindow(nil)
                     self.notesPane.resize()
                 }
@@ -829,6 +915,7 @@ import UniformTypeIdentifiers
                 session.startSlide = deck.slides.indices.contains(slide) ? slide : 0
                 session.onEditNote = { [weak self] index, text in self?.editNote(index, text ?? "") }
                 self.session = session
+                picker.update()
                 window?.orderOut(nil)
                 session.start()
             } catch {

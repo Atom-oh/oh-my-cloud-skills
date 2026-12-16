@@ -27,6 +27,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- remarp-mac: pick text on the slide while the inspector is open. A click selects that text's editor
+  (scrolled into view, focused and marked), and the stage outlines it; on a Markdown deck the text
+  is selected in the source. Repeated phrases and nested formatting map to their own row by aligning
+  WebKit's text nodes with the core's rows. HTML decks get one multi-line editor per text node
+  (wrapping, growing to a readable height and scrolling; Return, IME, paste, undo and ⌘S), and
+  typing shows on the slide at once, in that node only, before anything is saved. Picking runs in a
+  separate WebKit content world, and the outline is drawn natively, so neither reaches the page.
+  While the inspector is open the stage takes every click; the deck's own controls respond again
+  when it is closed. A line break typed into an HTML text shows as a line break on the stage and
+  after saving: when the element collapses breaks and the edit adds one, only the edited text is
+  wrapped in
+  `<span data-remarp-breaks style="all:unset;white-space:pre-line;text-wrap-mode:inherit">`, which
+  the deck's own `span` rules (except `!important` ones) do not restyle. Source soft wraps stay
+  soft unless a break is added to that text. A Markdown deck previews a change within one run of
+  text before saving; structural changes show after saving. A stage update is refused, never
+  redirected, unless the edited node is known to be on the slide being edited. The window does not
+  follow the stage's own slide until the stage has shown the slide the user chose; after 2 s it
+  follows only a later move made on the page. A save's reload or a page that does not move no longer
+  moves the editor back to the first slide. A slide over 20,000 text nodes cannot be picked.
+  `check.sh` stops at the first harness that crashes, and the update-test job uploads the check
+  evidence.
+
 - remarp-mac: HTML pages made by other tools (by hand or by Claude, with no `remarp.md` and no
   Remarp markup) open as they are and can be edited in place. The core lists the page's static
   text nodes and aligns them with what WebKit shows; text the page's scripts make or change, SVG,

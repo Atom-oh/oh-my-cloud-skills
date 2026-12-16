@@ -13,8 +13,11 @@ import AppKit
     let settingsButton = NSButton(title: "설정…", target: nil, action: nil)
     /// A page deck: write the saved page back to the HTML file it came from.
     let writeButton = NSButton(title: "원본 HTML에 쓰기…", target: nil, action: nil)
-    /// A page deck: one field per text node of the slide, in document order.
-    private(set) var textFields: [NSTextField] = []
+    /// A page deck: one editor per text node of the slide, in document order.
+    private(set) var rows: [NodeEditor] = []
+    var textViews: [NSTextView] { rows.map(\.text) }
+    /// The node whose editor is marked (picked on the stage or focused here).
+    private(set) var selectedRow: Int?
     private let textList = NSStackView()
     private var sourceBox = NSScrollView(), textsBox = NSScrollView()
     /// Width and height rules of the rows that are hidden for one kind of deck. A hidden row is
@@ -47,6 +50,12 @@ import AppKit
     var onAnimate: ((_ provider: String) -> Void)?
     var onSettings: (() -> Void)?
     var onWriteOrigin: (() -> Void)?
+    /// A node's text changed (typing, paste, undo, IME composition): row and its text now.
+    var onNodeText: ((Int, String) -> Void)?
+    /// The Markdown source changed (typing, paste, undo, IME composition).
+    var onSourceText: ((String) -> Void)?
+    /// A node's editor became the selected one from the inspector side.
+    var onSelectRow: ((Int?) -> Void)?
 
     override func loadView() {
         let pane = NSView()
@@ -149,10 +158,18 @@ import AppKit
         return scroll
     }
 
-    /// One field per text node. Only the text changes; the markup around it stays as written.
+    /// One editor per text node. Only the text changes; the markup around it stays as written.
     private func clearTexts() {
         textList.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        textFields = []
+        rows = []
+        selectedRow = nil
+    }
+
+    /// Why a read-only row cannot be edited, for its label and the stage's status message. The
+    /// core names a reason for pages it did not build; a built page's read-only rows hold a
+    /// character reference the app cannot write back unchanged.
+    static func readOnlyReason(_ node: PageText) -> String {
+        node.reason.isEmpty ? "문자 참조가 있어 앱에서 고칠 수 없습니다" : node.reason
     }
 
     private func fillTexts(_ buffer: EditBuffer) {
@@ -161,27 +178,48 @@ import AppKit
             textList.addArrangedSubview(NSTextField(wrappingLabelWithString: "이 슬라이드에는 편집할 텍스트가 없습니다."))
         }
         for (index, node) in buffer.textNodes.enumerated() {
-            let why = node.reason.isEmpty ? "문자 참조가 있어 앱에서 고칠 수 없습니다" : node.reason
-            let label = NSTextField(wrappingLabelWithString: node.editable ? node.label : node.label + " · " + why)
-            label.font = .monospacedSystemFont(ofSize: 10, weight: .regular)
-            label.textColor = .tertiaryLabelColor
-            let field = NSTextField(string: buffer.texts[index])
-            field.usesSingleLineMode = false
-            field.cell?.wraps = true
-            field.cell?.isScrollable = false
-            field.lineBreakMode = .byWordWrapping
-            field.maximumNumberOfLines = 0
-            field.font = .systemFont(ofSize: 13)
-            field.delegate = self
-            field.tag = index
-            field.setAccessibilityLabel("텍스트 \(index + 1), \(node.label)")
-            textList.addArrangedSubview(label)
-            textList.addArrangedSubview(field)
-            textList.setCustomSpacing(10, after: field)
-            field.widthAnchor.constraint(equalTo: textList.widthAnchor, constant: -16).isActive = true
-            label.widthAnchor.constraint(equalTo: textList.widthAnchor, constant: -16).isActive = true
-            textFields.append(field)
+            let why = Self.readOnlyReason(node)
+            let row = NodeEditor(index: index, label: node.editable ? node.label : node.label + " · " + why, text: buffer.texts[index])
+            row.text.delegate = self
+            textList.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: textList.widthAnchor, constant: -16).isActive = true
+            rows.append(row)
         }
+        view.needsLayout = true
+        // Sized once the list has its width.
+        DispatchQueue.main.async { [weak self] in
+            self?.view.layoutSubtreeIfNeeded()
+            self?.rows.forEach { $0.fit() }
+        }
+    }
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        rows.forEach { $0.fit() }
+    }
+
+    /// Mark node `index` as the one being edited, scroll its editor into view and, with `focus`,
+    /// put the cursor in it. nil clears the mark.
+    func select(row index: Int?, focus: Bool) {
+        selectedRow = index.flatMap { rows.indices.contains($0) ? $0 : nil }
+        for row in rows { row.selected = row.index == selectedRow }
+        guard let index = selectedRow else { return }
+        let row = rows[index]
+        view.layoutSubtreeIfNeeded()
+        row.scrollToVisible(row.bounds.insetBy(dx: 0, dy: -8))
+        if focus, let window = view.window {
+            window.makeFirstResponder(row.text)
+            if !row.text.isEditable { row.text.setSelectedRange(NSRange(location: 0, length: 0)) }
+        }
+    }
+
+    /// Select a range of the Markdown source (the text picked on the stage) and show it.
+    func selectSource(_ range: NSRange?, focus: Bool) {
+        if focus { view.window?.makeFirstResponder(source) }
+        guard let range = range, NSMaxRange(range) <= (source.string as NSString).length else { return }
+        source.setSelectedRange(range)
+        source.scrollRangeToVisible(range)
+        source.showFindIndicator(for: range)
     }
 
     private func separator() -> NSBox {
@@ -229,7 +267,7 @@ import AppKit
         notes.string = buffer.notes
         let page = buffer.isPage
         show(page: page)
-        sourceCaption.stringValue = page ? "슬라이드 텍스트 (⌥↩ 줄바꿈)" : "슬라이드 원본"
+        sourceCaption.stringValue = page ? "슬라이드 텍스트 (미리보기에서 클릭해 선택)" : "슬라이드 원본 (미리보기에서 클릭해 선택)"
         notesCaption.stringValue = page ? "발표자 노트 (노트 창에서 고치면 이 Mac에만 저장)" : "발표자 노트"
         if page {
             fillTexts(buffer)
@@ -255,29 +293,59 @@ import AppKit
         source.isEditable = open
         // A page deck's notes live in its script; they are edited in the notes pane instead.
         notes.isEditable = open && !page
-        for (field, node) in zip(textFields, buffer?.textNodes ?? []) {
-            field.isEditable = open && node.editable
-            field.isSelectable = true
+        for (row, node) in zip(rows, buffer?.textNodes ?? []) {
+            row.text.isEditable = open && node.editable
+            row.text.isSelectable = true
         }
     }
+
+    /// Which rows save typed line breaks inside a span that shows them (see EditBuffer).
+    func setWrapsBreaks(_ rows: Set<Int>) { buffer?.wrapsBreaks = rows }
 
     /// Put an applied suggestion into the buffer and its view.
     func apply(_ text: String, toNotes: Bool) {
         if toNotes { notes.string = text } else { source.string = text }
         sync()
+        if !toNotes { onSourceText?(source.string) }
     }
 
     private func sync() {
         buffer?.body = source.string
         buffer?.notes = notes.string
         buffer?.size = sizeField.stringValue
-        if let count = buffer?.texts.count, count == textFields.count {
-            buffer?.texts = textFields.map(\.stringValue)
+        if let count = buffer?.texts.count, count == rows.count {
+            buffer?.texts = rows.map(\.text.string)
         }
         onChange?()
     }
 
-    func textDidChange(_ notification: Notification) { sync() }
+    func textDidChange(_ notification: Notification) {
+        sync()
+        if let view = notification.object as? NSTextView, let row = rows.first(where: { $0.text === view }) {
+            row.fit()
+            onNodeText?(row.index, view.string)
+        } else if notification.object as? NSTextView === source {
+            onSourceText?(source.string)
+        }
+    }
+
+    /// Clicking or moving into a node's editor selects that node.
+    func textViewDidChangeSelection(_ notification: Notification) {
+        guard let view = notification.object as? NSTextView, view.window?.firstResponder === view,
+              let row = rows.first(where: { $0.text === view }), row.index != selectedRow else { return }
+        select(row: row.index, focus: false)
+        onSelectRow?(row.index)
+    }
+
+    /// Tab and ⇧Tab move between a page deck's editors; Return stays a line break.
+    func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        guard rows.contains(where: { $0.text === textView }) else { return false }
+        switch selector {
+        case #selector(NSResponder.insertTab(_:)): textView.window?.selectNextKeyView(nil); return true
+        case #selector(NSResponder.insertBacktab(_:)): textView.window?.selectPreviousKeyView(nil); return true
+        default: return false
+        }
+    }
     func controlTextDidChange(_ notification: Notification) { sync() }
 
     @objc private func scopeChanged() {
@@ -296,6 +364,101 @@ import AppKit
     }
     @objc private func settings() { onSettings?() }
     @objc private func writeOrigin() { onWriteOrigin?() }
+}
+
+/// The editor of one text node: its element label above a wrapping, scrolling text view that
+/// grows with its text up to a readable height. Return inserts a line break; IME, paste, undo
+/// and ⌘S work as in any text view. The selected node is outlined in the accent colour.
+@MainActor final class NodeEditor: NSView {
+    let index: Int
+    let label: NSTextField
+    let text = NSTextView()
+    let scroll = NSScrollView()
+    private let labelText: String
+    private var height: NSLayoutConstraint!
+    static let minHeight: CGFloat = 44, maxHeight: CGFloat = 260
+
+    var selected = false {
+        didSet {
+            guard selected != oldValue else { return }
+            updateMark()
+        }
+    }
+
+    init(index: Int, label: String, text value: String) {
+        self.index = index
+        labelText = label
+        self.label = NSTextField(wrappingLabelWithString: label)
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 6
+        self.label.font = .monospacedSystemFont(ofSize: 10, weight: .regular)
+        // labelColor keeps the row name readable (4.5:1 or better) in light and dark mode.
+        self.label.textColor = .labelColor
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.borderType = .bezelBorder
+        text.isRichText = false
+        text.importsGraphics = false
+        text.allowsUndo = true
+        text.isAutomaticQuoteSubstitutionEnabled = false
+        text.isAutomaticDashSubstitutionEnabled = false
+        text.isAutomaticTextReplacementEnabled = false
+        text.isAutomaticSpellingCorrectionEnabled = false
+        text.font = .systemFont(ofSize: 13)
+        text.textContainerInset = NSSize(width: 4, height: 5)
+        text.isVerticallyResizable = true
+        text.isHorizontallyResizable = false
+        text.autoresizingMask = [.width]
+        text.textContainer?.widthTracksTextView = true
+        text.string = value
+        text.setAccessibilityLabel("텍스트 \(index + 1), \(label)")
+        scroll.documentView = text
+        for view in [self.label, scroll] as [NSView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+        }
+        height = scroll.heightAnchor.constraint(equalToConstant: Self.minHeight)
+        NSLayoutConstraint.activate([
+            self.label.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            self.label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+            self.label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            scroll.topAnchor.constraint(equalTo: self.label.bottomAnchor, constant: 3),
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+            scroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            scroll.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+            height,
+        ])
+        updateMark()
+    }
+    required init?(coder: NSCoder) { fatalError("NodeEditor is built in code") }
+
+    /// Grow the editor to its text, between about two lines and a readable maximum; beyond it the
+    /// text scrolls inside the editor.
+    func fit() {
+        let width = scroll.contentSize.width
+        guard width > 20, let manager = text.layoutManager, let container = text.textContainer else { return }
+        if abs(text.frame.width - width) > 0.5 { text.setFrameSize(NSSize(width: width, height: text.frame.height)) }
+        manager.ensureLayout(for: container)
+        let used = manager.usedRect(for: container).height + text.textContainerInset.height * 2 + 4
+        let wanted = min(Self.maxHeight, max(Self.minHeight, ceil(used)))
+        if abs(height.constant - wanted) > 0.5 { height.constant = wanted }
+    }
+
+    private func updateMark() {
+        layer?.borderWidth = selected ? 2 : 0
+        layer?.borderColor = NSColor.controlAccentColor.cgColor
+        layer?.backgroundColor = selected ? NSColor.controlAccentColor.withAlphaComponent(0.08).cgColor : nil
+        label.stringValue = selected ? "● 선택됨 · " + labelText : labelText
+        // The state is in the text and the border; the label stays labelColor for contrast.
+        label.textColor = .labelColor
+        text.setAccessibilityLabel((selected ? "선택됨, " : "") + "텍스트 \(index + 1), \(labelText)")
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateMark()
+    }
 }
 
 /// A document view that lays out from the top, so a short text list starts at the top.

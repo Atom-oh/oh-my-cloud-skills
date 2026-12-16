@@ -357,9 +357,13 @@ pub fn analyze(text: &str) -> Result<Vec<PageSlide>, String> {
                         let excluded = name == "template"
                             || cls.iter().any(|c| c == "notes" || c.starts_with("notes-"))
                             || stack.last().map_or(false, |s| s.2);
-                        let label = match cls.first() {
-                            Some(c) => format!("{name}.{c}"),
-                            None => name.clone(),
+                        // The app's line-break span keeps its element's label, so a row keeps
+                        // its name after a saved line break.
+                        let label = match (is_breaks_marker(tag), stack.last(), cls.first()) {
+                            (true, Some(s), _) => s.1.clone(),
+                            (true, None, _) => "div".to_string(),
+                            (_, _, Some(c)) => format!("{name}.{c}"),
+                            _ => name.clone(),
                         };
                         stack.push((name.clone(), label, excluded));
                     }
@@ -434,13 +438,49 @@ pub(crate) fn eol(page: &str, start: usize, end: usize) -> &'static str {
     }
 }
 
+/// The element the app wraps around an edited text whose line breaks must show: only that text,
+/// so the page's other text, indentation and styles keep their own white-space rules. `all:unset`
+/// keeps the deck's own `span` rules (`.agenda-label span`, ...) from restyling the text: it
+/// inherits its element's font and colour as before. `text-wrap-mode:inherit` keeps a `nowrap`
+/// element from wrapping; an engine without it falls back to plain `pre-line`.
+pub(crate) const BREAKS_OPEN: &str = r#"<span data-remarp-breaks style="all:unset;white-space:pre-line;text-wrap-mode:inherit">"#;
+pub(crate) const BREAKS_CLOSE: &str = "</span>";
+
+/// Whether an open tag is the app's line-break span (`BREAKS_OPEN`, however its style was written).
+pub(crate) fn is_breaks_marker(tag: &str) -> bool {
+    tag.strip_prefix("<span data-remarp-breaks")
+        .and_then(|rest| rest.chars().next())
+        .map_or(false, |c| c.is_ascii_whitespace() || c == '=' || c == '>' || c == '/')
+}
+
+/// The bytes that replace node `start..end` with `new` (decoded text). With `breaks` (the app saw
+/// that the node's element collapses line breaks) and a line break in `new`, the text goes into a
+/// `BREAKS_OPEN` span, unless the node already sits in one, so the breaks show as typed.
+pub(crate) fn replacement(page: &str, start: usize, end: usize, new: &str, breaks: bool) -> String {
+    // The node's range excludes its surrounding whitespace, so whitespace may sit between it and
+    // the span's tags (a hand-indented file); the stage treats that as inside the span too.
+    let ws = |c: char| c.is_ascii_whitespace();
+    let before = page[..start].trim_end_matches(ws);
+    // The open tag right before the text, however its style was written (another version, by hand).
+    let open = before.ends_with('>').then(|| before.rfind('<')).flatten().map(|at| &before[at..]);
+    let wrapped = open.map_or(false, is_breaks_marker) && page[end..].trim_start_matches(ws).starts_with(BREAKS_CLOSE);
+    // Only a break the edit added asks for the span: a file that wraps its source text across
+    // lines inside a collapsing element (soft wraps) keeps them soft when another word changes.
+    let added = new.matches('\n').count() > page[start..end].matches('\n').count();
+    if breaks && added && !wrapped {
+        format!("{BREAKS_OPEN}{}{BREAKS_CLOSE}", encode(new))
+    } else {
+        encode(new)
+    }
+}
+
 /// Replace the text nodes of slide `index` named in `edits` (`{"node", "text", "was"}`). Each
 /// edit must still match the node's current text (`was`), so an edit made against another
 /// version of the page is refused rather than applied to the wrong text.
 pub fn apply(page: &str, index: usize, edits: &[Value]) -> Result<String, String> {
     let slides = analyze(page)?;
     let slide = slides.get(index).ok_or("슬라이드를 찾을 수 없습니다.")?;
-    let mut changes: HashMap<usize, String> = HashMap::new();
+    let mut changes: HashMap<usize, (String, bool)> = HashMap::new();
     for edit in edits {
         let node = edit["node"].as_u64().ok_or("바꿀 텍스트를 확인하세요.")? as usize;
         // The node's range excludes its surrounding whitespace, which stays as written; so does
@@ -461,15 +501,15 @@ pub fn apply(page: &str, index: usize, edits: &[Value]) -> Result<String, String
         let new = new.replace("\r\n", "\n").replace('\r', "\n");
         let new = if eol(page, target.start, target.end) == "\r\n" { new.replace('\n', "\r\n") } else { new };
         if &new != current {
-            changes.insert(node, new);
+            changes.insert(node, (new, edit["breaks"].as_bool() == Some(true)));
         }
     }
     let mut out = String::with_capacity(page.len());
     let mut at = 0;
     for (k, node) in slide.nodes.iter().enumerate() {
-        if let Some(new) = changes.get(&k) {
+        if let Some((new, breaks)) = changes.get(&k) {
             out.push_str(&page[at..node.start]);
-            out.push_str(&encode(new));
+            out.push_str(&replacement(page, node.start, node.end, new, *breaks));
             at = node.end;
         }
     }
@@ -485,6 +525,51 @@ pub fn apply(page: &str, index: usize, edits: &[Value]) -> Result<String, String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn page(body: &str) -> String {
+        format!("<body><div class=\"slide\" data-remarp-id=\"s0\">\n  {body}\n</div></body>")
+    }
+    fn edit(page: &str, node: usize, was: &str, text: &str, breaks: bool) -> Result<String, String> {
+        apply(page, 0, &[serde_json::json!({"node": node, "text": text, "was": was, "breaks": breaks})])
+    }
+
+    #[test]
+    fn typed_line_breaks_wrap_only_the_edited_text() {
+        let p = page("<p>  Hello <em>deep</em> tail</p>");
+        let out = edit(&p, 1, "deep", "one\ntwo <b>", true).unwrap();
+        assert_eq!(out, page(&format!("<p>  Hello <em>{BREAKS_OPEN}one\ntwo &lt;b&gt;{BREAKS_CLOSE}</em> tail</p>")));
+        // Edited again (more breaks, or none): the span is not doubled, and stays harmlessly.
+        let again = edit(&out, 1, "one\ntwo <b>", "one\ntwo\nthree", true).unwrap();
+        assert_eq!(again.matches(BREAKS_OPEN).count(), 1);
+        let flat = edit(&again, 1, "one\ntwo\nthree", "one two three", true).unwrap();
+        assert_eq!(flat, page(&format!("<p>  Hello <em>{BREAKS_OPEN}one two three{BREAKS_CLOSE}</em> tail</p>")));
+        // Without the app's flag (an element that keeps breaks, such as <pre>) nothing is wrapped.
+        let pre = page("<pre>a</pre>");
+        assert_eq!(edit(&pre, 0, "a", "a\nb", false).unwrap(), page("<pre>a\nb</pre>"));
+        // No break typed: no span, whatever the flag.
+        assert_eq!(edit(&p, 0, "Hello", "Hi", true).unwrap(), page("<p>  Hi <em>deep</em> tail</p>"));
+        // The row keeps its element's label after the span is written.
+        assert_eq!(analyze(&out).unwrap()[0].nodes[1].label, "em");
+        // A hand-indented span is recognised: whitespace between it and the text, no second span.
+        let indented = page(&format!("<p><em>{BREAKS_OPEN}\n  one\ntwo\n{BREAKS_CLOSE}</em></p>"));
+        let kept = edit(&indented, 0, "one\ntwo", "one\ntwo\nthree", true).unwrap();
+        assert_eq!(kept.matches(BREAKS_OPEN).count(), 1);
+        // A span written by another version (another style) is recognised too: no nested span.
+        let other = page("<p><em><span data-remarp-breaks style=\"white-space:pre-line\">a\nb</span></em></p>");
+        let kept = edit(&other, 0, "a\nb", "a\nb\nc", true).unwrap();
+        assert_eq!(kept.matches("data-remarp-breaks").count(), 1);
+        assert!(!is_breaks_marker("<span data-remarp-breaks-x>") && is_breaks_marker("<span data-remarp-breaks>"));
+        // Text directly in the slide keeps the slide's fallback label after the span is written.
+        let bare = page("loose");
+        let wrapped = edit(&bare, 0, "loose", "lo\nose", true).unwrap();
+        assert_eq!(analyze(&wrapped).unwrap()[0].nodes[0].label, "div");
+        // Source text soft-wrapped across lines: another word changing adds no span (the wrap
+        // stays soft); a break the user adds does.
+        let soft = page("<p>Hello\n  world</p>");
+        assert_eq!(edit(&soft, 0, "Hello\n  world", "Hi\n  world", true).unwrap(), page("<p>Hi\n  world</p>"));
+        let added = edit(&soft, 0, "Hello\n  world", "Hello\n  world\nagain", true).unwrap();
+        assert_eq!(added, page(&format!("<p>{BREAKS_OPEN}Hello\n  world\nagain{BREAKS_CLOSE}</p>")));
+    }
 
     #[test]
     fn decodes_known_and_refuses_unknown_references() {

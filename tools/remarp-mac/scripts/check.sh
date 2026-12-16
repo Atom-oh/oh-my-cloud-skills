@@ -1,7 +1,8 @@
 #!/bin/bash
 # Local checks that need the core library, a compiled deck or WebKit. Not part of the
 # release gate (scripts/build.sh runs the AppKit-only checks). Each check prints PASS,
-# FAIL or SKIP <reason>; the script exits 1 if any check failed.
+# FAIL or SKIP <reason>; the script exits 1 if any check failed. A Swift harness (swift_check)
+# that ends on a signal stops the script at once with FAIL, so a crash is never repeated.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 arch="$(uname -m)"
@@ -29,11 +30,24 @@ swift_check() { # name output sources... -- args...
     if ! xcrun swiftc -swift-version 5 -target "${arch}-apple-macosx13.0" -framework AppKit -framework WebKit \
             -framework AuthenticationServices -framework Security "${core[@]}" "${sources[@]}" -o "$out" >"$work/$name.build.log" 2>&1; then
         result "$name" FAIL "compile (see $work/$name.build.log)"
+        grep -E "error|warning: unre" "$work/$name.build.log" | head -20
         return
     fi
     # Exit 3 means the check decided not to run here; its last line says why.
     local rc=0
     "$out" "${args[@]}" >"$work/$name.log" 2>&1 || rc=$?
+    if [[ "$rc" -gt 128 ]]; then
+        # Killed by a signal (a crash): report it and run no further app checks, so one crash
+        # does not repeat across the remaining windows and crash reports.
+        result "$name" FAIL "terminated by signal $((rc - 128))"
+        cat "$work/$name.log"
+        echo "stopping: $name crashed; no further checks run (logs: $work)"
+        # The fixture server of the remote checks, if it is running, goes with this run.
+        [[ -n "${server:-}" ]] && { kill "$server" 2>/dev/null; wait "$server" 2>/dev/null; }
+        exit 1
+    fi
+    # Diagnostic lines a check prints for the CI log (where rendered text was found, ...).
+    grep -hE '^     (rendered box|slide switch)' "$work/$name.log" 2>/dev/null || true
     case "$rc" in
         0) result "$name" PASS ;;
         3) result "$name" SKIP "$(tail -1 "$work/$name.log")" ;;
@@ -115,6 +129,12 @@ cp tests/swift/PenCheck/Info.plist "$work/PenCheck.app/Contents/Info.plist"
 rm -rf "$general" && cp -R tests/fixtures/general "$general"
 REMARP_LIBRARY="$work/pen-library" swift_check PenCheck PenCheck.app/Contents/MacOS/pen-check "${app_sources[@]}" \
     tests/swift/PenCheck/main.swift -- "$general" ${REMARP_EVIDENCE:+"$REMARP_EVIDENCE"}
+# Picking text on the stage, multi-line editors and the live preview on synthetic decks, from a
+# test bundle so its mouse events and screenshots are of its own window only.
+mkdir -p "$work/EditSelectCheck.app/Contents/MacOS" "$work/edit-select"
+cp tests/swift/EditSelectCheck/Info.plist "$work/EditSelectCheck.app/Contents/Info.plist"
+REMARP_LIBRARY="$work/edit-select-library" swift_check EditSelectCheck EditSelectCheck.app/Contents/MacOS/edit-select-check \
+    "${app_sources[@]}" tests/swift/EditSelectCheck/main.swift -- "$work/edit-select" ${REMARP_EVIDENCE:+"$REMARP_EVIDENCE/edit-select"}
 
 if [[ "${1:-}" == --update-guards ]]; then
     echo "logs: $work"
