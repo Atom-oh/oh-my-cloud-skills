@@ -1,7 +1,8 @@
 #!/bin/bash
 # Local checks that need the core library, a compiled deck or WebKit. Not part of the
 # release gate (scripts/build.sh runs the AppKit-only checks). Each check prints PASS,
-# FAIL or SKIP <reason>; the script exits 1 if any check failed.
+# FAIL or SKIP <reason>; the script exits 1 if any check failed. A Swift harness (swift_check)
+# that ends on a signal stops the script at once with FAIL, so a crash is never repeated.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 arch="$(uname -m)"
@@ -29,6 +30,7 @@ swift_check() { # name output sources... -- args...
     if ! xcrun swiftc -swift-version 5 -target "${arch}-apple-macosx13.0" -framework AppKit -framework WebKit \
             -framework AuthenticationServices -framework Security "${core[@]}" "${sources[@]}" -o "$out" >"$work/$name.build.log" 2>&1; then
         result "$name" FAIL "compile (see $work/$name.build.log)"
+        grep -E "error|warning: unre" "$work/$name.build.log" | head -20
         return
     fi
     # Exit 3 means the check decided not to run here; its last line says why.

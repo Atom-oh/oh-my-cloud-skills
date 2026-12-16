@@ -435,8 +435,11 @@ pub(crate) fn eol(page: &str, start: usize, end: usize) -> &'static str {
 }
 
 /// The element the app wraps around an edited text whose line breaks must show: only that text,
-/// so the page's other text, indentation and styles keep their own white-space rules.
-pub(crate) const BREAKS_OPEN: &str = r#"<span data-remarp-breaks style="white-space:pre-line">"#;
+/// so the page's other text, indentation and styles keep their own white-space rules. `all:unset`
+/// keeps the deck's own `span` rules (`.agenda-label span`, ...) from restyling the text: it
+/// inherits its element's font and colour as before. `text-wrap-mode:inherit` keeps a `nowrap`
+/// element from wrapping; an engine without it falls back to plain `pre-line`.
+pub(crate) const BREAKS_OPEN: &str = r#"<span data-remarp-breaks style="all:unset;white-space:pre-line;text-wrap-mode:inherit">"#;
 pub(crate) const BREAKS_CLOSE: &str = "</span>";
 
 /// The bytes that replace node `start..end` with `new` (decoded text). With `breaks` (the app saw

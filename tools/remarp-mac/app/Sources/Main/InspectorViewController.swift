@@ -165,13 +165,20 @@ import AppKit
         selectedRow = nil
     }
 
+    /// Why a read-only row cannot be edited, for its label and the stage's status message. The
+    /// core names a reason for pages it did not build; a built page's read-only rows hold a
+    /// character reference the app cannot write back unchanged.
+    static func readOnlyReason(_ node: PageText) -> String {
+        node.reason.isEmpty ? "문자 참조가 있어 앱에서 고칠 수 없습니다" : node.reason
+    }
+
     private func fillTexts(_ buffer: EditBuffer) {
         clearTexts()
         if buffer.textNodes.isEmpty {
             textList.addArrangedSubview(NSTextField(wrappingLabelWithString: "이 슬라이드에는 편집할 텍스트가 없습니다."))
         }
         for (index, node) in buffer.textNodes.enumerated() {
-            let why = node.reason.isEmpty ? "문자 참조가 있어 앱에서 고칠 수 없습니다" : node.reason
+            let why = Self.readOnlyReason(node)
             let row = NodeEditor(index: index, label: node.editable ? node.label : node.label + " · " + why, text: buffer.texts[index])
             row.text.delegate = self
             textList.addArrangedSubview(row)

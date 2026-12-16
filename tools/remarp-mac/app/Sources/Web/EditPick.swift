@@ -3,8 +3,9 @@ import WebKit
 
 /// Picking and live-updating a slide's text on the main window's stage while the inspector is
 /// open. The script runs in its own content world: the deck's scripts cannot see or call it, and
-/// it adds nothing to the page's DOM but the text the user types, which goes into the exact text
-/// node it stands for (`Text.data`, never markup). The selection mark is drawn natively over the
+/// it changes only the exact text node a row stands for (`Text.data`, never markup), plus, for a
+/// typed line break in an element that collapses breaks, the same `data-remarp-breaks` span the
+/// core will write around that text. The selection mark is drawn natively over the
 /// web view, so nothing of it is in the page, a save, a presentation or a publish.
 enum EditPick {
     static let world = WKContentWorld.world(name: "remarp-edit")
@@ -52,7 +53,7 @@ enum EditPick {
       function wrap(i, lead, text, trail) {
         var n = cache[i], span = document.createElement('span');
         span.setAttribute('data-remarp-breaks', '');
-        span.setAttribute('style', 'white-space:pre-line');
+        span.setAttribute('style', 'all:unset;white-space:pre-line;text-wrap-mode:inherit');
         var before = lead ? document.createTextNode(lead) : null, after = trail ? document.createTextNode(trail) : null;
         n.parentNode.insertBefore(span, n);
         if (before) span.parentNode.insertBefore(before, span);

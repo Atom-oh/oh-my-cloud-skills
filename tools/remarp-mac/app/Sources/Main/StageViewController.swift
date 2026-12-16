@@ -121,15 +121,27 @@ final class PickOverlay: NSView {
     }
     override func draw(_ dirtyRect: NSRect) {
         guard let mark = mark, !mark.isEmpty else { return }
-        let color: NSColor = markIsMuted ? .secondaryLabelColor : .controlAccentColor
         for line in mark {
             let box = NSBezierPath(roundedRect: line.insetBy(dx: -4, dy: -2), xRadius: 4, yRadius: 4)
-            color.withAlphaComponent(0.12).setFill()
-            box.fill()
-            color.setStroke()
-            box.lineWidth = 2
-            if markIsMuted { box.setLineDash([5, 3], count: 2, phase: 0) }
-            box.stroke()
+            if markIsMuted {
+                // Fixed two-tone dashes (dark over a light halo), visible on light and dark slides
+                // whatever the app's appearance.
+                NSColor(white: 0.5, alpha: 0.12).setFill()
+                box.fill()
+                NSColor(white: 1, alpha: 0.9).setStroke()
+                box.lineWidth = 4
+                box.stroke()
+                NSColor(white: 0.1, alpha: 1).setStroke()
+                box.lineWidth = 2
+                box.setLineDash([5, 3], count: 2, phase: 0)
+                box.stroke()
+            } else {
+                NSColor.controlAccentColor.withAlphaComponent(0.12).setFill()
+                box.fill()
+                NSColor.controlAccentColor.setStroke()
+                box.lineWidth = 2
+                box.stroke()
+            }
         }
     }
 }

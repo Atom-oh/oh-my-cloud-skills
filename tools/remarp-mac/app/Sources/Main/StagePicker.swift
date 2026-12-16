@@ -158,8 +158,7 @@ import WebKit
             let editable = node?.editable == true
             overlay.markIsMuted = !editable
             main.inspector.select(row: at.row, focus: true)
-            let why = node?.reason ?? ""
-            report(editable ? nil : why.isEmpty ? "이 텍스트는 읽기 전용입니다." : "이 텍스트는 읽기 전용입니다: \(why)",
+            report(editable || node == nil ? nil : "이 텍스트는 읽기 전용입니다: \(InspectorViewController.readOnlyReason(node!))",
                    keep: true)
         } else {
             // Markdown: the same text, counted in the order the slide shows it, in the source.
@@ -173,6 +172,8 @@ import WebKit
             let range = tracked ?? counted ?? first
             main.inspector.selectSource(range, focus: true)
             markedNode = range == nil ? nil : d
+            // Not found in the source: the outline is the read-only one, as on a page deck.
+            overlay.markIsMuted = range == nil
             if range == nil {
                 report("원본에서 이 텍스트를 찾지 못했습니다. 서식 기호 사이에 있을 수 있습니다.", keep: true)
             } else if first != nil {

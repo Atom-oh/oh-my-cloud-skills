@@ -24,7 +24,9 @@ let pageHTML = """
   <meta name="generator" content="remarp">
   <meta name="remarp-version" content="1">
   <style>body{margin:0;font:28px -apple-system,sans-serif;background:#fff}.slide{display:none;padding:40px}.slide.active{display:block}
-  h2{color:#232f3e}.lead{color:#0a5}</style>
+  h2{color:#232f3e}.lead{color:#0a5}
+  /* A deck rule that would restyle any span the app adds inside the edited text. */
+  em span{color:#c00;font-size:12px;background:#ff0}</style>
 </head>
 <body>
 <div class="slide-deck">
@@ -188,16 +190,14 @@ MainActor.assumeIsolated {
             let flipped = content.isFlipped ? NSRect(x: frame.minX, y: content.bounds.height - frame.maxY, width: frame.width, height: frame.height) : frame
             shot.draw(in: flipped)
             let overlay = main.stage.pickOverlay
-            // The overlay's own mark, line by line, as PickOverlay.draw draws it.
-            let color: NSColor = overlay.markIsMuted ? .secondaryLabelColor : .controlAccentColor
-            for line in overlay.isHidden ? [] : overlay.mark ?? [] {
-                let r = overlay.convert(line.insetBy(dx: -4, dy: -2), to: content)
+            // The overlay itself, drawn by PickOverlay.draw, over the web view's snapshot.
+            if !overlay.isHidden, let rep = overlay.bitmapImageRepForCachingDisplay(in: overlay.bounds) {
+                overlay.cacheDisplay(in: overlay.bounds, to: rep)
+                let picture = NSImage(size: overlay.bounds.size)
+                picture.addRepresentation(rep)
+                let r = overlay.convert(overlay.bounds, to: content)
                 let box = content.isFlipped ? NSRect(x: r.minX, y: content.bounds.height - r.maxY, width: r.width, height: r.height) : r
-                let path = NSBezierPath(roundedRect: box, xRadius: 4, yRadius: 4)
-                color.withAlphaComponent(0.12).setFill(); path.fill()
-                color.setStroke(); path.lineWidth = 2
-                if overlay.markIsMuted { path.setLineDash([5, 3], count: 2, phase: 0) }
-                path.stroke()
+                picture.draw(in: box)
             }
         }
         out.unlockFocus()
@@ -237,7 +237,9 @@ MainActor.assumeIsolated {
     }
     /// The line boxes of the shown text node holding `text` (top and height of each line, in CSS
     /// pixels), and whether it sits in the app's line-break span. Read in the page's world.
-    @MainActor func lines(of text: String, in view: WKWebView? = nil) async -> (tops: [Double], wrapped: Bool)? {
+    /// `styled`: the line-break span, if any, renders with its parent's font, colour and background
+    /// (the deck's own CSS does not restyle it).
+    @MainActor func lines(of text: String, in view: WKWebView? = nil) async -> (tops: [Double], wrapped: Bool, styled: Bool)? {
         let js = """
         const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
         for (let n = w.nextNode(); n; n = w.nextNode()) {
@@ -245,13 +247,20 @@ MainActor.assumeIsolated {
           const r = document.createRange(); r.selectNodeContents(n);
           const tops = [...new Set([...r.getClientRects()].filter(b => b.width > 0).map(b => Math.round(b.top)))].sort((a, b) => a - b);
           if (!tops.length) continue;
-          return [tops, !!(n.parentElement && n.parentElement.hasAttribute('data-remarp-breaks'))];
+          const p = n.parentElement, wrapped = !!(p && p.hasAttribute('data-remarp-breaks'));
+          let styled = true;
+          if (wrapped) {
+            const a = getComputedStyle(p), b = getComputedStyle(p.parentElement);
+            styled = a.fontSize === b.fontSize && a.color === b.color && a.fontWeight === b.fontWeight
+              && a.fontStyle === b.fontStyle && a.backgroundColor === 'rgba(0, 0, 0, 0)' && a.display === 'inline';
+          }
+          return [tops, wrapped, styled];
         }
         return null;
         """
         guard let v = try? await (view ?? main.stage.deckView).callAsyncJavaScript(js, arguments: ["text": text], in: nil, contentWorld: .page) as? [Any],
-              let tops = v.first as? [NSNumber], let wrapped = v.last as? Bool else { return nil }
-        return (tops.map(\.doubleValue), wrapped)
+              v.count == 3, let tops = v[0] as? [NSNumber], let wrapped = v[1] as? Bool, let styled = v[2] as? Bool else { return nil }
+        return (tops.map(\.doubleValue), wrapped, styled)
     }
     /// The stage as WebKit renders it (no outline: that is a native view), as RGBA bytes.
     @MainActor func stagePixels() async -> [UInt8]? {
@@ -352,6 +361,7 @@ MainActor.assumeIsolated {
             let count = expected.components(separatedBy: "\n").count
             check(box?.wrapped == breaks && (box?.tops.count ?? 0) >= count,
                   "\(what): \(count) line(s) on the stage (\(box?.tops.count ?? 0) line boxes, span \(box?.wrapped ?? false))")
+            if breaks { check(box?.styled == true, "\(what): the deck's own span rules do not restyle the line-break span") }
         }
         let view = row(picked)
         replaceAll(view, "고친 <b>문구</b> & 끝")
@@ -459,7 +469,7 @@ MainActor.assumeIsolated {
         await main.writeOrigin()
         let written = bytes(page)
         let want = original.replacingOccurrences(of: "<em>\(same)</em>",
-            with: "<em><span data-remarp-breaks style=\"white-space:pre-line\">저장할 &lt;i&gt;문구&lt;/i&gt;\n두 번째 줄</span></em>")
+            with: "<em><span data-remarp-breaks style=\"all:unset;white-space:pre-line;text-wrap-mode:inherit\">저장할 &lt;i&gt;문구&lt;/i&gt;\n두 번째 줄</span></em>")
             .replacingOccurrences(of: longText.trimmingCharacters(in: .whitespaces), with: longEdit)
         check(written == want, "writing back changes only the picked nodes' bytes")
         await opener.open(page)
