@@ -283,8 +283,11 @@ MainActor.assumeIsolated {
     func differing(_ a: [UInt8], _ b: [UInt8]) -> Int {
         guard a.count == b.count else { return Int.max }
         var n = 0
-        for i in stride(from: 0, to: a.count, by: 4) where abs(Int(a[i]) - Int(b[i])) > 16 || abs(Int(a[i + 1]) - Int(b[i + 1])) > 16
-            || abs(Int(a[i + 2]) - Int(b[i + 2])) > 16 { n += 1 }
+        // Spelled out per channel: one long boolean expression is too slow for older compilers.
+        func far(_ x: UInt8, _ y: UInt8) -> Bool { abs(Int(x) - Int(y)) > 16 }
+        for i in stride(from: 0, to: a.count, by: 4) {
+            if far(a[i], b[i]) || far(a[i + 1], b[i + 1]) || far(a[i + 2], b[i + 2]) { n += 1 }
+        }
         return n
     }
     @MainActor func click(_ p: CGPoint) async {
