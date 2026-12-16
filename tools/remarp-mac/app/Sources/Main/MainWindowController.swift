@@ -233,6 +233,8 @@ import UniformTypeIdentifiers
         if !(notesPane.box.isEditing && notesPane.box.editingIndex == index) { notesPane.box.cancel() }
         stage.whenReady { [weak self] in
             guard let self = self, self.position == index else { return }
+            // The 2 s of asking count from a loaded page, not from the start of a slow load.
+            self.unconfirmedSince = Date()
             self.probeConfirm(index)
             self.showNotes(index)
         }
@@ -400,6 +402,7 @@ import UniformTypeIdentifiers
     }
     private func confirmStage() {
         stageConfirmed = true
+        picker.stageArrived()
         // Text typed while the stage was still on its way shows now.
         Task { await picker.showAll() }
     }

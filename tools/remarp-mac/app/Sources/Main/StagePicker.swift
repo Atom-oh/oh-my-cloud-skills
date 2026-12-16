@@ -296,6 +296,10 @@ import WebKit
         guard active, lastMessage != Self.elsewhere else { return }
         report(Self.elsewhere, keep: true)
     }
+    /// The stage reached the chosen slide after all: the notice above no longer holds.
+    func stageArrived() {
+        if lastMessage == Self.elsewhere { report(nil) }
+    }
     static let elsewhere = "미리보기가 선택한 슬라이드로 넘어가지 않아 입력한 내용을 미리보기에 반영하지 않습니다. 저장하면 선택한 슬라이드에만 씁니다."
 
     /// False when the stage refused the write (another list, or a node outside slide `slide`).
