@@ -132,12 +132,45 @@ notes, with their `↓` marks, for review one after the other. Claude Code로 �
 dialog copies a request for `/slide-fix` that names the original file, because edits made in
 the app stay in its working copy. Decks opened for presenting only cannot be edited.
 
+### Picking text on the slide
+
+While the inspector is open on an editable deck, a click on the slide's text selects it instead of
+reaching the page. On a built Remarp HTML or another HTML page edited in place, the inspector
+scrolls to that text's editor, puts the cursor in it and marks it (● 선택됨, in the accent colour);
+the stage outlines the text. Clicking or tabbing into an editor outlines its text on the stage too.
+On a Markdown deck the clicked text is selected in the slide source. The outline is drawn by the
+app over the stage, so it is never in a saved file, a presentation or a publish.
+
+The app matches a clicked text node with its row by the order of the slide's texts: it aligns
+the text nodes WebKit shows with the rows the core listed from the file (a longest common
+subsequence of equal texts), so a phrase that occurs several times, or sits inside nested
+formatting (`<strong><em>…</em></strong>`), selects its own row. Text the core does not list (made
+by a script) or that is read-only is outlined in grey with the reason in the status bar. On a
+Markdown deck the clicked text is found as the same occurrence in the source; text split by
+Markdown marks (`**`, links) may not be found, and then only the cursor moves to the source.
+
+While you type, the slide shows the text at once, before you save: typing, deleting, line breaks,
+paste, undo and redo change only that row's text node on the stage (`Text.data`, so `<b>` you type
+stays text). The page is not reloaded and its animations keep running. 되돌리기 and a discarded
+edit put the file's text back on the stage. Every update names the node list it was made against,
+and that list is replaced on each load and slide change, so an update meant for one slide never
+lands on another. The file is written only by 저장 and 원본 HTML에 쓰기…, through the same core
+path as before. A Markdown deck's source is shown on the stage after it is saved, as before.
+
+Picking and the outline run in their own WebKit content world: the deck's scripts cannot see or
+call them, and the deck still has no handler for calling native code. With the inspector closed,
+or while presenting, clicks, links and the pen work on the page as before.
+
 ### Editing a built HTML deck
 
-For a built Remarp HTML the inspector shows 슬라이드 텍스트: one field per text node of the
+For a built Remarp HTML the inspector shows 슬라이드 텍스트: one editor per text node of the
 slide, labelled with its element (`h2`, `span.t`), in document order. Text in comments,
-scripts, styles, templates and notes is not listed. ⌥↩ inserts a line break. ⌘S saves into the
-working copy, which the stage then shows; the HTML file is not changed yet. A node with a
+scripts, styles, templates and notes is not listed. Each editor wraps its text and grows with it
+up to a readable height, then scrolls. Return inserts a line break, and Korean input, multi-line
+paste, undo and ⌘S work as in any text field; Tab moves to the next editor. ⌘S saves into the
+working copy, which the stage then shows; the HTML file is not changed yet. A line break typed in
+a text is written into the HTML as it is, so the slide shows it as a space unless the element's
+CSS keeps line breaks (`white-space: pre-line`, for example). A node with a
 character reference the app cannot write back unchanged (such as `&copy` without `;`) is shown
 read-only. Text size and AI rewrites are not available for these decks, and speaker notes,
 which live in the page's script, are edited in the notes pane and kept on this Mac.

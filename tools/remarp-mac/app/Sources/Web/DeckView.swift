@@ -36,7 +36,9 @@ final class DeckView: WKWebView, WKNavigationDelegate {
             compared.hasPrefix(folder)
     }
 
-    init(presenting: Bool = false) {
+    /// `editing` (the main window's stage only) adds the edit picker (EditPick) in its own content
+    /// world, which the deck's scripts cannot reach.
+    init(presenting: Bool = false, editing: Bool = false) {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
@@ -47,6 +49,10 @@ final class DeckView: WKWebView, WKNavigationDelegate {
         if presenting, let script = presenterScript {
             config.userContentController.addUserScript(
                 WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        }
+        if editing {
+            config.userContentController.addUserScript(
+                WKUserScript(source: EditPick.script, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: EditPick.world))
         }
         super.init(frame: .zero, configuration: config)
         navigationDelegate = self

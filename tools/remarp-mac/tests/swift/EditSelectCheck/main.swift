@@ -1,0 +1,482 @@
+// Picking text on the stage, multi-line editing in the inspector and the live preview, on
+// synthetic decks (a built Remarp page, an HTML page Remarp did not build, a Markdown deck). It runs
+// from its own test bundle (dev.remarp.check.editselect) and sends mouse events to its own window
+// only (NSWindow.sendEvent); typing, IME composition and paste go to its own text views (paste
+// through a private pasteboard, never the general one). Run by scripts/check.sh:
+//   edit-select-check <empty scratch folder> [evidence dir]
+import AppKit
+import WebKit
+
+var failures = 0
+func check(_ ok: Bool, _ what: String) {
+    print(ok ? "ok  " : "FAIL", what)
+    if !ok { failures += 1 }
+}
+
+let same = "같은 문구"
+let longText = String(repeating: "긴 한글 문단을 오른쪽 편집기에서 읽고 고칩니다. 줄이 자동으로 바뀌고 스크롤됩니다. ", count: 12)
+let pageHTML = """
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <title>선택 편집</title>
+  <meta name="generator" content="remarp">
+  <meta name="remarp-version" content="1">
+  <style>body{margin:0;font:28px -apple-system,sans-serif;background:#fff}.slide{display:none;padding:40px}.slide.active{display:block}
+  h2{color:#232f3e}.lead{color:#0a5}</style>
+</head>
+<body>
+<div class="slide-deck">
+<div class="slide active" data-remarp-id="s0">
+  <h2>\(same)</h2>
+  <p class="lead">\(same) <strong>굵게 <em>\(same)</em></strong> 끝</p>
+  <p>\(same)</p>
+  <p class="long">\(longText)</p>
+</div>
+<div class="slide" data-remarp-id="s1">
+  <h2>두 번째</h2>
+  <p>\(same)</p>
+</div>
+</div>
+</body>
+</html>
+"""
+/// The general fixture deck (tests/fixtures/general/jsdeck.html) with its first slide's sentence
+/// repeated on the last slide.
+let generalHTML = """
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>EKS 업그레이드 계획</title>
+<style>
+  body { margin: 0; background: #111; font-family: -apple-system, sans-serif; }
+  .deck { position: fixed; inset: 0; display: grid; place-items: center; }
+  .slide { position: absolute; width: 1280px; height: 720px; background: #fff; border-radius: 8px; padding: 64px; box-sizing: border-box; display: none; transform-origin: center; }
+  .slide.active { display: block; animation: rise .4s ease; }
+  @keyframes rise { from { opacity: 0; transform: translateY(16px) scale(var(--s,1)); } to { opacity: 1; transform: scale(var(--s,1)); } }
+  .slide h2 { font-size: 48px; margin: 0 0 24px; color: #232f3e; }
+  .counter { position: fixed; right: 24px; bottom: 16px; color: #aaa; font-size: 14px; }
+  .step { opacity: .15; transition: opacity .3s; } .step.on { opacity: 1; }
+</style>
+</head>
+<body>
+<div class="deck">
+  <div class="slide active" data-notes="일정과 범위를 먼저 말한다.">
+    <h2>EKS 1.31 &rarr; 1.33 업그레이드</h2>
+    <p>세 클러스터를 순서대로 올립니다.</p>
+  </div>
+  <div class="slide">
+    <h2>단계</h2>
+    <p class="step">1. 애드온 호환성 확인</p>
+    <p class="step">2. 컨트롤 플레인 업그레이드</p>
+    <p class="step">3. 노드 그룹 교체</p>
+  </div>
+  <div class="slide">
+    <h2>롤백 기준</h2>
+    <p>오류율이 <b>1%</b>를 넘으면 멈춥니다.</p>
+  </div>
+  <div class="slide">
+    <h2>Q&amp;A</h2>
+    <p>세 클러스터를 순서대로 올립니다.</p>
+  </div>
+</div>
+<div class="counter">1 / 4</div>
+<script>
+  const slides = [...document.querySelectorAll('.slide')];
+  const counter = document.querySelector('.counter');
+  let i = Math.max(0, Math.min(slides.length - 1, (parseInt(location.hash.slice(1), 10) || 1) - 1)), step = 0;
+  function fit() { const s = Math.min(innerWidth / 1280, innerHeight / 720); slides.forEach(el => { el.style.setProperty('--s', s); el.style.transform = 'scale(' + s + ')'; }); }
+  function show(n) {
+    i = Math.max(0, Math.min(slides.length - 1, n)); step = 0;
+    slides.forEach((el, k) => el.classList.toggle('active', k === i));
+    slides[i].querySelectorAll('.step').forEach(s => s.classList.remove('on'));
+    counter.textContent = (i + 1) + ' / ' + slides.length;
+    history.replaceState(null, '', '#' + (i + 1));
+  }
+  document.addEventListener('keydown', e => {
+    const steps = slides[i].querySelectorAll('.step');
+    if (e.key === 'ArrowRight' || e.key === ' ') { if (step < steps.length) steps[step++].classList.add('on'); else show(i + 1); }
+    else if (e.key === 'ArrowLeft') show(i - 1);
+    else if (e.key === 'Home') show(0);
+  });
+  addEventListener('hashchange', () => show((parseInt(location.hash.slice(1), 10) || 1) - 1));
+  addEventListener('resize', fit); fit(); show(i);
+</script>
+</body>
+</html>
+"""
+let markdown = """
+---
+remarp: true
+title: "마크다운"
+lang: ko
+---
+
+## 마크다운 장
+
+같은 줄입니다.
+
+- 같은 줄입니다.
+- 다른 줄
+
+---
+
+## 끝
+
+끝입니다.
+"""
+
+setvbuf(stdout, nil, _IOLBF, 0)
+// Launched without its scratch folder (LaunchServices reopening the bundle after a crash, or a
+// double click), the check does nothing and exits normally instead of failing on a missing argument.
+guard CommandLine.arguments.count >= 2, Bundle.main.bundleIdentifier == "dev.remarp.check.editselect" else {
+    print("usage: edit-select-check <empty scratch folder> [evidence dir], from its test bundle")
+    exit(3)
+}
+MainActor.assumeIsolated {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.regular)
+    app.mainMenu = MainMenu.build()
+    ForeignSlides.probe = { await ForeignProbe.slides(at: $0) }
+    NoteOverrides.store = UserDefaults(suiteName: "remarp.edit-select-check.\(UUID().uuidString)")!
+    var answers: [String: Bool] = ["원본 HTML에 쓰기": true]
+    Dialogs.answer = { title in print("     dialog: \(title) -> \(answers[title] ?? false)"); return answers[title] ?? false }
+    let root = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+    let evidence = CommandLine.arguments.count > 2 ? URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true) : nil
+    if let evidence { try? FileManager.default.createDirectory(at: evidence, withIntermediateDirectories: true) }
+    let fm = FileManager.default
+    for dir in ["page", "general", "md"] { try? fm.createDirectory(at: root.appendingPathComponent(dir), withIntermediateDirectories: true) }
+    let page = root.appendingPathComponent("page/deck.html"), general = root.appendingPathComponent("general/deck.html")
+    let md = root.appendingPathComponent("md/deck.remarp.md")
+    try! pageHTML.write(to: page, atomically: true, encoding: .utf8)
+    try! generalHTML.write(to: general, atomically: true, encoding: .utf8)
+    try! markdown.write(to: md, atomically: true, encoding: .utf8)
+
+    let main = MainWindowController()
+    let opener = ImportController(main: main)
+    main.window?.setFrame(NSRect(x: 60, y: 60, width: 1500, height: 940), display: true)
+    main.showWindow(nil)
+    app.activate(ignoringOtherApps: true)
+    var log: [String: Any] = ["bundle": Bundle.main.bundleIdentifier ?? "", "pid": ProcessInfo.processInfo.processIdentifier]
+
+    @MainActor func wait(_ ms: UInt64) async { try? await Task.sleep(nanoseconds: ms * 1_000_000) }
+    @MainActor func ready() async {
+        for _ in 0..<100 where !main.stage.isReady { await wait(100) }
+        for _ in 0..<50 where !main.picker.isMapped { await wait(100) }
+        await wait(300)
+    }
+    /// This window only: its views drawn by AppKit, with the stage's web view and the mark drawn
+    /// in from WebKit's own snapshot (no screen recording, no other window).
+    @MainActor func capture(_ name: String) async {
+        guard let evidence, let content = main.window?.contentView else { return }
+        content.layoutSubtreeIfNeeded()
+        guard let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) else { return }
+        content.cacheDisplay(in: content.bounds, to: rep)
+        let web = main.stage.deckView
+        let shot: NSImage? = await withCheckedContinuation { done in
+            web.takeSnapshot(with: nil) { image, _ in done.resume(returning: image) }
+        }
+        let image = NSImage(size: content.bounds.size)
+        image.addRepresentation(rep)
+        let out = NSImage(size: content.bounds.size)
+        out.lockFocus()
+        image.draw(in: content.bounds)
+        if let shot {
+            let frame = web.convert(web.bounds, to: content)
+            let flipped = content.isFlipped ? NSRect(x: frame.minX, y: content.bounds.height - frame.maxY, width: frame.width, height: frame.height) : frame
+            shot.draw(in: flipped)
+            let overlay = main.stage.pickOverlay
+            if !overlay.isHidden, let mark = overlay.mark {
+                let r = overlay.convert(mark.insetBy(dx: -4, dy: -3), to: content)
+                let box = content.isFlipped ? NSRect(x: r.minX, y: content.bounds.height - r.maxY, width: r.width, height: r.height) : r
+                let path = NSBezierPath(roundedRect: box, xRadius: 4, yRadius: 4)
+                NSColor.controlAccentColor.withAlphaComponent(0.12).setFill(); path.fill()
+                NSColor.controlAccentColor.setStroke(); path.lineWidth = 2; path.stroke()
+            }
+        }
+        out.unlockFocus()
+        guard let tiff = out.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { return }
+        try? png.write(to: evidence.appendingPathComponent(name + ".png"))
+        print("     captured \(name).png")
+    }
+    /// Every listed text node of the page, trimmed, in order, and the number of elements (to see
+    /// that typed markup stayed text). Read in the page's world.
+    @MainActor func dom() async -> (texts: [String], elements: Int) {
+        let js = """
+        const out = [], w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        for (let n = w.nextNode(); n; n = w.nextNode()) {
+          if (n.parentElement.closest('script,style')) continue;
+          const t = n.data.trim(); if (t) out.push(t);
+        }
+        return [out, document.body.getElementsByTagName('*').length];
+        """
+        let v = try? await main.stage.deckView.callAsyncJavaScript(js, arguments: [:], in: nil, contentWorld: .page) as? [Any]
+        return ((v?.first as? [String]) ?? [], (v?.last as? NSNumber)?.intValue ?? -1)
+    }
+    /// The centre of the `k`-th shown text node equal to `text`, in the deck view's coordinates.
+    @MainActor func point(of text: String, _ k: Int) async -> CGPoint? {
+        let js = """
+        let seen = 0; const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        for (let n = w.nextNode(); n; n = w.nextNode()) {
+          if (n.data.trim() !== text) continue;
+          const r = document.createRange(); r.selectNodeContents(n); const b = r.getBoundingClientRect();
+          if (!(b.width > 0)) continue;
+          if (seen++ === k) return [b.left + b.width / 2, b.top + b.height / 2];
+        }
+        return null;
+        """
+        guard let v = try? await main.stage.deckView.callAsyncJavaScript(js, arguments: ["text": text, "k": k], in: nil,
+                                                                            contentWorld: .page) as? [Double], v.count == 2 else { return nil }
+        return CGPoint(x: v[0], y: v[1])
+    }
+    @MainActor func click(_ p: CGPoint) async {
+        let view = main.stage.pickOverlay
+        guard let window = view.window else { return }
+        let at = view.convert(p, to: nil)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let e = NSEvent.mouseEvent(with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                       windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+            window.sendEvent(e)
+        }
+        await wait(400)
+    }
+    @MainActor func row(_ i: Int) -> NSTextView { main.inspector.textViews[i] }
+    @MainActor func replaceAll(_ view: NSTextView, _ text: String) {
+        view.window?.makeFirstResponder(view)
+        view.selectAll(nil)
+        view.insertText(text, replacementRange: view.selectedRange())
+    }
+    @MainActor func pressKey(_ chars: String, _ flags: NSEvent.ModifierFlags) -> Bool {
+        guard let window = main.window, let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                                                                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                                                 context: nil, characters: chars, charactersIgnoringModifiers: chars,
+                                                                 isARepeat: false, keyCode: 1) else { return false }
+        return app.mainMenu?.performKeyEquivalent(with: e) == true
+    }
+    /// The undo manager closes its group when the app finishes an event; a check that types
+    /// without key events posts one of its own (application-defined, to this app only).
+    @MainActor func endOfUserAction(_ view: NSTextView) async {
+        view.breakUndoCoalescing()
+        if let e = NSEvent.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0,
+                                      windowNumber: main.window?.windowNumber ?? 0, context: nil, subtype: 0, data1: 0, data2: 0) {
+            app.postEvent(e, atStart: false)
+        }
+        await wait(100)
+    }
+    func bytes(_ url: URL) -> String { (try? String(contentsOf: url, encoding: .utf8)) ?? "" }
+
+    Task { @MainActor in
+        guard Bundle.main.bundleIdentifier == "dev.remarp.check.editselect" else {
+            print("not running from the test bundle dev.remarp.check.editselect"); exit(3)
+        }
+        // ---- A built Remarp page: the same text four times, nested formatting, a long paragraph.
+        let original = bytes(page)
+        await opener.open(page)
+        guard let deck = main.deck, deck.isPage else { check(false, "the Remarp page opens as a page deck"); exit(1) }
+        check(main.stage.pickOverlay.isHidden && !main.picker.active, "with the inspector closed the stage takes its own clicks")
+        main.inspectorItem.isCollapsed = false
+        await ready()
+        check(main.picker.active && !main.stage.pickOverlay.isHidden, "opening the inspector turns picking on")
+        let rows = deck.slides[0].texts.map(\.text)
+        let sameRows = rows.indices.filter { rows[$0] == same }
+        check(sameRows.count == 4, "the core lists the slide's repeated text four times \(rows)")
+        let before = await dom()
+        await capture("01-before-select")
+
+        // The third shown copy is the one inside <strong><em>.
+        guard let target = await point(of: same, 2) else { check(false, "the nested copy is on the stage"); exit(1) }
+        await click(target)
+        let picked = sameRows[2]
+        check(main.inspector.selectedRow == picked, "clicking the nested copy selects its own row (\(String(describing: main.inspector.selectedRow)) vs \(picked))")
+        check(main.window?.firstResponder === row(picked), "the cursor moves into that row's editor")
+        check(main.inspector.rows[picked].selected && main.inspector.rows[picked].label.stringValue.hasPrefix("● 선택됨"),
+              "the row is marked in the inspector")
+        check(main.stage.pickOverlay.mark != nil, "the stage outlines the picked text")
+        await capture("02-selected-nested-copy")
+
+        // Live preview: typed text, markup characters as text, line break, IME, paste, undo, redo.
+        let at = before.texts.indices.filter { before.texts[$0] == same }[2]
+        @MainActor func shows(_ expected: String, _ what: String) async {
+            await wait(250)
+            let now = await dom()
+            var want = before.texts
+            want[at] = expected
+            check(now.texts == want && now.elements == before.elements, "\(what): only the picked node shows it, as text")
+        }
+        let view = row(picked)
+        replaceAll(view, "고친 <b>문구</b> & 끝")
+        await shows("고친 <b>문구</b> & 끝", "typing")
+        let caret = view.selectedRange()
+        check(main.window?.firstResponder === view && caret.location == (view.string as NSString).length,
+              "the cursor stays where it was after the preview updates")
+        view.insertNewline(nil)
+        view.insertText("둘째 줄", replacementRange: view.selectedRange())
+        check(view.string.contains("\n둘째 줄"), "Return inserts a line break")
+        await shows("고친 <b>문구</b> & 끝\n둘째 줄", "a line break")
+        view.setMarkedText("하", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        check(view.hasMarkedText(), "an IME composition is in progress")
+        await wait(250)
+        check(view.hasMarkedText() && main.window?.firstResponder === view, "the composition survives the preview update")
+        view.insertText("한글", replacementRange: NSRange(location: NSNotFound, length: 0))
+        check(!view.hasMarkedText() && view.string.hasSuffix("둘째 줄한글"), "the composition commits")
+        await shows("고친 <b>문구</b> & 끝\n둘째 줄한글", "IME text")
+        let board = NSPasteboard(name: NSPasteboard.Name("remarp.edit-select-check.\(UUID().uuidString)"))
+        board.clearContents()
+        board.setString("\n붙인 첫 줄\n붙인 둘째 줄", forType: .string)
+        // A paste is its own undo step, as after the separate key events of real typing.
+        await endOfUserAction(view)
+        _ = view.readSelection(from: board)
+        board.releaseGlobally()
+        check(view.string.hasSuffix("한글\n붙인 첫 줄\n붙인 둘째 줄"), "multi-line paste keeps its lines")
+        await shows("고친 <b>문구</b> & 끝\n둘째 줄한글\n붙인 첫 줄\n붙인 둘째 줄", "a multi-line paste")
+        await endOfUserAction(view)
+        view.undoManager?.undo()
+        check(view.string.hasSuffix("둘째 줄한글"), "undo takes the paste back (\(view.string.debugDescription))")
+        await shows("고친 <b>문구</b> & 끝\n둘째 줄한글", "undo")
+        view.undoManager?.redo()
+        await shows("고친 <b>문구</b> & 끝\n둘째 줄한글\n붙인 첫 줄\n붙인 둘째 줄", "redo")
+        await capture("03-live-preview")
+
+        // Fast typing: every keystroke sent at once, the last one wins.
+        for k in 1...30 { view.insertText("\(k % 10)", replacementRange: view.selectedRange()) }
+        let typed = view.string
+        await shows(typed.trimmingCharacters(in: .whitespacesAndNewlines), "thirty quick keystrokes")
+
+        // Picking another copy keeps the unsaved text; revert brings the file's text back.
+        guard let first = await point(of: same, 0) else { check(false, "the heading copy is on the stage"); exit(1) }
+        await click(first)
+        check(main.inspector.selectedRow == sameRows[0] && main.inspector.buffer?.texts[picked] == typed && main.hasUnsavedEdits,
+              "selecting another text keeps the unsaved edit")
+        main.revertEdits()
+        await wait(400)
+        check(await dom().texts == before.texts, "reverting puts the slide's text back as loaded")
+        check(bytes(page) == original, "nothing reaches the file before saving")
+
+        // The long paragraph: a tall editor that wraps and scrolls.
+        let long = rows.firstIndex { $0.hasPrefix("긴 한글") } ?? 0
+        main.inspector.select(row: long, focus: true)
+        main.inspector.view.layoutSubtreeIfNeeded()
+        main.inspector.rows[long].fit()
+        main.inspector.view.layoutSubtreeIfNeeded()
+        let h = main.inspector.rows[long].scroll.frame.height
+        check(h >= 200 && h <= NodeEditor.maxHeight + 1, "a long paragraph gets a readable height (\(h), width \(main.inspector.rows[long].scroll.contentSize.width), text \(row(long).frame))")
+        check(row(long).textContainer?.widthTracksTextView == true && main.inspector.rows[long].scroll.hasVerticalScroller,
+              "it wraps to the editor's width and scrolls")
+        let longEdit = "고친 긴 문단: " + longText.trimmingCharacters(in: .whitespaces) + " 마지막 문장을 더했습니다."
+        replaceAll(row(long), longEdit)
+        replaceAll(row(picked), "저장할 <i>문구</i>")
+        await wait(300)
+        await capture("04-long-paragraph-edit")
+
+        // ⌘S saves into the working copy; the stage reloads and shows the same text; the file is unchanged.
+        let unsaved = main.deck?.generation
+        let saveItem = app.mainMenu?.items.flatMap { $0.submenu?.items ?? [] }.first { $0.action == #selector(DeckActions.saveSlide(_:)) }
+        check(saveItem?.keyEquivalent == "s" && saveItem?.keyEquivalentModifierMask == .command, "저장 is on ⌘S")
+        // The menu sends ⌘S to the key window; when another app keeps this one in the background,
+        // the same action is sent to this window's controller directly.
+        if app.keyWindow === main.window { check(pressKey("s", .command), "⌘S is handled by the menu") }
+        else { print("     (window not key: sending saveSlide directly)"); main.saveSlide(nil) }
+        for _ in 0..<80 where main.deck?.generation == unsaved || main.inspector.busy { await wait(100) }
+        await ready()
+        check(main.deck?.slides[0].texts[picked].text == "저장할 <i>문구</i>" && bytes(page) == original,
+              "the save goes to the working copy only (\(main.deck?.slides[0].texts.map(\.text).prefix(4) ?? []), file same: \(bytes(page) == original))")
+        var expected = before.texts
+        expected[at] = "저장할 <i>문구</i>"
+        expected[before.texts.firstIndex { $0.hasPrefix("긴 한글") }!] = longEdit
+        check(await dom().texts == expected, "after the save the stage shows what the live preview showed")
+        check(main.inspector.selectedRow == picked, "the selection is kept across the save")
+        await capture("05-after-save")
+
+        // Write back and reopen: only the two nodes changed, and the page reads the same.
+        await main.writeOrigin()
+        let written = bytes(page)
+        let want = original.replacingOccurrences(of: "<em>\(same)</em>", with: "<em>저장할 &lt;i&gt;문구&lt;/i&gt;</em>")
+            .replacingOccurrences(of: longText.trimmingCharacters(in: .whitespaces), with: longEdit)
+        check(written == want, "writing back changes only the picked nodes' bytes")
+        await opener.open(page)
+        await ready()
+        check(await dom().texts == expected, "reopening the written page shows the same text")
+        await capture("06-reopened")
+
+        // Changing slides with unsaved text saves it first.
+        await opener.open(page)
+        await ready()
+        replaceAll(row(sameRows[3]), "슬라이드를 바꾸기 전")
+        main.selectSlide(1)
+        for _ in 0..<50 where main.position != 1 { await wait(100) }
+        check(main.deck?.slides[0].texts[sameRows[3]].text == "슬라이드를 바꾸기 전", "a slide change saves the unsaved text")
+        await ready()
+        let second = await dom().texts
+        check(second.contains("두 번째"), "the stage shows the second slide")
+        // A late update for slide 1's buffer cannot reach slide 0's nodes: the token is the new list's.
+        await main.picker.show(row: 1, text: "다른 슬라이드")
+        await wait(200)
+        let afterSwitch = await dom().texts
+        check(afterSwitch.filter { $0 == "슬라이드를 바꾸기 전" }.count == 1 && afterSwitch.contains("다른 슬라이드"),
+              "an update lands on the shown slide's node only \(afterSwitch)")
+        main.revertEdits()
+
+        // ---- An HTML page Remarp did not build: the same text on two slides.
+        let generalOriginal = bytes(general)
+        await opener.open(general)
+        guard let g = main.deck, g.isForeignPage else {
+            check(false, "the general page opens editable (\(main.deck?.kind ?? "none"), \(main.deck?.notice ?? ""), \(main.deck?.reason ?? ""))"); exit(1)
+        }
+        let repeated = "세 클러스터를 순서대로 올립니다."
+        main.showSlide(3)
+        await ready()
+        guard let rep = await point(of: repeated, 0) else { check(false, "the last slide's copy is shown"); exit(1) }
+        await click(rep)
+        let gRow = g.slides[3].texts.firstIndex { $0.text == repeated }
+        check(gRow != nil && main.inspector.selectedRow == gRow, "on a general page the click picks the shown slide's row")
+        let gBefore = await dom().texts
+        replaceAll(row(gRow ?? 0), "마지막 장만 고침")
+        await wait(300)
+        let gNow = await dom().texts
+        let firstCopy = gBefore.firstIndex(of: repeated)!
+        check(gNow[firstCopy] == repeated && gNow.contains("마지막 장만 고침"), "the first slide's copy is left alone")
+        await capture("07-general-html")
+        check(await main.saveIfNeeded(), "the general page saves")
+        await main.writeOrigin()
+        let gWant = generalOriginal.replacingOccurrences(of: "<h2>Q&amp;A</h2>\n    <p>\(repeated)</p>", with: "<h2>Q&amp;A</h2>\n    <p>마지막 장만 고침</p>")
+        check(bytes(general) == gWant, "the general page's write changes only that node")
+
+        // ---- A Markdown deck: the picked text is selected in the source.
+        await opener.open(md)
+        await ready()
+        guard let mdPoint = await point(of: "같은 줄입니다.", 1) else { check(false, "the Markdown list copy is shown"); exit(1) }
+        await click(mdPoint)
+        let source = main.inspector.source.string as NSString
+        let picked2 = main.inspector.source.selectedRange()
+        let firstAt = source.range(of: "같은 줄입니다.")
+        check(source.substring(with: picked2) == "같은 줄입니다." && picked2.location > firstAt.location,
+              "on a Markdown deck the second copy is selected in the source")
+        check(main.window?.firstResponder === main.inspector.source, "the cursor moves into the source")
+        await capture("08-markdown")
+
+        // Closing the inspector gives the stage its clicks back; presenting leaves picking off.
+        main.inspectorItem.isCollapsed = true
+        await wait(300)
+        check(main.stage.pickOverlay.isHidden && main.stage.pickOverlay.hitTest(NSPoint(x: 20, y: 20)) == nil && !main.picker.active,
+              "with the inspector closed the overlay is gone")
+        main.inspectorItem.isCollapsed = false
+        await wait(300)
+        main.present(nil)
+        for _ in 0..<50 where main.session == nil { await wait(100) }
+        check(main.session != nil && !main.picker.active && main.stage.pickOverlay.isHidden, "presenting turns picking off")
+        main.session?.stop()
+        await wait(800)
+        check(main.picker.active, "picking comes back after the presentation")
+
+        log["failures"] = failures
+        if let evidence, let data = try? JSONSerialization.data(withJSONObject: log, options: [.prettyPrinted, .sortedKeys]) {
+            try? data.write(to: evidence.appendingPathComponent("edit-select.json"))
+        }
+        print(failures == 0 ? "all checks passed" : "\(failures) checks failed")
+        exit(failures == 0 ? 0 : 1)
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 180) { print("FAIL timeout"); exit(1) }
+}
+NSApplication.shared.run()

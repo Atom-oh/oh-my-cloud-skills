@@ -27,6 +27,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- remarp-mac: pick text on the slide while the inspector is open. A click selects that text's
+  editor (scrolled into view, focused and marked), and the stage outlines it; on a Markdown deck the
+  text is selected in the source. Repeated phrases and nested formatting map to their own row by
+  aligning WebKit's text nodes with the core's rows. Page decks get one multi-line editor per text
+  node (wrapping, growing to a readable height and scrolling; Return, IME, paste, undo and ⌘S),
+  and typing shows on the slide at once, in that node only, before anything is saved. Picking runs
+  in a separate WebKit content world, and the outline is drawn natively, so neither reaches the page.
+
 - remarp-mac: HTML pages made by other tools (by hand or by Claude, with no `remarp.md` and no
   Remarp markup) open as they are and can be edited in place. The core lists the page's static
   text nodes and aligns them with what WebKit shows; text the page's scripts make or change, SVG,

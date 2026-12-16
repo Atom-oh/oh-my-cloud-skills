@@ -1,0 +1,165 @@
+import Foundation
+import WebKit
+
+/// Picking and live-updating a slide's text on the main window's stage while the inspector is
+/// open. The script runs in its own content world: the deck's scripts cannot see or call it, and
+/// it adds nothing to the page's DOM but the text the user types, which goes into the exact text
+/// node it stands for (`Text.data`, never markup). The selection mark is drawn natively over the
+/// web view, so nothing of it is in the page, a save, a presentation or a publish.
+enum EditPick {
+    static let world = WKContentWorld.world(name: "remarp-edit")
+
+    /// Installed at document end in `world`. Every call carries the token of the node list it was
+    /// made against; after a reload or a newer list the call is refused (`stale`).
+    static let script = #"""
+    (function () {
+      'use strict';
+      if (window.__rpEdit) return;
+      var OPAQUE = /^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT|TEXTAREA|TITLE|XMP|IFRAME|NOEMBED|NOFRAMES)$/;
+      var SLIDES = '.slide[data-remarp-id], .rp-block > .slide[data-rp-id]';
+      var cache = [], saved = [], token = null;
+      function excluded(el, html) {
+        for (; el && el !== document.body; el = el.parentElement) {
+          if (OPAQUE.test(el.tagName)) return true;
+          if (html && el.namespaceURI !== 'http://www.w3.org/1999/xhtml') return true;
+          for (var k = 0; k < el.classList.length; k++) {
+            var c = el.classList[k];
+            if (c === 'notes' || c.indexOf('notes-') === 0) return true;
+          }
+        }
+        return false;
+      }
+      function trim(t) { return t.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, ''); }
+      function box(r) { return { x: r.left, y: r.top, w: r.width, h: r.height }; }
+      function rangeOf(n) { var r = document.createRange(); r.selectNodeContents(n); return r; }
+      function contains(n, x, y) {
+        var rects = rangeOf(n).getClientRects();
+        for (var i = 0; i < rects.length; i++) {
+          var r = rects[i];
+          if (x >= r.left - 1 && x <= r.right + 1 && y >= r.top - 1 && y <= r.bottom + 1) return true;
+        }
+        return false;
+      }
+      function rectOf(i) {
+        var n = cache[i];
+        if (!n || !document.contains(n)) return null;
+        var r = rangeOf(n).getBoundingClientRect();
+        if (!(r.width > 0 || r.height > 0)) {
+          var el = n.parentElement;
+          r = el ? el.getBoundingClientRect() : r;
+        }
+        return box(r);
+      }
+      window.__rpEdit = {
+        /* The text nodes of the shown slide (mode "remarp": its slide element; "html": the whole
+           body, whose rows the app aligns over every slide), trimmed as the core lists them. */
+        nodes: function (mode, slide, tok) {
+          var scope = document.body;
+          if (mode !== 'html') scope = document.querySelectorAll(SLIDES)[slide] || null;
+          cache = []; saved = []; token = tok;
+          if (!scope) return { texts: [] };
+          var walk = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
+          for (var n = walk.nextNode(); n; n = walk.nextNode()) {
+            if (!trim(n.data) || excluded(n.parentElement, mode === 'html')) continue;
+            if (cache.length === 20000) { cache = []; saved = []; return { texts: null }; }
+            cache.push(n);
+            saved.push(n.data);
+          }
+          return { texts: cache.map(function (c) { return trim(c.data); }) };
+        },
+        /* The listed text node under a point of the view, in CSS pixels. */
+        hit: function (x, y, tok) {
+          if (tok !== token) return { stale: true };
+          var at = -1, caret = document.caretRangeFromPoint ? document.caretRangeFromPoint(x, y) : null;
+          if (caret && caret.startContainer.nodeType === 3) {
+            var i = cache.indexOf(caret.startContainer);
+            if (i >= 0 && contains(cache[i], x, y)) at = i;
+          }
+          for (var j = 0; at < 0 && j < cache.length; j++) {
+            if (document.contains(cache[j]) && contains(cache[j], x, y)) at = j;
+          }
+          return { index: at, rect: at >= 0 ? rectOf(at) : null };
+        },
+        rect: function (i, tok) { return tok === token ? rectOf(i) : null; },
+        /* Show `text` in node `i`, keeping the whitespace around it as written (the core trims an
+           edit the same way). null puts the node back exactly as it was loaded. */
+        set: function (i, text, tok) {
+          var n = cache[i];
+          if (tok !== token || !n || !document.contains(n)) return false;
+          var was = saved[i];
+          if (text === null) { if (n.data !== was) n.data = was; return true; }
+          var lead = was.match(/^[\t\n\f\r ]*/)[0], trail = was.match(/[\t\n\f\r ]*$/)[0];
+          var next = lead + trim(String(text)) + trail;
+          if (n.data !== next) n.data = next;
+          return true;
+        }
+      };
+    })();
+    """#
+
+    /// Line endings as the DOM holds them: a page's CRLF text is LF once parsed.
+    static func key(_ text: String) -> String {
+        text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+    }
+
+    /// Pair the DOM's text nodes with the core's rows, in order: the longest common subsequence of
+    /// equal texts. Text only on one side (a script's own nodes, a row the page no longer shows) is
+    /// left unpaired, so repeated texts are told apart by their place. Returns, per DOM node, the
+    /// row it is, or nil. Inputs whose table would exceed `limit` cells pair only texts that occur
+    /// exactly once on each side and in the same order.
+    static func align(dom: [String], rows: [String], limit: Int = 12_000_000) -> [Int?] {
+        let a = dom.map(key), b = rows.map(key)
+        var result = [Int?](repeating: nil, count: a.count)
+        // Equal ends need no table.
+        var head = 0
+        while head < a.count, head < b.count, a[head] == b[head] { result[head] = head; head += 1 }
+        var tail = 0
+        while tail < a.count - head, tail < b.count - head, a[a.count - 1 - tail] == b[b.count - 1 - tail] {
+            result[a.count - 1 - tail] = b.count - 1 - tail
+            tail += 1
+        }
+        let x = Array(a[head..<(a.count - tail)]), y = Array(b[head..<(b.count - tail)])
+        if x.isEmpty || y.isEmpty { return result }
+        if x.count * y.count > limit {
+            var countX: [String: Int] = [:], countY: [String: Int] = [:]
+            x.forEach { countX[$0, default: 0] += 1 }
+            y.forEach { countY[$0, default: 0] += 1 }
+            let at = Dictionary(uniqueKeysWithValues: y.enumerated().filter { countY[$0.element] == 1 }.map { ($0.element, $0.offset) })
+            var last = -1
+            for (i, t) in x.enumerated() where countX[t] == 1 {
+                if let j = at[t], j > last { result[head + i] = head + j; last = j }
+            }
+            return result
+        }
+        let m = x.count, n = y.count
+        var table = [Int32](repeating: 0, count: (m + 1) * (n + 1))
+        for i in stride(from: m - 1, through: 0, by: -1) {
+            for j in stride(from: n - 1, through: 0, by: -1) {
+                table[i * (n + 1) + j] = x[i] == y[j] ? table[(i + 1) * (n + 1) + j + 1] + 1
+                    : max(table[(i + 1) * (n + 1) + j], table[i * (n + 1) + j + 1])
+            }
+        }
+        var i = 0, j = 0
+        while i < m, j < n {
+            if x[i] == y[j] { result[head + i] = head + j; i += 1; j += 1 }
+            else if table[(i + 1) * (n + 1) + j] >= table[i * (n + 1) + j + 1] { i += 1 }
+            else { j += 1 }
+        }
+        return result
+    }
+
+    /// The range of the `ordinal`-th occurrence (0-based) of `text` in `source`, for a Markdown
+    /// deck, where the slide's text is located in its source by the order it is shown in.
+    static func occurrence(of text: String, _ ordinal: Int, in source: String) -> NSRange? {
+        let s = source as NSString
+        var from = 0, seen = 0
+        while from <= s.length {
+            let found = s.range(of: text, options: [], range: NSRange(location: from, length: s.length - from))
+            if found.location == NSNotFound { return nil }
+            if seen == ordinal { return found }
+            seen += 1
+            from = found.location + max(1, found.length)
+        }
+        return nil
+    }
+}

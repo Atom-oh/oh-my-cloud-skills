@@ -1,4 +1,4 @@
-// A built Remarp HTML edited in place through the main window: text fields per text node, a save
+// A built Remarp HTML edited in place through the main window: text editors per text node, a save
 // into the working copy, writing back to the file (confirmed, cancelled, and against a file changed
 // elsewhere), notes kept on this Mac, and the draft conversion refused. Run by scripts/check.sh:
 //   page-edit-check <folder holding a copy of tests/fixtures/page>
@@ -37,9 +37,9 @@ MainActor.assumeIsolated {
     let original = try! Data(contentsOf: html)
     func file() -> String { (try? String(contentsOf: html, encoding: .utf8)) ?? "" }
     @MainActor func type(_ field: Int, _ text: String) {
-        let input = main.inspector.textFields[field]
-        input.stringValue = text
-        main.inspector.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: input))
+        let input = main.inspector.textViews[field]
+        input.string = text
+        main.inspector.textDidChange(Notification(name: NSText.didChangeNotification, object: input))
     }
     /// The shown editor box (the text list or the source) against the notes height.
     @MainActor func editorRatio(_ main: MainWindowController) -> CGFloat {
@@ -51,9 +51,9 @@ MainActor.assumeIsolated {
         await opener.open(html)
         guard let first = main.deck else { check(false, "the page opens"); exit(1) }
         check(first.isPage && first.editable && first.notice == nil, "a Remarp page opens editable, with no notice")
-        check(main.inspector.buffer?.isPage == true && main.inspector.textFields.count == 10, "the inspector shows one field per text node")
-        check(main.inspector.textFields[3].stringValue == "Hello" && main.inspector.textFields[3].isEditable, "a text field holds its node")
-        check(!main.inspector.textFields[9].isEditable, "a node with a legacy reference is read-only")
+        check(main.inspector.buffer?.isPage == true && main.inspector.textViews.count == 10, "the inspector shows one editor per text node")
+        check(main.inspector.textViews[3].string == "Hello" && main.inspector.textViews[3].isEditable, "a text editor holds its node")
+        check(!main.inspector.textViews[9].isEditable, "a node with a legacy reference is read-only")
         check(!main.inspector.notes.isEditable && !main.inspector.suggestButton.isEnabled, "notes and AI rewrites are off for a page")
         check(abs(editorRatio(main) - 2.4) < 0.05, "the text list is sized against the notes (\(editorRatio(main)))")
         check(main.inspector.narrowRows.isEmpty, "every shown row is as wide as the column \(main.inspector.narrowRows)")
@@ -194,7 +194,7 @@ MainActor.assumeIsolated {
             main.inspector.load(EditBuffer(deck: markdown, index: 0), editable: true)
             check(abs(editorRatio(main) - 1.6) < 0.05 && main.inspector.narrowRows.isEmpty,
                   "after a page, a Markdown slide shows the source and every row at full size \(main.inspector.narrowRows)")
-            check(main.inspector.textFields.isEmpty, "the page deck's text fields are cleared for a Markdown deck")
+            check(main.inspector.textViews.isEmpty, "the page deck's text editors are cleared for a Markdown deck")
         }
         print(failures == 0 ? "PASS" : "FAILED \(failures)")
         exit(failures == 0 ? 0 : 1)

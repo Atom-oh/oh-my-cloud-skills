@@ -61,6 +61,9 @@ import UniformTypeIdentifiers
     var hasStoredSession: (() -> Bool)?
     var onSignOut: (() -> Void)?
     private var accountState: AccountSession.State = .signedOut
+    /// Picks text on the stage for the inspector and shows typed text there (see StagePicker).
+    private(set) lazy var picker = StagePicker(main: self)
+    private var inspectorShown: NSKeyValueObservation?
 
     init() {
         contentHost.view = NSView()
@@ -97,6 +100,9 @@ import UniformTypeIdentifiers
         inspectorItem.isCollapsed = true
         sidebarItem.viewController.view.widthAnchor.constraint(greaterThanOrEqualToConstant: 140).isActive = true
         layoutContent()
+        inspectorShown = inspectorItem.observe(\.isCollapsed) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.picker.update() }
+        }
         window.contentViewController = split
         window.toolbar = toolbar.toolbar
         placeWindow(window)
@@ -140,6 +146,8 @@ import UniformTypeIdentifiers
         inspector.onAnimate = { [weak self] name in self?.animate(with: name) }
         inspector.onSettings = { [weak self] in self?.showAgentSettings(nil) }
         inspector.onWriteOrigin = { [weak self] in Task { await self?.writeOrigin() } }
+        inspector.onNodeText = { [weak self] row, text in Task { await self?.picker.show(row: row, text: text) } }
+        inspector.onSelectRow = { [weak self] _ in Task { await self?.picker.markSelected() } }
         NSLayoutConstraint.activate([
             stageSplit.topAnchor.constraint(equalTo: deckArea.topAnchor),
             stageSplit.leadingAnchor.constraint(equalTo: deckArea.leadingAnchor),
@@ -200,16 +208,22 @@ import UniformTypeIdentifiers
             ? "발표 전용 덱입니다. 원본(.md)이나 프로젝트 폴더를 가져오면 편집할 수 있습니다."
             : "편집 패널 보이기/숨기기 (⌥⌘I)"
         if deck?.editable != true { inspectorItem.isCollapsed = true }
+        picker.update()
         refreshStatus()
     }
 
     /// Show slide `index` in the sidebar, stage and notes.
     func showSlide(_ index: Int) {
         guard let deck = deck, deck.slides.indices.contains(index) else { return }
+        // The same slide shown again (after a save or reload) keeps its selected text.
+        let kept = inspector.buffer?.index == index ? inspector.selectedRow : nil
         position = index
         sidebar.select(index)
         stage.show(slide: index)
+        picker.invalidate()
         inspector.load(EditBuffer(deck: deck, index: index), editable: deck.editable)
+        inspector.select(row: kept, focus: false)
+        picker.update()
         // The same slide shown again (after a save or reload) keeps a note being typed.
         if !(notesPane.box.isEditing && notesPane.box.editingIndex == index) { notesPane.box.cancel() }
         stage.whenReady { [weak self] in
@@ -339,7 +353,9 @@ import UniformTypeIdentifiers
         guard let deck = deck else { return }
         position = index
         sidebar.select(index)
+        picker.invalidate()
         inspector.load(EditBuffer(deck: deck, index: index), editable: deck.editable)
+        picker.update()
         notesPane.box.cancel()
         showNotes(index)
         refreshStatus()
@@ -409,7 +425,11 @@ import UniformTypeIdentifiers
 
     func revertEdits() {
         guard let deck = deck else { return }
+        let kept = inspector.selectedRow
         inspector.load(EditBuffer(deck: deck, index: position), editable: deck.editable)
+        inspector.select(row: kept, focus: false)
+        // The slide shows the file's text again.
+        Task { await picker.showAll(); await picker.markSelected() }
         refreshStatus()
     }
 
@@ -822,6 +842,7 @@ import UniformTypeIdentifiers
                 let session = PresentationController(entry: deck.entry, address: address, slides: NoteOverrides.slides(of: deck)) { [weak self] in
                     guard let self = self else { return }
                     self.session = nil
+                    self.picker.update()
                     self.showWindow(nil)
                     self.notesPane.resize()
                 }
@@ -829,6 +850,7 @@ import UniformTypeIdentifiers
                 session.startSlide = deck.slides.indices.contains(slide) ? slide : 0
                 session.onEditNote = { [weak self] index, text in self?.editNote(index, text ?? "") }
                 self.session = session
+                picker.update()
                 window?.orderOut(nil)
                 session.start()
             } catch {

@@ -34,6 +34,14 @@ swift_check() { # name output sources... -- args...
     # Exit 3 means the check decided not to run here; its last line says why.
     local rc=0
     "$out" "${args[@]}" >"$work/$name.log" 2>&1 || rc=$?
+    if [[ "$rc" -gt 128 ]]; then
+        # Killed by a signal (a crash): report it and run no further app checks, so one crash
+        # does not repeat across the remaining windows and crash reports.
+        result "$name" FAIL "terminated by signal $((rc - 128))"
+        cat "$work/$name.log"
+        echo "stopping: $name crashed; no further checks run (logs: $work)"
+        exit 1
+    fi
     case "$rc" in
         0) result "$name" PASS ;;
         3) result "$name" SKIP "$(tail -1 "$work/$name.log")" ;;
@@ -115,6 +123,12 @@ cp tests/swift/PenCheck/Info.plist "$work/PenCheck.app/Contents/Info.plist"
 rm -rf "$general" && cp -R tests/fixtures/general "$general"
 REMARP_LIBRARY="$work/pen-library" swift_check PenCheck PenCheck.app/Contents/MacOS/pen-check "${app_sources[@]}" \
     tests/swift/PenCheck/main.swift -- "$general" ${REMARP_EVIDENCE:+"$REMARP_EVIDENCE"}
+# Picking text on the stage, multi-line editors and the live preview on synthetic decks, from a
+# test bundle so its mouse events and screenshots are of its own window only.
+mkdir -p "$work/EditSelectCheck.app/Contents/MacOS" "$work/edit-select"
+cp tests/swift/EditSelectCheck/Info.plist "$work/EditSelectCheck.app/Contents/Info.plist"
+REMARP_LIBRARY="$work/edit-select-library" swift_check EditSelectCheck EditSelectCheck.app/Contents/MacOS/edit-select-check \
+    "${app_sources[@]}" tests/swift/EditSelectCheck/main.swift -- "$work/edit-select" ${REMARP_EVIDENCE:+"$REMARP_EVIDENCE"}
 
 if [[ "${1:-}" == --update-guards ]]; then
     echo "logs: $work"

@@ -2,8 +2,10 @@ import AppKit
 
 /// The slide on a neutral stage, kept at 16:9 with a soft shadow; deck chrome hidden.
 @MainActor final class StageViewController: NSViewController {
-    let deckView = DeckView(presenting: true)
+    let deckView = DeckView(presenting: true, editing: true)
     private let frameView = NSView()
+    /// Over the deck while the inspector edits it: clicks pick text instead of reaching the page.
+    let pickOverlay = PickOverlay()
     private(set) var isReady = false
     /// Why the deck did not load, shown over the stage.
     private(set) var failure: String?
@@ -23,6 +25,9 @@ import AppKit
         deckView.layer?.cornerRadius = 6
         deckView.layer?.masksToBounds = true
         frameView.addSubview(deckView)
+        pickOverlay.isHidden = true
+        pickOverlay.deck = deckView
+        frameView.addSubview(pickOverlay)
         stage.addSubview(frameView)
         failureLabel.alignment = .center
         failureLabel.textColor = .secondaryLabelColor
@@ -42,6 +47,7 @@ import AppKit
         let rect = fitted(aspect: NSSize(width: 16, height: 9), in: view.bounds, inset: 24)
         frameView.frame = rect
         deckView.frame = frameView.bounds
+        pickOverlay.frame = frameView.bounds
     }
 
     func load(_ deck: Deck, address: URL) {
@@ -87,4 +93,40 @@ final class StageBackground: NSView {
     override var wantsUpdateLayer: Bool { true }
     override func updateLayer() { layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor }
     override func layout() { super.layout(); onLayout?() }
+}
+
+/// Takes the stage's clicks while the inspector is open, and marks the selected text with a
+/// native outline. The deck's page is not changed, so the mark is never in a save or a
+/// presentation. Scrolling still reaches the page.
+final class PickOverlay: NSView {
+    weak var deck: NSView?
+    /// A click at a point in the deck view's coordinates (CSS pixels from its top left).
+    var onPick: ((NSPoint) -> Void)?
+    /// The page scrolled under the mark.
+    var onScroll: (() -> Void)?
+    /// The selected text's box in the deck view's coordinates; nil hides the mark.
+    var mark: NSRect? { didSet { needsDisplay = true } }
+    /// A mark for text that cannot be edited here.
+    var markIsMuted = false { didSet { needsDisplay = true } }
+    override var isFlipped: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { isHidden ? nil : super.hitTest(point) }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+    override func mouseDown(with event: NSEvent) {
+        onPick?(convert(event.locationInWindow, from: nil))
+    }
+    override func scrollWheel(with event: NSEvent) {
+        deck?.scrollWheel(with: event)
+        onScroll?()
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        guard let mark = mark else { return }
+        let color: NSColor = markIsMuted ? .secondaryLabelColor : .controlAccentColor
+        let box = NSBezierPath(roundedRect: mark.insetBy(dx: -4, dy: -3), xRadius: 4, yRadius: 4)
+        color.withAlphaComponent(0.12).setFill()
+        box.fill()
+        color.setStroke()
+        box.lineWidth = 2
+        box.stroke()
+    }
 }

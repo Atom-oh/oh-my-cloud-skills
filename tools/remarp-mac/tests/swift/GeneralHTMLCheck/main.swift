@@ -189,12 +189,12 @@ MainActor.assumeIsolated {
             let shotNoise = await snapshot(slide: index)
             main.showSlide(index)
             try? await Task.sleep(nanoseconds: 300_000_000)
-            guard main.inspector.textFields.indices.contains(row), main.inspector.textFields[row].isEditable else {
-                check(false, "\(c.name): the field is editable in the inspector"); continue
+            guard main.inspector.textViews.indices.contains(row), main.inspector.textViews[row].isEditable else {
+                check(false, "\(c.name): the editor is editable in the inspector"); continue
             }
-            let field = main.inspector.textFields[row]
-            field.stringValue = c.new
-            main.inspector.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+            let field = main.inspector.textViews[row]
+            field.string = c.new
+            main.inspector.textDidChange(Notification(name: NSText.didChangeNotification, object: field))
             check(await main.saveIfNeeded(), "\(c.name): the edit saves")
             check((try? Data(contentsOf: html)) == before, "\(c.name): saving leaves the file as it was")
             await main.writeOrigin()
