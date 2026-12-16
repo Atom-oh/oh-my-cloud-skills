@@ -458,9 +458,6 @@ MainActor.assumeIsolated {
     func bytes(_ url: URL) -> String { (try? String(contentsOf: url, encoding: .utf8)) ?? "" }
 
     Task { @MainActor in
-        guard Bundle.main.bundleIdentifier == "dev.remarp.check.editselect" else {
-            print("not running from the test bundle dev.remarp.check.editselect"); exit(3)
-        }
         // ---- A built Remarp page: the same text four times, nested formatting, a long paragraph.
         let original = bytes(page)
         await opener.open(page)
@@ -855,7 +852,8 @@ MainActor.assumeIsolated {
             guard let l else { return "not found" }
             let overlap = (l["pBottom"] ?? 0) > (l["belowTop"] ?? 0) ? "overlaps the block below" : "clear of the block below"
             let clipped = (l["pBottom"] ?? 0) > (l["slideBottom"] ?? 0) ? ", clipped by the slide" : ""
-            return "\(Int(l["lines"] ?? 0)) line boxes, \(overlap) (p bottom \(Int(l["pBottom"] ?? 0)), below top \(Int(l["belowTop"] ?? 0)))\(clipped)"
+            return "\(Int(l["lines"] ?? 0)) line boxes, \(overlap) (p bottom \(Int(l["pBottom"] ?? 0)), below top \(Int(l["belowTop"] ?? 0)))\(clipped); "
+                + "first \(l["firstLeft"] ?? -1),\(l["firstTop"] ?? -1) 서 top \(l["lastTop"] ?? -1) ( \(l["parenLeft"] ?? -1),\(l["parenTop"] ?? -1)"
         }
         guard let subPoint = await point(of: subtitle, 0) else { check(false, "the subtitle is on the stage"); exit(1) }
         await click(subPoint)

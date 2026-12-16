@@ -464,7 +464,10 @@ pub(crate) fn replacement(page: &str, start: usize, end: usize, new: &str, break
     // The open tag right before the text, however its style was written (another version, by hand).
     let open = before.ends_with('>').then(|| before.rfind('<')).flatten().map(|at| &before[at..]);
     let wrapped = open.map_or(false, is_breaks_marker) && page[end..].trim_start_matches(ws).starts_with(BREAKS_CLOSE);
-    if breaks && new.contains('\n') && !wrapped {
+    // Only a break the edit added asks for the span: a file that wraps its source text across
+    // lines inside a collapsing element (soft wraps) keeps them soft when another word changes.
+    let added = new.matches('\n').count() > page[start..end].matches('\n').count();
+    if breaks && added && !wrapped {
         format!("{BREAKS_OPEN}{}{BREAKS_CLOSE}", encode(new))
     } else {
         encode(new)
@@ -560,6 +563,12 @@ mod tests {
         let bare = page("loose");
         let wrapped = edit(&bare, 0, "loose", "lo\nose", true).unwrap();
         assert_eq!(analyze(&wrapped).unwrap()[0].nodes[0].label, "div");
+        // Source text soft-wrapped across lines: another word changing adds no span (the wrap
+        // stays soft); a break the user adds does.
+        let soft = page("<p>Hello\n  world</p>");
+        assert_eq!(edit(&soft, 0, "Hello\n  world", "Hi\n  world", true).unwrap(), page("<p>Hi\n  world</p>"));
+        let added = edit(&soft, 0, "Hello\n  world", "Hello\n  world\nagain", true).unwrap();
+        assert_eq!(added, page(&format!("<p>{BREAKS_OPEN}Hello\n  world\nagain{BREAKS_CLOSE}</p>")));
     }
 
     #[test]

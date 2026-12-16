@@ -137,7 +137,7 @@ enum EditPick {
           var walk = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
           for (var n = walk.nextNode(); n; n = walk.nextNode()) {
             if (!trim(n.data) || excluded(n.parentElement, mode === 'html')) continue;
-            if (cache.length === 20000) { cache = []; saved = []; return { texts: null, pre: null }; }
+            if (cache.length === 20000) { cache = []; saved = []; return { texts: null, pre: null, tooMany: true }; }
             cache.push(n);
             saved.push(n.data);
           }
@@ -186,7 +186,10 @@ enum EditPick {
           if (text === null) { unwrap(i); if (n.data !== was) n.data = was; return true; }
           var lead = was.match(/^[\t\n\f\r ]*/)[0], trail = was.match(/[\t\n\f\r ]*$/)[0];
           var body = trim(String(text));
-          if (breaks && body.indexOf('\n') >= 0 && (wraps[i] || !inMarker(n))) {
+          /* As the core decides: only a line break the edit added (more than the loaded text has)
+             needs the span; the file's own soft-wrapped source lines stay collapsed. */
+          var lines = function (t) { return t.split('\n').length - 1; };
+          if (breaks && lines(body) > lines(trim(was)) && (wraps[i] || !inMarker(n))) {
             /* Already in the span this script made (checked first: that span is a marker too),
                or not in one yet. A span from the file needs none: the text just changes. */
             if (wraps[i]) { if (n.data !== body) n.data = body; } else wrap(i, lead, body, trail);

@@ -222,6 +222,7 @@ import UniformTypeIdentifiers
         stageEpoch += 1
         stageConfirmed = false
         unconfirmedSince = Date()
+        stuckOn = nil
         sidebar.select(index)
         stage.show(slide: index)
         picker.invalidate()
@@ -343,9 +344,20 @@ import UniformTypeIdentifiers
             // starting up (its own first slide, its #n address) or not moving at all: ask again
             // rather than move the window, so the inspector never jumps to a slide nobody chose.
             if !self.stageConfirmed {
-                self.stage.show(slide: self.position)
-                if Date().timeIntervalSince(self.unconfirmedSince) > 2 { self.picker.stageElsewhere() }
-                return
+                // Asked again for 2 s; after that the page is left alone (no endless key presses
+                // into a deck that numbers its slides differently) and the status bar says so.
+                // A page that stays put for longer and then moves (the user scrolled or clicked in
+                // it) is followed: that move was made on the stage, in view.
+                let settledOn = self.stuckOn
+                if Date().timeIntervalSince(self.unconfirmedSince) <= 2 {
+                    self.stage.show(slide: self.position)
+                    return
+                }
+                if settledOn == nil || settledOn == index {
+                    self.stuckOn = index
+                    self.picker.stageElsewhere()
+                    return
+                }
             }
             guard !self.hasUnsavedEdits, !self.notesPane.box.isEditing else { return }
             self.follow(slide: index)
@@ -367,13 +379,14 @@ import UniformTypeIdentifiers
         notesPane.notes.follow((cue?["step"] as? NSNumber)?.intValue, last: (cue?["more"] as? Bool) == false)
     }
 
-    /// The deck moved to `index` on its own: update everything but the stage.
     /// Bumped whenever the app shows a slide, so a stage report asked for before is dropped.
     private var stageEpoch = 0
     /// The stage has reported the slide the app last showed. Until then the stage's own slide is
     /// not followed and the picker writes nothing to it.
     private(set) var stageConfirmed = false
     private var unconfirmedSince = Date.distantPast
+    /// The slide an unconfirmed stage stayed on after the app stopped asking.
+    private var stuckOn: Int?
     /// Ask the stage right after it is ready, and every 100 ms for a second (an adapter moves a
     /// page with key presses after a short delay), instead of waiting for the next poll.
     private func probeConfirm(_ index: Int, tries: Int = 10) {
@@ -391,6 +404,7 @@ import UniformTypeIdentifiers
         Task { await picker.showAll() }
     }
 
+    /// The deck moved to `index` on its own: update everything but the stage.
     private func follow(slide index: Int) {
         guard let deck = deck else { return }
         position = index

@@ -37,6 +37,8 @@ import WebKit
     private(set) var active = false
     /// Last outcome, for checks and the status bar.
     private(set) var lastMessage: String?
+    /// The shown slide has more text nodes than the stage lists (20,000): picking is off there.
+    private var tooMany = false
 
     init(main: MainWindowController) {
         self.main = main
@@ -110,6 +112,7 @@ import WebKit
         }
         let dom = reply?["texts"] as? [String] ?? []
         let pre = reply?["pre"] as? [Bool] ?? []
+        tooMany = reply?["tooMany"] as? Bool == true
         generation = deck.generation
         slide = index
         texts = dom
@@ -156,7 +159,8 @@ import WebKit
         guard let found = reply, let d = (found["index"] as? NSNumber)?.intValue, d >= 0 else {
             overlay.mark = nil
             markedNode = nil
-            report("편집할 텍스트가 없는 곳입니다.")
+            report(tooMany ? "이 페이지는 텍스트 조각이 너무 많아(2만 개 이상) 미리보기에서 고를 수 없습니다. 오른쪽 편집기에서 고르세요."
+                           : "편집할 텍스트가 없는 곳입니다.", keep: tooMany)
             return
         }
         overlay.mark = rect(found["rect"])
@@ -367,7 +371,14 @@ import WebKit
               r.length + delta > 0 else { return stale() }
         let run = NSRange(location: r.location, length: r.length + delta)
         let text = now.substring(with: run)
-        guard text.rangeOfCharacter(from: Self.syntax) == nil,
+        // Only the characters typed or deleted are tested: a run that already reads "Q&A" or
+        // "안녕!" still previews a plain change elsewhere in it.
+        let typed = now.substring(with: NSRange(location: a, length: b - a + delta))
+        let removed = old.substring(with: NSRange(location: a, length: b - a))
+        // A change right next to one (typing "amp;" after "&") may form syntax with it.
+        let lo = max(0, a - 1), hi = min(now.length, a + typed.utf16.count + 1)
+        let around = now.substring(with: NSRange(location: lo, length: hi - lo))
+        guard around.rangeOfCharacter(from: Self.syntax) == nil, removed.rangeOfCharacter(from: Self.syntax) == nil,
               !text.trimmingCharacters(in: .whitespaces).isEmpty else { return stale() }
         for (k, other) in ranges where k != d && other.location >= NSMaxRange(r) {
             ranges[k] = NSRange(location: other.location + delta, length: other.length)

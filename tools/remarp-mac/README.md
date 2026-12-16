@@ -182,10 +182,12 @@ saving writes it into the slide being edited. After the app shows a slide (a sid
 save that reloads the stage), it waits for the stage to report that slide. Until then, a different
 slide on the stage is taken as the page still starting up or not moving: the app asks the stage
 again, keeps the inspector on the chosen slide, and writes nothing to the preview. Text typed
-meanwhile shows once the stage gets there. If the stage has not moved after 2 seconds, the status bar
+meanwhile shows once the stage gets there. The app asks for 2 seconds; if the stage has not moved by
+then, it stops asking, and the status bar
 says "미리보기가 선택한 슬라이드로 넘어가지 않아 입력한 내용을 미리보기에 반영하지 않습니다.
-저장하면 선택한 슬라이드에만 씁니다." Once the stage has shown the chosen slide, the window follows
-moves the deck makes by itself, as before. A slide report the app asked for before a slide change
+저장하면 선택한 슬라이드에만 씁니다." A later move on such a page (the user scrolls or clicks in
+it) is followed. Once the stage has shown the chosen slide, the window follows moves the deck makes
+by itself, as before. A slide report the app asked for before a slide change
 is ignored.
 The file is written only by 저장 and 원본 HTML에 쓰기…, through the same core path as before.
 
@@ -210,7 +212,10 @@ working copy, which the stage then shows; the HTML file is not changed yet. A li
 a text shows on the slide as a line break, on the stage at once and after saving, reopening and
 presenting. When the text's element collapses line breaks (its computed `white-space` is not a
 `pre` value), the edited text alone is written inside `<span data-remarp-breaks
-style="all:unset;white-space:pre-line;text-wrap-mode:inherit">…</span>`. The whitespace around the
+style="all:unset;white-space:pre-line;text-wrap-mode:inherit">…</span>`, once the edit has more
+line breaks than the text had in the file. Source text that the file already wraps across lines
+(soft wraps, shown as spaces) gets no span when another word changes; if a break is added to it,
+its existing wraps become line breaks too. The whitespace around the
 text stays outside the span as in the file; the element's other text and the rest of the page are
 not changed. `all:unset` keeps the deck's own `span` rules (such as `.agenda-label span`) from
 restyling the text, which inherits its element's font and colour as before, and
