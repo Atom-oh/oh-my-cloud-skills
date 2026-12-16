@@ -55,10 +55,10 @@ def check_increase(version, build):
         raise ValueError("Both build and marketing version must increase")
 
 
-def sign(directory, tag, *, test_url=None, test_key=None):
+def sign(directory, tag, *, test_url=None, test_key=None, test_app=TEST_NAME):
     archive = directory / ASSET
     with zipfile.ZipFile(archive) as z:
-        name = TEST_NAME if test_key else "remarp"
+        name = test_app if test_key else "remarp"
         info = plistlib.loads(z.read(f"{name}.app/Contents/Info.plist"))
     version = info["CFBundleShortVersionString"]
     build = info["CFBundleVersion"]

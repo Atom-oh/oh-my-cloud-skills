@@ -17,7 +17,9 @@ import Sparkle
         _ = controller
         #if UPDATE_TEST
         if let marker = Bundle.main.object(forInfoDictionaryKey: "UpdateTestMarker") as? String {
-            if Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String == "2" {
+            // The build the test feed offers; the installer phase starts one build later.
+            let target = Bundle.main.object(forInfoDictionaryKey: "UpdateTestFinalBuild") as? String ?? "2"
+            if Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String == target {
                 precondition(controller.updater.automaticallyDownloadsUpdates,
                              "Sparkle restart lost the session's automatic installation setting")
                 FileManager.default.createFile(atPath: marker, contents: Data("restarted".utf8))
