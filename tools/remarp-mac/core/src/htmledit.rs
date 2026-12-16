@@ -361,6 +361,7 @@ pub fn analyze(text: &str) -> Result<Vec<PageSlide>, String> {
                         // its name after a saved line break.
                         let label = match (is_breaks_marker(tag), stack.last(), cls.first()) {
                             (true, Some(s), _) => s.1.clone(),
+                            (true, None, _) => "div".to_string(),
                             (_, _, Some(c)) => format!("{name}.{c}"),
                             _ => name.clone(),
                         };
@@ -447,7 +448,9 @@ pub(crate) const BREAKS_CLOSE: &str = "</span>";
 
 /// Whether an open tag is the app's line-break span (`BREAKS_OPEN`, however its style was written).
 pub(crate) fn is_breaks_marker(tag: &str) -> bool {
-    tag.starts_with("<span data-remarp-breaks")
+    tag.strip_prefix("<span data-remarp-breaks")
+        .and_then(|rest| rest.chars().next())
+        .map_or(false, |c| c.is_ascii_whitespace() || c == '=' || c == '>' || c == '/')
 }
 
 /// The bytes that replace node `start..end` with `new` (decoded text). With `breaks` (the app saw
@@ -457,8 +460,10 @@ pub(crate) fn replacement(page: &str, start: usize, end: usize, new: &str, break
     // The node's range excludes its surrounding whitespace, so whitespace may sit between it and
     // the span's tags (a hand-indented file); the stage treats that as inside the span too.
     let ws = |c: char| c.is_ascii_whitespace();
-    let wrapped = page[..start].trim_end_matches(ws).ends_with(BREAKS_OPEN)
-        && page[end..].trim_start_matches(ws).starts_with(BREAKS_CLOSE);
+    let before = page[..start].trim_end_matches(ws);
+    // The open tag right before the text, however its style was written (another version, by hand).
+    let open = before.ends_with('>').then(|| before.rfind('<')).flatten().map(|at| &before[at..]);
+    let wrapped = open.map_or(false, is_breaks_marker) && page[end..].trim_start_matches(ws).starts_with(BREAKS_CLOSE);
     if breaks && new.contains('\n') && !wrapped {
         format!("{BREAKS_OPEN}{}{BREAKS_CLOSE}", encode(new))
     } else {
@@ -546,6 +551,15 @@ mod tests {
         let indented = page(&format!("<p><em>{BREAKS_OPEN}\n  one\ntwo\n{BREAKS_CLOSE}</em></p>"));
         let kept = edit(&indented, 0, "one\ntwo", "one\ntwo\nthree", true).unwrap();
         assert_eq!(kept.matches(BREAKS_OPEN).count(), 1);
+        // A span written by another version (another style) is recognised too: no nested span.
+        let other = page("<p><em><span data-remarp-breaks style=\"white-space:pre-line\">a\nb</span></em></p>");
+        let kept = edit(&other, 0, "a\nb", "a\nb\nc", true).unwrap();
+        assert_eq!(kept.matches("data-remarp-breaks").count(), 1);
+        assert!(!is_breaks_marker("<span data-remarp-breaks-x>") && is_breaks_marker("<span data-remarp-breaks>"));
+        // Text directly in the slide keeps the slide's fallback label after the span is written.
+        let bare = page("loose");
+        let wrapped = edit(&bare, 0, "loose", "lo\nose", true).unwrap();
+        assert_eq!(analyze(&wrapped).unwrap()[0].nodes[0].label, "div");
     }
 
     #[test]

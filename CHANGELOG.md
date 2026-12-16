@@ -37,7 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   While the inspector is open the stage takes every click; the deck's own controls respond again
   when it is closed. A line break typed into an HTML text shows as a line break on the stage and
   after saving: when the element collapses breaks, only the edited text is wrapped in
-  `<span data-remarp-breaks style="white-space:pre-line">`. A Markdown deck previews a change
+  `<span data-remarp-breaks style="all:unset;white-space:pre-line;text-wrap-mode:inherit">`, which
+  the deck's own `span` rules do not restyle. A Markdown deck previews a change
   within one run of text before saving; structural changes show after saving. `check.sh` stops at
   the first harness that crashes, and the update-test job uploads the check evidence.
 

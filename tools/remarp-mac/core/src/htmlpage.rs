@@ -70,6 +70,7 @@ pub fn nodes(page: &str) -> Result<Vec<Node>, String> {
                 // The app's line-break span keeps its element's label (see htmledit).
                 let label = match (htmledit::is_breaks_marker(tag), stack.last(), cls.first()) {
                     (true, Some(s), _) => s.1.clone(),
+                    (true, None, _) => "body".to_string(),
                     (_, _, Some(c)) => format!("{name}.{c}"),
                     _ => name.clone(),
                 };

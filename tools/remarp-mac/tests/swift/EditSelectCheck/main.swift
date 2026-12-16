@@ -226,13 +226,35 @@ MainActor.assumeIsolated {
         return ((v?.first as? [String]) ?? [], (v?.last as? NSNumber)?.intValue ?? -1)
     }
     /// The centre of the `k`-th shown text node equal to `text`, in the deck view's coordinates.
+    /// The texts of the slide on screen, in order (hidden copies left out).
+    @MainActor func visibleTexts() async -> [String] {
+        let js = """
+        const out = [], w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        for (let n = w.nextNode(); n; n = w.nextNode()) {
+          if (n.parentElement.closest('script,style')) continue;
+          const t = n.data.trim(); if (!t) continue;
+          const r = document.createRange(); r.selectNodeContents(n);
+          if ([...r.getClientRects()].some(b => b.width > 0 && b.height > 0)) out.push(t);
+        }
+        return out;
+        """
+        return (try? await main.stage.deckView.callAsyncJavaScript(js, arguments: [:], in: nil, contentWorld: .page) as? [String]) ?? []
+    }
     @MainActor func point(of text: String, _ k: Int) async -> CGPoint? {
         let js = """
         let seen = 0; const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
         for (let n = w.nextNode(); n; n = w.nextNode()) {
           if (n.data.trim() !== text) continue;
-          const r = document.createRange(); r.selectNodeContents(n); const b = r.getBoundingClientRect();
+          const r = document.createRange(); r.selectNodeContents(n); let b = r.getBoundingClientRect();
           if (!(b.width > 0)) continue;
+          // Where it is on screen: a Range rect can leave out an ancestor's CSS zoom in some
+          // WebKit versions; the element's own box, measured both ways, corrects it.
+          const el = n.parentElement, er = el.getBoundingClientRect(), p = document.createRange();
+          p.selectNode(el); const pr = p.getBoundingClientRect();
+          if (pr.width > 0 && pr.height > 0) {
+            const sx = er.width / pr.width, sy = er.height / pr.height;
+            b = { left: er.left + (b.left - pr.left) * sx, top: er.top + (b.top - pr.top) * sy, width: b.width * sx, height: b.height * sy };
+          }
           if (seen++ === k) return [b.left + b.width / 2, b.top + b.height / 2];
         }
         return null;
@@ -245,13 +267,17 @@ MainActor.assumeIsolated {
     /// pixels), and whether it sits in the app's line-break span. Read in the page's world.
     /// `styled`: the line-break span, if any, renders with its parent's font, colour and background
     /// (the deck's own CSS does not restyle it).
-    @MainActor func lines(of text: String, in view: WKWebView? = nil) async -> (tops: [Double], wrapped: Bool, styled: Bool)? {
+    /// `collapsed`: measured with the text's element set to collapse breaks, then put back.
+    @MainActor func lines(of text: String, in view: WKWebView? = nil, collapsed: Bool = false) async -> (tops: [Double], wrapped: Bool, styled: Bool)? {
         let js = """
         const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
         for (let n = w.nextNode(); n; n = w.nextNode()) {
           if (n.data.trim() !== text) continue;
           const r = document.createRange(); r.selectNodeContents(n);
+          const was = n.parentElement.style.whiteSpace;
+          if (collapsed) n.parentElement.style.whiteSpace = 'normal';
           const tops = [...new Set([...r.getClientRects()].filter(b => b.width > 0).map(b => Math.round(b.top)))].sort((a, b) => a - b);
+          if (collapsed) n.parentElement.style.whiteSpace = was;
           if (!tops.length) continue;
           const p = n.parentElement, wrapped = !!(p && p.hasAttribute('data-remarp-breaks'));
           let styled = true;
@@ -264,7 +290,7 @@ MainActor.assumeIsolated {
         }
         return null;
         """
-        guard let v = try? await (view ?? main.stage.deckView).callAsyncJavaScript(js, arguments: ["text": text], in: nil, contentWorld: .page) as? [Any],
+        guard let v = try? await (view ?? main.stage.deckView).callAsyncJavaScript(js, arguments: ["text": text, "collapsed": collapsed], in: nil, contentWorld: .page) as? [Any],
               v.count == 3, let tops = v[0] as? [NSNumber], let wrapped = v[1] as? Bool, let styled = v[2] as? Bool else { return nil }
         return (tops.map(\.doubleValue), wrapped, styled)
     }
@@ -504,12 +530,16 @@ MainActor.assumeIsolated {
         guard main.inspector.textViews.indices.contains(picked) else { check(false, "the reopened row"); exit(1) }
         replaceAll(row(picked), "다시 고친 한 줄 & <u>")
         await wait(300)
+        // No forced break left: the text takes as many lines as it does with breaks collapsed
+        // (it may still wrap at the slide's width).
         let oneLine = await lines(of: "다시 고친 한 줄 & <u>")
-        check(oneLine?.tops.count == 1, "with the break removed the text is one line on the stage")
+        let collapsed = await lines(of: "다시 고친 한 줄 & <u>", collapsed: true)
+        check(oneLine != nil && oneLine?.tops == collapsed?.tops,
+              "with the break removed the text has no forced break on the stage (\(oneLine?.tops ?? []) / \(collapsed?.tops ?? []))")
         check(await main.saveIfNeeded(), "the edit again saves")
         await main.writeOrigin()
         check(bytes(page).components(separatedBy: "data-remarp-breaks").count == 2
-              && bytes(page).contains("pre-line\">다시 고친 한 줄 &amp; &lt;u&gt;</span>"), "writing it again keeps one span and the text as text")
+              && bytes(page).contains("inherit\">다시 고친 한 줄 &amp; &lt;u&gt;</span>"), "writing it again keeps one span and the text as text")
 
         // Changing slides with unsaved text saves it first.
         await opener.open(page)
@@ -565,10 +595,14 @@ MainActor.assumeIsolated {
         check(source.substring(with: picked2) == "같은 줄입니다." && picked2.location > firstAt.location,
               "on a Markdown deck the second copy is selected in the source")
         check(main.window?.firstResponder === main.inspector.source, "the cursor moves into the source")
+        // The outline is where the text is on screen (zoomed slide content included).
+        let mdMark = main.stage.pickOverlay.mark?.first
+        check(mdMark.map { abs($0.midX - mdPoint.x) < 6 && abs($0.midY - mdPoint.y) < 6 } == true,
+              "the outline covers the picked text on screen (\(mdMark.map { "\($0)" } ?? "none") at \(mdPoint))")
         await capture("08-markdown")
 
         // Markdown live preview: the selected run changes on the stage before saving; IME too.
-        let mdBefore = await dom().texts
+        let mdBefore = await visibleTexts()
         let mdOriginal = bytes(md)
         let src = main.inspector.source
         src.insertText("바뀐 줄입니다", replacementRange: picked2)
@@ -576,23 +610,25 @@ MainActor.assumeIsolated {
         var mdWant = mdBefore
         let secondCopy = mdBefore.indices.filter { mdBefore[$0] == "같은 줄입니다." }[1]
         mdWant[secondCopy] = "바뀐 줄입니다"
-        check(await dom().texts == mdWant, "a Markdown text edit shows on the stage at once, in that copy only")
+        let mdNow = await visibleTexts()
+        check(mdNow == mdWant, "a Markdown text edit shows on the stage at once, in that copy only (\(mdNow))")
         src.setMarkedText("ㅎ", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
         await wait(300)
         check(src.hasMarkedText() && main.window?.firstResponder === src, "the composition survives the Markdown preview")
         src.insertText("하", replacementRange: NSRange(location: NSNotFound, length: 0))
         await wait(300)
         mdWant[secondCopy] = "바뀐 줄입니다하"
-        check(await dom().texts == mdWant && bytes(md) == mdOriginal, "the committed text shows; the source file is not written")
+        let mdCommitted = await visibleTexts()
+        check(mdCommitted == mdWant && bytes(md) == mdOriginal, "the committed text shows; the source file is not written (\(mdCommitted))")
         await capture("09-markdown-live")
         // A structural edit (emphasis) waits for the save, and says so.
         src.insertText(" **굵게**", replacementRange: NSRange(location: (src.string as NSString).length, length: 0))
         await wait(300)
-        let structural = await dom().texts
-        check(main.picker.sourceStale && structural == mdWant, "a structural edit is left to the save")
+        let structural = await visibleTexts()
+        check(main.picker.sourceStale && structural == mdWant, "a structural edit is left to the save (stale \(main.picker.sourceStale), \(structural))")
         main.revertEdits()
         await wait(400)
-        check(await dom().texts == mdBefore && !main.picker.sourceStale, "reverting puts the Markdown slide back")
+        check(await visibleTexts() == mdBefore && !main.picker.sourceStale, "reverting puts the Markdown slide back")
         src.insertText("저장할 줄입니다", replacementRange: (src.string as NSString).range(of: "다른 줄"))
         await wait(300)
         check(await main.saveIfNeeded(), "the Markdown edit saves")

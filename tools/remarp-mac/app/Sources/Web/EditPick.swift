@@ -33,8 +33,34 @@ enum EditPick {
       function trim(t) { return t.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, ''); }
       function box(r) { return { x: r.left, y: r.top, w: r.width, h: r.height }; }
       function rangeOf(n) { var r = document.createRange(); r.selectNodeContents(n); return r; }
+      /* Range rects in view coordinates. Some WebKit versions leave an ancestor's CSS `zoom`
+         (ReactiveFit) out of Range rects but not out of element rects; the element's own box,
+         measured both ways, gives the correction (none where the two agree). */
+      function calibrate(n) {
+        var el = n.parentElement;
+        if (!el) return function (r) { return r; };
+        var er = el.getBoundingClientRect(), probe = document.createRange();
+        probe.selectNode(el);
+        var rr = probe.getBoundingClientRect();
+        if (!(rr.width > 0 && rr.height > 0 && er.width > 0 && er.height > 0)
+            || (Math.abs(rr.width - er.width) < 0.5 && Math.abs(rr.height - er.height) < 0.5
+                && Math.abs(rr.left - er.left) < 0.5 && Math.abs(rr.top - er.top) < 0.5)) {
+          return function (r) { return r; };
+        }
+        var sx = er.width / rr.width, sy = er.height / rr.height;
+        return function (r) {
+          var left = er.left + (r.left - rr.left) * sx, top = er.top + (r.top - rr.top) * sy;
+          return { left: left, top: top, width: r.width * sx, height: r.height * sy,
+                   right: left + r.width * sx, bottom: top + r.height * sy };
+        };
+      }
+      function rectsOf(n) {
+        var fix = calibrate(n), list = rangeOf(n).getClientRects(), out = [];
+        for (var i = 0; i < list.length; i++) out.push(fix(list[i]));
+        return out;
+      }
       function contains(n, x, y) {
-        var rects = rangeOf(n).getClientRects();
+        var rects = rectsOf(n);
         for (var i = 0; i < rects.length; i++) {
           var r = rects[i];
           if (x >= r.left - 1 && x <= r.right + 1 && y >= r.top - 1 && y <= r.bottom + 1) return true;
@@ -79,7 +105,7 @@ enum EditPick {
       function rectOf(i) {
         var n = cache[i];
         if (!n || !document.contains(n)) return null;
-        var out = [], rects = rangeOf(n).getClientRects();
+        var out = [], rects = rectsOf(n);
         for (var k = 0; k < rects.length; k++) {
           var r = rects[k];
           if (!(r.width > 0 && r.height > 0)) continue;
@@ -101,7 +127,12 @@ enum EditPick {
         nodes: function (mode, slide, tok) {
           var scope = document.body;
           if (mode !== 'html') scope = document.querySelectorAll(SLIDES)[slide] || null;
-          wraps.forEach(function (w, i) { if (w) unwrap(i); });
+          /* Put every node of the old list back as loaded first, so unsaved preview text is not
+             taken for the page's own text (the app shows it again after aligning). */
+          cache.forEach(function (n, i) {
+            if (wraps[i]) unwrap(i);
+            if (document.contains(n) && n.data !== saved[i]) n.data = saved[i];
+          });
           cache = []; saved = []; wraps = []; token = tok;
           if (!scope) return { texts: [], pre: [] };
           var walk = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
@@ -138,7 +169,9 @@ enum EditPick {
           if (text === null) { unwrap(i); if (n.data !== was) n.data = was; return true; }
           var lead = was.match(/^[\t\n\f\r ]*/)[0], trail = was.match(/[\t\n\f\r ]*$/)[0];
           var body = trim(String(text));
-          if (breaks && body.indexOf('\n') >= 0 && !inMarker(n)) {
+          if (breaks && body.indexOf('\n') >= 0 && (wraps[i] || !inMarker(n))) {
+            /* Already in the span this script made (checked first: that span is a marker too),
+               or not in one yet. A span from the file needs none: the text just changes. */
             if (wraps[i]) { if (n.data !== body) n.data = body; } else wrap(i, lead, body, trail);
             return true;
           }

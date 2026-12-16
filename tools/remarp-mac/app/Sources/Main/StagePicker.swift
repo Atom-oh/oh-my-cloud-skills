@@ -99,7 +99,9 @@ import WebKit
         let reply = try? await main.stage.deckView.callAsyncJavaScript(
             "return window.__rpEdit ? __rpEdit.nodes(mode, slide, token) : null",
             arguments: ["mode": mode, "slide": index, "token": fresh], in: nil, contentWorld: EditPick.world) as? [String: Any]
-        guard token == fresh, main.deck?.generation == deck.generation, main.inspector.buffer?.index == index else { return }
+        // A save or reload may have started meanwhile: the list must be of the shown document.
+        guard token == fresh, main.stage.isReady, main.deck?.generation == deck.generation,
+              main.inspector.buffer?.index == index else { return }
         let dom = reply?["texts"] as? [String] ?? []
         let pre = reply?["pre"] as? [Bool] ?? []
         generation = deck.generation
