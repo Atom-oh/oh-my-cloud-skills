@@ -79,7 +79,8 @@ cleanup() {
 take_lock() {
   if ! mkdir "$lock" 2>/dev/null; then
     owner="$(cat "$lock/pid" 2>/dev/null || true)"
-    if [ -n "$owner" ] && kill -0 "$owner" 2>/dev/null; then
+    # A live owner holds the lock; one older than an hour is a crashed run whose PID was reused.
+    if [ -n "$owner" ] && kill -0 "$owner" 2>/dev/null && [ -z "$(find "$lock" -maxdepth 0 -mmin +60)" ]; then
       fail "another remarp install (process $owner) is running."
     fi
     rm -rf "$lock"
@@ -130,7 +131,7 @@ main() {
   stage="$(mktemp -d "$dest/.remarp-staging.XXXXXXXX")" || fail "could not create a staging folder in $dest."
   recover
 
-  code="$(curl --proto "$curl_protocols" -sSL --retry 3 -H 'Accept: application/vnd.github+json' \
+  code="$(curl --proto "$curl_protocols" --proto-redir "$curl_protocols" -sSL --retry 3 -H 'Accept: application/vnd.github+json' \
     -o "$stage/releases.json" -w '%{http_code}' "$releases_api")" \
     || fail "could not reach GitHub ($releases_api)."
   case "$code" in
@@ -192,7 +193,7 @@ JXA
   fetch "$download_base/$tag/$asset" "$stage/$asset" || fail "could not download $asset."
   fetch "$download_base/$tag/SHA256SUMS" "$stage/SHA256SUMS" || fail "could not download SHA256SUMS."
   actual="$(shasum -a 256 "$stage/$asset" | awk '{ print $1 }')"
-  listed="$(awk -v f="$asset" '$2 == f || $2 == "*" f { print $1 }' "$stage/SHA256SUMS")"
+  listed="$(awk -v f="$asset" '$2 == f || $2 == "*" f { print $1; exit }' "$stage/SHA256SUMS")"
   [ "$actual" = "$digest" ] || fail "$asset does not match GitHub's digest; nothing was installed."
   [ "$actual" = "$listed" ] || fail "SHA-256 of $asset does not match SHA256SUMS; nothing was installed."
 

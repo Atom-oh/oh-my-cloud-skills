@@ -79,6 +79,8 @@ class QuietHandler(http.server.SimpleHTTPRequestHandler):
 class Install(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        if subprocess.run(["xcrun", "--find", "clang"], capture_output=True).returncode != 0:
+            raise unittest.SkipTest("needs the Command Line Tools to build a stand-in app")
         subprocess.run(["bash", "scripts/sparkle.sh"], cwd=ROOT, check=True)
         cls.sparkle = ROOT / "build/Sparkle-2.11.0/Sparkle.framework"
         # An arm64 stand-in for the app executable that can run (system binaries are arm64e).

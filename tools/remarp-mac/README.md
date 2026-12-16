@@ -488,20 +488,24 @@ the `remarp-stable` feed release are skipped. The ad hoc 0.2.0 has no updater an
 offered. The ZIP is downloaded only from that release's GitHub Releases address. Before
 anything is replaced it must match GitHub's SHA-256 digest and the release's `SHA256SUMS`.
 The app inside must carry the bundle identifier `studio.reactive.presenter`, the tag's version,
-the stable Sparkle feed and the public key pinned in the script, and an arm64 executable for
-this macOS. It must also be signed with Developer ID by the team pinned in the script and
-notarized. Gatekeeper must accept it as `Notarized Developer ID`. Nothing is skipped or
-unquarantined.
+the stable Sparkle feed and the public key pinned in the script, an arm64 executable and a
+minimum macOS version this Mac meets. It must also be signed with Developer ID by the team
+pinned in the script and notarized. Gatekeeper must accept it as `Notarized Developer ID`. The
+script has no option to skip a check and never removes the quarantine attribute.
 
 The app goes to `~/Applications/remarp.app`. A copy that is the same version or newer, for
-example one Sparkle already updated, is left as it is. The script stops when remarp runs from
-that copy. It stages the new app beside the old one and swaps them with two renames. On a
-failure or an interruption it puts the old app back, and a rerun finishes or undoes a swap that
-was cut short. Settings and working copies in `~/Library` and the sign-in in Keychain are not touched. A
-0.2.0 copy that the earlier installer put in `/Applications` stays there; the script names it.
-Quit it and move it to the Trash. Afterwards the app updates itself (see "In-app updates").
-Run the same command again to repair or reinstall. Opening Markdown decks needs `python3`
-(Xcode Command Line Tools or Homebrew); built HTML decks and URLs open without it.
+example one Sparkle already updated, is left as it is. Before replacing an older copy, the
+script stops if remarp or its updater runs from it. It stages the new app beside the old one
+and swaps them with two renames. On a failure or an interruption it puts the old app back.
+Settings and working copies in `~/Library` and the sign-in in Keychain are not touched. A 0.2.0
+copy that the earlier installer put in `/Applications` stays there; after installing, the script
+reminds you of it. Quit it and move it to the Trash. Afterwards the app updates itself (see
+"In-app updates").
+
+Run the same command again to finish an interrupted install or to update an older copy. It
+never replaces a copy of the same version: to reinstall, quit remarp, move
+`~/Applications/remarp.app` to the Trash and run the command again. Opening Markdown decks needs
+`python3` (Xcode Command Line Tools or Homebrew); built HTML decks and URLs open without it.
 
 Until the first notarized release (0.3.0) is published, the script stops with "No installable
 remarp release yet".
@@ -550,10 +554,12 @@ and checks that the prior session's defaults and cache survive. It then runs a l
 pre-release, another product's tag and 0.3.0) in a throwaway home. It checks that 0.3.0 (2) is
 installed and that a rerun changes nothing. Then Sparkle updates that copy to 0.4.0 (3). A final
 installer run leaves the newer copy and the defaults in place. The copy, made by
-`scripts/install_fixture.py`, swaps the pins for test values and the Developer ID and notarization
-block for an ad hoc check; the shipped script has no such switch. `tests/test_install.py` covers
-the refusals, the swap and its recovery the same way, and checks the shipped pins. The Developer
-ID and notarization checks themselves run only against a real release (step 5 below). CI runs
+`scripts/install_fixture.py`, swaps the script's constants (URLs, bundle identifier, Sparkle key)
+for loopback test values and the Developer ID and notarization block for an ad hoc check; the
+shipped script has no such switch. `tests/test_install.py` covers the refusals, the swap and its
+recovery with the same copy, checks the shipped constants, and runs the production trust block
+once to confirm it refuses an ad hoc app. Acceptance of a Developer ID signed, notarized app is
+exercised only against a real release (step 5 below). CI runs
 `python3 -B scripts/update-control.py` on an isolated runner to verify a synthetic same-name app
 keeps its PID through the update and cleanup.
 
@@ -568,8 +574,9 @@ keeps its PID through the update and cleanup.
 2. Pin both public values before tagging: commit the 10-character Team ID as `team_id` and the
    output of `build/Sparkle-2.11.0/bin/generate_keys --account remarp -p` as `sparkle_key` in
    `scripts/install.sh`, merged to `main`. Set the GitHub Actions **variable** `REMARP_PUBLIC_KEY`
-   to the same public key. The tag workflow, `finalize-release.sh` and the installer reject a
-   missing or mismatched pin.
+   to the same public key. The tag workflow rejects a missing Team ID or a `sparkle_key` that
+   differs from `REMARP_PUBLIC_KEY`; `finalize-release.sh` and the installer also reject a Team ID
+   or key that does not match the app.
 3. Increase both the three-part marketing version and integer build number in `app/Info.plist`.
    The Rust library has its own crate version. Keep the loopback fixture at 0.2.0 → 0.3.0
    to cover the original migration scenario across future releases.
@@ -582,18 +589,28 @@ keeps its PID through the update and cleanup.
    This verifies checksums and both pins, signs Sparkle helpers, framework and app inside out with
    hardened runtime, submits for notarization, staples and verifies the result, then repacks and
    recomputes checksums.
-5. Run `bash scripts/publish-release.sh remarp-vX.Y.Z` with authenticated GitHub CLI. It asks
-   before each write. It checks that the local ZIP is the notarized app and that the tag's
+5. Write the public release notes to a file, then run
+   `bash scripts/publish-release.sh remarp-vX.Y.Z <notes.md>` with authenticated GitHub CLI. It asks
+   before each GitHub write. It checks that the local ZIP is the notarized app and that the tag's
    installer equals `main`. It uploads the ZIP and `SHA256SUMS` to the draft and downloads every
-   draft asset back against `SHA256SUMS`, the CI VSIX included. Then it publishes the release.
+   asset back: each must be listed in `SHA256SUMS` with matching bytes, the CI VSIX included. Then
+   it replaces the draft's instructions with the notes and publishes the release.
    `scripts/appcast.py` checks the published tag, stable status, ZIP digest, product, public key
-   and version increase before signing the ZIP metadata and feed. The script then uploads
-   `appcast.xml` to the dedicated `remarp-stable` release, which it creates once as non-latest.
-   It keeps the previous feed as `build/release/appcast-before-<tag>.xml` for recovery.
-   It waits until
-   `https://github.com/Atom-oh/oh-my-cloud-skills/releases/download/remarp-stable/appcast.xml`
-   serves the new bytes and runs the public one-line installer into a throwaway home. Verify a real
-   upgrade on a second Mac. A corrective app release must increase both versions.
+   and version increase before signing the ZIP metadata and feed. The script uploads `appcast.xml`
+   to the dedicated `remarp-stable` release, which it creates once as non-latest. The app reads
+   `https://github.com/Atom-oh/oh-my-cloud-skills/releases/download/remarp-stable/appcast.xml`.
+   The previous feed is kept as `build/release/appcast-before-<tag>.xml`; copy it elsewhere
+   before the next release empties `build/release/`. The script polls that address for about
+   two and a half minutes until it serves the new bytes, then runs the public one-line installer
+   into a throwaway home. If a step fails, fix the cause and run the same command again: a
+   published release is checked rather than published again, and a feed that already offers the
+   version is not signed again. Verify a real upgrade on a second Mac. A corrective app release
+   must increase both versions.
+
+   To withdraw a bad release, rename the kept feed to `appcast.xml` in an empty folder, upload it
+   with `gh release upload remarp-stable <folder>/appcast.xml --clobber`, then run
+   `gh release edit remarp-vX.Y.Z --draft=true`. The installer takes the highest published
+   release whatever the feed says, so do both.
 
 ## Publish a draft
 
