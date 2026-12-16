@@ -184,6 +184,7 @@ def install_then_update(work, template, url, site, key, bundle, marker):
     """scripts/install.sh from loopback GitHub-shaped releases, then Sparkle 0.3.0 (2) -> 0.4.0 (3)."""
     print("installer", flush=True)
     home = work / "installer-home"
+    home.mkdir()
     installed = home / "Applications/remarp.app"
     stage = work / "installer-stage"
     public = plistlib.loads((template / "Contents/Info.plist").read_bytes())["SUPublicEDKey"]
