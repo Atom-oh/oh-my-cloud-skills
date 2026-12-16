@@ -686,8 +686,10 @@ The personal channel needs no Apple developer account and no CI secret. Its keys
 from the stable channel's and from any other product's; do not reuse another app's certificate
 or Sparkle key.
 
-If `signer_sha1` and `sparkle_key` in `scripts/install-personal.sh` are already pinned, skip
-step 1 and the pull request in step 2; still send the platform hand-off whenever the file changes.
+Run every command from `tools/remarp-mac`. If `signer_sha1` and `sparkle_key` in
+`scripts/install-personal.sh` are already pinned, do not create new keys in step 1 (on a new
+release Mac, restore them as step 1 describes) and skip the pull request in step 2; still send the
+platform hand-off whenever the file changes.
 
 1. Once, on the release Mac: in Keychain Access choose Certificate Assistant ▸ Create a
    Certificate. Name it exactly `Remarp Personal`, with Identity Type Self-Signed Root and
@@ -699,8 +701,9 @@ step 1 and the pull request in step 2; still send the platform hand-off whenever
    that. From `tools/remarp-mac`, run `bash scripts/sparkle.sh` and
    `build/Sparkle-2.11.0/bin/generate_keys --account remarp-personal`. Back up the certificate
    with its private key (Keychain Access ▸ File ▸ Export Items, as a password-protected `.p12`) and the
-   Sparkle key (`build/Sparkle-2.11.0/bin/generate_keys --account remarp-personal -x <file>`;
-   restore with `-f <file>`)
+   Sparkle key (`build/Sparkle-2.11.0/bin/generate_keys --account remarp-personal -x <file>`
+   writes it in plain text: encrypt that file and delete the plain copy; restore with
+   `-f <file>`)
    securely, and restore both the same way on a new release Mac. Without them no further update
    can carry this channel's pins; plan a replacement with new pins and a reinstall.
 2. Pin the public values in a reviewed pull request to `main`: the SHA-1 (upper case, no spaces)
@@ -756,14 +759,16 @@ step 1 and the pull request in step 2; still send the platform hand-off whenever
      set -e
      tag=remarp-personal-vX.Y.Z version=X.Y.Z work=$(mktemp -d)
      curl --proto '=https' -fsSL https://presentation.atomai.click/mac/install.sh -o "$work/served.sh"
-     git show "$tag:tools/remarp-mac/scripts/install-personal.sh" | cmp - "$work/served.sh"
+     git show "${tag}:tools/remarp-mac/scripts/install-personal.sh" > "$work/tagged.sh"
+     cmp "$work/tagged.sh" "$work/served.sh"
      sed "s|^shared_dir=\"/Applications\"\$|shared_dir=\"$work/none\"|" "$work/served.sh" > "$work/check.sh"
      grep -Fqx "shared_dir=\"$work/none\"" "$work/check.sh"
      mkdir "$work/home"
      HOME="$work/home" sh < "$work/check.sh"
      plist="$work/home/Applications/remarp.app/Contents/Info.plist"
      test "$(plutil -extract CFBundleShortVersionString raw "$plist")" = "$version"
-   ) && echo "PASS: the served installer installs the release" || echo "FAIL: see the output above"
+   )
+   if [ $? -eq 0 ]; then echo "PASS: the served installer installs the release"; else echo "FAIL: see the output above"; fi
    ```
 
    From the second personal release on, also confirm a real Sparkle update from the previous
