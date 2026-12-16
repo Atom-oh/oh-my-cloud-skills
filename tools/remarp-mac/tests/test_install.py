@@ -296,7 +296,9 @@ class Install(unittest.TestCase):
         self.assertEqual(self.installed(), "0.4.0")
         self.assertEqual(self.leftovers(), [])
         # Stopped after both renames: the new copy is whole, so the aside copy goes.
-        self.make_app(self.apps, "0.2.0", build="1").rename(aside)
+        spare = self.root / "spare"
+        spare.mkdir()
+        self.make_app(spare, "0.2.0", build="1").rename(aside)
         result = self.run_install()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.installed(), "0.4.0")
