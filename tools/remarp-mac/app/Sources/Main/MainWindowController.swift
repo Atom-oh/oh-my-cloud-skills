@@ -148,6 +148,7 @@ import UniformTypeIdentifiers
         inspector.onWriteOrigin = { [weak self] in Task { await self?.writeOrigin() } }
         inspector.onNodeText = { [weak self] row, text in Task { await self?.picker.show(row: row, text: text) } }
         inspector.onSelectRow = { [weak self] _ in Task { await self?.picker.markSelected() } }
+        inspector.onSourceText = { [weak self] text in Task { await self?.picker.showSource(text) } }
         NSLayoutConstraint.activate([
             stageSplit.topAnchor.constraint(equalTo: deckArea.topAnchor),
             stageSplit.leadingAnchor.constraint(equalTo: deckArea.leadingAnchor),

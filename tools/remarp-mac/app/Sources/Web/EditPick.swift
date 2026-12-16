@@ -17,7 +17,7 @@ enum EditPick {
       if (window.__rpEdit) return;
       var OPAQUE = /^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT|TEXTAREA|TITLE|XMP|IFRAME|NOEMBED|NOFRAMES)$/;
       var SLIDES = '.slide[data-remarp-id], .rp-block > .slide[data-rp-id]';
-      var cache = [], saved = [], token = null;
+      var cache = [], saved = [], wraps = [], token = null;
       function excluded(el, html) {
         for (; el && el !== document.body; el = el.parentElement) {
           if (OPAQUE.test(el.tagName)) return true;
@@ -40,15 +40,59 @@ enum EditPick {
         }
         return false;
       }
+      /* Whether the node's element shows line breaks as written (pre, pre-wrap, pre-line, ...). */
+      function keepsBreaks(n) {
+        var cs = n.parentElement ? getComputedStyle(n.parentElement) : null;
+        if (!cs) return false;
+        var collapse = cs.whiteSpaceCollapse || '';
+        return /pre|break-spaces/.test(cs.whiteSpace || '') || /preserve|break-spaces/.test(collapse);
+      }
+      /* The span the core writes around an edited text with line breaks (htmledit::BREAKS_OPEN),
+         built as elements, with the node's surrounding whitespace kept outside it as in the file. */
+      function wrap(i, lead, text, trail) {
+        var n = cache[i], span = document.createElement('span');
+        span.setAttribute('data-remarp-breaks', '');
+        span.setAttribute('style', 'white-space:pre-line');
+        var before = lead ? document.createTextNode(lead) : null, after = trail ? document.createTextNode(trail) : null;
+        n.parentNode.insertBefore(span, n);
+        if (before) span.parentNode.insertBefore(before, span);
+        if (after) span.parentNode.insertBefore(after, span.nextSibling);
+        span.appendChild(n);
+        n.data = text;
+        wraps[i] = { span: span, before: before, after: after, lead: lead, trail: trail };
+      }
+      function unwrap(i) {
+        var w = wraps[i], n = cache[i];
+        if (!w) return;
+        if (w.span.parentNode) w.span.parentNode.insertBefore(n, w.span);
+        [w.span, w.before, w.after].forEach(function (x) { if (x && x.parentNode) x.parentNode.removeChild(x); });
+        n.data = w.lead + n.data + w.trail;
+        wraps[i] = null;
+      }
+      function inMarker(n) {
+        var p = n.parentElement;
+        return !!(p && p.hasAttribute('data-remarp-breaks') && p.childNodes.length === 1);
+      }
+      /* One box per line the text occupies, so a wrapped text is outlined line by line and the
+         outline never covers neighbouring text on its first or last line. */
       function rectOf(i) {
         var n = cache[i];
         if (!n || !document.contains(n)) return null;
-        var r = rangeOf(n).getBoundingClientRect();
-        if (!(r.width > 0 || r.height > 0)) {
-          var el = n.parentElement;
-          r = el ? el.getBoundingClientRect() : r;
+        var out = [], rects = rangeOf(n).getClientRects();
+        for (var k = 0; k < rects.length; k++) {
+          var r = rects[k];
+          if (!(r.width > 0 && r.height > 0)) continue;
+          var last = out[out.length - 1];
+          if (last && Math.abs(last.y - r.top) < 1 && Math.abs(last.h - r.height) < 1) {
+            var right = Math.max(last.x + last.w, r.right);
+            last.x = Math.min(last.x, r.left); last.w = right - last.x;
+          } else out.push(box(r));
         }
-        return box(r);
+        if (!out.length) {
+          var el = n.parentElement;
+          if (el) out.push(box(el.getBoundingClientRect()));
+        }
+        return out;
       }
       window.__rpEdit = {
         /* The text nodes of the shown slide (mode "remarp": its slide element; "html": the whole
@@ -56,16 +100,17 @@ enum EditPick {
         nodes: function (mode, slide, tok) {
           var scope = document.body;
           if (mode !== 'html') scope = document.querySelectorAll(SLIDES)[slide] || null;
-          cache = []; saved = []; token = tok;
-          if (!scope) return { texts: [] };
+          wraps.forEach(function (w, i) { if (w) unwrap(i); });
+          cache = []; saved = []; wraps = []; token = tok;
+          if (!scope) return { texts: [], pre: [] };
           var walk = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
           for (var n = walk.nextNode(); n; n = walk.nextNode()) {
             if (!trim(n.data) || excluded(n.parentElement, mode === 'html')) continue;
-            if (cache.length === 20000) { cache = []; saved = []; return { texts: null }; }
+            if (cache.length === 20000) { cache = []; saved = []; return { texts: null, pre: null }; }
             cache.push(n);
             saved.push(n.data);
           }
-          return { texts: cache.map(function (c) { return trim(c.data); }) };
+          return { texts: cache.map(function (c) { return trim(c.data); }), pre: cache.map(keepsBreaks) };
         },
         /* The listed text node under a point of the view, in CSS pixels. */
         hit: function (x, y, tok) {
@@ -82,14 +127,22 @@ enum EditPick {
         },
         rect: function (i, tok) { return tok === token ? rectOf(i) : null; },
         /* Show `text` in node `i`, keeping the whitespace around it as written (the core trims an
-           edit the same way). null puts the node back exactly as it was loaded. */
-        set: function (i, text, tok) {
+           edit the same way). With `breaks` and a line break in the text, the text goes into the
+           span the core will write, so the slide shows the lines as the saved file will. null puts
+           the node back exactly as it was loaded. */
+        set: function (i, text, tok, breaks) {
           var n = cache[i];
           if (tok !== token || !n || !document.contains(n)) return false;
           var was = saved[i];
-          if (text === null) { if (n.data !== was) n.data = was; return true; }
+          if (text === null) { unwrap(i); if (n.data !== was) n.data = was; return true; }
           var lead = was.match(/^[\t\n\f\r ]*/)[0], trail = was.match(/[\t\n\f\r ]*$/)[0];
-          var next = lead + trim(String(text)) + trail;
+          var body = trim(String(text));
+          if (breaks && body.indexOf('\n') >= 0 && !inMarker(n)) {
+            if (wraps[i]) { if (n.data !== body) n.data = body; } else wrap(i, lead, body, trail);
+            return true;
+          }
+          unwrap(i);
+          var next = lead + body + trail;
           if (n.data !== next) n.data = next;
           return true;
         }

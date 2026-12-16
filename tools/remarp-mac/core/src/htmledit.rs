@@ -434,13 +434,30 @@ pub(crate) fn eol(page: &str, start: usize, end: usize) -> &'static str {
     }
 }
 
+/// The element the app wraps around an edited text whose line breaks must show: only that text,
+/// so the page's other text, indentation and styles keep their own white-space rules.
+pub(crate) const BREAKS_OPEN: &str = r#"<span data-remarp-breaks style="white-space:pre-line">"#;
+pub(crate) const BREAKS_CLOSE: &str = "</span>";
+
+/// The bytes that replace node `start..end` with `new` (decoded text). With `breaks` (the app saw
+/// that the node's element collapses line breaks) and a line break in `new`, the text goes into a
+/// `BREAKS_OPEN` span, unless the node already sits in one, so the breaks show as typed.
+pub(crate) fn replacement(page: &str, start: usize, end: usize, new: &str, breaks: bool) -> String {
+    let wrapped = page[..start].ends_with(BREAKS_OPEN) && page[end..].starts_with(BREAKS_CLOSE);
+    if breaks && new.contains('\n') && !wrapped {
+        format!("{BREAKS_OPEN}{}{BREAKS_CLOSE}", encode(new))
+    } else {
+        encode(new)
+    }
+}
+
 /// Replace the text nodes of slide `index` named in `edits` (`{"node", "text", "was"}`). Each
 /// edit must still match the node's current text (`was`), so an edit made against another
 /// version of the page is refused rather than applied to the wrong text.
 pub fn apply(page: &str, index: usize, edits: &[Value]) -> Result<String, String> {
     let slides = analyze(page)?;
     let slide = slides.get(index).ok_or("슬라이드를 찾을 수 없습니다.")?;
-    let mut changes: HashMap<usize, String> = HashMap::new();
+    let mut changes: HashMap<usize, (String, bool)> = HashMap::new();
     for edit in edits {
         let node = edit["node"].as_u64().ok_or("바꿀 텍스트를 확인하세요.")? as usize;
         // The node's range excludes its surrounding whitespace, which stays as written; so does
@@ -461,15 +478,15 @@ pub fn apply(page: &str, index: usize, edits: &[Value]) -> Result<String, String
         let new = new.replace("\r\n", "\n").replace('\r', "\n");
         let new = if eol(page, target.start, target.end) == "\r\n" { new.replace('\n', "\r\n") } else { new };
         if &new != current {
-            changes.insert(node, new);
+            changes.insert(node, (new, edit["breaks"].as_bool() == Some(true)));
         }
     }
     let mut out = String::with_capacity(page.len());
     let mut at = 0;
     for (k, node) in slide.nodes.iter().enumerate() {
-        if let Some(new) = changes.get(&k) {
+        if let Some((new, breaks)) = changes.get(&k) {
             out.push_str(&page[at..node.start]);
-            out.push_str(&encode(new));
+            out.push_str(&replacement(page, node.start, node.end, new, *breaks));
             at = node.end;
         }
     }
@@ -485,6 +502,30 @@ pub fn apply(page: &str, index: usize, edits: &[Value]) -> Result<String, String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn page(body: &str) -> String {
+        format!("<body><div class=\"slide\" data-remarp-id=\"s0\">\n  {body}\n</div></body>")
+    }
+    fn edit(page: &str, node: usize, was: &str, text: &str, breaks: bool) -> Result<String, String> {
+        apply(page, 0, &[serde_json::json!({"node": node, "text": text, "was": was, "breaks": breaks})])
+    }
+
+    #[test]
+    fn typed_line_breaks_wrap_only_the_edited_text() {
+        let p = page("<p>  Hello <em>deep</em> tail</p>");
+        let out = edit(&p, 1, "deep", "one\ntwo <b>", true).unwrap();
+        assert_eq!(out, page(&format!("<p>  Hello <em>{BREAKS_OPEN}one\ntwo &lt;b&gt;{BREAKS_CLOSE}</em> tail</p>")));
+        // Edited again (more breaks, or none): the span is not doubled, and stays harmlessly.
+        let again = edit(&out, 1, "one\ntwo <b>", "one\ntwo\nthree", true).unwrap();
+        assert_eq!(again.matches(BREAKS_OPEN).count(), 1);
+        let flat = edit(&again, 1, "one\ntwo\nthree", "one two three", true).unwrap();
+        assert_eq!(flat, page(&format!("<p>  Hello <em>{BREAKS_OPEN}one two three{BREAKS_CLOSE}</em> tail</p>")));
+        // Without the app's flag (an element that keeps breaks, such as <pre>) nothing is wrapped.
+        let pre = page("<pre>a</pre>");
+        assert_eq!(edit(&pre, 0, "a", "a\nb", false).unwrap(), page("<pre>a\nb</pre>"));
+        // No break typed: no span, whatever the flag.
+        assert_eq!(edit(&p, 0, "Hello", "Hi", true).unwrap(), page("<p>  Hi <em>deep</em> tail</p>"));
+    }
 
     #[test]
     fn decodes_known_and_refuses_unknown_references() {

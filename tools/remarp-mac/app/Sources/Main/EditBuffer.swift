@@ -11,6 +11,11 @@ struct EditBuffer: Equatable {
     let isPage: Bool
     let textNodes: [PageText]
     var texts: [String]
+    /// Rows whose element collapses line breaks (as WebKit reported for the stage): a line break
+    /// typed into one is saved inside a span that shows it (htmledit::BREAKS_OPEN).
+    var wrapsBreaks: Set<Int> = []
+    /// The slide's body as saved, which the stage shows.
+    var savedBodyText: String { savedBody }
     /// Switching scope shows that scope's saved size, unless the user already typed a new one.
     var allSlides = false {
         didSet { if size == savedSize(all: oldValue) { size = savedSize(all: allSlides) } }
@@ -34,7 +39,8 @@ struct EditBuffer: Equatable {
     /// back with LF line breaks; that alone is not an edit.
     var textEdits: [[String: Any]] {
         zip(textNodes.indices, zip(textNodes, texts)).compactMap { index, pair in
-            Self.sameText(pair.0.text, pair.1) ? nil : ["node": index, "text": pair.1, "was": pair.0.text]
+            Self.sameText(pair.0.text, pair.1) ? nil
+                : ["node": index, "text": pair.1, "was": pair.0.text, "breaks": wrapsBreaks.contains(index)]
         }
     }
 

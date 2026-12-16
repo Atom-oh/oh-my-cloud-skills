@@ -34,6 +34,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   node (wrapping, growing to a readable height and scrolling; Return, IME, paste, undo and ⌘S),
   and typing shows on the slide at once, in that node only, before anything is saved. Picking runs
   in a separate WebKit content world, and the outline is drawn natively, so neither reaches the page.
+  While the inspector is open the stage takes every click; the deck's own controls respond again
+  when it is closed. A line break typed into an HTML text shows as a line break on the stage and
+  after saving: when the element collapses breaks, only the edited text is wrapped in
+  `<span data-remarp-breaks style="white-space:pre-line">`. A Markdown deck previews a change
+  within one run of text before saving; structural changes show after saving. `check.sh` stops at
+  the first harness that crashes, and the update-test job uploads the check evidence.
 
 - remarp-mac: HTML pages made by other tools (by hand or by Claude, with no `remarp.md` and no
   Remarp markup) open as they are and can be edited in place. The core lists the page's static

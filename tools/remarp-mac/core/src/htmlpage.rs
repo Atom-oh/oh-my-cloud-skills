@@ -335,6 +335,7 @@ pub fn apply(page: &str, layout: &Layout, index: usize, edits: &[Value]) -> Resu
     }
     let rows = layout.slides.get(index).ok_or("슬라이드를 찾을 수 없습니다.")?;
     let mut changes: HashMap<usize, String> = HashMap::new();
+    let mut breaks: HashMap<usize, bool> = HashMap::new();
     for edit in edits {
         let row = edit["node"].as_u64().ok_or("바꿀 텍스트를 확인하세요.")? as usize;
         let new = ascii_trim(edit["text"].as_str().ok_or("바꿀 텍스트를 확인하세요.")?);
@@ -358,6 +359,7 @@ pub fn apply(page: &str, layout: &Layout, index: usize, edits: &[Value]) -> Resu
         let new = if htmledit::eol(page, target.start, target.end) == "\r\n" { new.replace('\n', "\r\n") } else { new };
         if &new != current {
             changes.insert(node, new);
+            breaks.insert(node, edit["breaks"].as_bool() == Some(true));
         }
     }
     if changes.is_empty() {
@@ -369,7 +371,7 @@ pub fn apply(page: &str, layout: &Layout, index: usize, edits: &[Value]) -> Resu
     let mut at = 0;
     for k in &order {
         out.push_str(&page[at..list[*k].start]);
-        out.push_str(&htmledit::encode(&changes[k]));
+        out.push_str(&htmledit::replacement(page, list[*k].start, list[*k].end, &changes[k], breaks[k]));
         at = list[*k].end;
     }
     out.push_str(&page[at..]);
@@ -392,6 +394,17 @@ mod tests {
 
     fn shown(rows: &[(i64, &str, bool)]) -> Vec<Shown> {
         rows.iter().map(|(s, t, d)| Shown { slide: (*s >= 0).then_some(*s as usize), text: t.to_string(), dynamic: *d }).collect()
+    }
+
+    #[test]
+    fn typed_line_breaks_wrap_only_the_edited_row() {
+        let page = "<body><section><h2>One</h2><p>Same <b>bold</b></p></section><section><p>Two</p></section></body>";
+        let list = nodes(page).unwrap();
+        let layout = align(&list, &shown(&[(0, "One", false), (0, "Same", false), (0, "bold", false), (1, "Two", false)]), 2);
+        let out = apply(page, &layout, 0, &[serde_json::json!({"node": 2, "text": "bo\nld", "was": "bold", "breaks": true})]).unwrap();
+        assert_eq!(out, page.replace("<b>bold</b>", &format!("<b>{}bo\nld{}</b>", htmledit::BREAKS_OPEN, htmledit::BREAKS_CLOSE)));
+        let again = apply(&out, &layout, 0, &[serde_json::json!({"node": 2, "text": "bold", "was": "bo\nld", "breaks": true})]).unwrap();
+        assert_eq!(again.matches(htmledit::BREAKS_OPEN).count(), 1, "the span is kept, not doubled");
     }
 
     #[test]

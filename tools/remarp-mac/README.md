@@ -134,20 +134,33 @@ the app stay in its working copy. Decks opened for presenting only cannot be edi
 
 ### Picking text on the slide
 
-While the inspector is open on an editable deck, a click on the slide's text selects it instead of
-reaching the page. On a built Remarp HTML or another HTML page edited in place, the inspector
-scrolls to that text's editor, puts the cursor in it and marks it (● 선택됨, in the accent colour);
-the stage outlines the text. Clicking or tabbing into an editor outlines its text on the stage too.
-On a Markdown deck the clicked text is selected in the slide source. The outline is drawn by the
-app over the stage, so it is never in a saved file, a presentation or a publish.
+While the inspector is open on an editable deck, the stage takes every click: a click on the
+slide's text selects it, and a click elsewhere only reports "편집할 텍스트가 없는 곳입니다." The
+deck's own buttons, tabs, links, quizzes and click steps respond again when you close the
+inspector (⌥⌘I) or present. The inspector's caption says so: "슬라이드 텍스트 (미리보기에서 클릭해
+선택)" on an HTML deck, "슬라이드 원본 (미리보기에서 클릭해 선택)" on a Markdown deck.
+
+On a built Remarp HTML or another HTML page edited in place, the inspector scrolls to the clicked
+text's editor, puts the cursor in it and marks it (● 선택됨 and an accent border); the stage
+outlines the text, one box per line it occupies. Clicking or tabbing into an editor outlines its
+text on the stage too. On a Markdown deck the clicked text is selected in the slide source, and
+the outline follows that text while you type in it. The outline is drawn by the app over the
+stage, so it is never in a saved file, a presentation or a publish.
 
 The app matches a clicked text node with its row by the order of the slide's texts: it aligns
 the text nodes WebKit shows with the rows the core listed from the file (a longest common
 subsequence of equal texts), so a phrase that occurs several times, or sits inside nested
-formatting (`<strong><em>…</em></strong>`), selects its own row. Text the core does not list (made
-by a script) or that is read-only is outlined in grey with the reason in the status bar. On a
-Markdown deck the clicked text is found as the same occurrence in the source; text split by
-Markdown marks (`**`, links) may not be found, and then only the cursor moves to the source.
+formatting (`<strong><em>…</em></strong>`), selects its own row. On a page Remarp did not build,
+the rows of every slide take part, but only rows of the slide being shown can be picked. On a
+very large slide (more than 12 million text pairs to compare) only texts that occur once are
+matched. Text the core does not list (made by a script) or that is read-only gets a dashed grey
+outline, and the status bar says why ("이 텍스트는 읽기 전용입니다: …") until the next pick; VoiceOver
+announces it.
+
+On a Markdown deck the clicked text is located in the saved source by the order of the slide's
+texts. If the source was changed since and the same occurrence is not found, the first
+occurrence is selected and the status bar says so; text split by Markdown marks (`**`, links) may
+not be found at all, and then only the status bar reports it.
 
 While you type, the slide shows the text at once, before you save: typing, deleting, line breaks,
 paste, undo and redo change only that row's text node on the stage (`Text.data`, so `<b>` you type
@@ -155,7 +168,13 @@ stays text). The page is not reloaded and its animations keep running. 되돌리
 edit put the file's text back on the stage. Every update names the node list it was made against,
 and that list is replaced on each load and slide change, so an update meant for one slide never
 lands on another. The file is written only by 저장 and 원본 HTML에 쓰기…, through the same core
-path as before. A Markdown deck's source is shown on the stage after it is saved, as before.
+path as before.
+
+A Markdown deck previews a change inside one run of text the same way, before saving. A change
+that adds Markdown or HTML syntax (`*`, `_`, `` ` ``, `[`, `<`, `&`, `#`, `|`, `~`, `!`) or a line
+break, or that spans more than one run, changes the slide's structure; the stage keeps the last
+previewed text and the status bar says "서식이나 줄 구조를 바꾼 내용은 저장하면 미리보기에
+반영됩니다." Saving rebuilds the slide as before.
 
 Picking and the outline run in their own WebKit content world: the deck's scripts cannot see or
 call them, and the deck still has no handler for calling native code. With the inspector closed,
@@ -169,8 +188,14 @@ scripts, styles, templates and notes is not listed. Each editor wraps its text a
 up to a readable height, then scrolls. Return inserts a line break, and Korean input, multi-line
 paste, undo and ⌘S work as in any text field; Tab moves to the next editor. ⌘S saves into the
 working copy, which the stage then shows; the HTML file is not changed yet. A line break typed in
-a text is written into the HTML as it is, so the slide shows it as a space unless the element's
-CSS keeps line breaks (`white-space: pre-line`, for example). A node with a
+a text shows on the slide as a line break, on the stage at once and after saving, reopening and
+presenting. When the text's element collapses line breaks (its computed `white-space` is not a
+`pre` value), the edited text alone is written inside
+`<span data-remarp-breaks style="white-space:pre-line">…</span>`; the whitespace around the text
+stays outside the span as in the file, and the element's own CSS, its other text and the rest of
+the page are not changed. The span keeps the edit one row, so the text can be edited again and the
+breaks removed (the span then stays and holds one line). Text inside a `pre` element, or one whose
+CSS already keeps line breaks, gets no span. A node with a
 character reference the app cannot write back unchanged (such as `&copy` without `;`) is shown
 read-only. Text size and AI rewrites are not available for these decks, and speaker notes,
 which live in the page's script, are edited in the notes pane and kept on this Mac.
@@ -490,9 +515,19 @@ scripts/check.sh                                    # WebKit and core checks, sc
 - PenCheck runs from a test bundle (`dev.remarp.check.pen`) and sends mouse events to its own
   windows only: ink alignment after a resize, a screen swap and slide moves, on a scrolling
   page, the eraser and clear, and clicks reaching the page with the pen off.
+- EditSelectCheck runs from a test bundle (`dev.remarp.check.editselect`) on synthetic decks (a
+  Remarp HTML with a repeated phrase, nested formatting and a long paragraph; a general HTML page;
+  a Markdown deck) and sends events to its own window only. It covers picking on the stage and the
+  selected editor, the editors' height, Return, IME, paste, undo and ⌘S, the live preview and its
+  revert, typed line breaks (line boxes on the stage before and after saving, reopening and
+  presenting, the `data-remarp-breaks` span in the file, removing breaks and editing again), the
+  Markdown preview before saving, and that picking is off with the inspector closed or while
+  presenting. It writes numbered PNG captures and `edit-select.json`.
 
-Set `REMARP_EVIDENCE` to a folder to keep the GeneralHTMLCheck and PenCheck snapshots and
-measurements.
+`check.sh` stops at the first harness that ends on a signal (a crash) and reports it as FAIL,
+rather than going on to the next check. Set `REMARP_EVIDENCE` to a folder to keep the
+GeneralHTMLCheck, PenCheck and EditSelectCheck snapshots and measurements; the release workflow's
+update-test job uploads that folder as the `remarp-check-evidence` artifact.
 
 ## Platform sign-in
 

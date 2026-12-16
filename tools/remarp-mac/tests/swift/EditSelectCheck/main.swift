@@ -188,12 +188,16 @@ MainActor.assumeIsolated {
             let flipped = content.isFlipped ? NSRect(x: frame.minX, y: content.bounds.height - frame.maxY, width: frame.width, height: frame.height) : frame
             shot.draw(in: flipped)
             let overlay = main.stage.pickOverlay
-            if !overlay.isHidden, let mark = overlay.mark {
-                let r = overlay.convert(mark.insetBy(dx: -4, dy: -3), to: content)
+            // The overlay's own mark, line by line, as PickOverlay.draw draws it.
+            let color: NSColor = overlay.markIsMuted ? .secondaryLabelColor : .controlAccentColor
+            for line in overlay.isHidden ? [] : overlay.mark ?? [] {
+                let r = overlay.convert(line.insetBy(dx: -4, dy: -2), to: content)
                 let box = content.isFlipped ? NSRect(x: r.minX, y: content.bounds.height - r.maxY, width: r.width, height: r.height) : r
                 let path = NSBezierPath(roundedRect: box, xRadius: 4, yRadius: 4)
-                NSColor.controlAccentColor.withAlphaComponent(0.12).setFill(); path.fill()
-                NSColor.controlAccentColor.setStroke(); path.lineWidth = 2; path.stroke()
+                color.withAlphaComponent(0.12).setFill(); path.fill()
+                color.setStroke(); path.lineWidth = 2
+                if overlay.markIsMuted { path.setLineDash([5, 3], count: 2, phase: 0) }
+                path.stroke()
             }
         }
         out.unlockFocus()
@@ -230,6 +234,43 @@ MainActor.assumeIsolated {
         guard let v = try? await main.stage.deckView.callAsyncJavaScript(js, arguments: ["text": text, "k": k], in: nil,
                                                                             contentWorld: .page) as? [Double], v.count == 2 else { return nil }
         return CGPoint(x: v[0], y: v[1])
+    }
+    /// The line boxes of the shown text node holding `text` (top and height of each line, in CSS
+    /// pixels), and whether it sits in the app's line-break span. Read in the page's world.
+    @MainActor func lines(of text: String, in view: WKWebView? = nil) async -> (tops: [Double], wrapped: Bool)? {
+        let js = """
+        const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        for (let n = w.nextNode(); n; n = w.nextNode()) {
+          if (n.data.trim() !== text) continue;
+          const r = document.createRange(); r.selectNodeContents(n);
+          const tops = [...new Set([...r.getClientRects()].filter(b => b.width > 0).map(b => Math.round(b.top)))].sort((a, b) => a - b);
+          if (!tops.length) continue;
+          return [tops, !!(n.parentElement && n.parentElement.hasAttribute('data-remarp-breaks'))];
+        }
+        return null;
+        """
+        guard let v = try? await (view ?? main.stage.deckView).callAsyncJavaScript(js, arguments: ["text": text], in: nil, contentWorld: .page) as? [Any],
+              let tops = v.first as? [NSNumber], let wrapped = v.last as? Bool else { return nil }
+        return (tops.map(\.doubleValue), wrapped)
+    }
+    /// The stage as WebKit renders it (no outline: that is a native view), as RGBA bytes.
+    @MainActor func stagePixels() async -> [UInt8]? {
+        let config = WKSnapshotConfiguration()
+        config.snapshotWidth = 800
+        guard let image = try? await main.stage.deckView.takeSnapshot(configuration: config),
+              let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        var data = [UInt8](repeating: 0, count: cg.width * cg.height * 4)
+        guard let ctx = CGContext(data: &data, width: cg.width, height: cg.height, bitsPerComponent: 8, bytesPerRow: cg.width * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+        return data
+    }
+    func differing(_ a: [UInt8], _ b: [UInt8]) -> Int {
+        guard a.count == b.count else { return Int.max }
+        var n = 0
+        for i in stride(from: 0, to: a.count, by: 4) where abs(Int(a[i]) - Int(b[i])) > 16 || abs(Int(a[i + 1]) - Int(b[i + 1])) > 16
+            || abs(Int(a[i + 2]) - Int(b[i + 2])) > 16 { n += 1 }
+        return n
     }
     @MainActor func click(_ p: CGPoint) async {
         let view = main.stage.pickOverlay
@@ -298,12 +339,19 @@ MainActor.assumeIsolated {
 
         // Live preview: typed text, markup characters as text, line break, IME, paste, undo, redo.
         let at = before.texts.indices.filter { before.texts[$0] == same }[2]
+        /// Only the picked node shows `expected`, as text; a text with a line break sits in the one
+        /// span the save will write, and shows one line box per line.
         @MainActor func shows(_ expected: String, _ what: String) async {
             await wait(250)
             let now = await dom()
             var want = before.texts
             want[at] = expected
-            check(now.texts == want && now.elements == before.elements, "\(what): only the picked node shows it, as text")
+            let breaks = expected.contains("\n")
+            check(now.texts == want && now.elements == before.elements + (breaks ? 1 : 0), "\(what): only the picked node shows it, as text")
+            let box = await lines(of: expected)
+            let count = expected.components(separatedBy: "\n").count
+            check(box?.wrapped == breaks && (box?.tops.count ?? 0) >= count,
+                  "\(what): \(count) line(s) on the stage (\(box?.tops.count ?? 0) line boxes, span \(box?.wrapped ?? false))")
         }
         let view = row(picked)
         replaceAll(view, "고친 <b>문구</b> & 끝")
@@ -338,6 +386,11 @@ MainActor.assumeIsolated {
         view.undoManager?.redo()
         await shows("고친 <b>문구</b> & 끝\n둘째 줄한글\n붙인 첫 줄\n붙인 둘째 줄", "redo")
         await capture("03-live-preview")
+        // Removing every line break takes the span away again.
+        replaceAll(view, "고친 <b>문구</b> & 끝 한 줄")
+        await shows("고친 <b>문구</b> & 끝 한 줄", "line breaks removed")
+        replaceAll(view, "고친 <b>문구</b> & 끝\n둘째 줄한글\n붙인 첫 줄\n붙인 둘째 줄")
+        await shows("고친 <b>문구</b> & 끝\n둘째 줄한글\n붙인 첫 줄\n붙인 둘째 줄", "line breaks typed again")
 
         // Fast typing: every keystroke sent at once, the last one wins.
         for k in 1...30 { view.insertText("\(k % 10)", replacementRange: view.selectedRange()) }
@@ -351,7 +404,8 @@ MainActor.assumeIsolated {
               "selecting another text keeps the unsaved edit")
         main.revertEdits()
         await wait(400)
-        check(await dom().texts == before.texts, "reverting puts the slide's text back as loaded")
+        let reverted = await dom()
+        check(reverted.texts == before.texts && reverted.elements == before.elements, "reverting puts the slide's text and elements back as loaded")
         check(bytes(page) == original, "nothing reaches the file before saving")
 
         // The long paragraph: a tall editor that wraps and scrolls.
@@ -366,9 +420,11 @@ MainActor.assumeIsolated {
               "it wraps to the editor's width and scrolls")
         let longEdit = "고친 긴 문단: " + longText.trimmingCharacters(in: .whitespaces) + " 마지막 문장을 더했습니다."
         replaceAll(row(long), longEdit)
-        replaceAll(row(picked), "저장할 <i>문구</i>")
+        replaceAll(row(picked), "저장할 <i>문구</i>\n두 번째 줄")
         await wait(300)
         await capture("04-long-paragraph-edit")
+        let preLines = await lines(of: "저장할 <i>문구</i>\n두 번째 줄")
+        let prePixels = await stagePixels()
 
         // ⌘S saves into the working copy; the stage reloads and shows the same text; the file is unchanged.
         let unsaved = main.deck?.generation
@@ -380,25 +436,61 @@ MainActor.assumeIsolated {
         else { print("     (window not key: sending saveSlide directly)"); main.saveSlide(nil) }
         for _ in 0..<80 where main.deck?.generation == unsaved || main.inspector.busy { await wait(100) }
         await ready()
-        check(main.deck?.slides[0].texts[picked].text == "저장할 <i>문구</i>" && bytes(page) == original,
+        check(main.deck?.slides[0].texts[picked].text == "저장할 <i>문구</i>\n두 번째 줄" && bytes(page) == original,
               "the save goes to the working copy only (\(main.deck?.slides[0].texts.map(\.text).prefix(4) ?? []), file same: \(bytes(page) == original))")
         var expected = before.texts
-        expected[at] = "저장할 <i>문구</i>"
+        expected[at] = "저장할 <i>문구</i>\n두 번째 줄"
         expected[before.texts.firstIndex { $0.hasPrefix("긴 한글") }!] = longEdit
         check(await dom().texts == expected, "after the save the stage shows what the live preview showed")
         check(main.inspector.selectedRow == picked, "the selection is kept across the save")
+        let postLines = await lines(of: "저장할 <i>문구</i>\n두 번째 줄")
+        check(preLines != nil && postLines?.wrapped == true && postLines?.tops == preLines?.tops && (postLines?.tops.count ?? 0) >= 2,
+              "the saved slide has the same line positions as the live preview (\(preLines?.tops ?? []) / \(postLines?.tops ?? []))")
+        main.stage.pickOverlay.mark = nil
+        let postPixels = await stagePixels()
+        if let a = prePixels, let b = postPixels {
+            let diff = differing(a, b)
+            log["stagePixelsDifferingAfterSave"] = diff
+            check(diff <= a.count / 4 / 500, "the stage after the save looks as it did before it (\(diff) of \(a.count / 4) pixels differ)")
+        } else { check(false, "stage snapshots before and after the save") }
         await capture("05-after-save")
 
         // Write back and reopen: only the two nodes changed, and the page reads the same.
         await main.writeOrigin()
         let written = bytes(page)
-        let want = original.replacingOccurrences(of: "<em>\(same)</em>", with: "<em>저장할 &lt;i&gt;문구&lt;/i&gt;</em>")
+        let want = original.replacingOccurrences(of: "<em>\(same)</em>",
+            with: "<em><span data-remarp-breaks style=\"white-space:pre-line\">저장할 &lt;i&gt;문구&lt;/i&gt;\n두 번째 줄</span></em>")
             .replacingOccurrences(of: longText.trimmingCharacters(in: .whitespaces), with: longEdit)
         check(written == want, "writing back changes only the picked nodes' bytes")
         await opener.open(page)
         await ready()
         check(await dom().texts == expected, "reopening the written page shows the same text")
+        let reLines = await lines(of: "저장할 <i>문구</i>\n두 번째 줄")
+        check(reLines?.tops == postLines?.tops, "and the same line positions (\(reLines?.tops ?? []))")
         await capture("06-reopened")
+
+        // Presenting the written page shows the same two lines.
+        main.present(nil)
+        for _ in 0..<50 where main.session == nil { await wait(100) }
+        await wait(1500)
+        if let player = main.session?.player {
+            let shown = await lines(of: "저장할 <i>문구</i>\n두 번째 줄", in: player)
+            check(shown?.wrapped == true && (shown?.tops.count ?? 0) >= 2, "the presentation shows the line break too (\(shown?.tops.count ?? 0) lines)")
+        } else { check(false, "the presentation starts") }
+        main.session?.stop()
+        await wait(800)
+
+        // Editing it again: the break is removed, the span is kept once, nothing doubles.
+        await ready()
+        guard main.inspector.textViews.indices.contains(picked) else { check(false, "the reopened row"); exit(1) }
+        replaceAll(row(picked), "다시 고친 한 줄 & <u>")
+        await wait(300)
+        let oneLine = await lines(of: "다시 고친 한 줄 & <u>")
+        check(oneLine?.tops.count == 1, "with the break removed the text is one line on the stage")
+        check(await main.saveIfNeeded(), "the edit again saves")
+        await main.writeOrigin()
+        check(bytes(page).components(separatedBy: "data-remarp-breaks").count == 2
+              && bytes(page).contains("pre-line\">다시 고친 한 줄 &amp; &lt;u&gt;</span>"), "writing it again keeps one span and the text as text")
 
         // Changing slides with unsaved text saves it first.
         await opener.open(page)
@@ -455,6 +547,39 @@ MainActor.assumeIsolated {
               "on a Markdown deck the second copy is selected in the source")
         check(main.window?.firstResponder === main.inspector.source, "the cursor moves into the source")
         await capture("08-markdown")
+
+        // Markdown live preview: the selected run changes on the stage before saving; IME too.
+        let mdBefore = await dom().texts
+        let mdOriginal = bytes(md)
+        let src = main.inspector.source
+        src.insertText("바뀐 줄입니다", replacementRange: picked2)
+        await wait(300)
+        var mdWant = mdBefore
+        let secondCopy = mdBefore.indices.filter { mdBefore[$0] == "같은 줄입니다." }[1]
+        mdWant[secondCopy] = "바뀐 줄입니다"
+        check(await dom().texts == mdWant, "a Markdown text edit shows on the stage at once, in that copy only")
+        src.setMarkedText("ㅎ", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        await wait(300)
+        check(src.hasMarkedText() && main.window?.firstResponder === src, "the composition survives the Markdown preview")
+        src.insertText("하", replacementRange: NSRange(location: NSNotFound, length: 0))
+        await wait(300)
+        mdWant[secondCopy] = "바뀐 줄입니다하"
+        check(await dom().texts == mdWant && bytes(md) == mdOriginal, "the committed text shows; the source file is not written")
+        await capture("09-markdown-live")
+        // A structural edit (emphasis) waits for the save, and says so.
+        src.insertText(" **굵게**", replacementRange: NSRange(location: (src.string as NSString).length, length: 0))
+        await wait(300)
+        let structural = await dom().texts
+        check(main.picker.sourceStale && structural == mdWant, "a structural edit is left to the save")
+        main.revertEdits()
+        await wait(400)
+        check(await dom().texts == mdBefore && !main.picker.sourceStale, "reverting puts the Markdown slide back")
+        src.insertText("저장할 줄입니다", replacementRange: (src.string as NSString).range(of: "다른 줄"))
+        await wait(300)
+        check(await main.saveIfNeeded(), "the Markdown edit saves")
+        await ready()
+        let mdSaved = await dom().texts
+        check(bytes(md) == mdOriginal && mdSaved.contains("저장할 줄입니다"), "after the save the stage shows the same text; the import's source stays as it was")
 
         // Closing the inspector gives the stage its clicks back; presenting leaves picking off.
         main.inspectorItem.isCollapsed = true

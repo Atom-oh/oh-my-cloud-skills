@@ -21,6 +21,18 @@ import WebKit
     private var nodeOf: [Int: Int] = [:]
     /// The shown slide's DOM texts, for locating a Markdown deck's text in its source.
     private var texts: [String] = []
+    /// Rows whose element collapses line breaks (page decks).
+    private var collapses: Set<Int> = []
+    /// Markdown decks: per DOM node, the range of the source (`source`, UTF-16) that it shows.
+    /// Typing inside one range updates that node; an edit outside every range, or one that adds
+    /// Markdown or HTML syntax, changes structure and shows only after saving (`sourceStale`).
+    private var ranges: [Int: NSRange] = [:]
+    private var source = ""
+    private(set) var sourceStale = false
+    /// Markdown decks: the node outlined after a pick, re-outlined as its text changes.
+    private var markedNode: Int?
+    /// Characters that make a text run render other than as typed in Markdown.
+    private static let syntax = CharacterSet(charactersIn: "*_`[]<>&\\#|~!\n\r")
     private var refreshing: Task<Void, Never>?
     /// Whether picking is on (the inspector is open on an editable deck, not presenting).
     private(set) var active = false
@@ -63,6 +75,11 @@ import WebKit
         rowOf = [:]
         nodeOf = [:]
         texts = []
+        collapses = []
+        ranges = [:]
+        source = ""
+        sourceStale = false
+        markedNode = nil
         main.stage.pickOverlay.mark = nil
     }
 
@@ -78,11 +95,13 @@ import WebKit
             arguments: ["mode": mode, "slide": index, "token": fresh], in: nil, contentWorld: EditPick.world) as? [String: Any]
         guard token == fresh, main.deck?.generation == deck.generation, main.inspector.buffer?.index == index else { return }
         let dom = reply?["texts"] as? [String] ?? []
+        let pre = reply?["pre"] as? [Bool] ?? []
         generation = deck.generation
         slide = index
         texts = dom
         rowOf = [:]
         nodeOf = [:]
+        collapses = []
         if deck.isPage {
             // A page Remarp did not build lists its rows over the whole body; a Remarp page per slide.
             var rows: [(slide: Int, row: Int, text: String)] = []
@@ -96,8 +115,15 @@ import WebKit
             for (d, r) in EditPick.align(dom: dom, rows: rows.map(\.text)).enumerated() {
                 guard let r = r else { continue }
                 rowOf[d] = (rows[r].slide, rows[r].row)
-                if rows[r].slide == index { nodeOf[rows[r].row] = d }
+                if rows[r].slide == index {
+                    nodeOf[rows[r].row] = d
+                    if pre.indices.contains(d), !pre[d] { collapses.insert(rows[r].row) }
+                }
             }
+            main.inspector.setWrapsBreaks(collapses)
+            await showAll()
+        } else {
+            mapSource(buffer.savedBodyText)
             await showAll()
         }
         await markSelected()
@@ -115,6 +141,7 @@ import WebKit
         let overlay = main.stage.pickOverlay
         guard let found = reply, let d = (found["index"] as? NSNumber)?.intValue, d >= 0 else {
             overlay.mark = nil
+            markedNode = nil
             report("편집할 텍스트가 없는 곳입니다.")
             return
         }
@@ -124,31 +151,50 @@ import WebKit
             guard let at = rowOf[d], at.slide == main.inspector.buffer?.index else {
                 overlay.markIsMuted = true
                 main.inspector.select(row: nil, focus: false)
-                report("이 텍스트는 파일에서 찾지 못해 고칠 수 없습니다.")
+                report("이 텍스트는 파일에서 찾지 못해 고칠 수 없습니다.", keep: true)
                 return
             }
-            let editable = main.inspector.buffer?.textNodes[at.row].editable == true
+            let node = main.inspector.buffer?.textNodes[at.row]
+            let editable = node?.editable == true
             overlay.markIsMuted = !editable
             main.inspector.select(row: at.row, focus: true)
-            report(editable ? nil : "이 텍스트는 읽기 전용입니다.")
+            let why = node?.reason ?? ""
+            report(editable ? nil : why.isEmpty ? "이 텍스트는 읽기 전용입니다." : "이 텍스트는 읽기 전용입니다: \(why)",
+                   keep: true)
         } else {
             // Markdown: the same text, counted in the order the slide shows it, in the source.
             overlay.markIsMuted = false
             let text = texts.indices.contains(d) ? texts[d] : ""
             let ordinal = texts.prefix(d).filter { $0 == text }.count
-            let range = EditPick.occurrence(of: text, ordinal, in: main.inspector.source.string)
-                ?? EditPick.occurrence(of: text, 0, in: main.inspector.source.string)
+            let current = main.inspector.source.string
+            let tracked = sourceStale || source != current ? nil : ranges[d]
+            let counted = tracked == nil ? EditPick.occurrence(of: text, ordinal, in: current) : nil
+            let first = tracked == nil && counted == nil ? EditPick.occurrence(of: text, 0, in: current) : nil
+            let range = tracked ?? counted ?? first
             main.inspector.selectSource(range, focus: true)
-            report(range == nil ? "원본에서 이 텍스트를 찾지 못했습니다. 서식 기호 사이에 있을 수 있습니다." : nil)
+            markedNode = range == nil ? nil : d
+            if range == nil {
+                report("원본에서 이 텍스트를 찾지 못했습니다. 서식 기호 사이에 있을 수 있습니다.", keep: true)
+            } else if first != nil {
+                report("원본에서 같은 순서의 문구를 찾지 못해 첫 번째 문구를 골랐습니다. 위치를 확인하세요.", keep: true)
+            } else {
+                report(nil)
+            }
         }
     }
 
-    private func report(_ message: String?) {
+    /// Show a pick's outcome in the status bar. A `keep` message (a pick that cannot be edited
+    /// here) stays until the next pick and is announced to VoiceOver; others clear after 3 s.
+    private func report(_ message: String?, keep: Bool = false) {
         // A save's own activity line ("저장 중…") is not replaced.
         guard !main.inspector.busy else { return }
         lastMessage = message
         main.setActivity(message)
-        if message != nil {
+        if let message = message, keep, let window = main.window {
+            NSAccessibility.post(element: window, notification: .announcementRequested,
+                                 userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+        }
+        if message != nil, !keep {
             let shown = message
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
                 guard let self = self, self.lastMessage == shown, !self.main.inspector.busy else { return }
@@ -165,11 +211,15 @@ import WebKit
             contentWorld: EditPick.world) as? [String: Any]
     }
 
-    private func rect(_ value: Any?) -> NSRect? {
-        guard let r = value as? [String: Any], let x = (r["x"] as? NSNumber)?.doubleValue,
-              let y = (r["y"] as? NSNumber)?.doubleValue, let w = (r["w"] as? NSNumber)?.doubleValue,
-              let h = (r["h"] as? NSNumber)?.doubleValue else { return nil }
-        return NSRect(x: x, y: y, width: w, height: h)
+    /// The per-line boxes the stage reported, or nil.
+    private func rect(_ value: Any?) -> [NSRect]? {
+        guard let list = value as? [[String: Any]] else { return nil }
+        let boxes: [NSRect] = list.compactMap { r in
+            guard let x = (r["x"] as? NSNumber)?.doubleValue, let y = (r["y"] as? NSNumber)?.doubleValue,
+                  let w = (r["w"] as? NSNumber)?.doubleValue, let h = (r["h"] as? NSNumber)?.doubleValue else { return nil }
+            return NSRect(x: x, y: y, width: w, height: h)
+        }
+        return boxes.isEmpty ? nil : boxes
     }
 
     /// Outline the inspector's selected row on the stage, or clear the outline.
@@ -205,19 +255,92 @@ import WebKit
               main.deck?.generation == generation, let d = nodeOf[row], buffer.textNodes.indices.contains(row),
               buffer.textNodes[row].editable else { return }
         let original = EditPick.key(buffer.textNodes[row].text) == EditPick.key(text)
-        _ = try? await main.stage.deckView.callAsyncJavaScript(
-            "return window.__rpEdit ? __rpEdit.set(i, text, token) : false",
-            arguments: ["i": d, "text": original ? NSNull() : text as Any, "token": token], in: nil,
-            contentWorld: EditPick.world)
+        await set(node: d, text: original ? nil : text, breaks: collapses.contains(row))
         if main.inspector.selectedRow == row { scheduleMark() }
     }
 
+    private func set(node d: Int, text: String?, breaks: Bool) async {
+        _ = try? await main.stage.deckView.callAsyncJavaScript(
+            "return window.__rpEdit ? __rpEdit.set(i, text, token, breaks) : false",
+            arguments: ["i": d, "text": text.map { $0 as Any } ?? NSNull(), "token": token, "breaks": breaks], in: nil,
+            contentWorld: EditPick.world)
+    }
+
     /// Show every row of the inspector's buffer on the stage: after a reload (unsaved text comes
-    /// back), and after a revert (the file's text comes back).
+    /// back), and after a revert (the file's text comes back). A Markdown deck shows its source
+    /// as typed, or the saved text again.
     func showAll() async {
-        guard let buffer = main.inspector.buffer, buffer.isPage else { return }
-        for row in buffer.texts.indices where nodeOf[row] != nil {
-            await show(row: row, text: buffer.texts[row])
+        guard let buffer = main.inspector.buffer else { return }
+        if buffer.isPage {
+            for row in buffer.texts.indices where nodeOf[row] != nil {
+                await show(row: row, text: buffer.texts[row])
+            }
+            return
         }
+        guard isMapped, buffer.index == slide else { return }
+        for d in ranges.keys.sorted() { await set(node: d, text: nil, breaks: false) }
+        mapSource(buffer.savedBodyText)
+        if buffer.body != buffer.savedBodyText { await showSource(buffer.body) }
+    }
+
+    /// Find each shown text of a Markdown slide in its saved source, in order.
+    private func mapSource(_ saved: String) {
+        ranges = [:]
+        source = saved
+        sourceStale = false
+        let s = saved as NSString
+        var from = 0
+        for (d, text) in texts.enumerated() where !text.isEmpty {
+            let found = s.range(of: text, options: [], range: NSRange(location: from, length: s.length - from))
+            guard found.location != NSNotFound else { continue }
+            ranges[d] = found
+            from = NSMaxRange(found)
+        }
+    }
+
+    /// The Markdown source changed to `new`: show a change inside one text run in that run's
+    /// node at once. Anything else (a new paragraph, list item, emphasis, link) is left to the
+    /// save, which rebuilds the slide; the status bar says so once.
+    func showSource(_ new: String) async {
+        guard active, isMapped, let buffer = main.inspector.buffer, !buffer.isPage, buffer.index == slide,
+              main.deck?.generation == generation else { return }
+        if sourceStale { return }
+        let old = source as NSString, now = new as NSString
+        var head = 0
+        while head < old.length, head < now.length, old.character(at: head) == now.character(at: head) { head += 1 }
+        var tail = 0
+        while tail < old.length - head, tail < now.length - head,
+              old.character(at: old.length - 1 - tail) == now.character(at: now.length - 1 - tail) { tail += 1 }
+        let a = head, b = old.length - tail, delta = now.length - old.length
+        if delta == 0 && a >= b { return }
+        guard let (d, r) = ranges.sorted(by: { $0.key < $1.key }).first(where: { $0.value.location <= a && b <= NSMaxRange($0.value) }),
+              r.length + delta > 0 else { return stale() }
+        let run = NSRange(location: r.location, length: r.length + delta)
+        let text = now.substring(with: run)
+        guard text.rangeOfCharacter(from: Self.syntax) == nil,
+              !text.trimmingCharacters(in: .whitespaces).isEmpty else { return stale() }
+        for (k, other) in ranges where k != d && other.location >= NSMaxRange(r) {
+            ranges[k] = NSRange(location: other.location + delta, length: other.length)
+        }
+        ranges[d] = run
+        source = new
+        await set(node: d, text: text == texts[d] ? nil : text, breaks: false)
+        // The outline follows the run being typed in; typing elsewhere clears it.
+        if markedNode == d {
+            let value = try? await main.stage.deckView.callAsyncJavaScript(
+                "return window.__rpEdit ? __rpEdit.rect(i, token) : null",
+                arguments: ["i": d, "token": token], in: nil, contentWorld: EditPick.world)
+            main.stage.pickOverlay.mark = rect(value)
+        } else {
+            markedNode = nil
+            main.stage.pickOverlay.mark = nil
+        }
+    }
+
+    private func stale() {
+        markedNode = nil
+        main.stage.pickOverlay.mark = nil
+        sourceStale = true
+        report("서식이나 줄 구조를 바꾼 내용은 저장하면 미리보기에 반영됩니다.")
     }
 }

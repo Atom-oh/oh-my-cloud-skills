@@ -52,6 +52,8 @@ import AppKit
     var onWriteOrigin: (() -> Void)?
     /// A node's text changed (typing, paste, undo, IME composition): row and its text now.
     var onNodeText: ((Int, String) -> Void)?
+    /// The Markdown source changed (typing, paste, undo, IME composition).
+    var onSourceText: ((String) -> Void)?
     /// A node's editor became the selected one from the inspector side.
     var onSelectRow: ((Int?) -> Void)?
 
@@ -258,7 +260,7 @@ import AppKit
         notes.string = buffer.notes
         let page = buffer.isPage
         show(page: page)
-        sourceCaption.stringValue = page ? "슬라이드 텍스트 (미리보기에서 텍스트를 클릭해 고르기)" : "슬라이드 원본"
+        sourceCaption.stringValue = page ? "슬라이드 텍스트 (미리보기에서 클릭해 선택)" : "슬라이드 원본 (미리보기에서 클릭해 선택)"
         notesCaption.stringValue = page ? "발표자 노트 (노트 창에서 고치면 이 Mac에만 저장)" : "발표자 노트"
         if page {
             fillTexts(buffer)
@@ -290,10 +292,14 @@ import AppKit
         }
     }
 
+    /// Which rows save typed line breaks inside a span that shows them (see EditBuffer).
+    func setWrapsBreaks(_ rows: Set<Int>) { buffer?.wrapsBreaks = rows }
+
     /// Put an applied suggestion into the buffer and its view.
     func apply(_ text: String, toNotes: Bool) {
         if toNotes { notes.string = text } else { source.string = text }
         sync()
+        if !toNotes { onSourceText?(source.string) }
     }
 
     private func sync() {
@@ -311,6 +317,8 @@ import AppKit
         if let view = notification.object as? NSTextView, let row = rows.first(where: { $0.text === view }) {
             row.fit()
             onNodeText?(row.index, view.string)
+        } else if notification.object as? NSTextView === source {
+            onSourceText?(source.string)
         }
     }
 
@@ -378,7 +386,8 @@ import AppKit
         wantsLayer = true
         layer?.cornerRadius = 6
         self.label.font = .monospacedSystemFont(ofSize: 10, weight: .regular)
-        self.label.textColor = .tertiaryLabelColor
+        // labelColor keeps the row name readable (4.5:1 or better) in light and dark mode.
+        self.label.textColor = .labelColor
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.borderType = .bezelBorder
@@ -417,7 +426,7 @@ import AppKit
     }
     required init?(coder: NSCoder) { fatalError("NodeEditor is built in code") }
 
-    /// Grow the editor to its text, between three lines and a readable maximum; beyond it the
+    /// Grow the editor to its text, between about two lines and a readable maximum; beyond it the
     /// text scrolls inside the editor.
     func fit() {
         let width = scroll.contentSize.width
@@ -434,8 +443,9 @@ import AppKit
         layer?.borderColor = NSColor.controlAccentColor.cgColor
         layer?.backgroundColor = selected ? NSColor.controlAccentColor.withAlphaComponent(0.08).cgColor : nil
         label.stringValue = selected ? "● 선택됨 · " + labelText : labelText
-        label.textColor = selected ? .controlAccentColor : .tertiaryLabelColor
-        setAccessibilityLabel(selected ? "선택된 텍스트 \(index + 1)" : "텍스트 \(index + 1)")
+        // The state is in the text and the border; the label stays labelColor for contrast.
+        label.textColor = .labelColor
+        text.setAccessibilityLabel((selected ? "선택됨, " : "") + "텍스트 \(index + 1), \(labelText)")
     }
 
     override func viewDidChangeEffectiveAppearance() {

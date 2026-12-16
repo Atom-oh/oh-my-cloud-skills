@@ -104,9 +104,9 @@ final class PickOverlay: NSView {
     var onPick: ((NSPoint) -> Void)?
     /// The page scrolled under the mark.
     var onScroll: (() -> Void)?
-    /// The selected text's box in the deck view's coordinates; nil hides the mark.
-    var mark: NSRect? { didSet { needsDisplay = true } }
-    /// A mark for text that cannot be edited here.
+    /// The selected text's boxes, one per line, in the deck view's coordinates; nil hides the mark.
+    var mark: [NSRect]? { didSet { needsDisplay = true } }
+    /// A mark for text that cannot be edited here: drawn dashed, so it differs by more than colour.
     var markIsMuted = false { didSet { needsDisplay = true } }
     override var isFlipped: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -120,13 +120,16 @@ final class PickOverlay: NSView {
         onScroll?()
     }
     override func draw(_ dirtyRect: NSRect) {
-        guard let mark = mark else { return }
+        guard let mark = mark, !mark.isEmpty else { return }
         let color: NSColor = markIsMuted ? .secondaryLabelColor : .controlAccentColor
-        let box = NSBezierPath(roundedRect: mark.insetBy(dx: -4, dy: -3), xRadius: 4, yRadius: 4)
-        color.withAlphaComponent(0.12).setFill()
-        box.fill()
-        color.setStroke()
-        box.lineWidth = 2
-        box.stroke()
+        for line in mark {
+            let box = NSBezierPath(roundedRect: line.insetBy(dx: -4, dy: -2), xRadius: 4, yRadius: 4)
+            color.withAlphaComponent(0.12).setFill()
+            box.fill()
+            color.setStroke()
+            box.lineWidth = 2
+            if markIsMuted { box.setLineDash([5, 3], count: 2, phase: 0) }
+            box.stroke()
+        }
     }
 }

@@ -128,7 +128,7 @@ REMARP_LIBRARY="$work/pen-library" swift_check PenCheck PenCheck.app/Contents/Ma
 mkdir -p "$work/EditSelectCheck.app/Contents/MacOS" "$work/edit-select"
 cp tests/swift/EditSelectCheck/Info.plist "$work/EditSelectCheck.app/Contents/Info.plist"
 REMARP_LIBRARY="$work/edit-select-library" swift_check EditSelectCheck EditSelectCheck.app/Contents/MacOS/edit-select-check \
-    "${app_sources[@]}" tests/swift/EditSelectCheck/main.swift -- "$work/edit-select" ${REMARP_EVIDENCE:+"$REMARP_EVIDENCE"}
+    "${app_sources[@]}" tests/swift/EditSelectCheck/main.swift -- "$work/edit-select" ${REMARP_EVIDENCE:+"$REMARP_EVIDENCE/edit-select"}
 
 if [[ "${1:-}" == --update-guards ]]; then
     echo "logs: $work"
