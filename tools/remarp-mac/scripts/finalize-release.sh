@@ -8,6 +8,8 @@ fail() { echo "$1" >&2; exit 1; }
 [[ "$REMARP_IDENTITY" == "Developer ID Application: "* ]] || fail "Expected a Developer ID Application identity."
 team_id=$(sed -n 's/^team_id="\([A-Z0-9]*\)"$/\1/p' scripts/install.sh)
 [[ "$team_id" =~ ^[A-Z0-9]{10}$ ]] || fail "Pin the Developer ID team in scripts/install.sh first."
+sparkle_key=$(sed -n 's|^sparkle_key="\([A-Za-z0-9+/=]*\)"$|\1|p' scripts/install.sh)
+[[ "$sparkle_key" =~ ^[A-Za-z0-9+/]{43}=$ ]] || fail "Pin the Sparkle public key in scripts/install.sh first."
 bash scripts/sparkle.sh
 work=$(mktemp -d "$PWD/build/sign.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
@@ -18,6 +20,7 @@ app="$work/remarp.app"
 plist="$app/Contents/Info.plist"
 [[ "$tag" == "remarp-v$(plutil -extract CFBundleShortVersionString raw "$plist")" ]] || fail "Tag and bundle version differ."
 [[ "$(plutil -extract SUPublicEDKey raw "$plist")" == "$(build/Sparkle-2.11.0/bin/generate_keys --account remarp -p)" ]] || fail "Sparkle Keychain and bundle public keys differ."
+[[ "$(plutil -extract SUPublicEDKey raw "$plist")" == "$sparkle_key" ]] || fail "The bundle key differs from the installer's Sparkle pin."
 codesign --verify --deep --strict "$app"
 # Hardened runtime library validation requires our own team on the loaded framework.
 framework="$app/Contents/Frameworks/Sparkle.framework"
@@ -50,4 +53,4 @@ spctl --assess --type execute "$app"
 ditto -c -k --keepParent "$app" "$work/$zip"
 mv "$work/$zip" "build/release/$zip"
 (cd build/release && shasum -a 256 -- *.zip *.vsix > SHA256SUMS)
-echo "Replace the draft ZIP and SHA256SUMS. After stable publication, run python3 -B scripts/appcast.py $tag."
+echo "Next: bash scripts/publish-release.sh $tag (uploads these assets to the draft, publishes it and the signed feed)."

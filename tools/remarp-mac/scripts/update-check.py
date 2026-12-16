@@ -1,7 +1,9 @@
 """Build and run two isolated Remarp bundles against a loopback Sparkle feed on Apple Silicon."""
 import fcntl
 from functools import partial
+import hashlib
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import json
 from pathlib import Path
 import os
 import plistlib
@@ -14,6 +16,7 @@ import time
 import uuid
 
 from appcast import ASSET, PRODUCT, SIGN, TEST_EXECUTABLE, TEST_NAME, sign
+from install_fixture import render
 
 
 def run(*args, **kwargs):
@@ -103,9 +106,9 @@ print(key.publicKey.rawRepresentation.base64EncodedString())
         run(SIGN, "--ed-key-file", key, feed)
         run(SIGN, "--ed-key-file", key, "--verify", feed)
         invalid[label] = feed.read_bytes()
-    key.unlink()
     feed.write_bytes(original)
     if manual:
+        key.unlink()
         prepare(1)
         run("open", "-n", app)
         input(f"Testing {app} against {url}. Quit the updated app and press Return to clean up.")
@@ -172,7 +175,93 @@ print(key.publicKey.rawRepresentation.base64EncodedString())
     assert sentinel.exists()
     assert subprocess.check_output(["defaults", "read", bundle, "SUAutomaticallyUpdate"], text=True).strip() == "1"
     print("PASS independent settings and caches", flush=True)
+    install_then_update(work, template, url, site, key, bundle, marker)
+    key.unlink()
     server.shutdown()
+
+
+def install_then_update(work, template, url, site, key, bundle, marker):
+    """scripts/install.sh from loopback GitHub-shaped releases, then Sparkle 0.3.0 (2) -> 0.4.0 (3)."""
+    print("installer", flush=True)
+    home = work / "installer-home"
+    installed = home / "Applications/remarp.app"
+    stage = work / "installer-stage"
+    public = plistlib.loads((template / "Contents/Info.plist").read_bytes())["SUPublicEDKey"]
+
+    def package(version, build, folder):
+        if stage.exists():
+            shutil.rmtree(stage)
+        app = stage / "remarp.app"
+        run("ditto", template, app)
+        plist = app / "Contents/Info.plist"
+        info = plistlib.loads(plist.read_bytes())
+        info.update(CFBundleIdentifier=bundle, CFBundleName=TEST_NAME, CFBundleDisplayName=TEST_NAME,
+                    CFBundleExecutable=TEST_EXECUTABLE, SUFeedURL=url + "/appcast.xml",
+                    UpdateTestMarker=str(marker), UpdateTestFinalBuild="3",
+                    CFBundleShortVersionString=version, CFBundleVersion=build)
+        info.pop("CFBundleURLTypes")
+        plist.write_bytes(plistlib.dumps(info))
+        run("codesign", "--force", "--sign", "-", app)
+        folder.mkdir(parents=True, exist_ok=True)
+        run("ditto", "-c", "-k", "--keepParent", app, folder / ASSET)
+        return hashlib.sha256((folder / ASSET).read_bytes()).hexdigest()
+
+    def release(tag, version, build, **flags):
+        digest = package(version, build, site / "download" / tag)
+        (site / "download" / tag / "SHA256SUMS").write_text(f"{digest}  {ASSET}\n")
+        return {"tag_name": tag, "draft": False, "prerelease": False, **flags,
+                "assets": [{"name": ASSET, "digest": "sha256:" + digest}, {"name": "SHA256SUMS"}]}
+
+    def install(expected):
+        script = render(url, bundle, public, legacy=work / "no-legacy.app")
+        result = subprocess.run(["/bin/sh"], input=script, env=dict(os.environ, HOME=str(home)),
+                                capture_output=True, text=True, timeout=300)
+        print(result.stdout + result.stderr, flush=True)
+        assert result.returncode == 0 and expected in result.stdout
+
+    def build_number():
+        return plistlib.loads((installed / "Contents/Info.plist").read_bytes())["CFBundleVersion"]
+
+    # 0.2.0 is published but below the floor; drafts, prereleases and other products are ignored.
+    releases = [release("remarp-v0.2.0", "0.2.0", "1"),
+                release("remarp-v0.5.0", "0.5.0", "5", draft=True),
+                release("remarp-v0.6.0", "0.6.0", "6", prerelease=True),
+                release("v1.17.0", "9.9.9", "9"),
+                release("remarp-v0.3.0", "0.3.0", "2")]
+    (site / "releases.json").write_text(json.dumps(releases))
+    run("defaults", "write", bundle, "InstallerSentinel", "-string", "kept")
+    install("Installed remarp 0.3.0")
+    assert build_number() == "2"
+    inode = installed.stat().st_ino
+    install("up to date")
+    assert installed.stat().st_ino == inode
+    package("0.4.0", "3", site)
+    sign(site, "remarp-v0.4.0", test_url=url, test_key=key, test_app="remarp")
+    marker.unlink(missing_ok=True)
+    env = os.environ.copy()
+    env.pop("REMARP_LIBRARY", None)
+    with subprocess.Popen([installed / "Contents/MacOS" / TEST_EXECUTABLE], env=env) as process:
+        try:
+            for _ in range(120):
+                if marker.exists():
+                    break
+                time.sleep(0.5)
+            result = marker.read_text() if marker.exists() else "timeout"
+            print(result, flush=True)
+            assert result == "restarted"
+            process.wait(timeout=10)
+        finally:
+            if process.poll() is None:
+                process.kill()
+    assert build_number() == "3"
+    run("codesign", "--verify", "--deep", "--strict", installed)
+    # The Sparkle-updated copy is newer than the newest release: the installer leaves it.
+    install("newer than the latest stable release 0.3.0")
+    assert build_number() == "3"
+    assert subprocess.check_output(["defaults", "read", bundle, "InstallerSentinel"], text=True).strip() == "kept"
+    assert (installed.parent / "TestLibrary/launch-2").exists()
+    assert (installed.parent / "TestLibrary/launch-3").exists()
+    print("PASS installer then Sparkle update", flush=True)
 
 
 def main():
