@@ -67,8 +67,8 @@ running_from() {
 cleanup() {
   status=$?
   trap - EXIT HUP INT TERM
-  # An interrupted swap leaves the previous app aside: put it back.
-  if [ -n "${previous:-}" ] && [ -d "$previous" ] && [ ! -e "$app_path" ]; then
+  # An interrupted swap leaves the previous app aside: put it back. Only the lock holder swaps.
+  if [ "${locked:-}" = 1 ] && [ -d "$previous" ] && [ ! -e "$app_path" ]; then
     mv "$previous" "$app_path" && printf 'remarp install: the previous remarp was put back.\n' >&2
   fi
   [ -n "${stage:-}" ] && rm -rf "$stage"
@@ -222,7 +222,7 @@ JXA
   if [ -e "$app_path" ]; then
     mv "$app_path" "$previous" || fail "could not move the installed remarp aside."
   fi
-  if ! mv "$new" "$app_path"; then
+  if [ -e "$app_path" ] || ! mv "$new" "$app_path"; then
     fail "could not write $app_path."
   fi
   if ! (verify_trust "$app_path"); then

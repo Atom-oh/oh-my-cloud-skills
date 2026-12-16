@@ -310,8 +310,10 @@ class Install(unittest.TestCase):
         self.make_app(self.apps, "0.2.0", build="1")
         self.publish(self.release("remarp-v0.3.0"))
         # Stop the run while the old copy is aside, before the new one is moved in.
-        script = fixture.render(self.base, self.bundle, KEY, legacy=self.legacy).replace(
-            '  if ! mv "$new" "$app_path"; then', '  kill -TERM $$\n  if ! mv "$new" "$app_path"; then', 1)
+        rendered = fixture.render(self.base, self.bundle, KEY, legacy=self.legacy)
+        self.assertIn('  if [ -e "$app_path" ] || ! mv', rendered)
+        script = rendered.replace(
+            '  if [ -e "$app_path" ] || ! mv', '  kill -TERM $$\n  if [ -e "$app_path" ] || ! mv', 1)
         result = subprocess.run(["/bin/sh"], input=script, env=dict(os.environ, HOME=str(self.home)),
                                 capture_output=True, text=True, timeout=180)
         self.assertEqual(result.returncode, 130, result.stderr)

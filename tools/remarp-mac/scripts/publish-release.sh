@@ -101,7 +101,12 @@ echo "The feed serves the signed appcast for $tag."
 
 # What a user runs, into a throwaway home: checks the published release end to end.
 mkdir "$work/home"
-curl -fsSL "$installer" | HOME="$work/home" sh
+for attempt in 1 2 3 4 5 6 7 8 9 10; do
+    curl -fsSL "$installer" -o "$work/install.sh" && cmp -s "$work/install.sh" scripts/install.sh && break
+    [[ "$attempt" == 10 ]] && fail "$installer does not serve main's installer yet. Rerun this script later."
+    sleep 15
+done
+HOME="$work/home" sh < "$work/install.sh"
 [[ "$(plutil -extract CFBundleShortVersionString raw "$work/home/Applications/remarp.app/Contents/Info.plist")" == "$version" ]] \
     || fail "The public installer did not install $version."
 echo "Published $tag. Confirm a Sparkle upgrade from the previous release on a second Mac."
