@@ -826,9 +826,14 @@ MainActor.assumeIsolated {
             const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
             for (let n = w.nextNode(); n; n = w.nextNode()) {
               if (n.data.trim() !== text) continue;
-              const at = (i) => { const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1); return r.getBoundingClientRect(); };
-              const lead = n.data.length - n.data.trimStart().length;
-              const first = at(lead), paren = at(n.data.indexOf('(')), last = at(n.data.indexOf('앞에서') + 2);
+              // Line boxes of the text before and after the break (a one-character range at a line
+              // start can report the previous line's end in WebKit).
+              const boxes = (a, b) => { const r = document.createRange(); r.setStart(n, a); r.setEnd(n, b);
+                                        return [...r.getClientRects()].filter(x => x.width > 0); };
+              const lead = n.data.length - n.data.trimStart().length, br = n.data.indexOf('\\n');
+              const before = boxes(lead, br), after = boxes(br + 1, n.data.trimEnd().length);
+              if (!before.length || !after.length) return null;
+              const first = before[0], last = before[before.length - 1], paren = after[0];
               const r = document.createRange(); r.selectNodeContents(n);
               const tops = new Set([...r.getClientRects()].filter(b => b.width > 0).map(b => Math.round(b.top)));
               const p = n.parentElement.closest('p'), slide = p.closest('.slide');

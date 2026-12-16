@@ -33,6 +33,8 @@ import WebKit
     private var markedNode: Int?
     /// Characters that make a text run render other than as typed in Markdown.
     private static let syntax = CharacterSet(charactersIn: "*_`[]<>&\\#|~!\n\r")
+    /// The syntax characters that can combine with a neighbouring change (line breaks cannot).
+    private static let marks = CharacterSet(charactersIn: "*_`[]<>&\\#|~!")
     /// Whether picking is on (the inspector is open on an editable deck, not presenting).
     private(set) var active = false
     /// Last outcome, for checks and the status bar.
@@ -159,7 +161,7 @@ import WebKit
         guard let found = reply, let d = (found["index"] as? NSNumber)?.intValue, d >= 0 else {
             overlay.mark = nil
             markedNode = nil
-            report(tooMany ? "이 페이지는 텍스트 조각이 너무 많아(2만 개 이상) 미리보기에서 고를 수 없습니다. 오른쪽 편집기에서 고르세요."
+            report(tooMany ? "이 페이지는 텍스트 조각이 너무 많아(2만 개 초과) 미리보기에서 고를 수 없습니다. 오른쪽 편집기에서 고르세요."
                            : "편집할 텍스트가 없는 곳입니다.", keep: tooMany)
             return
         }
@@ -382,7 +384,9 @@ import WebKit
         // A change right next to one (typing "amp;" after "&") may form syntax with it.
         let lo = max(0, a - 1), hi = min(now.length, a + typed.utf16.count + 1)
         let around = now.substring(with: NSRange(location: lo, length: hi - lo))
-        guard around.rangeOfCharacter(from: Self.syntax) == nil, removed.rangeOfCharacter(from: Self.syntax) == nil,
+        // The run's own line end next to the change is not syntax: only typed or deleted breaks are.
+        guard typed.rangeOfCharacter(from: Self.syntax) == nil, removed.rangeOfCharacter(from: Self.syntax) == nil,
+              around.rangeOfCharacter(from: Self.marks) == nil,
               !text.trimmingCharacters(in: .whitespaces).isEmpty else { return stale() }
         for (k, other) in ranges where k != d && other.location >= NSMaxRange(r) {
             ranges[k] = NSRange(location: other.location + delta, length: other.length)

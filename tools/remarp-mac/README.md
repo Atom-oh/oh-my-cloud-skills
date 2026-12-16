@@ -155,8 +155,8 @@ the rows of every slide take part, but only rows of the slide being shown can be
 very large slide or page (more than 12 million text pairs to compare) only texts that occur once are
 matched. Text that cannot be edited here gets a dashed dark-on-light outline, and the status bar
 says why until the next pick; VoiceOver announces it. A read-only row the core names a reason for
-(on a page Remarp did not build) shows "이 텍스트는 읽기 전용입니다: " and that reason. Text the core
-does not list (made by a script), or a row the stage cannot match to its node, shows "이 텍스트는
+(on a page Remarp did not build, such as text a script made) shows "이 텍스트는 읽기 전용입니다: " and
+that reason. Text the core does not list (on a built page, text a script made), or a row the stage cannot match to its node, shows "이 텍스트는
 파일에서 찾지 못해 고칠 수 없습니다." That includes a built page's text with a character reference
 the app cannot write back (`&copy` without `;`): the stage shows it decoded and the row keeps the
 raw source, so the two are not paired.
@@ -166,40 +166,52 @@ texts. If the source was changed since and the same occurrence is not found, the
 occurrence is selected and the status bar says so. Text split by Markdown marks (`**`, links) may
 not be found at all; then the outline is the dashed read-only one and the status bar says so.
 
-While you type, the slide shows the text at once, before you save: typing, deleting, line breaks,
-paste, undo and redo change only that row's text node on the stage (`Text.data`, so `<b>` you type
-stays text). A line break typed into a text whose element collapses breaks also puts that text in
-the same `data-remarp-breaks` span the save will write (see below), so the stage shows the lines as
-the saved file will. The page is not reloaded and its animations keep running. 되돌리기 and a discarded
-edit put the file's text back on the stage. Every update names the node list it was made against,
-and that list is replaced on each load and slide change, so an update meant for one slide never
-lands on another. Before writing, the app checks that the window, the inspector and the listed
-nodes are all on the same slide, and on a Remarp page the stage checks that the node is inside
-that slide's element. If either check fails, the preview is left unchanged, and the status bar
-says "미리보기의 슬라이드가 편집 중인 슬라이드와 달라 미리보기에 반영하지 않았습니다. 저장하면
-편집한 슬라이드에만 씁니다." No other node is chosen in its place. The edit stays in the inspector, and
-saving writes it into the slide being edited. After the app shows a slide (a sidebar click, or a
-save that reloads the stage), it waits for the stage to report that slide. Until then, a different
-slide on the stage is taken as the page still starting up or not moving: the app asks the stage
-again, keeps the inspector on the chosen slide, and writes nothing to the preview. Text typed
-meanwhile shows once the stage gets there. The app asks for 2 seconds; if the stage has not moved by
-then, it stops asking, and the status bar
-says "미리보기가 선택한 슬라이드로 넘어가지 않아 입력한 내용을 미리보기에 반영하지 않습니다.
-저장하면 선택한 슬라이드에만 씁니다." A later move on such a page (the user scrolls or clicks in
-it) is followed. Once the stage has shown the chosen slide, the window follows moves the deck makes
-by itself, as before. A slide report the app asked for before a slide change
-is ignored.
-The file is written only by 저장 and 원본 HTML에 쓰기…, through the same core path as before.
+While you type, the stage shows the text at once, before you save: typing, deleting, line
+breaks, paste, undo and redo change only that row's text node on the stage (`Text.data`, so
+`<b>` you type stays text). A line break typed into a text whose element collapses breaks also
+puts that text in the same `data-remarp-breaks` span the save will write (see below), so the
+stage shows the lines as the saved file will. The page is not reloaded and its animations keep
+running. 되돌리기 and a discarded edit put the file's text back on the stage. The file is written
+only by 저장 and 원본 HTML에 쓰기…, through the core's save path.
+
+Every stage update names the node list it was made against, and that list is replaced on each
+load and slide change, so an update meant for one slide never lands on another. Before writing,
+the app checks that the window, the inspector and the listed nodes are all on the same slide; on
+a Remarp page the stage also checks that the node is inside that slide's element. If a check
+fails, the stage is left unchanged, no other node is chosen in its place, and the status bar says
+"미리보기의 슬라이드가 편집 중인 슬라이드와 달라 미리보기에 반영하지 않았습니다. 저장하면 편집한
+슬라이드에만 씁니다." The edit stays in the inspector, and saving writes it into the slide being
+edited.
+
+After the app shows a slide (a sidebar click, or a save that reloads the stage), it waits for the
+stage to report that slide. Until then, a different slide on the stage is taken as the page still
+starting up or not moving: the app asks the stage again, keeps the inspector on the chosen slide
+and writes nothing to the stage. Text typed meanwhile shows once the stage gets there. The app
+asks for 2 seconds, counted from when the page has loaded. If the stage has not moved by then,
+the app stops asking and the status bar says "미리보기가 선택한 슬라이드로 넘어가지 않아 입력한
+내용을 미리보기에 반영하지 않습니다. 저장하면 선택한 슬라이드에만 씁니다." A later move on such a page
+(the user scrolls it, or clicks in it with the inspector closed) is followed. Once the stage has
+shown the chosen slide, the window follows the slides the deck moves to by itself. In both cases
+a move is not followed while the inspector has unsaved edits, a note is open in 노트 편집, or a note save
+is pending, and a slide
+report the app asked for before a slide change is ignored.
+
+A slide with more than 20,000 text nodes (on a page Remarp did not build, the whole page counts)
+is not mapped: a click reports "이 페이지는 텍스트 조각이 너무 많아(2만 개 초과) 미리보기에서 고를
+수 없습니다. 오른쪽 편집기에서 고르세요.", typing does not show on the stage until saved, and a typed
+line break is saved without the span.
 
 A Markdown deck previews a change inside one run of text the same way, before saving. A change
-that adds Markdown or HTML syntax (`*`, `_`, `` ` ``, `[`, `]`, `<`, `>`, `&`, `\`, `#`, `|`, `~`,
-`!`) or a line break, or that spans more than one run, changes the slide's structure; the stage keeps the last
-previewed text and the status bar says "서식이나 줄 구조를 바꾼 내용은 저장하면 미리보기에
-반영됩니다." Saving rebuilds the slide as before.
+changes the slide's structure when it adds or deletes Markdown or HTML syntax (`*`, `_`, `` ` ``,
+`[`, `]`, `<`, `>`, `&`, `\`, `#`, `|`, `~`, `!`) or a line break, is typed right next to such a
+character, empties the run, or spans more than one run. The stage then keeps the last previewed
+text and the status bar says "서식이나 줄 구조를 바꾼 내용은 저장하면 미리보기에 반영됩니다." Saving
+rebuilds the slide.
 
-Picking and the outline run in their own WebKit content world: the deck's scripts cannot see or
-call them, and the deck still has no handler for calling native code. With the inspector closed,
-or while presenting, clicks, links and the pen work on the page as before.
+Picking and the outline's measurements run in their own WebKit content world (the outline itself
+is drawn natively): the deck's scripts cannot see or call them, and the deck has no handler
+for calling native code. With the inspector closed, or while presenting, clicks, links and the pen
+work on the page.
 
 ### Editing a built HTML deck
 
@@ -211,20 +223,21 @@ paste, undo and ⌘S work as in any text field; Tab moves to the next editor. �
 working copy, which the stage then shows; the HTML file is not changed yet. A line break typed in
 a text shows on the slide as a line break, on the stage at once and after saving, reopening and
 presenting. When the text's element collapses line breaks (its computed `white-space` is not a
-`pre` value), the edited text alone is written inside `<span data-remarp-breaks
+`pre` value or `break-spaces`, and it does not preserve whitespace), the edited text alone is written inside `<span data-remarp-breaks
 style="all:unset;white-space:pre-line;text-wrap-mode:inherit">…</span>`, once the edit has more
 line breaks than the text had in the file. Source text that the file already wraps across lines
 (soft wraps, shown as spaces) gets no span when another word changes; if a break is added to it,
 its existing wraps become line breaks too. The whitespace around the
 text stays outside the span as in the file; the element's other text and the rest of the page are
 not changed. `all:unset` keeps the deck's own `span` rules (such as `.agenda-label span`) from
-restyling the text, which inherits its element's font and colour as before, and
+restyling the text, which inherits its element's font and colour, and
 `text-wrap-mode:inherit` keeps a `nowrap` element from wrapping (an engine without that property
 uses plain `pre-line`). A deck rule marked `!important` can still reach the span. The span keeps
 the edit one row, so the text can be edited again and the breaks removed (the span then stays and
 holds one line). Text inside a `pre` element, or whose CSS already keeps line breaks, gets no
-span. The span is added for rows the stage matched to their text node; if the stage could not
-show the slide, a typed break is written as a newline and shows as a space. A node with a
+span. The span is added for rows the stage matched to their text node; if the row was not matched (the
+stage did not load, the slide has more than 20,000 text nodes, or the row has no node), a typed
+break is written as a newline and shows as a space. A node with a
 character reference the app cannot write back unchanged (such as `&copy` without `;`) is shown
 read-only. Text size and AI rewrites are not available for these decks, and speaker notes,
 which live in the page's script, are edited in the notes pane and kept on this Mac.
@@ -546,15 +559,17 @@ scripts/check.sh                                    # WebKit and core checks, sc
   page, the eraser and clear, and clicks reaching the page with the pen off.
 - EditSelectCheck runs from a test bundle (`dev.remarp.check.editselect`) on synthetic decks (a
   Remarp HTML with a repeated phrase, nested formatting and a long paragraph; a general HTML page;
-  a Markdown deck) and sends events to its own window only. It covers picking on the stage and the
-  selected editor, the editors' height, Return, IME, paste, undo and ⌘S (the menu binding, and the keystroke when its window is key),
-  the live preview and its
-  revert, slide isolation (the same phrase on two slides, a save followed by a slide change, fast
-  switching that keeps the earlier slide's unsaved edit, each checked in the preview, after saving
-  and after reopening), typed line breaks (line boxes on the stage before and after saving, reopening and
-  presenting, the `data-remarp-breaks` span in the file, removing breaks and editing again), the
-  Markdown preview before saving, and that picking is off with the inspector closed or while
-  presenting. It writes numbered PNG captures and `edit-select.json`.
+  a Markdown deck; a Korean title slide whose subtitle gets Return and Shift+Return through the
+  app's key path) and sends events to its own window only. It covers picking on the stage and the
+  selected editor, the editors' height, Return, IME, paste, undo and ⌘S (the menu binding, and the
+  keystroke when its window is key), the live preview and its revert, slide isolation (the same
+  phrase on two slides, a save followed by a slide change, fast switching that keeps the earlier
+  slide's unsaved edit, each checked on the stage, after saving and after reopening), typed line
+  breaks (line boxes on the stage before and after saving, reopening and presenting, the
+  `data-remarp-breaks` span in the file, removing breaks and editing again), the Markdown preview
+  before saving, and that picking is off with the inspector closed or while presenting. With
+  `REMARP_EVIDENCE` set it writes numbered PNG captures and `edit-select.json` under
+  `edit-select/`.
 
 `check.sh` stops at the first Swift harness run through `swift_check` that ends on a signal (a
 crash) and reports it as FAIL, rather than going on to the next check. Set `REMARP_EVIDENCE` to a folder to keep the
