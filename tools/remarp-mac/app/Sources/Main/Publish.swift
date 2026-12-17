@@ -22,6 +22,9 @@ final class PlatformNetwork: NSObject, URLSessionTaskDelegate {
 struct PublishTarget: Codable, Equatable {
     let slug: String
     let customer: String?
+    /// The topic folder of a public deck. It classifies the deck and is never part of its address.
+    /// Optional so that a target saved by an earlier version still decodes.
+    let folder: String?
 
     // Platform api/src/slug.ts, restricted to names that match the slug format.
     private static let reserved: Set<String> = [
@@ -29,15 +32,22 @@ struct PublishTarget: Codable, Equatable {
         "common", "architecture-diagrams", "eks-capabilities"
     ]
 
-    init(slug: String, customer: String?) throws {
+    init(slug: String, customer: String?, folder: String? = nil) throws {
         for name in [slug, customer].compactMap({ $0 }) {
             guard !Self.reserved.contains(name) else { throw CoreError.failed("예약된 경로입니다. 다른 경로를 입력하세요.") }
             guard name.range(of: #"\A[a-z0-9][a-z0-9-]{1,62}\z"#, options: .regularExpression) != nil else {
                 throw CoreError.failed("경로는 영문 소문자 또는 숫자로 시작하는 2~63자의 영문 소문자, 숫자, 하이픈만 허용합니다.")
             }
         }
+        if let folder {
+            guard customer == nil else { throw CoreError.failed("고객 전용 덱은 주제 폴더에 넣을 수 없습니다.") }
+            guard PublishDirectory.Folder.valid(folder) else {
+                throw CoreError.failed("주제 폴더 정보가 올바르지 않습니다. 모든 폴더에서 다시 선택하세요.")
+            }
+        }
         self.slug = slug
         self.customer = customer
+        self.folder = folder
     }
 
     func address(_ base: URL) -> URL {
@@ -46,6 +56,16 @@ struct PublishTarget: Codable, Equatable {
     }
 
     var scope: String { customer.map { "고객 전용 · " + $0 } ?? PublishFolder.everyone.name }
+
+    /// The public deck list filtered to this folder. The deck itself keeps `address(_:)`.
+    func folderListing(_ base: URL) -> URL? {
+        guard customer == nil, let folder,
+              var parts = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return nil }
+        parts.path = parts.path.hasSuffix("/") ? parts.path : parts.path + "/"
+        parts.queryItems = [URLQueryItem(name: "folder", value: folder)]
+        parts.fragment = nil
+        return parts.url
+    }
 }
 
 struct AudienceFile {
@@ -128,6 +148,8 @@ struct Publication: Codable {
     private let current: () -> Bool
     private(set) var outcomeUnknown = false
     private(set) var confirmedPriorRevision: Int?
+    /// The `code` of the last error response, such as `folder_limit`.
+    private(set) var lastErrorCode: String?
 
     init(_ session: AccountSession, transport: HTTPTransport, current: @escaping () -> Bool) throws {
         guard case .signedIn(let user) = session.state else { throw AccountError.notSignedIn }
@@ -145,7 +167,8 @@ struct Publication: Codable {
         guard current() else { throw CoreError.failed("초안이 바뀌어 게시를 멈췄습니다. 저장한 다음 다시 게시하세요.") }
     }
 
-    private func api(_ suffix: String, _ body: [String: Any]? = nil) async throws -> [String: Any] {
+    private func api(_ suffix: String, _ body: [String: Any]? = nil, method: String? = nil) async throws -> [String: Any] {
+        lastErrorCode = nil
         try checkSession()
         var token = try await session.idToken()
         for attempt in 0...1 {
@@ -153,7 +176,7 @@ struct Publication: Codable {
             var request = URLRequest(url: session.baseURL.appendingPathComponent("api/v1/" + suffix))
             request.setValue(token, forHTTPHeaderField: "X-Remarp-Token")
             if let body {
-                request.httpMethod = "POST"
+                request.httpMethod = method ?? "POST"
                 request.setValue("application/json", forHTTPHeaderField: "Content-Type")
                 request.httpBody = try JSONSerialization.data(withJSONObject: body, options: .sortedKeys)
             }
@@ -168,7 +191,11 @@ struct Publication: Codable {
                 token = try await session.refresh()
                 continue
             }
-            guard (200...201).contains(response.statusCode) else { throw AccountError.server(response.statusCode) }
+            guard (200...201).contains(response.statusCode) else {
+                let error = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+                lastErrorCode = (error?["code"] as? String).flatMap { $0.count <= 64 ? $0 : nil }
+                throw AccountError.server(response.statusCode)
+            }
             guard let result = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw AuthError.malformed }
             return result
         }
@@ -201,8 +228,154 @@ struct Publication: Codable {
                     listing.customerFailure = "고객 목록을 불러오지 못했습니다. 새로고침하세요."
                 }
             }
+            // The platform serves the folder list to publishers only, like the customer list.
+            listing.folderLookup = try await folderLookup()
         }
         return listing
+    }
+
+    /// 404 means a server without topic folders: the feature stays hidden.
+    /// Any other failure leaves every classification unknown and unchanged.
+    private func folderLookup() async throws -> PublishDirectory.FolderLookup {
+        do {
+            return .loaded(try await folders())
+        } catch {
+            try checkSession()
+            if let accountError = error as? AccountError,
+               accountError == .notSignedIn || accountError == .server(401) { throw error }
+            if error as? AccountError == .server(404) { return .unsupported }
+            if error as? AccountError == .server(403) {
+                return .failed("주제 폴더 목록을 볼 권한이 없습니다. 폴더 분류는 확인하거나 바꿀 수 없습니다.")
+            }
+            if error as? AuthError == .malformed {
+                return .failed("주제 폴더 목록 형식에 문제가 있습니다. 폴더 분류는 확인하거나 바꿀 수 없습니다.")
+            }
+            return .failed("주제 폴더 목록을 불러오지 못했습니다. 폴더 분류는 확인하거나 바꿀 수 없습니다. 새로고침하세요.")
+        }
+    }
+
+    func folders() async throws -> [PublishDirectory.Folder] {
+        let response = try await api("folders")
+        guard let rows = response["folders"] as? [Any] else { throw AuthError.malformed }
+        let folders = try rows.map { try PublishDirectory.Folder.parse($0) }
+        guard Set(folders.map(\.id)).count == folders.count else { throw AuthError.malformed }
+        return folders.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    /// Creates a public topic folder. The server issues the id and treats the same name as success.
+    func createFolder(_ raw: String) async throws -> PublishDirectory.Folder {
+        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name.count <= 60, !name.contains(where: \.isNewline) else {
+            throw CoreError.failed("폴더 이름은 줄바꿈 없이 1~60자로 입력하세요.")
+        }
+        guard PublishPath.validName(PublishPath.displayName(name)) else {
+            throw CoreError.failed("폴더 이름은 글자나 숫자로 시작하고 글자, 숫자, 공백, 마침표(.), 밑줄(_), 더하기(+), 하이픈(-)만 써서 60자 이내로 입력하세요. 전체와 미분류는 쓸 수 없습니다.")
+        }
+        let response: [String: Any]
+        do {
+            response = try await api("folders", ["name": name])
+        } catch AccountError.server(409) {
+            switch lastErrorCode {
+            case "folder_limit":
+                throw CoreError.failed("주제 폴더를 더 만들 수 없습니다. 최대 폴더 수에 도달했습니다. 기존 폴더를 선택하세요.")
+            case "folder_taken":
+                throw CoreError.failed("이 이름은 다른 폴더, 고객 또는 예약된 이름과 겹쳐 사용할 수 없습니다. 새로고침해 기존 폴더를 선택하거나 다른 이름을 입력하세요.")
+            default:
+                throw CoreError.failed("이름이 비슷한 폴더가 이미 있습니다. 새로고침해 기존 폴더를 선택하거나 다른 이름을 입력하세요.")
+            }
+        } catch AccountError.server(400) {
+            throw CoreError.failed("사용할 수 없는 폴더 이름입니다. 글자나 숫자로 시작하고 글자, 숫자, 공백, 마침표, 밑줄, 더하기, 하이픈만 써서 60자 이내로 입력하세요.")
+        } catch AccountError.server(403) {
+            throw CoreError.failed("폴더를 만들 권한이 없습니다. 관리자에게 권한을 요청하세요.")
+        } catch AccountError.server(404) {
+            throw CoreError.failed("이 서버에서는 주제 폴더를 만들 수 없습니다.")
+        }
+        return try PublishDirectory.Folder.parse(response)
+    }
+
+    enum MoveResult: Equatable {
+        case moved
+        /// The deck is already in the destination; nothing was sent.
+        case unchanged
+        /// The server saved the classification; only the public listing is late (503 catalog_pending).
+        case listingDelayed
+    }
+
+    /// An explicit classification change of a public deck. Its address and audience never change.
+    /// Every conflict or failure stops here; nothing is retried or published.
+    @discardableResult
+    func classify(_ deck: PublishDirectory.Deck, to destination: String?) async throws -> MoveResult {
+        guard deck.customer == nil, deck.available else { throw CoreError.failed("이 덱의 폴더를 바꿀 수 없습니다.") }
+        if let destination {
+            guard PublishDirectory.Folder.valid(destination) else { throw AuthError.malformed }
+            let current: [PublishDirectory.Folder]
+            do {
+                current = try await folders()
+            } catch AccountError.server(404) {
+                throw CoreError.failed("이 서버에서는 주제 폴더를 사용할 수 없습니다.")
+            }
+            guard current.contains(where: { $0.id == destination }) else {
+                throw CoreError.failed("옮길 폴더를 찾을 수 없습니다. 새로고침한 다음 다시 선택하세요.")
+            }
+        }
+        let path = "decks/" + deck.slug
+        let detail: [String: Any]
+        do {
+            detail = try await api(path)
+        } catch AccountError.server(404) {
+            throw CoreError.failed("덱이나 폴더를 찾을 수 없습니다. 새로고침한 다음 다시 선택하세요.")
+        }
+        let remote = detail["folderId"]
+        let revision = detail["folderRevision"]
+        guard detail["slug"] as? String == deck.slug,
+              detail["customer"] == nil || detail["customer"] is NSNull,
+              detail["takenDown"] as? Bool != true,
+              remote == nil || remote is NSNull || remote is String,
+              (remote as? String) == deck.folderId,
+              revision == nil || revision is NSNull || revision is Int,
+              let head = detail["headRev"] as? Int else {
+            throw CoreError.failed("덱의 상태나 폴더 분류가 바뀌어 옮길 수 없습니다. 새로고침한 다음 다시 선택하세요.")
+        }
+        guard (remote as? String) != destination else { return .unchanged }
+        // JSON null is the explicit move to unfiled. Omitting the field would mean no change.
+        let body: [String: Any] = [
+            "folderId": destination.map { $0 as Any } ?? NSNull(),
+            "baseRev": head,
+            "folderRevision": revision as? Int ?? 0
+        ]
+        let result: [String: Any]
+        do {
+            result = try await api(path + "/folder", body, method: "PUT")
+        } catch AccountError.server(503) where lastErrorCode == "catalog_pending" {
+            // Read the deck again instead of sending the move a second time.
+            let unconfirmed = "폴더 이동 결과를 확인하지 못했습니다. 다시 옮기기 전에 새로고침해 현재 분류를 확인하세요."
+            let latest: [String: Any]
+            do {
+                latest = try await api(path)
+            } catch AccountError.notSignedIn {
+                throw AccountError.notSignedIn
+            } catch {
+                throw CoreError.failed(unconfirmed)
+            }
+            let now = latest["folderId"]
+            guard latest["slug"] as? String == deck.slug,
+                  destination == nil ? (now == nil || now is NSNull) : (now as? String) == destination else {
+                throw CoreError.failed(unconfirmed)
+            }
+            return .listingDelayed
+        } catch AccountError.server(409) {
+            throw CoreError.failed("다른 곳에서 덱이나 폴더 분류가 바뀌었습니다. 새로고침해 확인한 다음 다시 옮기세요.")
+        } catch AccountError.server(403) {
+            throw CoreError.failed("이 덱의 폴더를 바꿀 권한이 없습니다. 덱 소유자나 편집자에게 요청하세요.")
+        } catch AccountError.server(404) {
+            throw CoreError.failed("덱이나 폴더를 찾을 수 없습니다. 새로고침한 다음 다시 선택하세요.")
+        }
+        let moved = result["folderId"]
+        guard result["slug"] as? String == deck.slug, result["folderRevision"] is Int,
+              destination == nil ? (moved == nil || moved is NSNull) : (moved as? String) == destination else {
+            throw AuthError.malformed
+        }
+        return .moved
     }
 
     @discardableResult
@@ -221,15 +394,30 @@ struct Publication: Codable {
             // POST is create-only. A conflict must never turn into an update or discard pending state.
             var create = ["slug": target.slug, "title": title]
             create["customer"] = target.customer
+            if let folder = target.folder {
+                // A folder that vanished never turns into an unfiled public deck.
+                let current: [PublishDirectory.Folder]
+                do {
+                    current = try await folders()
+                } catch AccountError.server(404) {
+                    throw CoreError.failed("이 서버에서는 주제 폴더를 사용할 수 없습니다. 파일 ▸ 초안 게시에서 폴더를 다시 선택하세요.")
+                }
+                guard current.contains(where: { $0.id == folder }) else {
+                    throw CoreError.failed("주제 폴더를 찾을 수 없습니다. 파일 ▸ 초안 게시에서 폴더를 다시 선택하세요.")
+                }
+                create["folderId"] = folder
+            }
             do {
                 detail = try await api("decks", create)
             } catch AccountError.server(409) {
                 throw CoreError.failed("이미 사용 중인 경로입니다. 파일 ▸ 초안 게시에서 새 경로를 입력하거나 원래 폴더에서 편집 가능한 덱을 선택하세요.")
             } catch AccountError.server(404) {
-                let missing = target.customer == nil ? "새 게시 대상을 찾을 수 없습니다." : "고객 폴더 또는 새 게시 대상을 찾을 수 없습니다."
+                let missing = target.customer != nil ? "고객 폴더 또는 새 게시 대상을 찾을 수 없습니다."
+                    : target.folder != nil ? "주제 폴더 또는 새 게시 대상을 찾을 수 없습니다." : "새 게시 대상을 찾을 수 없습니다."
                 throw CoreError.failed("\(missing) 파일 ▸ 초안 게시에서 폴더를 다시 선택하세요.")
             } catch AccountError.server(400) {
-                let reason = target.customer == nil ? "새 덱 경로를 확인하세요." : "고객 폴더가 아직 있는지와 새 덱 경로를 확인하세요."
+                let reason = target.customer != nil ? "고객 폴더가 아직 있는지와 새 덱 경로를 확인하세요."
+                    : target.folder != nil ? "주제 폴더가 아직 있는지와 새 덱 경로를 확인하세요." : "새 덱 경로를 확인하세요."
                 throw CoreError.failed("새 덱을 만들 수 없습니다. 파일 ▸ 초안 게시에서 \(reason)")
             }
         }
@@ -240,6 +428,13 @@ struct Publication: Codable {
               detail["customer"] == nil || detail["customer"] is NSNull || detail["customer"] is String,
               detail["customer"] as? String == target.customer else {
             throw CoreError.failed("덱 경로나 공개 범위가 선택과 다릅니다. 파일 ▸ 초안 게시에서 폴더와 덱을 다시 선택하세요.")
+        }
+        // Version commits never carry folder fields, so a republish keeps the classification.
+        // A deck filed elsewhere, or a customer deck with a folder, is a different target.
+        let remoteFolder = detail["folderId"]
+        guard remoteFolder == nil || remoteFolder is NSNull || remoteFolder is String,
+              (remoteFolder as? String) == target.folder else {
+            throw CoreError.failed("덱 \(target.slug)의 폴더 분류가 선택과 다릅니다. 파일 ▸ 초안 게시에서 이 덱이 있는 폴더를 확인해 선택하거나 다른 폴더로 옮기세요.")
         }
         guard detail["entry"] == nil || detail["entry"] as? String == "index.html" else {
             throw CoreError.failed("index.html로 시작하는 덱만 갱신할 수 있습니다. 파일 ▸ 초안 게시에서 다른 덱을 선택하세요.")

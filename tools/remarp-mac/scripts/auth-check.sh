@@ -1,5 +1,6 @@
 #!/bin/bash
-# Builds the Rust core and the app sources (minus main.swift), then runs the sign-in core check.
+# Builds the Rust core and the app sources (minus main.swift) with every tests/swift/AuthCheck source,
+# then runs the sign-in core and publish browser checks (including topic folders).
 # macOS only; exits non-zero when the check fails or does not compile.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -11,7 +12,7 @@ while IFS= read -r file; do app_sources+=("$file"); done < <(find app/Sources -n
 if ! xcrun swiftc -swift-version 5 -target "${arch}-apple-macosx13.0" \
         -framework AppKit -framework WebKit -framework AuthenticationServices -framework Security \
         -import-objc-header core/include/remarp_core.h core/target/release/libremarp_core.a \
-        "${app_sources[@]}" tests/swift/AuthCheck/main.swift -o "$work/auth-check" >"$work/build.log" 2>&1; then
+        "${app_sources[@]}" tests/swift/AuthCheck/*.swift -o "$work/auth-check" >"$work/build.log" 2>&1; then
     cat "$work/build.log"
     echo "AuthCheck FAIL compile"
     exit 1

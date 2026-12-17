@@ -1412,6 +1412,7 @@ var sessionChecksDone = false
 Task { @MainActor in
     await runSessionChecks()
     do { try await checkPublishing() } catch { check(false, "publication failed \(error)") }
+    do { try await checkPublishFolders() } catch { check(false, "topic folders failed \(error)") }
     sessionChecksDone = true
 }
 let sessionDeadline = Date().addingTimeInterval(60)

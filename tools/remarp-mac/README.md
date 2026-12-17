@@ -524,7 +524,8 @@ scripts/check.sh                                    # WebKit and core checks, sc
 - ScreenshotCheck: screenshots of the main window in light and dark appearance under
   `build/screenshots/`. It shows the window on screen for a few seconds.
 - StageKeysCheck: arrow keys in the main window step through the deck on the stage.
-- AuthCheck (`scripts/auth-check.sh`): the platform sign-in core check.
+- AuthCheck (`scripts/auth-check.sh`): the platform sign-in core check and the publish browser,
+  including topic folders, against a synthetic API.
 - KeychainCheck (`scripts/keychain-check.sh`) is not part of `check.sh`; the release workflow's
   build job runs it. It checks the silent Keychain reads, writes and deletes against a temporary
   keychain with synthetic tokens: from the build that created the item, from another build, and
@@ -955,7 +956,8 @@ back from the settings link, the app refreshes folders and retains valid selecti
 새로고침 if the web browser opened in the background or the lookup failed.
 
 The publish sheet reads canPublish and decks from GET /api/v1/workspace. Each row supplies
-slug, title, headRev, optional customer, editable and optional takenDown. Only editable,
+slug, title, headRev, optional customer, editable, optional takenDown and, for public decks,
+optional folderId and folderRevision. Only editable,
 active decks can be updated by publishers. GET /api/v1/customers supplies folder names.
 If that lookup fails, the sheet retains the selection and blocks customer
 publishing until a successful refresh.
@@ -975,3 +977,68 @@ using the saved manifest and request ID. Subsequent edits get a new version.
 Signing out retains local work.
 If you sign out or edit during a commit, the earlier version may already be live.
 Sign back in to the same account and check the current version before retrying.
+
+### Topic folders
+
+A topic folder (주제 폴더) classifies public decks, for example a folder named Claude. It is
+not a customer: it creates no customer and no password, never lists customer decks, and never
+changes a deck's address, audience or published versions. The server refuses a new folder whose id
+matches a customer, and the sheet keeps customers and folders in separate sections and never
+compares them by name. When the server lists folders
+(GET /api/v1/folders), 모든 폴더 shows 전체 공개 (누구나 열람) with 미분류 and every topic
+folder above 고객 전용. The search field (폴더 또는 고객 검색) filters both. Publishers can type
+a name under 새 주제 폴더 이름 and choose 폴더 만들기; the server issues the folder id, and the
+same name again returns the same folder. Cancelling the sheet afterwards keeps the folder.
+
+Under 전체 공개 ▸ 미분류, 새 게시 also accepts exactly one folder level, such as
+`claude-code/ch2_bedrock`. The folder part is compared with existing folders after NFKC, trimming,
+collapsing spaces and lowercasing, by name or id: a single match is reused (`Claude/talk` goes into
+Claude), and no match means a new folder, so `claude-code` is a folder apart from Claude. The deck
+part has `_` changed to `-` and must then pass the usual deck path rules; its address stays
+`/ch2-bedrock/`, without the folder. The summary and the confirmation show the classification
+path (전체 공개 / claude-code / ch2-bedrock), whether the folder is new or existing, and the changed
+deck path. A new folder is created only after the final publish button, followed by the new deck in
+it; cancelling or a refused path writes nothing. Deeper paths, a deck path already used anywhere,
+a new folder named like a customer, a reserved or invalid folder name, a path typed inside a topic
+or customer folder, and a server without a folder list are refused, never redirected to the root,
+another folder or a customer. If publishing fails after the folder was created, the folder stays
+and the same path reuses it; the same name never creates a second folder.
+
+A new deck created in a topic folder is filed there. The confirmation and the summary show
+전체 공개 (누구나 열람) · 폴더 *name*, the deck's address and the folder listing address
+(`/?folder=<id>`). Republishing an existing deck never changes its classification: version
+commits carry no folder fields. To reclassify a public deck you can edit, select it and choose
+다른 폴더로 이동, then confirm the destination. The app checks the destination in the current
+folder list and the deck's latest folder before it sends the move. A failed or conflicting move
+is not sent again: the sheet reloads and you choose again. When the server saved the move but its
+public listing is late (503 `catalog_pending`), the app reads the deck again instead of resending
+and says that the web listing will catch up.
+
+The app stops before uploading if the deck's folder changed since you chose it, if a chosen
+folder no longer exists, or if the server no longer offers folders; it never publishes to
+another folder or unfiled instead. A server that answers 404 for its folder list keeps the
+earlier sheet without topic folders. Any other lookup failure (except an expired sign-in, which
+fails the whole sheet) leaves classifications unknown: the sheet does not call decks unfiled,
+decks filed in a topic folder are not listed, and topic folders cannot be chosen or changed until
+a successful refresh. A saved destination from an earlier version still restores, following an
+existing public deck into its current folder.
+
+Contract with the platform (all under /api/v1, authenticated):
+
+- GET /folders returns `{folders:[{id,name}]}` to publishers; the app asks for it only when the
+  workspace grants publishing or the user is an admin. Ids match `^[a-z0-9][a-z0-9-]{0,59}$` and
+  are issued by the server; the app never derives an id from a name. The server accepts names that
+  start with a letter or digit and use letters, digits, spaces, `.`, `_`, `+` and `-`, up to 60
+  characters, and answers 400 otherwise.
+- POST /folders `{name}` answers 201 or, for the same name again, 200 with `{id,name}`. A 409
+  with code `folder_limit` (too many folders) or `folder_taken` (another spelling, a reserved
+  name or a customer) has its own message; any other 409 keeps the general name-conflict message.
+- Workspace rows and GET /decks/{slug} carry optional `folderId` and `folderRevision`; a missing
+  `folderId` is unfiled and a missing `folderRevision` is 0.
+- POST /decks carries `folderId` only for a new deck in a topic folder; unfiled and customer
+  decks omit it. Its 201 response echoes the deck's `folderId`, which the app compares with the
+  chosen folder before uploading.
+- PUT /decks/{slug}/folder `{folderId, baseRev, folderRevision}` moves a public deck that has a
+  published version (다른 폴더로 이동 is not offered before the first version), using the
+  latest headRev and folderRevision from GET /decks/{slug}. `folderId` is a folder id, or JSON
+  null only for an explicit move to 미분류.
