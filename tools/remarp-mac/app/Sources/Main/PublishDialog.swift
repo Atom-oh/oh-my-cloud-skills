@@ -135,7 +135,7 @@ import SwiftUI
         if choice.existing != nil {
             effect = "폴더 분류는 바꾸지 않습니다 (현재 \(label))."
         } else if choice.target.folder == nil {
-            effect = "새 덱은 \(label)으로 만듭니다."
+            effect = "새 덱은 \(label)(으)로 만듭니다."
         } else {
             effect = "새 덱을 폴더 \(label)에 넣습니다."
         }

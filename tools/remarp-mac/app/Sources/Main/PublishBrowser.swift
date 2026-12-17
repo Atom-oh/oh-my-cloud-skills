@@ -44,7 +44,7 @@ import SwiftUI
             } else if let failure {
                 VStack {
                     notice(failure)
-                    Button("다시 시도", action: reload)
+                    Button("다시 시도", action: reload).disabled(working)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let directory = selection.directory {
                 if selection.folder == .all, let message = selection.selectionNotice { notice(message) }

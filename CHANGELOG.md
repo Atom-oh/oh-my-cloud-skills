@@ -27,7 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- remarp-mac: public topic folders in the publish sheet. 모든 폴더 lists 분류 없음 and each topic folder
+- remarp-mac: public topic folders in the publish sheet. 모든 폴더 lists 미분류 and each topic folder
   under 전체 공개, separately from 고객 전용; publishers search, create (server-issued id) and choose a
   folder, and move an editable public deck with 다른 폴더로 이동 (PUT /decks/{slug}/folder). A folder
   never changes a deck's address or audience; version commits carry no folder fields, so a republish

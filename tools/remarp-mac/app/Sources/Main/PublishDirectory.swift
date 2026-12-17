@@ -124,7 +124,7 @@ struct PublishChoice {
         self.folderLabel = folderLabel
     }
 
-    static let unfiled = "분류 없음"
+    static let unfiled = "미분류"
 
     var scope: String {
         guard target.customer == nil, let folderLabel else { return target.scope }
@@ -180,7 +180,9 @@ struct PublishSelection {
     /// Public destinations for an explicit classification change of the selected deck.
     var moveDestinations: [PublishFolder] {
         guard let directory, directory.canPublish, directory.foldersLoaded, folder.isPublic,
-              let update, update.customer == nil, update.available, decks.contains(update) else { return [] }
+              let update, update.customer == nil, update.available, decks.contains(update),
+              // The platform moves only a deck that has a published version.
+              update.headRev > 0 else { return [] }
         return ([PublishFolder.everyone] + directory.folders.map { .topic($0.id) }).filter { $0 != folder }
     }
 

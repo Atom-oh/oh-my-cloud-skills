@@ -228,9 +228,9 @@ struct Publication: Codable {
                     listing.customerFailure = "고객 목록을 불러오지 못했습니다. 새로고침하세요."
                 }
             }
+            // The platform serves the folder list to publishers only, like the customer list.
+            listing.folderLookup = try await folderLookup()
         }
-        // Every signed-in reader needs the folders to list filed public decks.
-        listing.folderLookup = try await folderLookup()
         return listing
     }
 
@@ -281,7 +281,7 @@ struct Publication: Codable {
                 throw CoreError.failed("이름이 비슷한 폴더가 이미 있습니다. 새로고침해 기존 폴더를 선택하거나 다른 이름을 입력하세요.")
             }
         } catch AccountError.server(400) {
-            throw CoreError.failed("사용할 수 없는 폴더 이름입니다. 줄바꿈 없이 1~60자로 다시 입력하세요.")
+            throw CoreError.failed("사용할 수 없는 폴더 이름입니다. 글자나 숫자로 시작하고 글자, 숫자, 공백, 마침표, 밑줄, 더하기, 하이픈만 써서 60자 이내로 입력하세요.")
         } catch AccountError.server(403) {
             throw CoreError.failed("폴더를 만들 권한이 없습니다. 관리자에게 권한을 요청하세요.")
         } catch AccountError.server(404) {

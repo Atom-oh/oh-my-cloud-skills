@@ -985,7 +985,7 @@ not a customer: it creates no customer and no password, never lists customer dec
 changes a deck's address, audience or published versions. The server refuses a new folder whose id
 matches a customer, and the sheet keeps customers and folders in separate sections and never
 compares them by name. When the server lists folders
-(GET /api/v1/folders), 모든 폴더 shows 전체 공개 (누구나 열람) with 분류 없음 and every topic
+(GET /api/v1/folders), 모든 폴더 shows 전체 공개 (누구나 열람) with 미분류 and every topic
 folder above 고객 전용. The search field (폴더 또는 고객 검색) filters both. Publishers can type
 a name under 새 주제 폴더 이름 and choose 폴더 만들기; the server issues the folder id, and the
 same name again returns the same folder. Cancelling the sheet afterwards keeps the folder.
@@ -1011,9 +1011,11 @@ existing public deck into its current folder.
 
 Contract with the platform (all under /api/v1, authenticated):
 
-- GET /folders returns `{folders:[{id,name}]}`. Ids match `^[a-z0-9][a-z0-9-]{0,59}$` and are
-  issued by the server; names are 1–60 characters without line breaks. The app never derives an
-  id from a name.
+- GET /folders returns `{folders:[{id,name}]}` to publishers; the app asks for it only when the
+  workspace grants publishing or the user is an admin. Ids match `^[a-z0-9][a-z0-9-]{0,59}$` and
+  are issued by the server; the app never derives an id from a name. The server accepts names that
+  start with a letter or digit and use letters, digits, spaces, `.`, `_`, `+` and `-`, up to 60
+  characters, and answers 400 otherwise.
 - POST /folders `{name}` answers 201 or, for the same name again, 200 with `{id,name}`. A 409
   with code `folder_limit` (too many folders) or `folder_taken` (another spelling, a reserved
   name or a customer) has its own message; any other 409 keeps the general name-conflict message.
@@ -1022,6 +1024,7 @@ Contract with the platform (all under /api/v1, authenticated):
 - POST /decks carries `folderId` only for a new deck in a topic folder; unfiled and customer
   decks omit it. Its 201 response echoes the deck's `folderId`, which the app compares with the
   chosen folder before uploading.
-- PUT /decks/{slug}/folder `{folderId, baseRev, folderRevision}` moves a public deck, using the
+- PUT /decks/{slug}/folder `{folderId, baseRev, folderRevision}` moves a public deck that has a
+  published version (다른 폴더로 이동 is not offered before the first version), using the
   latest headRev and folderRevision from GET /decks/{slug}. `folderId` is a folder id, or JSON
-  null only for an explicit move to 분류 없음.
+  null only for an explicit move to 미분류.
