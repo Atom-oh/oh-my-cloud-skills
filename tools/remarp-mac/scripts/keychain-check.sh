@@ -31,6 +31,7 @@ restore() {
     if [[ "${#saved_list[@]}" -gt 0 ]]; then security list-keychains -d user -s "${saved_list[@]}" || true; fi
     if [[ -n "$saved_default" ]]; then security default-keychain -d user -s "$saved_default" || true; fi
     security delete-keychain "$keychain" 2>/dev/null || true
+    rm -rf "$work"
 }
 trap restore EXIT
 security create-keychain -p "$unlock_word" "$keychain"
@@ -76,6 +77,9 @@ security unlock-keychain -p "$unlock_word" "$keychain"
 expect "the refused accesses kept the stored token" "found:synthetic-1" "$work/writer" load "$host"
 note "another build writing silently" "$work/reader" save "$host" synthetic-3
 note "another build deleting silently" "$work/reader" delete "$host"
-note "another build reading with dialogs allowed (control)" "$work/reader" load "$host" --interactive
 expect "the creating build deletes silently" "deleted" "$work/writer" delete "$host"
+# Last, so a dialog it leaves on screen cannot affect another step: without the silent flag the
+# other build would need the user.
+expect "the creating build stores a synthetic token again" "saved" "$work/writer" save "$host" synthetic-4
+note "another build reading with dialogs allowed (control)" "$work/reader" load "$host" --interactive
 if [[ "$failed" == 0 ]]; then echo "KeychainCheck PASS"; else echo "KeychainCheck FAIL"; exit 1; fi

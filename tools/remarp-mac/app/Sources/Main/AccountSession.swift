@@ -178,8 +178,9 @@ final class AccountSession {
     func signOut() async {
         generation += 1
         refreshTask = nil
-        // Revokes the token in memory; reading the Keychain only to revoke would ask the user again.
-        let refreshToken = self.refreshToken
+        // The user asked to sign out: a token that is not in memory is read once, possibly with a dialog,
+        // so it can be revoked. Removing the item never asks; one that stays is marked stale.
+        let refreshToken = storedToken(interactive: true)
         discardStored()
         forgetTokens()
         state = .signedOut

@@ -207,8 +207,13 @@ func tokenResponse(name: String = "Owner", exp: TimeInterval, refresh: String? =
     if let refresh { object["refresh_token"] = refresh }
     return try! JSONSerialization.data(withJSONObject: object)
 }
-/// A preferences domain of its own, so a stale-item mark never leaks between checks.
-func freshDefaults() -> UserDefaults { UserDefaults(suiteName: "auth-check." + UUID().uuidString)! }
+/// A preferences domain of its own, so a stale-item mark never leaks between checks; removed at exit.
+var defaultSuites: [String] = []
+func freshDefaults() -> UserDefaults {
+    let name = "auth-check." + UUID().uuidString
+    defaultSuites.append(name)
+    return UserDefaults(suiteName: name)!
+}
 
 @MainActor
 func makeSession(_ transport: FakeTransport, _ web: FakeWeb, _ keychain: FakeKeychain,
@@ -1250,6 +1255,26 @@ func runSessionChecks() async {
         if case .signedOut = relaunch.state { signedOut = true } else { signedOut = false }
         check(signedOut && keychain.calls.count == 4, "the next launch never restores the refused item in place of the new account")
     }
+    for answer in [errSecSuccess, errSecAuthFailed] {
+        // 로그아웃 while the item could not be read at launch: one dialog, so the token can be revoked.
+        let transport = FakeTransport(), web = FakeWeb(), keychain = FakeKeychain(), defaults = freshDefaults()
+        keychain.items[sessionHost] = "refresh-1"
+        keychain.guarded = true
+        keychain.answer = answer
+        transport.handler = platform { _ in (200, Data()) }
+        let session = makeSession(transport, web, keychain, defaults: defaults)
+        await session.restore()
+        await session.signOut()
+        let revoked = transport.requests(to: "/oauth2/revoke").map { formFields($0)["token"] ?? "" }
+        var signedOut = false
+        if case .signedOut = session.state { signedOut = true }
+        check(signedOut && keychain.dialogs == 1 && revoked == (answer == errSecSuccess ? ["refresh-1"] : [])
+              && keychain.calls == ["load", "load!", "delete"] && !session.hasStoredSession,
+              "sign-out reads an unread item once to revoke it (answer \(answer)), removes it silently or marks it stale (\(keychain.calls))")
+        let relaunch = makeSession(FakeTransport(), FakeWeb(), keychain, defaults: defaults)
+        await relaunch.restore()
+        check(keychain.calls.count == 3 && keychain.items[sessionHost] == "refresh-1", "the signed-out item is kept but never restored")
+    }
     do {
         // The keychain locks during a session; signing out and in as another account.
         let transport = FakeTransport(), web = FakeWeb(), keychain = FakeKeychain(), defaults = freshDefaults()
@@ -1361,6 +1386,7 @@ while !sessionChecksDone && Date() < sessionDeadline { RunLoop.main.run(until: D
 check(sessionChecksDone, "the session checks finish before the timeout")
 check(menuChecksDone, "the menu checks ran")
 
+for name in defaultSuites { UserDefaults.standard.removePersistentDomain(forName: name) }
 if let saved { UserDefaults.standard.set(saved, forKey: "platformBaseURL") } else { UserDefaults.standard.removeObject(forKey: "platformBaseURL") }
 print(failures == 0 ? "AuthCheck: all passed" : "AuthCheck: \(failures) failed")
 exit(failures == 0 ? 0 : 1)
