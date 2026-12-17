@@ -87,6 +87,7 @@ import SwiftUI
                 loading = false
             } catch {
                 guard !Task.isCancelled else { return }
+                pendingFolder = nil
                 failure = (error as? CoreError)?.localizedDescription ?? (error as? AccountError == .server(403)
                     ? "게시 대상 목록을 볼 권한이 없습니다. 관리자에게 권한을 요청하세요." : "게시 대상 목록을 불러오지 못했습니다. " + AccountMenu.failureMessage(error))
                 loading = false

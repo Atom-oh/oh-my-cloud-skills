@@ -25,6 +25,7 @@ func checkPublishFolders() async throws {
         "plain": ["slug": "plain", "title": "Plain", "headRev": 1, "editable": true, "customer": "claude"]
     ]
     var moveStatus = 200
+    var legacyRows = false
     var moveApplies = true
     var createFolderStatus = 201
     var createFolderCode: String?
@@ -37,7 +38,9 @@ func checkPublishFolders() async throws {
         let method = request.httpMethod ?? "GET"
         switch (method, path) {
         case ("GET", "/api/v1/workspace"):
-            return try json(200, ["canPublish": true, "decks": Array(decks.values).sorted { "\($0["slug"]!)" < "\($1["slug"]!)" }])
+            // A server without folders never sends folder fields.
+            let rows = decks.values.map { legacyRows ? $0.filter { $0.key != "folderId" && $0.key != "folderRevision" } : $0 }
+            return try json(200, ["canPublish": true, "decks": rows.sorted { "\($0["slug"]!)" < "\($1["slug"]!)" }])
         case ("GET", "/api/v1/customers"):
             return try json(200, ["customers": [["name": "claude"]]])
         case ("GET", "/api/v1/folders"):
@@ -107,7 +110,9 @@ func checkPublishFolders() async throws {
 
     // An older server: GET /folders answers 404 and the feature stays hidden.
     folderStatus = 404
+    legacyRows = true
     let old = try await publisher.directory()
+    legacyRows = false
     check(old.folderLookup == .unsupported && old.folders.isEmpty, "404 hides topic folders")
     var hidden = PublishSelection()
     hidden.refresh(old, previous: savedTopic)
@@ -119,7 +124,8 @@ func checkPublishFolders() async throws {
     check(hidden.title(.everyone) == PublishFolder.everyone.name && oldChoice.folderLabel == nil
           && !oldChoice.scope.contains(PublishChoice.unfiled) && oldChoice.target.folder == nil,
           "an older server keeps the previous public wording and never claims unfiled")
-    check(hidden.decks.map(\.slug) == ["intro"] && hidden.moveDestinations.isEmpty, "an older server offers no classification change")
+    check(hidden.decks.map(\.slug) == ["agent", "intro"] && hidden.moveDestinations.isEmpty,
+          "an older server lists every public deck and offers no classification change")
 
     // Any other lookup failure: classification is unknown, never assumed.
     folderStatus = 500

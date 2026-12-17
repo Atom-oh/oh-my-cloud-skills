@@ -316,7 +316,12 @@ struct Publication: Codable {
             }
         }
         let path = "decks/" + deck.slug
-        let detail = try await api(path)
+        let detail: [String: Any]
+        do {
+            detail = try await api(path)
+        } catch AccountError.server(404) {
+            throw CoreError.failed("덱이나 폴더를 찾을 수 없습니다. 새로고침한 다음 다시 선택하세요.")
+        }
         let remote = detail["folderId"]
         let revision = detail["folderRevision"]
         guard detail["slug"] as? String == deck.slug,
@@ -418,7 +423,7 @@ struct Publication: Codable {
         let remoteFolder = detail["folderId"]
         guard remoteFolder == nil || remoteFolder is NSNull || remoteFolder is String,
               (remoteFolder as? String) == target.folder else {
-            throw CoreError.failed("덱의 폴더 분류가 선택과 다릅니다. 파일 ▸ 초안 게시에서 폴더와 덱을 다시 선택하세요.")
+            throw CoreError.failed("덱 \(target.slug)의 폴더 분류가 선택과 다릅니다. 파일 ▸ 초안 게시에서 이 덱이 있는 폴더를 확인해 선택하거나 다른 폴더로 옮기세요.")
         }
         guard detail["entry"] == nil || detail["entry"] as? String == "index.html" else {
             throw CoreError.failed("index.html로 시작하는 덱만 갱신할 수 있습니다. 파일 ▸ 초안 게시에서 다른 덱을 선택하세요.")

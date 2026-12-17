@@ -143,12 +143,12 @@ struct PublishSelection {
     private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var customers: [String] {
-        let term = term
+        let term = self.term
         return directory?.customers.filter { term.isEmpty || $0.localizedCaseInsensitiveContains(term) } ?? []
     }
 
     var topicFolders: [PublishDirectory.Folder] {
-        let term = term
+        let term = self.term
         return directory?.folders.filter {
             term.isEmpty || $0.name.localizedCaseInsensitiveContains(term) || $0.id.localizedCaseInsensitiveContains(term)
         } ?? []
@@ -214,7 +214,9 @@ struct PublishSelection {
         if let restore {
             folder = PublishFolder(restore.customer, folder: restore.folder)
             // An existing public deck keeps its address and audience wherever it is filed.
-            if restore.customer == nil, let deck = listing.decks.first(where: { $0.slug == restore.slug && $0.customer == nil }) {
+            // A saved folder is only followed when the server reported its folders.
+            if restore.customer == nil, restore.folder == nil || listing.foldersLoaded,
+               let deck = listing.decks.first(where: { $0.slug == restore.slug && $0.customer == nil }) {
                 folder = PublishFolder(deck)
             }
             update = listing.decks.first { $0.slug == restore.slug && PublishFolder($0) == folder && $0.available }
