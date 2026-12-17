@@ -256,10 +256,11 @@ func checkPublishFolders() async throws {
 
     // Explicit classification changes.
     let intro = listing.decks.first { $0.slug == "intro" }!
+    decks["intro"]?["folderRevision"] = NSNull()
     try await publisher.classify(intro, to: "claude")
     let moveIn = bodies("/api/v1/decks/intro/folder").last
     check(moveIn?["folderId"] as? String == "claude" && moveIn?["baseRev"] as? Int == 2 && moveIn?["folderRevision"] as? Int == 0,
-          "a move sends the latest head and a missing folder revision as 0")
+          "a move sends the latest head and a null folder revision as 0")
     check(network.requests(to: "/api/v1/decks/intro/folder").last?.httpMethod == "PUT", "a move uses PUT")
     let agentNow = try await publisher.directory().decks.first { $0.slug == "agent" }!
     try await publisher.classify(agentNow, to: nil)

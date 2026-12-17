@@ -324,7 +324,7 @@ struct Publication: Codable {
               detail["takenDown"] as? Bool != true,
               remote == nil || remote is NSNull || remote is String,
               (remote as? String) == deck.folderId,
-              revision == nil || revision is Int,
+              revision == nil || revision is NSNull || revision is Int,
               let head = detail["headRev"] as? Int else {
             throw CoreError.failed("덱의 상태나 폴더 분류가 바뀌어 옮길 수 없습니다. 새로고침한 다음 다시 선택하세요.")
         }
