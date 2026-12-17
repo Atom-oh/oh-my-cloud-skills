@@ -27,6 +27,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- remarp-mac: public topic folders in the publish sheet. 모든 폴더 lists 분류 없음 and each topic folder
+  under 전체 공개, separately from 고객 전용; publishers search, create (server-issued id) and choose a
+  folder, and move an editable public deck with 다른 폴더로 이동 (PUT /decks/{slug}/folder). A folder
+  never changes a deck's address or audience; version commits carry no folder fields, so a republish
+  keeps the classification. Publishing stops when the chosen folder vanished, the deck moved, or the
+  server stopped offering folders; a 404 folder list hides the feature and other failures leave
+  classifications unknown. AuthCheck covers this against a synthetic API.
 - remarp-mac: pick text on the slide while the inspector is open. A click selects that text's editor
   (scrolled into view, focused and marked), and the stage outlines it; on a Markdown deck the text
   is selected in the source. Repeated phrases and nested formatting map to their own row by aligning

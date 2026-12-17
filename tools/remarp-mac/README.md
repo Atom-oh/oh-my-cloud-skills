@@ -524,7 +524,8 @@ scripts/check.sh                                    # WebKit and core checks, sc
 - ScreenshotCheck: screenshots of the main window in light and dark appearance under
   `build/screenshots/`. It shows the window on screen for a few seconds.
 - StageKeysCheck: arrow keys in the main window step through the deck on the stage.
-- AuthCheck (`scripts/auth-check.sh`): the platform sign-in core check.
+- AuthCheck (`scripts/auth-check.sh`): the platform sign-in core check and the publish browser,
+  including topic folders, against a synthetic API.
 - RemoteCheck: checking a deck URL before presenting it, against a site served on 127.0.0.1.
 - NotesEditCheck: editing speaker notes in the notes pane and the presenter window, saved into
   the source or kept on this Mac.
@@ -948,6 +949,33 @@ active decks can be updated by publishers. GET /api/v1/customers supplies folder
 If that lookup fails, the sheet retains the selection and blocks customer
 publishing until a successful refresh.
 Public publishing still requires an explicitly chosen public destination.
+
+### Topic folders
+
+A topic folder (주제 폴더) classifies public decks, for example a folder named Claude. It is
+not a customer: it creates no customer and no password, never lists customer decks, and never
+changes a deck's address, audience or published versions. A customer and a topic folder may
+share a name; the sheet keeps them in separate sections. When the server lists folders
+(GET /api/v1/folders), 모든 폴더 shows 전체 공개 (누구나 열람) with 분류 없음 and every topic
+folder above 고객 전용. The search field (폴더 또는 고객 검색) filters both. Publishers can type
+a name under 새 주제 폴더 이름 and choose 폴더 만들기; the server issues the folder id, and the
+same name again returns the same folder. Cancelling the sheet afterwards keeps the folder.
+
+A new deck created in a topic folder is filed there. The confirmation and the summary show
+전체 공개 (누구나 열람) · 폴더 *name*, the deck's address and the folder listing address
+(`/?folder=<id>`). Republishing an existing deck never changes its classification: version
+commits carry no folder fields. To reclassify a public deck you can edit, select it and choose
+다른 폴더로 이동, then confirm the destination. The app checks the destination in the current
+folder list and the deck's latest folder before it sends the move. A conflict, or any other
+failure, is not retried: the sheet reloads and you choose again.
+
+The app stops before uploading if the deck's folder changed since you chose it, if a chosen
+folder no longer exists, or if the server no longer offers folders; it never publishes to
+another folder or unfiled instead. A server that answers 404 for its folder list keeps the
+earlier sheet without topic folders. Any other lookup failure leaves classifications unknown:
+the sheet does not call decks unfiled, and topic folders cannot be chosen or changed until a
+successful refresh. A saved destination from an earlier version still restores, following an
+existing public deck into its current folder.
 
 The app publishes the working copy’s public directory. Presentation-only HTML and
 directly edited Remarp HTML can include scripts and notes in the original file.

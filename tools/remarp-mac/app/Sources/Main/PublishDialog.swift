@@ -61,9 +61,10 @@ import SwiftUI
 }
 
 @MainActor enum PublishConfirmation {
-    static func uncertainMessage(_ target: PublishTarget, baseURL: URL, hasLocalEdits: Bool = false) -> String {
+    static func uncertainMessage(_ target: PublishTarget, baseURL: URL, hasLocalEdits: Bool = false,
+                                 scope: String? = nil) -> String {
         let edits = hasLocalEdits ? " 요청 후 로컬에서 편집한 내용은 해당 요청에 포함되지 않습니다. 현재 초안을 저장하세요." : ""
-        return "\(target.scope)\n\(target.address(baseURL).absoluteString)\n\n" +
+        return "\(scope ?? target.scope)\n\(target.address(baseURL).absoluteString)\n\n" +
         "요청한 버전이 서버에 이미 게시되었을 수 있습니다.\(edits)\n" +
         "같은 계정으로 파일 ▸ 초안 게시를 다시 열고 위 주소의 기존 덱과 현재 버전을 확인해 재시도하세요."
     }
@@ -126,15 +127,32 @@ import SwiftUI
         return .alertSecondButtonReturn
     }
 
-    static func confirmation(_ choice: PublishChoice, address: URL, draft: Deck, count: Int, retry: Bool) -> NSAlert {
+    /// What a public publication does to the folder classification. Nothing is claimed when the
+    /// server did not report its folders, because the deck's classification is then unknown.
+    static func classification(_ choice: PublishChoice, baseURL: URL?) -> String {
+        guard choice.target.customer == nil, let label = choice.folderLabel else { return "" }
+        let effect: String
+        if choice.existing != nil {
+            effect = "폴더 분류는 바꾸지 않습니다 (현재 \(label))."
+        } else if choice.target.folder == nil {
+            effect = "새 덱은 \(label)으로 만듭니다."
+        } else {
+            effect = "새 덱을 폴더 \(label)에 넣습니다."
+        }
+        let listing = baseURL.flatMap { choice.target.folderListing($0) }.map { "\n폴더 목록 · \($0.absoluteString)" } ?? ""
+        return "\(effect) 폴더는 목록 분류이며 주소와 공개 범위는 폴더와 관계없이 같습니다.\(listing)\n\n"
+    }
+
+    static func confirmation(_ choice: PublishChoice, address: URL, draft: Deck, count: Int, retry: Bool,
+                             baseURL: URL? = nil) -> NSAlert {
         let target = choice.target
         let scope = target.customer == nil ? "전체 공개" : "고객 전용"
         let action = retry ? "이전 요청 재확인" : choice.existing == nil ? "새 게시" : "기존 덱 갱신"
         let warning = draft.editable && !draft.isRemarpHTML && !draft.isForeignPage ? "" : "⚠️ 열람자가 내장 발표자 노트를 볼 수 있습니다. 원본 HTML 스크립트도 포함됩니다.\n\n"
-        let audience = target.customer == nil ? target.scope : target.scope + " (고객 비밀번호 보유자 열람)"
+        let audience = target.customer == nil ? choice.scope : target.scope + " (고객 비밀번호 보유자 열람)"
         let remote = choice.existing.map { "기존 덱 · \($0.title) (현재 버전 \($0.headRev))\n" } ?? ""
         let recovery = retry ? "이전 요청이 이미 반영되었는지 확인합니다. 파일이 변경되었다면 새 버전으로 게시합니다.\n\n" : ""
-        let message = "\(warning)\(audience)\n\n\(recovery)\(remote)게시할 초안 · \(draft.title)\n파일 \(count)개"
+        let message = "\(warning)\(audience)\n\n\(classification(choice, baseURL: baseURL))\(recovery)\(remote)게시할 초안 · \(draft.title)\n파일 \(count)개"
         let button = scope + (retry ? " 재시도" : " 게시")
         let title = warning.isEmpty ? "\(scope) · \(action)" : "\(scope) · 발표자 노트 노출 주의\n\(action)"
         let label = warning.isEmpty ? "확인한 주소로 " + button : "노트 노출 가능 · " + button
@@ -174,7 +192,8 @@ extension MainWindowController {
                 let record = try Publication.load(state, revision: choice.revision)
                 let retry = choice.revision.map { record.hasPendingRequest(at: $0) } ?? false
                 guard current(), !Task.isCancelled else { return }
-                let alert = PublishConfirmation.confirmation(choice, address: address, draft: draft, count: snapshot.count, retry: retry)
+                let alert = PublishConfirmation.confirmation(choice, address: address, draft: draft, count: snapshot.count,
+                                                             retry: retry, baseURL: account.baseURL)
                 guard Dialogs.answer?(alert.messageText) ?? (PublishConfirmation.present(alert) == .alertSecondButtonReturn) else { return }
                 setActivity("게시 중…")
                 let revision: Int
@@ -190,13 +209,16 @@ extension MainWindowController {
                 } catch _ where publisher.outcomeUnknown {
                     Dialogs.alert("게시 결과를 확인하지 못했습니다",
                                   PublishConfirmation.uncertainMessage(target, baseURL: account.baseURL,
-                                                                       hasLocalEdits: hasUnsavedEdits || notesPane.box.isEditing),
+                                                                       hasLocalEdits: hasUnsavedEdits || notesPane.box.isEditing,
+                                                                       scope: choice.scope),
                                   style: .warning)
                     return
                 }
                 let completion = retry ? "이전 요청 재확인 완료" : "게시 완료"
                 let prior = publisher.confirmedPriorRevision.map { "이전 요청은 버전 \($0)에 이미 반영되었습니다.\n" } ?? ""
-                if Dialogs.alert(completion, "\(prior)\(target.scope) · 버전 \(revision)\n\(address.absoluteString)", ok: "브라우저에서 열기", cancel: "닫기") {
+                let listing = target.folderListing(account.baseURL).map { "\n폴더 목록 · \($0.absoluteString)" } ?? ""
+                if Dialogs.alert(completion, "\(prior)\(choice.scope) · 버전 \(revision)\n\(address.absoluteString)\(listing)",
+                                 ok: "브라우저에서 열기", cancel: "닫기") {
                     NSWorkspace.shared.open(address)
                 }
                 return

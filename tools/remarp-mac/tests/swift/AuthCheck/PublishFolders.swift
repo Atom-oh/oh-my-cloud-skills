@@ -1,0 +1,316 @@
+// Public topic folders in the publish browser, against a synthetic platform API (fakes only).
+// A topic folder classifies public decks. It never changes an address, an audience or a version.
+import AppKit
+import Foundation
+
+@MainActor
+func checkPublishFolders() async throws {
+    let network = FakeTransport(), web = FakeWeb()
+    let session = makeSession(network, web, FakeKeychain())
+    let work = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let root = work.appendingPathComponent("public")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: work) }
+    try Data("Example".utf8).write(to: root.appendingPathComponent("index.html"))
+    let files = try AudienceFile.snapshot(root)
+
+    // A customer and a topic folder deliberately share the name "claude". "common" is a reserved
+    // deck path but a valid folder id: folder ids are not deck paths.
+    var folderStatus = 200
+    var folders: [[String: Any]] = [["id": "common", "name": "Common"], ["id": "claude", "name": "Claude"]]
+    var decks: [String: [String: Any]] = [
+        "intro": ["slug": "intro", "title": "Intro", "headRev": 2, "editable": true],
+        "agent": ["slug": "agent", "title": "Agent", "headRev": 3, "editable": true, "folderId": "claude", "folderRevision": 1],
+        "vip": ["slug": "vip", "title": "VIP", "headRev": 1, "editable": true, "customer": "claude", "folderId": "claude"],
+        "plain": ["slug": "plain", "title": "Plain", "headRev": 1, "editable": true, "customer": "claude"]
+    ]
+    var moveStatus = 200
+    var createFolderStatus = 201
+    var createdFolder: [String: Any] = ["id": "topic-0123456789abcdef01234567", "name": "주제 폴더"]
+    network.handler = platform { request in
+        func json(_ status: Int, _ body: Any) throws -> (Int, Data) { (status, try JSONSerialization.data(withJSONObject: body)) }
+        let path = request.url!.path
+        if path == "/oauth2/token" { return (200, tokenResponse(exp: Date().timeIntervalSince1970 + 900, refresh: "fake")) }
+        let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        let method = request.httpMethod ?? "GET"
+        switch (method, path) {
+        case ("GET", "/api/v1/workspace"):
+            return try json(200, ["canPublish": true, "decks": Array(decks.values).sorted { "\($0["slug"]!)" < "\($1["slug"]!)" }])
+        case ("GET", "/api/v1/customers"):
+            return try json(200, ["customers": [["name": "claude"]]])
+        case ("GET", "/api/v1/folders"):
+            if folderStatus != 200 { return (folderStatus, Data()) }
+            return try json(200, ["folders": folders])
+        case ("POST", "/api/v1/folders"):
+            if createFolderStatus >= 300 { return (createFolderStatus, Data()) }
+            return try json(createFolderStatus, createdFolder)
+        case ("POST", "/api/v1/decks"):
+            let slug = body?["slug"] as! String
+            var row: [String: Any] = ["slug": slug, "title": body?["title"] ?? slug, "headRev": 0, "editable": true]
+            row["customer"] = body?["customer"]
+            row["folderId"] = body?["folderId"]
+            decks[slug] = row
+            return try json(201, row)
+        default: break
+        }
+        let parts = path.split(separator: "/").map(String.init)
+        guard parts.count >= 4, parts[0...2] == ["api", "v1", "decks"], var deck = decks[parts[3]] else { throw Unreachable() }
+        switch (method, parts.dropFirst(4).first ?? "") {
+        case ("GET", ""): return try json(200, deck)
+        case ("POST", "uploads"): return try json(200, ["uploads": [[String: Any]]()])
+        case ("POST", "versions"):
+            let rev = (body?["baseRev"] as? Int ?? -1) + 1
+            deck["headRev"] = rev
+            decks[parts[3]] = deck
+            return try json(201, ["rev": rev, "vid": "v\(rev)"])
+        case ("PUT", "folder"):
+            if moveStatus != 200 { return (moveStatus, Data()) }
+            let revision = (deck["folderRevision"] as? Int ?? 0) + 1
+            deck["folderId"] = body?["folderId"] is NSNull ? nil : body?["folderId"]
+            deck["folderRevision"] = revision
+            decks[parts[3]] = deck
+            return try json(200, ["slug": parts[3], "folderId": deck["folderId"] ?? NSNull(), "folderRevision": revision])
+        default: throw Unreachable()
+        }
+    }
+    approve(web)
+    try await session.signIn()
+    let publisher = try Publisher(session, transport: network, current: { true })
+    func bodies(_ path: String) -> [[String: Any]] {
+        network.requests(to: path).compactMap { request in
+            request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        }
+    }
+    func writes() -> Int { network.requests.filter { ($0.httpMethod ?? "GET") != "GET" && $0.url?.path.hasPrefix("/api/") == true }.count }
+    let savedTopic = try PublishTarget(slug: "agent", customer: nil, folder: "claude")
+
+    // Targets: folder ids belong to public decks only and never enter the address.
+    check((try? PublishTarget(slug: "demo", customer: "claude", folder: "claude")) == nil, "a customer deck cannot be filed in a topic folder")
+    check((try? PublishTarget(slug: "demo", customer: nil, folder: "Bad_Id")) == nil
+          && (try? PublishTarget(slug: "demo", customer: nil, folder: String(repeating: "a", count: 61))) == nil,
+          "folder ids outside the server format are refused")
+    let filed = try PublishTarget(slug: "demo", customer: nil, folder: "common")
+    check(filed.address(sessionBase).absoluteString == "https://platform.example.com/demo/"
+          && filed.folderListing(sessionBase)?.absoluteString == "https://platform.example.com/?folder=common",
+          "a filed deck keeps its public address and links its folder listing separately")
+    check(try PublishTarget(slug: "demo", customer: "claude").folderListing(sessionBase) == nil, "a customer deck has no folder listing")
+    let legacy = try JSONDecoder().decode(PublishTarget.self, from: Data(#"{"slug":"agent","customer":null}"#.utf8))
+    check(legacy.folder == nil && legacy.customer == nil, "a target saved before topic folders still decodes")
+    check(try JSONDecoder().decode(PublishTarget.self, from: JSONEncoder().encode(savedTopic)) == savedTopic, "a saved folder target round-trips")
+
+    // An older server: GET /folders answers 404 and the feature stays hidden.
+    folderStatus = 404
+    let old = try await publisher.directory()
+    check(old.folderLookup == .unsupported && old.folders.isEmpty, "404 hides topic folders")
+    var hidden = PublishSelection()
+    hidden.refresh(old, previous: savedTopic)
+    check(hidden.folder == .all && hidden.selectionNotice != nil && (try? hidden.choice()) == nil,
+          "a saved folder target on an older server returns to the root instead of publishing unfiled")
+    hidden.navigate(.everyone)
+    hidden.slug = "fresh"
+    let oldChoice = try hidden.choice()
+    check(hidden.title(.everyone) == PublishFolder.everyone.name && oldChoice.folderLabel == nil
+          && !oldChoice.scope.contains(PublishChoice.unfiled) && oldChoice.target.folder == nil,
+          "an older server keeps the previous public wording and never claims unfiled")
+    check(hidden.decks.map(\.slug) == ["intro"] && hidden.moveDestinations.isEmpty, "an older server offers no classification change")
+
+    // Any other lookup failure: classification is unknown, never assumed.
+    folderStatus = 500
+    let failed = try await publisher.directory()
+    check(failed.folderFailure != nil && !failed.foldersLoaded, "a failed folder lookup is reported")
+    var unknown = PublishSelection()
+    unknown.refresh(failed, previous: savedTopic)
+    check(unknown.folder == .all && (try? unknown.choice()) == nil, "a failed lookup never restores or replaces a folder target")
+    unknown.navigate(.everyone)
+    unknown.slug = "fresh"
+    let unknownChoice = try unknown.choice()
+    check(unknownChoice.folderLabel == nil && PublishConfirmation.classification(unknownChoice, baseURL: sessionBase).isEmpty,
+          "a failed lookup does not describe the classification")
+    unknown.navigate(.topic("claude"))
+    check(!unknown.canChooseDeck && (try? unknown.choice()) == nil, "a topic folder cannot be chosen while the lookup failed")
+
+    // A server with folders.
+    folderStatus = 200
+    let listing = try await publisher.directory()
+    check(listing.folders.map(\.id) == ["claude", "common"], "folders sorted by name")
+    var browser = PublishSelection()
+    browser.refresh(listing, previous: nil)
+    browser.query = "CLA"
+    check(browser.topicFolders.map(\.id) == ["claude"] && browser.customers == ["claude"], "search finds folders and customers separately")
+    browser.navigate(.topic("claude"))
+    check(browser.decks.map(\.slug) == ["agent"], "a topic folder lists only its public decks, never a customer's")
+    browser.navigate(.customer("claude"))
+    check(Set(browser.decks.map(\.slug)) == ["vip", "plain"] && browser.moveDestinations.isEmpty,
+          "the customer folder of the same name keeps its decks and offers no move")
+    browser.navigate(.everyone)
+    check(browser.decks.map(\.slug) == ["intro"] && browser.title(.everyone) == PublishChoice.unfiled, "unfiled public decks")
+    browser.navigate(.topic("claude"))
+    browser.slug = "fresh"
+    let topicChoice = try browser.choice()
+    check(topicChoice.target == (try PublishTarget(slug: "fresh", customer: nil, folder: "claude"))
+          && topicChoice.scope.contains("전체 공개") && topicChoice.scope.contains("폴더 Claude"),
+          "a new deck in a topic folder states the public audience and the folder")
+    browser.slug = "agent"
+    check((try? browser.choice()) == nil, "an existing path is refused as a new deck")
+    browser.slug = "vip"
+    check((try? browser.choice()) == nil, "a customer path is refused in a topic folder")
+    browser.navigate(.customer("claude"))
+    browser.slug = "mine"
+    check(try browser.choice().target.folder == nil, "a customer choice carries no folder")
+    var restored = PublishSelection()
+    restored.refresh(listing, previous: legacy)
+    check(restored.folder == .topic("claude") && restored.update?.slug == "agent",
+          "a target saved before folders follows the public deck into its folder")
+    check(restored.moveDestinations == [.everyone, .topic("common")], "moves go to the other public folders only")
+    var vanished = PublishSelection()
+    vanished.refresh(listing, previous: try PublishTarget(slug: "agent", customer: nil, folder: "gone"))
+    check(vanished.folder == .topic("claude"), "a saved existing deck follows its current folder")
+    vanished = PublishSelection()
+    vanished.refresh(listing, previous: try PublishTarget(slug: "never", customer: nil, folder: "gone"))
+    check(vanished.folder == .all && vanished.selectionNotice != nil && (try? vanished.choice()) == nil,
+          "a vanished folder returns to the root")
+    check(writes() == 0, "browsing makes no writes")
+
+    // Confirmation wording.
+    let draft = try Deck(["id": "local", "generation": "one", "entry": root.appendingPathComponent("index.html").path,
+                          "title": "Demo", "editable": true] as [String: Any])
+    let alert = PublishConfirmation.confirmation(topicChoice, address: topicChoice.target.address(sessionBase), draft: draft,
+                                                 count: files.count, retry: false, baseURL: sessionBase)
+    check(alert.messageText.contains("전체 공개") && alert.informativeText.contains("폴더 Claude")
+          && alert.informativeText.contains("?folder=claude") && alert.informativeText.contains("주소와 공개 범위"),
+          "the confirmation names the public audience, the folder and its listing")
+    let update = try restored.choice()
+    check(PublishConfirmation.classification(update, baseURL: sessionBase).contains("바꾸지 않습니다"),
+          "a republish states that the classification stays")
+    check(PublishConfirmation.uncertainMessage(update.target, baseURL: sessionBase, scope: update.scope).contains("폴더 Claude"),
+          "an uncertain outcome names the folder")
+
+    // Publishing: version commits never carry folder fields.
+    let state = work.appendingPathComponent("state.json")
+    try await publisher.publish(files, title: "Fresh", target: topicChoice.target, revision: nil, stateFile: state)
+    let created = bodies("/api/v1/decks").last
+    check(created?["folderId"] as? String == "claude" && created?.keys.contains("customer") == false,
+          "a new public deck is created in the confirmed folder")
+    let freshCommit = bodies("/api/v1/decks/fresh/versions").last
+    check(freshCommit != nil && freshCommit?.keys.contains("folderId") == false && freshCommit?.keys.contains("folderRevision") == false,
+          "the version commit of a new deck carries no folder fields")
+    try await publisher.publish(files, title: "Agent", target: update.target, revision: 3,
+                                stateFile: work.appendingPathComponent("agent.json"))
+    let agentCommit = bodies("/api/v1/decks/agent/versions").last
+    check(agentCommit != nil && agentCommit?.keys.contains("folderId") == false && agentCommit?.keys.contains("folderRevision") == false,
+          "a republish keeps the classification by omitting both folder fields")
+    let customerTarget = try PublishTarget(slug: "client", customer: "claude")
+    try await publisher.publish(files, title: "Client", target: customerTarget, revision: nil,
+                                stateFile: work.appendingPathComponent("client.json"))
+    let customerCreate = bodies("/api/v1/decks").last
+    let customerCommit = bodies("/api/v1/decks/client/versions").last
+    check(customerCreate?["customer"] as? String == "claude" && customerCreate?.keys.contains("folderId") == false
+          && customerCommit?.keys.contains("folderId") == false && customerCommit?.keys.contains("folderRevision") == false,
+          "customer requests never carry folder fields")
+
+    // A classification that changed after the choice stops before any upload.
+    decks["agent"]?["folderId"] = "common"
+    let uploadsBefore = network.requests(to: "/api/v1/decks/agent/uploads").count
+    do {
+        try await publisher.publish(files, title: "Agent", target: update.target, revision: 4,
+                                    stateFile: work.appendingPathComponent("agent.json"))
+        check(false, "a moved deck is not republished silently")
+    } catch let error as CoreError {
+        check(error.localizedDescription.contains("폴더 분류"), "a moved deck asks for a new choice")
+    }
+    check(network.requests(to: "/api/v1/decks/agent/uploads").count == uploadsBefore, "a moved deck uploads nothing")
+    decks["plain"]?["folderId"] = "claude"
+    do {
+        try await publisher.publish(files, title: "Plain", target: try PublishTarget(slug: "plain", customer: "claude"), revision: 1,
+                                    stateFile: work.appendingPathComponent("plain.json"))
+        check(false, "a customer deck with a folder is refused")
+    } catch is CoreError {}
+    check(network.requests(to: "/api/v1/decks/plain/uploads").isEmpty, "a customer deck with a folder uploads nothing")
+
+    // A folder that vanished, or a server that lost the feature, never yields an unfiled deck.
+    let createsBefore = network.requests(to: "/api/v1/decks").count
+    folders = [["id": "common", "name": "Common"]]
+    do {
+        try await publisher.publish(files, title: "Late", target: try PublishTarget(slug: "late", customer: nil, folder: "claude"),
+                                    revision: nil, stateFile: work.appendingPathComponent("late.json"))
+        check(false, "a vanished folder stops creation")
+    } catch let error as CoreError {
+        check(error.localizedDescription.contains("주제 폴더"), "a vanished folder is named as the cause")
+    }
+    folderStatus = 404
+    do {
+        try await publisher.publish(files, title: "Late", target: try PublishTarget(slug: "late", customer: nil, folder: "common"),
+                                    revision: nil, stateFile: work.appendingPathComponent("late.json"))
+        check(false, "a server without folders stops a filed creation")
+    } catch is CoreError {}
+    check(network.requests(to: "/api/v1/decks").count == createsBefore, "no deck is created without its folder")
+    folderStatus = 200
+    folders = [["id": "common", "name": "Common"], ["id": "claude", "name": "Claude"]]
+
+    // Explicit classification changes.
+    let intro = listing.decks.first { $0.slug == "intro" }!
+    try await publisher.classify(intro, to: "claude")
+    let moveIn = bodies("/api/v1/decks/intro/folder").last
+    check(moveIn?["folderId"] as? String == "claude" && moveIn?["baseRev"] as? Int == 2 && moveIn?["folderRevision"] as? Int == 0,
+          "a move sends the latest head and a missing folder revision as 0")
+    check(network.requests(to: "/api/v1/decks/intro/folder").last?.httpMethod == "PUT", "a move uses PUT")
+    let agentNow = try await publisher.directory().decks.first { $0.slug == "agent" }!
+    try await publisher.classify(agentNow, to: nil)
+    let moveOut = bodies("/api/v1/decks/agent/folder").last
+    check(moveOut?.keys.contains("folderId") == true && moveOut?["folderId"] is NSNull && moveOut?["folderRevision"] as? Int == 1,
+          "moving to unfiled sends an explicit JSON null")
+    let introNow = try await publisher.directory().decks.first { $0.slug == "intro" }!
+    moveStatus = 409
+    let putsBefore = network.requests(to: "/api/v1/decks/intro/folder").count
+    do {
+        try await publisher.classify(introNow, to: "common")
+        check(false, "a move conflict is reported")
+    } catch let error as CoreError {
+        check(error.localizedDescription.contains("새로고침"), "a move conflict asks to reload and choose again")
+    }
+    check(network.requests(to: "/api/v1/decks/intro/folder").count == putsBefore + 1, "a move conflict is not retried")
+    moveStatus = 200
+    do {
+        try await publisher.classify(introNow, to: "missing")
+        check(false, "a move to an unknown folder is refused")
+    } catch is CoreError {}
+    check(network.requests(to: "/api/v1/decks/intro/folder").count == putsBefore + 1, "an unknown destination sends no move")
+    decks["intro"]?["folderId"] = "common"
+    do {
+        try await publisher.classify(introNow, to: nil)
+        check(false, "a stale move is refused")
+    } catch is CoreError {}
+    check(network.requests(to: "/api/v1/decks/intro/folder").count == putsBefore + 1, "a stale classification sends no move")
+    let vip = listing.decks.first { $0.slug == "vip" }!
+    do {
+        try await publisher.classify(vip, to: "claude")
+        check(false, "a customer deck cannot be moved")
+    } catch is CoreError {}
+    check(network.requests(to: "/api/v1/decks/vip/folder").isEmpty && network.requests(to: "/api/v1/decks/vip").isEmpty,
+          "a customer deck move sends nothing")
+
+    // Folder creation: the server issues the id.
+    let folder = try await publisher.createFolder("  주제 폴더 ")
+    check(folder.id == "topic-0123456789abcdef01234567" && bodies("/api/v1/folders").last?["name"] as? String == "주제 폴더",
+          "creation sends the trimmed name and keeps the server id")
+    createFolderStatus = 200
+    check(try await publisher.createFolder("주제 폴더").id == folder.id, "the same name again is the same folder")
+    createFolderStatus = 409
+    do {
+        _ = try await publisher.createFolder("CLAUDE")
+        check(false, "a conflicting name is reported")
+    } catch let error as CoreError {
+        check(error.localizedDescription.contains("기존 폴더"), "a name conflict points to the existing folder")
+    }
+    let attempts = network.requests(to: "/api/v1/folders").count
+    for invalid in ["   ", String(repeating: "가", count: 61), "두\n줄"] {
+        do {
+            _ = try await publisher.createFolder(invalid)
+            check(false, "an invalid name is refused")
+        } catch is CoreError {}
+    }
+    check(network.requests(to: "/api/v1/folders").count == attempts, "an invalid name sends nothing")
+    createFolderStatus = 201
+    createdFolder = ["id": "Not Valid", "name": "X"]
+    check((try? await publisher.createFolder("X")) == nil, "a malformed folder id from the server is refused")
+}
