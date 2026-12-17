@@ -970,8 +970,9 @@ Sign back in to the same account and check the current version before retrying.
 
 A topic folder (주제 폴더) classifies public decks, for example a folder named Claude. It is
 not a customer: it creates no customer and no password, never lists customer decks, and never
-changes a deck's address, audience or published versions. A customer and a topic folder may
-share a name; the sheet keeps them in separate sections. When the server lists folders
+changes a deck's address, audience or published versions. The server refuses a new folder whose id
+matches a customer, and the sheet keeps customers and folders in separate sections and never
+compares them by name. When the server lists folders
 (GET /api/v1/folders), 모든 폴더 shows 전체 공개 (누구나 열람) with 분류 없음 and every topic
 folder above 고객 전용. The search field (폴더 또는 고객 검색) filters both. Publishers can type
 a name under 새 주제 폴더 이름 and choose 폴더 만들기; the server issues the folder id, and the
@@ -983,7 +984,9 @@ A new deck created in a topic folder is filed there. The confirmation and the su
 commits carry no folder fields. To reclassify a public deck you can edit, select it and choose
 다른 폴더로 이동, then confirm the destination. The app checks the destination in the current
 folder list and the deck's latest folder before it sends the move. A failed or conflicting move
-is not sent again: the sheet reloads and you choose again.
+is not sent again: the sheet reloads and you choose again. When the server saved the move but its
+public listing is late (503 `catalog_pending`), the app reads the deck again instead of resending
+and says that the web listing will catch up.
 
 The app stops before uploading if the deck's folder changed since you chose it, if a chosen
 folder no longer exists, or if the server no longer offers folders; it never publishes to

@@ -25,6 +25,7 @@ func checkPublishFolders() async throws {
         "plain": ["slug": "plain", "title": "Plain", "headRev": 1, "editable": true, "customer": "claude"]
     ]
     var moveStatus = 200
+    var moveApplies = true
     var createFolderStatus = 201
     var createFolderCode: String?
     var createdFolder: [String: Any] = ["id": "topic-0123456789abcdef01234567", "name": "주제 폴더"]
@@ -67,11 +68,14 @@ func checkPublishFolders() async throws {
             decks[parts[3]] = deck
             return try json(201, ["rev": rev, "vid": "v\(rev)"])
         case ("PUT", "folder"):
-            if moveStatus != 200 { return (moveStatus, Data()) }
+            if moveStatus != 200 && moveStatus != 503 { return (moveStatus, Data()) }
             let revision = (deck["folderRevision"] as? Int ?? 0) + 1
-            deck["folderId"] = body?["folderId"] is NSNull ? nil : body?["folderId"]
-            deck["folderRevision"] = revision
-            decks[parts[3]] = deck
+            if moveApplies {
+                deck["folderId"] = body?["folderId"] is NSNull ? nil : body?["folderId"]
+                deck["folderRevision"] = revision
+                decks[parts[3]] = deck
+            }
+            if moveStatus == 503 { return try json(503, ["error": "catalog_pending", "code": "catalog_pending"]) }
             return try json(200, ["slug": parts[3], "folderId": deck["folderId"] ?? NSNull(), "folderRevision": revision])
         default: throw Unreachable()
         }
@@ -272,6 +276,21 @@ func checkPublishFolders() async throws {
         check(error.localizedDescription.contains("새로고침"), "a move conflict asks to reload and choose again")
     }
     check(network.requests(to: "/api/v1/decks/intro/folder").count == putsBefore + 1, "a move conflict is not retried")
+    moveStatus = 503
+    let delayed = try await publisher.classify(introNow, to: "common")
+    check(delayed == .listingDelayed && network.requests(to: "/api/v1/decks/intro/folder").count == putsBefore + 2,
+          "catalog_pending after a saved move reads the deck again and reports a late listing without resending")
+    let introLate = try await publisher.directory().decks.first { $0.slug == "intro" }!
+    moveApplies = false
+    do {
+        try await publisher.classify(introLate, to: "claude")
+        check(false, "an unsaved move behind catalog_pending is reported")
+    } catch let error as CoreError {
+        check(error.localizedDescription.contains("새로고침"), "an unconfirmed move asks to check before moving again")
+    }
+    check(network.requests(to: "/api/v1/decks/intro/folder").count == putsBefore + 3, "an unconfirmed move is not resent")
+    moveApplies = true
+    decks["intro"]?["folderId"] = "claude"
     moveStatus = 200
     do {
         try await publisher.classify(introNow, to: "missing")

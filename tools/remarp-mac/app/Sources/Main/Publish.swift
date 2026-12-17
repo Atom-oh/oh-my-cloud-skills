@@ -275,7 +275,7 @@ struct Publication: Codable {
             case "folder_limit":
                 throw CoreError.failed("주제 폴더를 더 만들 수 없습니다. 최대 폴더 수에 도달했습니다. 기존 폴더를 선택하세요.")
             case "folder_taken":
-                throw CoreError.failed("이 이름은 다른 폴더나 예약된 이름과 겹쳐 사용할 수 없습니다. 새로고침해 기존 폴더를 선택하거나 다른 이름을 입력하세요.")
+                throw CoreError.failed("이 이름은 다른 폴더, 고객 또는 예약된 이름과 겹쳐 사용할 수 없습니다. 새로고침해 기존 폴더를 선택하거나 다른 이름을 입력하세요.")
             default:
                 throw CoreError.failed("이름이 비슷한 폴더가 이미 있습니다. 새로고침해 기존 폴더를 선택하거나 다른 이름을 입력하세요.")
             }
@@ -289,9 +289,16 @@ struct Publication: Codable {
         return try PublishDirectory.Folder.parse(response)
     }
 
+    enum MoveResult: Equatable {
+        case moved
+        /// The server saved the classification; only the public listing is late (503 catalog_pending).
+        case listingDelayed
+    }
+
     /// An explicit classification change of a public deck. Its address and audience never change.
     /// Every conflict or failure stops here; nothing is retried or published.
-    func classify(_ deck: PublishDirectory.Deck, to destination: String?) async throws {
+    @discardableResult
+    func classify(_ deck: PublishDirectory.Deck, to destination: String?) async throws -> MoveResult {
         guard deck.customer == nil, deck.available else { throw CoreError.failed("이 덱의 폴더를 바꿀 수 없습니다.") }
         if let destination {
             guard PublishDirectory.Folder.valid(destination) else { throw AuthError.malformed }
@@ -318,7 +325,7 @@ struct Publication: Codable {
               let head = detail["headRev"] as? Int else {
             throw CoreError.failed("덱의 상태나 폴더 분류가 바뀌어 옮길 수 없습니다. 새로고침한 다음 다시 선택하세요.")
         }
-        guard (remote as? String) != destination else { return }
+        guard (remote as? String) != destination else { return .moved }
         // JSON null is the explicit move to unfiled. Omitting the field would mean no change.
         let body: [String: Any] = [
             "folderId": destination.map { $0 as Any } ?? NSNull(),
@@ -328,6 +335,15 @@ struct Publication: Codable {
         let result: [String: Any]
         do {
             result = try await api(path + "/folder", body, method: "PUT")
+        } catch AccountError.server(503) where lastErrorCode == "catalog_pending" {
+            // Read the deck again instead of sending the move a second time.
+            let latest = try await api(path)
+            let now = latest["folderId"]
+            guard latest["slug"] as? String == deck.slug,
+                  destination == nil ? (now == nil || now is NSNull) : (now as? String) == destination else {
+                throw CoreError.failed("폴더 이동 결과를 확인하지 못했습니다. 다시 옮기기 전에 새로고침해 현재 분류를 확인하세요.")
+            }
+            return .listingDelayed
         } catch AccountError.server(409) {
             throw CoreError.failed("다른 곳에서 덱이나 폴더 분류가 바뀌었습니다. 새로고침해 확인한 다음 다시 옮기세요.")
         } catch AccountError.server(403) {
@@ -340,6 +356,7 @@ struct Publication: Codable {
               destination == nil ? (moved == nil || moved is NSNull) : (moved as? String) == destination else {
             throw AuthError.malformed
         }
+        return .moved
     }
 
     @discardableResult
