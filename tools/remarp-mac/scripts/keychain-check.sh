@@ -11,6 +11,7 @@ if [[ "${CI:-}" != true || "${REMARP_KEYCHAIN_CI:-}" != 1 ]]; then
 fi
 arch="$(uname -m)"
 work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
 if ! xcrun swiftc -swift-version 5 -target "${arch}-apple-macosx13.0" -framework Security \
         app/Sources/Core/Keychain.swift tests/swift/KeychainCheck/main.swift -o "$work/writer" >"$work/build.log" 2>&1; then
     cat "$work/build.log"

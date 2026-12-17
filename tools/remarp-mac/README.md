@@ -525,10 +525,11 @@ scripts/check.sh                                    # WebKit and core checks, sc
   `build/screenshots/`. It shows the window on screen for a few seconds.
 - StageKeysCheck: arrow keys in the main window step through the deck on the stage.
 - AuthCheck (`scripts/auth-check.sh`): the platform sign-in core check.
-- KeychainCheck (`scripts/keychain-check.sh`, CI only): the silent Keychain reads, writes and
-  deletes against a temporary keychain with synthetic tokens, read by the build that created the
-  item, by another build and with the keychain locked. It changes the runner's keychain list for
-  the run, so elsewhere it prints SKIP.
+- KeychainCheck (`scripts/keychain-check.sh`) is not part of `check.sh`; the release workflow's
+  build job runs it. It checks the silent Keychain reads, writes and deletes against a temporary
+  keychain with synthetic tokens: from the build that created the item, from another build, and
+  with the keychain locked. It changes the runner's keychain list for the run, so outside CI it
+  only prints SKIP.
 - RemoteCheck: checking a deck URL before presenting it, against a site served on 127.0.0.1.
 - NotesEditCheck: editing speaker notes in the notes pane and the presenter window, saved into
   the source or kept on this Mac.
@@ -584,7 +585,7 @@ update-test job uploads that folder as the `remarp-check-evidence` artifact.
 
 The remarp menu has `플랫폼에 로그인…` and `로그아웃`. Signing in opens the platform's hosted sign-in page in a system browser sheet; the signed-in name then shows at the right of the status bar. The refresh token is kept in the macOS Keychain and the app signs back in on launch. Signed out, nothing else changes: decks open, edit and present as before, and deck pages never receive a token.
 
-Only the two account items can show a Keychain dialog, each at most once per use. Launch, menus and token refreshes read the saved sign-in at most once per run, without a dialog. `로그아웃` asks only when the token is not in memory, so it can revoke it; the item is then removed without asking, or marked outdated. macOS asks before a build it has not approved reads the item, for example after the app's signature changes. In that case, or while the keychain is locked, the app starts signed out and leaves the item as it is. `플랫폼에 로그인…` then asks once. Allow restores the saved sign-in; Always Allow also lets later launches restore it silently. When access is denied, the app signs in through the browser sheet and stores the new session without asking again, or keeps it in memory for this run when it cannot. A sign-in that cannot be saved, or a sign-out whose item cannot be removed without a dialog, marks the saved item outdated, so a later launch never restores it in place of the current account.
+Only the account menu items `플랫폼에 로그인…` and `로그아웃` can show a Keychain dialog, each at most once per use. Launch, menus and token refreshes read the saved sign-in at most once per run, without a dialog. `로그아웃` asks only when the token is not in memory, so it can revoke it; the item is then removed without asking, or marked outdated. macOS asks before a build it has not approved reads the item, for example after the app's signature changes. In that case, or while the keychain is locked, the app starts signed out and leaves the item as it is. `플랫폼에 로그인…` then asks once. Allow restores the saved sign-in; Always Allow also lets later launches restore it silently. When access is denied, the app signs in through the browser sheet and stores the new session without asking again, or keeps it in memory for this run when it cannot. A sign-in that cannot be saved, or a sign-out whose item cannot be removed without a dialog, marks the saved item outdated, so a later launch never restores it in place of the current account.
 
 The platform address defaults to the production domain. Until the cutover, point the app at the temporary domain:
 
