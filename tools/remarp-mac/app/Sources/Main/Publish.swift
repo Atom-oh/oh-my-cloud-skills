@@ -268,6 +268,9 @@ struct Publication: Codable {
         guard !name.isEmpty, name.count <= 60, !name.contains(where: \.isNewline) else {
             throw CoreError.failed("폴더 이름은 줄바꿈 없이 1~60자로 입력하세요.")
         }
+        guard PublishPath.validName(PublishPath.displayName(name)) else {
+            throw CoreError.failed("폴더 이름은 글자나 숫자로 시작하고 글자, 숫자, 공백, 마침표(.), 밑줄(_), 더하기(+), 하이픈(-)만 써서 60자 이내로 입력하세요. 전체와 미분류는 쓸 수 없습니다.")
+        }
         let response: [String: Any]
         do {
             response = try await api("folders", ["name": name])
@@ -345,11 +348,19 @@ struct Publication: Codable {
             result = try await api(path + "/folder", body, method: "PUT")
         } catch AccountError.server(503) where lastErrorCode == "catalog_pending" {
             // Read the deck again instead of sending the move a second time.
-            let latest = try await api(path)
+            let unconfirmed = "폴더 이동 결과를 확인하지 못했습니다. 다시 옮기기 전에 새로고침해 현재 분류를 확인하세요."
+            let latest: [String: Any]
+            do {
+                latest = try await api(path)
+            } catch AccountError.notSignedIn {
+                throw AccountError.notSignedIn
+            } catch {
+                throw CoreError.failed(unconfirmed)
+            }
             let now = latest["folderId"]
             guard latest["slug"] as? String == deck.slug,
                   destination == nil ? (now == nil || now is NSNull) : (now as? String) == destination else {
-                throw CoreError.failed("폴더 이동 결과를 확인하지 못했습니다. 다시 옮기기 전에 새로고침해 현재 분류를 확인하세요.")
+                throw CoreError.failed(unconfirmed)
             }
             return .listingDelayed
         } catch AccountError.server(409) {

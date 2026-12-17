@@ -421,7 +421,7 @@ func checkPublishFolders() async throws {
     }
     createFolderCode = nil
     let attempts = network.requests(to: "/api/v1/folders").count
-    for invalid in ["   ", String(repeating: "가", count: 61), "두\n줄"] {
+    for invalid in ["   ", String(repeating: "가", count: 61), "두\n줄", "-bad", "미분류", "a/b"] {
         do {
             _ = try await publisher.createFolder(invalid)
             check(false, "an invalid name is refused")
