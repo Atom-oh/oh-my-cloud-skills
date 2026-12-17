@@ -324,8 +324,9 @@ import SwiftUI
                     if let listing = choice.target.folderListing(account.baseURL) {
                         Text("폴더 목록 · " + listing.absoluteString).font(.caption).textSelection(.enabled)
                     }
-                    if let name = choice.newFolder {
-                        Text("새 주제 폴더 · \(name) (게시 승인 후 만듭니다)").font(.caption)
+                    if choice.existing == nil, choice.isFiled, let label = choice.folderLabel {
+                        Text("분류 경로 · 전체 공개 / \(label) / \(choice.target.slug) (\(choice.newFolder == nil ? "기존 폴더" : "새 폴더, 게시 버튼을 누른 뒤에 만듭니다"))")
+                            .font(.caption)
                     }
                     if let typed = choice.typedDeck {
                         Text("덱 경로 · \(typed) → \(choice.target.slug)").font(.caption)
