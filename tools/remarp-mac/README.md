@@ -1008,7 +1008,8 @@ Contract with the platform (all under /api/v1, authenticated):
 - Workspace rows and GET /decks/{slug} carry optional `folderId` and `folderRevision`; a missing
   `folderId` is unfiled and a missing `folderRevision` is 0.
 - POST /decks carries `folderId` only for a new deck in a topic folder; unfiled and customer
-  decks omit it.
+  decks omit it. Its 201 response echoes the deck's `folderId`, which the app compares with the
+  chosen folder before uploading.
 - PUT /decks/{slug}/folder `{folderId, baseRev, folderRevision}` moves a public deck, using the
   latest headRev and folderRevision from GET /decks/{slug}. `folderId` is a folder id, or JSON
   null only for an explicit move to 분류 없음.

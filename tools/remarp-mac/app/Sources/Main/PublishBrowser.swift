@@ -95,16 +95,18 @@ import SwiftUI
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             if returning && !working { reload() }
         }
-        .alert("폴더 이동", isPresented: Binding(get: { moveTarget != nil }, set: { if !$0 { moveTarget = nil } })) {
-            Button("이동", action: move)
+        // The destination is captured when the alert is built, so dismissal cannot drop it.
+        .alert("폴더 이동", isPresented: Binding(get: { moveTarget != nil }, set: { if !$0 { moveTarget = nil } }),
+               presenting: moveTarget) { destination in
+            Button("이동") { move(to: destination) }
             Button("취소", role: .cancel) { moveTarget = nil }
-        } message: {
-            Text(moveMessage)
+        } message: { destination in
+            Text(moveMessage(destination))
         }
     }
 
-    private var moveMessage: String {
-        guard let destination = moveTarget, let deck = selection.update else { return "" }
+    private func moveMessage(_ destination: PublishFolder) -> String {
+        guard let deck = selection.update else { return "" }
         return "\(deck.title) (\(deck.slug))\n\(selection.title(selection.folder)) → \(selection.title(destination))\n\n" +
             "목록 분류만 바뀝니다. 주소, 공개 범위와 게시된 버전은 그대로입니다."
     }
@@ -133,8 +135,8 @@ import SwiftUI
     }
 
     /// A conflict is never retried: the listing is reloaded and the user chooses again.
-    private func move() {
-        guard let destination = moveTarget, let deck = selection.update else { return }
+    private func move(to destination: PublishFolder) {
+        guard let deck = selection.update else { return }
         moveTarget = nil
         let id: String?
         if case .topic(let folder) = destination { id = folder } else { id = nil }

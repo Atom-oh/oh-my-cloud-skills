@@ -228,8 +228,9 @@ struct Publication: Codable {
                     listing.customerFailure = "고객 목록을 불러오지 못했습니다. 새로고침하세요."
                 }
             }
-            listing.folderLookup = try await folderLookup()
         }
+        // Every signed-in reader needs the folders to list filed public decks.
+        listing.folderLookup = try await folderLookup()
         return listing
     }
 
