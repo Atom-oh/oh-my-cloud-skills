@@ -79,43 +79,63 @@ final class AccountSession {
     private let transport: HTTPTransport
     private let web: WebAuthenticator
     private let keychain: KeychainStoring
+    private let defaults: UserDefaults
     private var config: PlatformConfig?
     var customerSettings: URL? { config?.customerSettings }
     private var currentIdToken: String?
     private var currentClaims: IdClaims?
     private var refreshTask: Task<String, Error>?
+    /// The refresh token in use: read from the Keychain once, or received at sign-in or rotation. It is
+    /// kept even when it could not be stored, so a refused Keychain write never loses the session.
+    private var refreshToken: String?
+    private enum Item { case unknown, absent, present, unreadable }
+    /// What the Keychain holds for this host as far as this session knows, so it is read once, not per use.
+    private var item: Item = .unknown
     // Bumped by signOut so a refresh already in flight cannot sign the user back in.
     private(set) var generation = 0
 
     private var host: String { baseURL.host ?? "" }
 
-    init(baseURL: URL, transport: HTTPTransport, web: WebAuthenticator, keychain: KeychainStoring) {
+    init(baseURL: URL, transport: HTTPTransport, web: WebAuthenticator, keychain: KeychainStoring,
+         defaults: UserDefaults = .standard) {
         self.baseURL = baseURL
         self.transport = transport
         self.web = web
         self.keychain = keychain
+        self.defaults = defaults
     }
 
-    /// Never alerts: a rejected token signs out, an unreachable network leaves the stored token for the next attempt.
+    /// Never alerts and never shows a Keychain dialog: a rejected token signs out, an unreachable network
+    /// leaves the stored token for the next attempt, and an item this build may not read silently (or a
+    /// locked keychain) stays untouched and signed out until the user signs in.
     func restore() async {
-        guard keychain.load(host: host) != nil else { return }
+        guard storedToken(interactive: false) != nil else { return }
         _ = try? await refresh()
     }
 
-    /// True while a refresh token is stored, e.g. after a launch without network.
-    var hasStoredSession: Bool { keychain.load(host: host) != nil }
+    /// True while a session is held or a restorable Keychain item is known to exist, so sign-out can clear it.
+    /// Answered from memory: menu validation must never touch the Keychain.
+    var hasStoredSession: Bool { refreshToken != nil || (!staleItem && (item == .present || item == .unreadable)) }
 
     func signIn() async throws {
         if case .signingIn = state { return }
+        var declined = false
         // With a refresh already in flight the sheet path below supersedes it, as before.
-        if hasStoredSession && refreshTask == nil {
-            let started = generation
-            do {
-                _ = try await refresh()
-                return
-            } catch AccountError.notSignedIn {
-                // Rejected (item deleted) or signed out meanwhile; only the former falls through to the sheet.
-                guard started == generation, case .signedOut = state else { return }
+        if refreshTask == nil {
+            // The user asked to sign in: the one place a Keychain dialog may appear, for an item this
+            // build could not read silently. A refused or locked item is left as it is.
+            let reads = refreshToken == nil && !staleItem && item != .absent
+            if storedToken(interactive: true) != nil {
+                let started = generation
+                do {
+                    _ = try await refresh()
+                    return
+                } catch AccountError.notSignedIn {
+                    // Rejected (item deleted) or signed out meanwhile; only the former falls through to the sheet.
+                    guard started == generation, case .signedOut = state else { return }
+                }
+            } else {
+                declined = reads && item == .unreadable
             }
         }
         let previous = state
@@ -143,12 +163,14 @@ final class AccountSession {
                 ("redirect_uri", PlatformAuthURLs.callback), ("code_verifier", request.verifier),
             ])
             guard mine == generation else { return }
-            guard let refreshToken = tokens.refreshToken else { throw AuthError.malformed }
+            guard let received = tokens.refreshToken else { throw AuthError.malformed }
             let claims = try decodeIdClaims(tokens.idToken)
-            try keychain.save(refreshToken, host: host)
+            refreshToken = received
             currentIdToken = tokens.idToken
             currentClaims = claims
             state = .signedIn(claims)
+            // After a refused read, storing must not ask a second time in the same sign-in.
+            persist(received, interactive: !declined)
         } catch {
             if mine == generation { state = previous }
             throw error
@@ -158,8 +180,9 @@ final class AccountSession {
     func signOut() async {
         generation += 1
         refreshTask = nil
-        let refreshToken = keychain.load(host: host)
-        keychain.delete(host: host)
+        // Revokes the token in memory; reading the Keychain only to revoke would ask the user again.
+        let refreshToken = self.refreshToken
+        discardStored()
         forgetTokens()
         state = .signedOut
         guard let config = try? await loadConfig() else { return }
@@ -209,6 +232,56 @@ final class AccountSession {
         currentClaims = nil
     }
 
+    /// Set while the Keychain item does not hold the current session (sign-out or a rejected token could not
+    /// remove it, or a newer token could not be stored), so another account's token is never restored.
+    private var staleItem: Bool {
+        get { defaults.bool(forKey: "platformStaleSession." + host) }
+        set {
+            if newValue { defaults.set(true, forKey: "platformStaleSession." + host) } else { defaults.removeObject(forKey: "platformStaleSession." + host) }
+        }
+    }
+
+    /// The refresh token from memory, else from one Keychain read. Silent reads that failed are not repeated.
+    private func storedToken(interactive: Bool) -> String? {
+        if let refreshToken { return refreshToken }
+        if staleItem || item == .absent || (item == .unreadable && !interactive) { return nil }
+        switch keychain.load(host: host, interactive: interactive) {
+        case .found(let token):
+            refreshToken = token
+            item = .present
+            return token
+        case .missing:
+            item = .absent
+        case .unavailable:
+            item = .unreadable
+        }
+        return nil
+    }
+
+    /// A token that cannot be stored stays in memory for this session; the old item is then marked stale.
+    private func persist(_ token: String, interactive: Bool) {
+        do {
+            try keychain.save(token, host: host, interactive: interactive)
+            item = .present
+            staleItem = false
+        } catch {
+            if item != .absent { staleItem = true }
+        }
+    }
+
+    /// Forgets the refresh token and removes its item without asking; one that cannot be removed silently
+    /// is marked stale instead.
+    private func discardStored() {
+        refreshToken = nil
+        guard item != .absent || staleItem else { return }
+        if keychain.delete(host: host, interactive: false) {
+            item = .absent
+            staleItem = false
+        } else {
+            staleItem = true
+        }
+    }
+
     /// Concurrent callers share one refresh.
     func refresh() async throws -> String {
         if let running = refreshTask { return try await running.value }
@@ -222,7 +295,7 @@ final class AccountSession {
         let started = generation
         // A refresh must not fight a sign-in in progress.
         if case .signingIn = state { throw AccountError.notSignedIn }
-        guard let stored = keychain.load(host: host) else {
+        guard let stored = storedToken(interactive: false) else {
             forgetTokens()
             state = .signedOut
             throw AccountError.notSignedIn
@@ -235,7 +308,7 @@ final class AccountSession {
             ])
         } catch RefreshRejected.invalidGrant {
             if started == generation {
-                keychain.delete(host: host)
+                discardStored()
                 forgetTokens()
                 state = .signedOut
             }
@@ -243,7 +316,10 @@ final class AccountSession {
         }
         guard started == generation else { throw AccountError.notSignedIn }
         let claims = try decodeIdClaims(tokens.idToken)
-        if let rotated = tokens.refreshToken, rotated != stored { try? keychain.save(rotated, host: host) }
+        if let rotated = tokens.refreshToken, rotated != stored {
+            refreshToken = rotated
+            persist(rotated, interactive: false)
+        }
         currentIdToken = tokens.idToken
         currentClaims = claims
         state = .signedIn(claims)

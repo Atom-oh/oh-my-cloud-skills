@@ -83,6 +83,11 @@ jobs:
           tools/remarp-mac/scripts/package-release.sh
       - if: ${{ !cancelled() }}
         run: tools/remarp-mac/scripts/auth-check.sh
+      # Real Security framework, temporary keychain, synthetic tokens; restores the runner's keychain list.
+      - if: ${{ !cancelled() }}
+        run: tools/remarp-mac/scripts/keychain-check.sh
+        env:
+          REMARP_KEYCHAIN_CI: '1'
       - uses: actions/upload-artifact@v4
         with:
           name: remarp-release
