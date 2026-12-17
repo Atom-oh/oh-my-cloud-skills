@@ -116,19 +116,46 @@ struct PublishChoice {
     let existing: PublishDirectory.Deck?
     /// The folder name shown to the user, or the unfiled label when the server has folders.
     var folderLabel: String?
+    /// A topic folder to create after the final confirmation, from a typed `folder/deck` path.
+    var newFolder: String?
+    /// The deck part as typed, when the app changed it to fit the slug rules.
+    var typedDeck: String?
     var revision: Int? { existing?.headRev }
 
-    init(target: PublishTarget, existing: PublishDirectory.Deck?, folderLabel: String? = nil) {
+    init(target: PublishTarget, existing: PublishDirectory.Deck?, folderLabel: String? = nil,
+         newFolder: String? = nil, typedDeck: String? = nil) {
         self.target = target
         self.existing = existing
         self.folderLabel = folderLabel
+        self.newFolder = newFolder
+        self.typedDeck = typedDeck
     }
 
     static let unfiled = "미분류"
 
+    var isFiled: Bool { target.folder != nil || newFolder != nil }
+
     var scope: String {
         guard target.customer == nil, let folderLabel else { return target.scope }
-        return target.scope + (target.folder == nil ? " · " + folderLabel : " · 폴더 " + folderLabel)
+        return target.scope + (isFiled ? " · 폴더 " + folderLabel : " · " + folderLabel)
+    }
+}
+
+/// A public `folder/deck` path typed under 새 게시: exactly one folder level, nothing deeper.
+enum PublishPath {
+    /// The platform's comparison form: NFKC, trimmed, runs of spaces collapsed.
+    static func displayName(_ text: String) -> String {
+        text.precomposedStringWithCompatibilityMapping
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: " +", with: " ", options: .regularExpression)
+    }
+
+    static func key(_ text: String) -> String { displayName(text).lowercased() }
+
+    /// The platform's folder name rule. Names it reserves for the listing itself are refused.
+    static func validName(_ name: String) -> Bool {
+        name.range(of: #"\A[\p{L}\p{N}][\p{L}\p{N}\p{M} ._+-]{0,59}\z"#, options: .regularExpression) != nil
+            && !["전체", "미분류"].contains(name)
     }
 }
 
@@ -298,6 +325,7 @@ struct PublishSelection {
             return PublishChoice(target: try PublishTarget(slug: update.slug, customer: customer, folder: topic),
                                  existing: update, folderLabel: label)
         }
+        if slug.contains("/") { return try pathChoice(directory) }
         let target = try PublishTarget(slug: slug, customer: customer, folder: topic)
         if decks.contains(where: { $0.slug == slug && $0.available }) {
             throw CoreError.failed("이 폴더의 기존 덱을 선택하거나 다른 경로를 입력하세요.")
@@ -309,5 +337,51 @@ struct PublishSelection {
             throw CoreError.failed("이미 사용 중인 경로입니다. 다른 경로를 입력하세요.")
         }
         return PublishChoice(target: target, existing: nil, folderLabel: label)
+    }
+
+    /// `folder/deck` under 전체 공개: reuse a folder that matches by name or id, or create one
+    /// only after the final confirmation. Nothing here falls back to another folder or audience.
+    private func pathChoice(_ directory: PublishDirectory) throws -> PublishChoice {
+        guard folder == .everyone else {
+            throw CoreError.failed("폴더/덱 경로는 모든 폴더 ▸ 전체 공개의 \(PublishChoice.unfiled)에서 새 게시할 때만 입력할 수 있습니다.")
+        }
+        guard directory.foldersLoaded else {
+            throw CoreError.failed(directory.folderFailure ?? "이 서버에서는 주제 폴더를 쓸 수 없습니다. 덱 경로만 입력하세요.")
+        }
+        let parts = slug.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 2 else {
+            throw CoreError.failed("폴더와 덱을 한 단계로만 입력하세요 (예: claude-code/ch2-bedrock).")
+        }
+        let name = PublishPath.displayName(parts[0])
+        let typed = parts[1].trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !typed.isEmpty else {
+            throw CoreError.failed("폴더 이름과 덱 경로를 모두 입력하세요 (예: claude-code/ch2-bedrock).")
+        }
+        let deck = typed.replacingOccurrences(of: "_", with: "-")
+        let key = PublishPath.key(name)
+        let matches = directory.folders.filter { PublishPath.key($0.name) == key || $0.id == key }
+        guard matches.count <= 1 else {
+            throw CoreError.failed("입력한 폴더가 여러 주제 폴더와 일치합니다. 모든 폴더에서 폴더를 직접 열어 게시하세요.")
+        }
+        let target: PublishTarget
+        var created: String?
+        if let match = matches.first {
+            target = try PublishTarget(slug: deck, customer: nil, folder: match.id)
+        } else {
+            guard !directory.customers.contains(key) else {
+                throw CoreError.failed("고객 폴더와 같은 이름의 주제 폴더는 만들 수 없습니다. 다른 폴더 이름을 입력하세요.")
+            }
+            guard PublishPath.validName(name) else {
+                throw CoreError.failed("새 폴더 이름은 글자나 숫자로 시작하고 글자, 숫자, 공백, 마침표(.), 밑줄(_), 더하기(+), 하이픈(-)만 써서 60자 이내로 입력하세요. 전체와 미분류는 쓸 수 없습니다.")
+            }
+            target = try PublishTarget(slug: deck, customer: nil)
+            created = name
+        }
+        // A new deck never takes over an existing one, in any folder or audience.
+        guard !directory.decks.contains(where: { $0.slug == deck }), !directory.customers.contains(deck) else {
+            throw CoreError.failed("이미 사용 중인 덱 경로입니다. 다른 덱 경로를 입력하세요. 기존 덱은 해당 폴더에서 선택해 갱신하세요.")
+        }
+        return PublishChoice(target: target, existing: nil, folderLabel: matches.first?.name ?? name,
+                             newFolder: created, typedDeck: deck == typed ? nil : typed)
     }
 }

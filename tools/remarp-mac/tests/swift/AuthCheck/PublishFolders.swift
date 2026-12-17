@@ -50,6 +50,9 @@ func checkPublishFolders() async throws {
             if createFolderStatus >= 300 {
                 return createFolderCode.map { try! json(createFolderStatus, ["error": $0, "code": $0]) } ?? (createFolderStatus, Data())
             }
+            if let id = createdFolder["id"] as? String, !folders.contains(where: { $0["id"] as? String == id }) {
+                folders.append(createdFolder)
+            }
             return try json(createFolderStatus, createdFolder)
         case ("POST", "/api/v1/decks"):
             let slug = body?["slug"] as! String
@@ -197,6 +200,76 @@ func checkPublishFolders() async throws {
           "a republish states that the classification stays")
     check(PublishConfirmation.uncertainMessage(update.target, baseURL: sessionBase, scope: update.scope).contains("폴더 Claude"),
           "an uncertain outcome names the folder")
+
+    // A typed public folder/deck path: one level, reuse by name or id, create only after confirmation.
+    var path = PublishSelection()
+    path.refresh(listing, previous: nil)
+    path.navigate(.everyone)
+    path.slug = "claude-code/ch2_bedrock"
+    let fresh = try path.choice()
+    check(fresh.newFolder == "claude-code" && fresh.target == (try PublishTarget(slug: "ch2-bedrock", customer: nil))
+          && fresh.typedDeck == "ch2_bedrock" && fresh.scope.contains("폴더 claude-code")
+          && fresh.target.address(sessionBase).absoluteString == "https://platform.example.com/ch2-bedrock/",
+          "claude-code is a new folder apart from Claude, and the deck part becomes a valid slug")
+    let freshAlert = PublishConfirmation.confirmation(fresh, address: fresh.target.address(sessionBase), draft: draft,
+                                                      count: files.count, retry: false, baseURL: sessionBase)
+    check(freshAlert.messageText.contains("전체 공개") && freshAlert.informativeText.contains("새 주제 폴더 claude-code")
+          && freshAlert.informativeText.contains("분류 경로 · 전체 공개 / claude-code / ch2-bedrock (새 폴더)")
+          && freshAlert.informativeText.contains("ch2_bedrock → ch2-bedrock"),
+          "the confirmation states the new folder, the classification path and the changed deck path")
+    for (typed, id) in [(" CLAUDE /talk", "claude"), ("common/talk", "common"), ("Ｃｏｍｍｏｎ/talk", "common")] {
+        path.slug = typed
+        let reused = try path.choice()
+        check(reused.newFolder == nil && reused.target.folder == id && reused.typedDeck == nil,
+              "\(typed) reuses the folder that matches by name or id")
+    }
+    let blocked = ["a/b/c", "/talk", "claude-code/", "claude-code/intro", "claude-code/vip", "claude-code/claude",
+                   "전체/talk", "미분류/talk", "-bad/talk", "claude-code/Upper", "claude-code/login"]
+    for typed in blocked {
+        path.slug = typed
+        check((try? path.choice()) == nil, "\(typed) is refused without falling back to another target")
+    }
+    var noClaudeFolder = listing
+    noClaudeFolder.folderLookup = .loaded([PublishDirectory.Folder(id: "common", name: "Common")])
+    var collision = PublishSelection()
+    collision.refresh(noClaudeFolder, previous: nil)
+    collision.navigate(.everyone)
+    collision.slug = "Claude/talk"
+    check((try? collision.choice()) == nil, "a new folder named like a customer is refused")
+    for place in [PublishFolder.topic("claude"), .customer("claude")] {
+        path.navigate(place)
+        path.slug = "claude-code/talk"
+        check((try? path.choice()) == nil, "a folder/deck path outside 전체 공개 is refused")
+    }
+    for lookup in [old, failed] {
+        var plain = PublishSelection()
+        plain.refresh(lookup, previous: nil)
+        plain.navigate(.everyone)
+        plain.slug = "claude-code/talk"
+        check((try? plain.choice()) == nil, "a folder/deck path without a folder list never publishes at the root")
+    }
+    check(writes() == 0, "choosing a folder/deck path writes nothing")
+    // The publish flow creates the folder only after confirmation, then files the new deck in it.
+    let savedCreated = createdFolder
+    createdFolder = ["id": "claude-code", "name": "claude-code"]
+    let made = try await publisher.createFolder(fresh.newFolder!)
+    check(try await publisher.createFolder(fresh.newFolder!).id == made.id
+          && folders.filter({ $0["id"] as? String == "claude-code" }).count == 1,
+          "creating the same folder again returns it without a duplicate")
+    try await publisher.publish(files, title: "Bedrock", target: try PublishTarget(slug: fresh.target.slug, customer: nil, folder: made.id),
+                                revision: nil, stateFile: work.appendingPathComponent("bedrock.json"))
+    let bedrock = bodies("/api/v1/decks").last
+    check(bedrock?["slug"] as? String == "ch2-bedrock" && bedrock?["folderId"] as? String == "claude-code"
+          && bodies("/api/v1/decks/ch2-bedrock/versions").last?["baseRev"] as? Int == 0,
+          "the new deck is created in the new folder and commits from revision 0")
+    createdFolder = savedCreated
+    var after = PublishSelection()
+    after.refresh(try await publisher.directory(), previous: nil)
+    after.navigate(.everyone)
+    after.slug = "claude-code/ch2_bedrock"
+    check((try? after.choice()) == nil, "retrying the same path after creation refuses to overwrite the deck")
+    after.slug = "claude-code/ch3"
+    check(try after.choice().newFolder == nil, "the created folder is reused afterwards")
 
     // Publishing: version commits never carry folder fields.
     let state = work.appendingPathComponent("state.json")

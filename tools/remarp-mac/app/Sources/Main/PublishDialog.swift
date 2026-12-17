@@ -131,16 +131,28 @@ import SwiftUI
     /// server did not report its folders, because the deck's classification is then unknown.
     static func classification(_ choice: PublishChoice, baseURL: URL?) -> String {
         guard choice.target.customer == nil, let label = choice.folderLabel else { return "" }
-        let effect: String
+        var effect: String
         if choice.existing != nil {
             effect = "폴더 분류는 바꾸지 않습니다 (현재 \(label))."
+        } else if let name = choice.newFolder {
+            effect = "새 주제 폴더 \(name)을(를) 만들고 새 덱을 넣습니다. 폴더는 게시 버튼을 누른 뒤에 만듭니다."
         } else if choice.target.folder == nil {
             effect = "새 덱은 \(label)(으)로 만듭니다."
         } else {
-            effect = "새 덱을 폴더 \(label)에 넣습니다."
+            effect = "새 덱을 기존 폴더 \(label)에 넣습니다."
         }
-        let listing = baseURL.flatMap { choice.target.folderListing($0) }.map { "\n폴더 목록 · \($0.absoluteString)" } ?? ""
-        return "\(effect) 폴더는 목록 분류이며 주소와 공개 범위는 폴더와 관계없이 같습니다.\(listing)\n\n"
+        var details = ""
+        if choice.existing == nil, choice.isFiled {
+            let kind = choice.newFolder == nil ? "기존 폴더" : "새 폴더"
+            details += "\n분류 경로 · 전체 공개 / \(label) / \(choice.target.slug) (\(kind))"
+        }
+        if let typed = choice.typedDeck {
+            details += "\n덱 경로 · \(typed) → \(choice.target.slug)"
+        }
+        if let listing = baseURL.flatMap({ choice.target.folderListing($0) }) {
+            details += "\n폴더 목록 · \(listing.absoluteString)"
+        }
+        return "\(effect) 폴더는 목록 분류이며 주소와 공개 범위는 폴더와 관계없이 같습니다.\(details)\n\n"
     }
 
     static func confirmation(_ choice: PublishChoice, address: URL, draft: Deck, count: Int, retry: Bool,
@@ -184,7 +196,7 @@ extension MainWindowController {
             while current(), !Task.isCancelled, let window,
                   let choice = await destination(window, publisher, account, previous) {
                 guard current(), !Task.isCancelled else { return }
-                let target = choice.target
+                var target = choice.target
                 let address = target.address(account.baseURL)
                 setActivity("로컬 파일 확인 중…")
                 let snapshot = try await Task.detached { try AudienceFile.snapshot(folder) }.value
@@ -195,6 +207,17 @@ extension MainWindowController {
                 let alert = PublishConfirmation.confirmation(choice, address: address, draft: draft, count: snapshot.count,
                                                              retry: retry, baseURL: account.baseURL)
                 guard Dialogs.answer?(alert.messageText) ?? (PublishConfirmation.present(alert) == .alertSecondButtonReturn) else { return }
+                if let name = choice.newFolder {
+                    // Only now, after the final confirmation. The same name again returns the same
+                    // folder, so a retry after a later failure creates no duplicate.
+                    setActivity("주제 폴더 만드는 중…")
+                    let created = try await publisher.createFolder(name)
+                    guard PublishPath.key(created.name) == PublishPath.key(name) else {
+                        throw CoreError.failed("만든 폴더가 입력한 이름과 다릅니다. 파일 ▸ 초안 게시에서 폴더를 확인한 다음 다시 게시하세요.")
+                    }
+                    guard current(), !Task.isCancelled else { return }
+                    target = try PublishTarget(slug: target.slug, customer: nil, folder: created.id)
+                }
                 setActivity("게시 중…")
                 let revision: Int
                 do {

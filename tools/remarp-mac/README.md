@@ -990,6 +990,20 @@ folder above 고객 전용. The search field (폴더 또는 고객 검색) filte
 a name under 새 주제 폴더 이름 and choose 폴더 만들기; the server issues the folder id, and the
 same name again returns the same folder. Cancelling the sheet afterwards keeps the folder.
 
+Under 전체 공개 ▸ 미분류, 새 게시 also accepts exactly one folder level, such as
+`claude-code/ch2_bedrock`. The folder part is compared with existing folders after NFKC, trimming,
+collapsing spaces and lowercasing, by name or id: a single match is reused (`Claude/talk` goes into
+Claude), and no match means a new folder, so `claude-code` is a folder apart from Claude. The deck
+part has `_` changed to `-` and must then pass the usual deck path rules; its address stays
+`/ch2-bedrock/`, without the folder. The summary and the confirmation show the classification
+path (전체 공개 / claude-code / ch2-bedrock), whether the folder is new or existing, and the changed
+deck path. A new folder is created only after the final publish button, followed by the new deck in
+it; cancelling or a refused path writes nothing. Deeper paths, a deck path already used anywhere,
+a new folder named like a customer, a reserved or invalid folder name, a path typed inside a topic
+or customer folder, and a server without a folder list are refused, never redirected to the root,
+another folder or a customer. If publishing fails after the folder was created, the folder stays
+and the same path reuses it; the same name never creates a second folder.
+
 A new deck created in a topic folder is filed there. The confirmation and the summary show
 전체 공개 (누구나 열람) · 폴더 *name*, the deck's address and the folder listing address
 (`/?folder=<id>`). Republishing an existing deck never changes its classification: version

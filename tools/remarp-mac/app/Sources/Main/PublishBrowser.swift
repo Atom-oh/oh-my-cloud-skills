@@ -276,7 +276,9 @@ import SwiftUI
             }
             HStack {
                 Text("새 게시").font(.headline).accessibilityAddTraits(.isHeader)
-                TextField("새 덱 경로 (예: demo-deck)", text: $selection.slug)
+                TextField(selection.folder == .everyone && selection.directory?.foldersLoaded == true
+                          ? "새 덱 경로 (예: demo-deck 또는 claude-code/ch2-bedrock)" : "새 덱 경로 (예: demo-deck)",
+                          text: $selection.slug)
                     .accessibilityLabel("새 덱 경로")
                     .onChange(of: selection.slug) { value in
                         if !value.isEmpty { selection.selectionNotice = nil }
@@ -321,6 +323,12 @@ import SwiftUI
                     Text(choice.target.address(account.baseURL).absoluteString).textSelection(.enabled)
                     if let listing = choice.target.folderListing(account.baseURL) {
                         Text("폴더 목록 · " + listing.absoluteString).font(.caption).textSelection(.enabled)
+                    }
+                    if let name = choice.newFolder {
+                        Text("새 주제 폴더 · \(name) (게시 승인 후 만듭니다)").font(.caption)
+                    }
+                    if let typed = choice.typedDeck {
+                        Text("덱 경로 · \(typed) → \(choice.target.slug)").font(.caption)
                     }
                 } else if customerUnavailable, let saved = selection.update {
                     Text("고객 전용 · \(selection.folder.name) · 이전 선택 유지 중").bold()

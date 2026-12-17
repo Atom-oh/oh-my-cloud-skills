@@ -33,7 +33,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   never changes a deck's address or audience; version commits carry no folder fields, so a republish
   keeps the classification. Publishing stops when the chosen folder vanished, the deck moved, or the
   server stopped offering folders; a 404 folder list hides the feature and other failures leave
-  classifications unknown. AuthCheck covers this against a synthetic API.
+  classifications unknown. A `folder/deck` path typed under 전체 공개 ▸ 미분류 reuses a matching
+  folder or creates one only after the final confirmation, with `_` in the deck part changed to `-`.
+  AuthCheck covers this against a synthetic API.
 - remarp-mac: pick text on the slide while the inspector is open. A click selects that text's editor
   (scrolled into view, focused and marked), and the stage outlines it; on a Markdown deck the text
   is selected in the source. Repeated phrases and nested formatting map to their own row by aligning
