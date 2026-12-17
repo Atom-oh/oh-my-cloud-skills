@@ -39,7 +39,8 @@ enum KeychainStore {
 
     /// The file-based keychain ignores kSecUseAuthenticationUI and kSecUseAuthenticationContext, so a
     /// silent access turns user interaction off around one synchronous call and then restores the
-    /// previous, process-wide setting, on success and failure alike.
+    /// previous, process-wide setting, on success and failure alike. Another Security call in the process
+    /// during that one call would fail instead of asking; silent accesses are only the session's own.
     private static func withInteraction<T>(_ interactive: Bool, _ body: () -> T) -> T {
         lock.lock()
         defer { lock.unlock() }

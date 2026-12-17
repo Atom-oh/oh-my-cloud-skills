@@ -1087,7 +1087,7 @@ func runSessionChecks() async {
         let revoke = transport.requests(to: "/oauth2/revoke").first.map(formFields) ?? [:]
         check(signedOut && keychain.items.isEmpty, "signOut deletes the Keychain item even when revoke fails")
         check(revoke["token"] == "refresh-1" && revoke["client_id"] == "client123" && revoke.count == 2, "signOut revokes the refresh token for the client")
-        check(keychain.calls == ["load!", "save!", "delete"],
+        check(keychain.calls == ["load!", "save", "delete"],
               "signOut revokes the token in memory and removes the item silently, without reading the Keychain (\(keychain.calls))")
         let afterwards = try? await session.idToken()
         check(afterwards == nil, "idToken() after signOut fails instead of refreshing")
@@ -1254,12 +1254,18 @@ func runSessionChecks() async {
         // The keychain locks during a session; signing out and in as another account.
         let transport = FakeTransport(), web = FakeWeb(), keychain = FakeKeychain(), defaults = freshDefaults()
         approve(web)
-        var issued = 0
+        var grants = 0, refreshes = 0
         transport.handler = platform { request in
-            issued += 1
-            return formFields(request)["grant_type"] == "authorization_code"
-                ? (200, tokenResponse(name: issued < 4 ? "First" : "Second", exp: soon, refresh: "account-\(issued)"))
-                : (200, tokenResponse(exp: soon, refresh: "rotated-\(issued)"))
+            switch formFields(request)["grant_type"] {
+            case "authorization_code":
+                grants += 1
+                return (200, tokenResponse(name: grants == 1 ? "First" : "Second", exp: soon, refresh: "account-\(grants)"))
+            case "refresh_token":
+                refreshes += 1
+                return (200, tokenResponse(exp: soon, refresh: "rotated-\(refreshes)"))
+            default:
+                return (200, Data())
+            }
         }
         let session = makeSession(transport, web, keychain, defaults: defaults)
         try? await session.signIn()
@@ -1282,7 +1288,7 @@ func runSessionChecks() async {
         var name = ""
         if case .signedIn(let claims) = session.state { name = claims.name }
         let stored = keychain.items[sessionHost] ?? ""
-        check(name == "Second" && stored.hasPrefix("account-") && stored != "account-2" && keychain.dialogs == 1,
+        check(name == "Second" && stored == "account-2" && keychain.dialogs == 1,
               "signing in as another account replaces the item, asking once (\(stored), \(keychain.calls))")
         let next = makeSession(transport, FakeWeb(), keychain, defaults: defaults)
         keychain.guarded = false

@@ -119,12 +119,12 @@ final class AccountSession {
 
     func signIn() async throws {
         if case .signingIn = state { return }
-        var declined = false
+        var asked = false
         // With a refresh already in flight the sheet path below supersedes it, as before.
         if refreshTask == nil {
             // The user asked to sign in: the one place a Keychain dialog may appear, for an item this
             // build could not read silently. A refused or locked item is left as it is.
-            let reads = refreshToken == nil && !staleItem && item != .absent
+            asked = refreshToken == nil && !staleItem && item != .absent
             if storedToken(interactive: true) != nil {
                 let started = generation
                 do {
@@ -134,8 +134,6 @@ final class AccountSession {
                     // Rejected (item deleted) or signed out meanwhile; only the former falls through to the sheet.
                     guard started == generation, case .signedOut = state else { return }
                 }
-            } else {
-                declined = reads && item == .unreadable
             }
         }
         let previous = state
@@ -169,8 +167,8 @@ final class AccountSession {
             currentIdToken = tokens.idToken
             currentClaims = claims
             state = .signedIn(claims)
-            // After a refused read, storing must not ask a second time in the same sign-in.
-            persist(received, interactive: !declined)
+            // One sign-in asks at most once: after an interactive read, the new token is stored silently.
+            persist(received, interactive: !asked)
         } catch {
             if mine == generation { state = previous }
             throw error

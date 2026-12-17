@@ -22,20 +22,20 @@ codesign --force --sign - --identifier studio.reactive.keychain-check.writer "$w
 codesign --force --sign - --identifier studio.reactive.keychain-check.reader "$work/reader"
 
 keychain="$work/check.keychain-db"
-password="$(uuidgen)"
+unlock_word="$(uuidgen)"  # random, for this temporary keychain only
 unquote() { sed -e 's/^[[:space:]]*"//' -e 's/"[[:space:]]*$//'; }
 saved_list=()
 while IFS= read -r line; do saved_list+=("$line"); done < <(security list-keychains -d user | unquote)
-saved_default="$(security default-keychain -d user | unquote)"
+saved_default="$(security default-keychain -d user 2>/dev/null | unquote || true)"
 restore() {
-    security list-keychains -d user -s ${saved_list[@]+"${saved_list[@]}"} || true
+    if [[ "${#saved_list[@]}" -gt 0 ]]; then security list-keychains -d user -s "${saved_list[@]}" || true; fi
     if [[ -n "$saved_default" ]]; then security default-keychain -d user -s "$saved_default" || true; fi
     security delete-keychain "$keychain" 2>/dev/null || true
 }
 trap restore EXIT
-security create-keychain -p "$password" "$keychain"
+security create-keychain -p "$unlock_word" "$keychain"
 security set-keychain-settings "$keychain"
-security unlock-keychain -p "$password" "$keychain"
+security unlock-keychain -p "$unlock_word" "$keychain"
 security list-keychains -d user -s "$keychain"
 security default-keychain -d user -s "$keychain"
 
@@ -72,7 +72,7 @@ expect "a silent read leaves interaction off when it was off" "found:synthetic-1
 security lock-keychain "$keychain"
 expect "a locked keychain fails a silent read without an unlock dialog" "unavailable:" "$work/writer" load "$host"
 expect "a locked keychain refuses a silent write without a dialog" "refused:" "$work/writer" save "$host" synthetic-2
-security unlock-keychain -p "$password" "$keychain"
+security unlock-keychain -p "$unlock_word" "$keychain"
 expect "the refused accesses kept the stored token" "found:synthetic-1" "$work/writer" load "$host"
 note "another build writing silently" "$work/reader" save "$host" synthetic-3
 note "another build deleting silently" "$work/reader" delete "$host"
