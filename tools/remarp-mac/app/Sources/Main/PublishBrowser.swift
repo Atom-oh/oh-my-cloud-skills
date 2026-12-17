@@ -270,6 +270,10 @@ import SwiftUI
                 }
                 Text(breadcrumb).bold()
             }
+            if selection.folder == .everyone, let reason = selection.directory?.folderFailure {
+                // Decks filed in a topic folder are not listed while the classification is unknown.
+                notice(reason)
+            }
             HStack {
                 Text("새 게시").font(.headline).accessibilityAddTraits(.isHeader)
                 TextField("새 덱 경로 (예: demo-deck)", text: $selection.slug)
