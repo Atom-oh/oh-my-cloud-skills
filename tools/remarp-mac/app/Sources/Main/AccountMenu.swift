@@ -28,6 +28,13 @@ enum AccountMenu {
         return nil
     }
 
+    /// Shown after a sign-in that the Keychain did not store (access refused or the keychain locked).
+    static let unsavedTitle = "로그인 정보를 저장하지 않았습니다"
+    static let unsavedMessage = "키체인에 저장하지 못해 이번 실행 동안만 로그인됩니다. 앱을 다시 열면 로그인이 복원되지 않으니 다시 로그인하세요. 키체인에 있던 항목은 그대로 둡니다."
+    /// Shown when signing out could not end the session on the platform.
+    static let notRevokedTitle = "이 Mac에서만 로그아웃했습니다"
+    static let notRevokedMessage = "플랫폼에서는 로그인을 해제하지 못했습니다. 네트워크에 연결된 상태에서 다시 로그인한 뒤 로그아웃하면 해제됩니다."
+
     /// Korean text for the sign-in failure alert; never echoes server text or system English.
     static func failureMessage(_ error: Error) -> String {
         if let known = error as? LocalizedError, error is AuthError || error is AccountError,

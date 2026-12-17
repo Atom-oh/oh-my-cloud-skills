@@ -55,7 +55,11 @@ import AppKit
         session.onChange = { [weak controller] state in controller?.setAccount(state) }
         controller.onSignIn = {
             Task {
-                do { try await session.signIn() } catch {
+                do {
+                    if try await session.signIn() == .unsaved {
+                        Dialogs.alert(AccountMenu.unsavedTitle, AccountMenu.unsavedMessage)
+                    }
+                } catch {
                     Dialogs.alert("로그인하지 못했습니다", AccountMenu.failureMessage(error), style: .warning)
                 }
             }
@@ -71,7 +75,11 @@ import AppKit
         }
         controller.onSignOut = { [weak self] in
             self?.publishing?.cancel()
-            Task { await session.signOut() }
+            Task {
+                if await session.signOut() == .notRevoked {
+                    Dialogs.alert(AccountMenu.notRevokedTitle, AccountMenu.notRevokedMessage, style: .warning)
+                }
+            }
         }
         Task { await session.restore() }
     }

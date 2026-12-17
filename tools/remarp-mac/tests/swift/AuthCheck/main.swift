@@ -124,9 +124,11 @@ check(Settings.platformBaseURL.absoluteString == "https://presentation.atomai.cl
 // Account session, driven through fake transport / web authenticator / Keychain
 /// `guarded` makes an existing item behave like one this build is not approved for, or a locked keychain:
 /// a silent access fails as macOS does with interaction off, an interactive one is a dialog answered by `answer`.
+/// `writesSilently` models the unapproved build of scripts/keychain-check.sh: a silent update succeeds.
 final class FakeKeychain: KeychainStoring {
     var items: [String: String] = [:]
     var guarded = false
+    var writesSilently = false
     var answer: OSStatus = errSecSuccess
     /// Every call in order; "!" marks one that was allowed to show a dialog.
     var calls: [String] = []
@@ -144,7 +146,7 @@ final class FakeKeychain: KeychainStoring {
     }
     func save(_ refreshToken: String, host: String, interactive: Bool) throws {
         calls.append(interactive ? "save!" : "save")
-        if let status = refusal(host, interactive) { throw KeychainError(status: status) }
+        if !(writesSilently && !interactive), let status = refusal(host, interactive) { throw KeychainError(status: status) }
         items[host] = refreshToken
     }
     func delete(host: String, interactive: Bool) -> Bool {
@@ -1086,11 +1088,12 @@ func runSessionChecks() async {
         }
         let session = makeSession(transport, web, keychain)
         try? await session.signIn()
-        await session.signOut()
+        let result = await session.signOut()
         var signedOut = false
         if case .signedOut = session.state { signedOut = true }
         let revoke = transport.requests(to: "/oauth2/revoke").first.map(formFields) ?? [:]
         check(signedOut && keychain.items.isEmpty, "signOut deletes the Keychain item even when revoke fails")
+        check(result == .notRevoked, "a failed revoke is reported as not revoked")
         check(revoke["token"] == "refresh-1" && revoke["client_id"] == "client123" && revoke.count == 2, "signOut revokes the refresh token for the client")
         check(keychain.calls == ["load!", "save", "delete"],
               "signOut revokes the token in memory and removes the item silently, without reading the Keychain (\(keychain.calls))")
@@ -1225,38 +1228,61 @@ func runSessionChecks() async {
               "the outdated item is not restored at the next launch")
     }
     do {
-        // A refused dialog at sign-in, then a cancelled sheet, then a completed one.
+        // A refused dialog at sign-in, a cancelled sheet, then a completed one: the refused item is never touched.
         let transport = FakeTransport(), web = FakeWeb(), keychain = FakeKeychain(), defaults = freshDefaults()
         keychain.items[sessionHost] = "refresh-1"
         keychain.guarded = true
+        keychain.writesSilently = true
         keychain.answer = errSecAuthFailed
-        transport.handler = platform { _ in (200, tokenResponse(name: "Other", exp: later, refresh: "refresh-new")) }
+        transport.handler = platform { request in
+            switch formFields(request)["grant_type"] {
+            case "authorization_code": return (200, tokenResponse(name: "Other", exp: soon, refresh: "refresh-new"))
+            case "refresh_token": return (200, tokenResponse(name: "Other", exp: later, refresh: "rotated"))
+            default: return (200, Data())
+            }
+        }
         let session = makeSession(transport, web, keychain, defaults: defaults)
         await session.restore()
         web.respond = { _ in
             throw NSError(domain: ASWebAuthenticationSessionErrorDomain, code: ASWebAuthenticationSessionError.Code.canceledLogin.rawValue)
         }
-        try? await session.signIn()
+        let cancelled = try? await session.signIn()
         var signedOut = false
         if case .signedOut = session.state { signedOut = true }
-        check(signedOut && keychain.dialogs == 1 && keychain.items[sessionHost] == "refresh-1" && keychain.calls == ["load", "load!"],
-              "a refused dialog and a cancelled sheet stay signed out and leave the item untouched")
+        check(cancelled == .done && signedOut && keychain.dialogs == 1 && keychain.items[sessionHost] == "refresh-1"
+              && keychain.calls == ["load", "load!"], "a refused dialog and a cancelled sheet stay signed out and leave the item untouched")
         approve(web)
-        var threw = false
-        do { try await session.signIn() } catch { threw = true }
+        var result: AccountSession.SignInResult?
+        do { result = try await session.signIn() } catch {}
         var name = ""
         if case .signedIn(let claims) = session.state { name = claims.name }
+        check(result == .unsaved && name == "Other" && keychain.dialogs == 2 && keychain.calls == ["load", "load!", "load!"],
+              "an explicit sign-in asks again; after another refusal the new session stays in memory and is reported unsaved")
         let token = try? await session.idToken()
-        check(!threw && name == "Other" && token != nil && keychain.dialogs == 2 && keychain.items[sessionHost] == "refresh-1"
-              && keychain.calls == ["load", "load!", "load!", "save"],
-              "after a refused dialog the sign-in still completes in memory, stores silently and asks nothing more (\(keychain.calls))")
+        let outcome = await session.signOut()
+        let revoked = transport.requests(to: "/oauth2/revoke").map { formFields($0)["token"] ?? "" }
+        check(token != nil && outcome == .revoked && revoked == ["rotated"] && keychain.items[sessionHost] == "refresh-1"
+              && keychain.calls == ["load", "load!", "load!"] && keychain.dialogs == 2,
+              "refreshing and signing out the memory session never write, remove or revoke the refused item (\(keychain.calls))")
         let relaunch = makeSession(FakeTransport(), FakeWeb(), keychain, defaults: defaults)
         await relaunch.restore()
         if case .signedOut = relaunch.state { signedOut = true } else { signedOut = false }
-        check(signedOut && keychain.calls.count == 4, "the next launch never restores the refused item in place of the new account")
+        check(signedOut && keychain.calls.count == 3 && !relaunch.hasStoredSession,
+              "the next launch does not return to the refused item")
+        let consented = FakeTransport()
+        consented.handler = platform { _ in (200, tokenResponse(exp: later)) }
+        let again = makeSession(consented, FakeWeb(), keychain, defaults: defaults)
+        await again.restore()
+        keychain.answer = errSecSuccess
+        try? await again.signIn()
+        var signedIn = false
+        if case .signedIn = again.state { signedIn = true }
+        let sent = consented.requests(to: "/oauth2/token").map { formFields($0)["refresh_token"] ?? "" }
+        check(signedIn && keychain.dialogs == 3 && sent == ["refresh-1"] && keychain.calls.last == "load!",
+              "an explicit sign-in later asks again, and consent restores the saved sign-in")
     }
     for answer in [errSecSuccess, errSecAuthFailed] {
-        // 로그아웃 while the item could not be read at launch: one dialog, so the token can be revoked.
+        // 로그아웃 while the item could not be read at launch: one dialog, only to revoke the token.
         let transport = FakeTransport(), web = FakeWeb(), keychain = FakeKeychain(), defaults = freshDefaults()
         keychain.items[sessionHost] = "refresh-1"
         keychain.guarded = true
@@ -1264,16 +1290,21 @@ func runSessionChecks() async {
         transport.handler = platform { _ in (200, Data()) }
         let session = makeSession(transport, web, keychain, defaults: defaults)
         await session.restore()
-        await session.signOut()
+        let result = await session.signOut()
         let revoked = transport.requests(to: "/oauth2/revoke").map { formFields($0)["token"] ?? "" }
         var signedOut = false
         if case .signedOut = session.state { signedOut = true }
-        check(signedOut && keychain.dialogs == 1 && revoked == (answer == errSecSuccess ? ["refresh-1"] : [])
-              && keychain.calls == ["load", "load!", "delete"] && !session.hasStoredSession,
-              "sign-out reads an unread item once to revoke it (answer \(answer)), removes it silently or marks it stale (\(keychain.calls))")
+        let allowed = answer == errSecSuccess
+        check(signedOut && keychain.dialogs == 1 && revoked == (allowed ? ["refresh-1"] : []) && !session.hasStoredSession
+              && result == (allowed ? AccountSession.SignOutResult.revoked : .notRevoked)
+              && keychain.calls == (allowed ? ["load", "load!", "delete"] : ["load", "load!"]),
+              "sign-out reads an unread item once to revoke it (answer \(answer)); after a refusal it leaves the item alone (\(keychain.calls))")
+        let repeated = await session.signOut()
         let relaunch = makeSession(FakeTransport(), FakeWeb(), keychain, defaults: defaults)
         await relaunch.restore()
-        check(keychain.calls.count == 3 && keychain.items[sessionHost] == "refresh-1", "the signed-out item is kept but never restored")
+        check(keychain.dialogs == 1 && keychain.calls.count == (allowed ? 4 : 2) && keychain.items[sessionHost] == "refresh-1"
+              && repeated == (allowed ? AccountSession.SignOutResult.nothingToRevoke : .notRevoked),
+              "a second sign-out asks nothing, and the signed-out item is kept but never restored (\(keychain.calls))")
     }
     do {
         // The keychain locks during a session; signing out and in as another account.
@@ -1368,6 +1399,8 @@ Task { @MainActor in
     check(authErrors.allSatisfy { korean($0.errorDescription) } && accountErrors.allSatisfy { korean($0.errorDescription) },
           "every AuthError and AccountError case has a Korean description")
     check(!(AuthError.denied("secret-body").errorDescription ?? "").contains("secret-body"), "a denied error does not echo server text")
+    check([AccountMenu.unsavedTitle, AccountMenu.unsavedMessage, AccountMenu.notRevokedTitle, AccountMenu.notRevokedMessage].allSatisfy(korean),
+          "the unsaved sign-in and unrevoked sign-out notices are Korean")
     check(korean(AccountMenu.failureMessage(URLError(.notConnectedToInternet)))
           && korean(AccountMenu.failureMessage(NSError(domain: "x", code: 7)))
           && korean(AccountMenu.failureMessage(AuthError.malformed)),
