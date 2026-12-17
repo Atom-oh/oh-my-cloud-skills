@@ -9,8 +9,8 @@ struct PublishDirectory: Decodable {
         let editable: Bool?
         let takenDown: Bool?
         /// Topic folder of a public deck. Missing means unfiled on a server with folders.
-        let folderId: String?
-        let folderRevision: Int?
+        var folderId: String? = nil
+        var folderRevision: Int? = nil
 
         var available: Bool { editable == true && takenDown != true }
     }

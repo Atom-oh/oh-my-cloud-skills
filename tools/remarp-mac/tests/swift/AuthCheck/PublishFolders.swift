@@ -26,6 +26,7 @@ func checkPublishFolders() async throws {
     ]
     var moveStatus = 200
     var createFolderStatus = 201
+    var createFolderCode: String?
     var createdFolder: [String: Any] = ["id": "topic-0123456789abcdef01234567", "name": "주제 폴더"]
     network.handler = platform { request in
         func json(_ status: Int, _ body: Any) throws -> (Int, Data) { (status, try JSONSerialization.data(withJSONObject: body)) }
@@ -42,7 +43,9 @@ func checkPublishFolders() async throws {
             if folderStatus != 200 { return (folderStatus, Data()) }
             return try json(200, ["folders": folders])
         case ("POST", "/api/v1/folders"):
-            if createFolderStatus >= 300 { return (createFolderStatus, Data()) }
+            if createFolderStatus >= 300 {
+                return createFolderCode.map { try! json(createFolderStatus, ["error": $0, "code": $0]) } ?? (createFolderStatus, Data())
+            }
             return try json(createFolderStatus, createdFolder)
         case ("POST", "/api/v1/decks"):
             let slug = body?["slug"] as! String
@@ -302,6 +305,16 @@ func checkPublishFolders() async throws {
     } catch let error as CoreError {
         check(error.localizedDescription.contains("기존 폴더"), "a name conflict points to the existing folder")
     }
+    for (code, phrase) in [("folder_limit", "더 만들 수 없습니다"), ("folder_taken", "예약된 이름")] {
+        createFolderCode = code
+        do {
+            _ = try await publisher.createFolder("Claude 2")
+            check(false, "a \(code) conflict is reported")
+        } catch let error as CoreError {
+            check(error.localizedDescription.contains(phrase), "\(code) has its own explanation")
+        }
+    }
+    createFolderCode = nil
     let attempts = network.requests(to: "/api/v1/folders").count
     for invalid in ["   ", String(repeating: "가", count: 61), "두\n줄"] {
         do {

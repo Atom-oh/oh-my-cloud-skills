@@ -148,6 +148,8 @@ struct Publication: Codable {
     private let current: () -> Bool
     private(set) var outcomeUnknown = false
     private(set) var confirmedPriorRevision: Int?
+    /// The `code` of the last error response, such as `folder_limit`.
+    private(set) var lastErrorCode: String?
 
     init(_ session: AccountSession, transport: HTTPTransport, current: @escaping () -> Bool) throws {
         guard case .signedIn(let user) = session.state else { throw AccountError.notSignedIn }
@@ -166,6 +168,7 @@ struct Publication: Codable {
     }
 
     private func api(_ suffix: String, _ body: [String: Any]? = nil, method: String? = nil) async throws -> [String: Any] {
+        lastErrorCode = nil
         try checkSession()
         var token = try await session.idToken()
         for attempt in 0...1 {
@@ -188,7 +191,11 @@ struct Publication: Codable {
                 token = try await session.refresh()
                 continue
             }
-            guard (200...201).contains(response.statusCode) else { throw AccountError.server(response.statusCode) }
+            guard (200...201).contains(response.statusCode) else {
+                let error = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+                lastErrorCode = (error?["code"] as? String).flatMap { $0.count <= 64 ? $0 : nil }
+                throw AccountError.server(response.statusCode)
+            }
             guard let result = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw AuthError.malformed }
             return result
         }
@@ -264,7 +271,14 @@ struct Publication: Codable {
         do {
             response = try await api("folders", ["name": name])
         } catch AccountError.server(409) {
-            throw CoreError.failed("이름이 비슷한 폴더가 이미 있습니다. 새로고침해 기존 폴더를 선택하거나 다른 이름을 입력하세요.")
+            switch lastErrorCode {
+            case "folder_limit":
+                throw CoreError.failed("주제 폴더를 더 만들 수 없습니다. 만들 수 있는 폴더 수를 넘었습니다. 기존 폴더를 선택하세요.")
+            case "folder_taken":
+                throw CoreError.failed("이 이름은 다른 폴더나 예약된 이름과 겹쳐 쓸 수 없습니다. 새로고침해 기존 폴더를 선택하거나 다른 이름을 입력하세요.")
+            default:
+                throw CoreError.failed("이름이 비슷한 폴더가 이미 있습니다. 새로고침해 기존 폴더를 선택하거나 다른 이름을 입력하세요.")
+            }
         } catch AccountError.server(400) {
             throw CoreError.failed("사용할 수 없는 폴더 이름입니다. 줄바꿈 없이 1~60자로 다시 입력하세요.")
         } catch AccountError.server(403) {
