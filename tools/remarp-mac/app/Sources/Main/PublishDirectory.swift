@@ -232,7 +232,7 @@ struct PublishSelection {
                 clearUnavailableTarget("주제 폴더 목록을 확인하지 못했습니다.")
                 return
             case .loaded(let folders) where !folders.contains(where: { $0.id == id }):
-                clearUnavailableTarget("이전 폴더를 찾을 수 없습니다.")
+                clearUnavailableTarget("이전 주제 폴더를 찾을 수 없습니다.")
                 return
             case .loaded: break
             }

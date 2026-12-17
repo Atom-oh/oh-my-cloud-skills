@@ -273,9 +273,9 @@ struct Publication: Codable {
         } catch AccountError.server(409) {
             switch lastErrorCode {
             case "folder_limit":
-                throw CoreError.failed("주제 폴더를 더 만들 수 없습니다. 만들 수 있는 폴더 수를 넘었습니다. 기존 폴더를 선택하세요.")
+                throw CoreError.failed("주제 폴더를 더 만들 수 없습니다. 최대 폴더 수에 도달했습니다. 기존 폴더를 선택하세요.")
             case "folder_taken":
-                throw CoreError.failed("이 이름은 다른 폴더나 예약된 이름과 겹쳐 쓸 수 없습니다. 새로고침해 기존 폴더를 선택하거나 다른 이름을 입력하세요.")
+                throw CoreError.failed("이 이름은 다른 폴더나 예약된 이름과 겹쳐 사용할 수 없습니다. 새로고침해 기존 폴더를 선택하거나 다른 이름을 입력하세요.")
             default:
                 throw CoreError.failed("이름이 비슷한 폴더가 이미 있습니다. 새로고침해 기존 폴더를 선택하거나 다른 이름을 입력하세요.")
             }
@@ -316,7 +316,7 @@ struct Publication: Codable {
               (remote as? String) == deck.folderId,
               revision == nil || revision is Int,
               let head = detail["headRev"] as? Int else {
-            throw CoreError.failed("덱의 공개 범위나 폴더 분류가 바뀌었습니다. 새로고침한 다음 다시 선택하세요.")
+            throw CoreError.failed("덱의 상태나 폴더 분류가 바뀌어 옮길 수 없습니다. 새로고침한 다음 다시 선택하세요.")
         }
         guard (remote as? String) != destination else { return }
         // JSON null is the explicit move to unfiled. Omitting the field would mean no change.

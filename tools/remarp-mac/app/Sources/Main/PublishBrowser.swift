@@ -106,7 +106,7 @@ import SwiftUI
     private var moveMessage: String {
         guard let destination = moveTarget, let deck = selection.update else { return "" }
         return "\(deck.title) (\(deck.slug))\n\(selection.title(selection.folder)) → \(selection.title(destination))\n\n" +
-            "목록 분류만 바뀝니다. 주소, 전체 공개 범위와 게시된 버전은 그대로입니다."
+            "목록 분류만 바뀝니다. 주소, 공개 범위와 게시된 버전은 그대로입니다."
     }
 
     private func failureText(_ error: Error) -> String {
@@ -123,7 +123,7 @@ import SwiftUI
                 let created = try await publisher.createFolder(name)
                 newFolder = ""
                 pendingFolder = .topic(created.id)
-                actionNotice = "주제 폴더 \(created.name)을(를) 만들었습니다. 공개 자료의 분류이며 고객이나 비밀번호는 만들지 않습니다."
+                actionNotice = "주제 폴더 \(created.name)을(를) 사용할 수 있습니다. 공개 자료의 분류이며 고객이나 비밀번호는 만들지 않습니다."
             } catch {
                 actionNotice = failureText(error)
             }
@@ -215,7 +215,7 @@ import SwiftUI
                         }
                     }
                 } else if let reason = directory.folderFailure {
-                    Text(reason)
+                    notice(reason)
                 }
                 Text("고객 전용")
                     .font(.headline)
@@ -247,7 +247,9 @@ import SwiftUI
                 Spacer()
                 Image(systemName: "chevron.right").foregroundStyle(.secondary)
             }.contentShape(Rectangle())
-        }.buttonStyle(.plain)
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(folder.isPublic ? "전체 공개" : "고객 전용")
     }
 
     private var contents: some View {
@@ -289,7 +291,7 @@ import SwiftUI
                             Button(selection.title(destination)) { moveTarget = destination }
                         }
                     }
-                    .accessibilityLabel("선택한 덱을 다른 주제 폴더로 이동")
+                    .accessibilityLabel("선택한 덱을 다른 폴더로 이동")
                     .disabled(working)
                     .fixedSize()
                 }

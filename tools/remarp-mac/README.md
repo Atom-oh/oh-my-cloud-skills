@@ -944,11 +944,27 @@ back from the settings link, the app refreshes folders and retains valid selecti
 새로고침 if the web browser opened in the background or the lookup failed.
 
 The publish sheet reads canPublish and decks from GET /api/v1/workspace. Each row supplies
-slug, title, headRev, optional customer, editable and optional takenDown. Only editable,
+slug, title, headRev, optional customer, editable, optional takenDown and, for public decks,
+optional folderId and folderRevision. Only editable,
 active decks can be updated by publishers. GET /api/v1/customers supplies folder names.
 If that lookup fails, the sheet retains the selection and blocks customer
 publishing until a successful refresh.
 Public publishing still requires an explicitly chosen public destination.
+
+The app publishes the working copy’s public directory. Presentation-only HTML and
+directly edited Remarp HTML can include scripts and notes in the original file.
+Review the embedded notes before making either available to viewers.
+A new destination starts at revision zero. The platform fixes each slug’s customer
+at creation. If the version changed before upload, reopen 파일 ▸ 초안 게시 and
+check the latest version. A conflict during commit offers 목록 갱신 및 다시 선택
+to reload the folders and choose a destination again.
+Choose a new slug to change the audience.
+After a lost response, select the same deck. 이전 요청 재확인 identifies a pending
+commit. Choose the matching 전체 공개 재시도 or 고객 전용 재시도 action to check the earlier request
+using the saved manifest and request ID. Subsequent edits get a new version.
+Signing out retains local work.
+If you sign out or edit during a commit, the earlier version may already be live.
+Sign back in to the same account and check the current version before retrying.
 
 ### Topic folders
 
@@ -966,28 +982,30 @@ A new deck created in a topic folder is filed there. The confirmation and the su
 (`/?folder=<id>`). Republishing an existing deck never changes its classification: version
 commits carry no folder fields. To reclassify a public deck you can edit, select it and choose
 다른 폴더로 이동, then confirm the destination. The app checks the destination in the current
-folder list and the deck's latest folder before it sends the move. A conflict, or any other
-failure, is not retried: the sheet reloads and you choose again.
+folder list and the deck's latest folder before it sends the move. A failed or conflicting move
+is not sent again: the sheet reloads and you choose again.
 
 The app stops before uploading if the deck's folder changed since you chose it, if a chosen
 folder no longer exists, or if the server no longer offers folders; it never publishes to
 another folder or unfiled instead. A server that answers 404 for its folder list keeps the
-earlier sheet without topic folders. Any other lookup failure leaves classifications unknown:
-the sheet does not call decks unfiled, and topic folders cannot be chosen or changed until a
-successful refresh. A saved destination from an earlier version still restores, following an
+earlier sheet without topic folders. Any other lookup failure (except an expired sign-in, which
+fails the whole sheet) leaves classifications unknown: the sheet does not call decks unfiled,
+decks filed in a topic folder are not listed, and topic folders cannot be chosen or changed until
+a successful refresh. A saved destination from an earlier version still restores, following an
 existing public deck into its current folder.
 
-The app publishes the working copy’s public directory. Presentation-only HTML and
-directly edited Remarp HTML can include scripts and notes in the original file.
-Review the embedded notes before making either available to viewers.
-A new destination starts at revision zero. The platform fixes each slug’s customer
-at creation. If the version changed before upload, reopen 파일 ▸ 초안 게시 and
-check the latest version. A conflict during commit offers 목록 갱신 및 다시 선택
-to reload the folders and choose a destination again.
-Choose a new slug to change the audience.
-After a lost response, select the same deck. 이전 요청 재확인 identifies a pending
-commit. Choose the matching 전체 공개 재시도 or 고객 전용 재시도 action to check the earlier request
-using the saved manifest and request ID. Subsequent edits get a new version.
-Signing out retains local work.
-If you sign out or edit during a commit, the earlier version may already be live.
-Sign back in to the same account and check the current version before retrying.
+Contract with the platform (all under /api/v1, authenticated):
+
+- GET /folders returns `{folders:[{id,name}]}`. Ids match `^[a-z0-9][a-z0-9-]{0,59}$` and are
+  issued by the server; names are 1–60 characters without line breaks. The app never derives an
+  id from a name.
+- POST /folders `{name}` answers 201 or, for the same name again, 200 with `{id,name}`. A 409
+  with code `folder_limit` (too many folders) or `folder_taken` (another spelling, a reserved
+  name or a customer) has its own message; any other 409 keeps the general name-conflict message.
+- Workspace rows and GET /decks/{slug} carry optional `folderId` and `folderRevision`; a missing
+  `folderId` is unfiled and a missing `folderRevision` is 0.
+- POST /decks carries `folderId` only for a new deck in a topic folder; unfiled and customer
+  decks omit it.
+- PUT /decks/{slug}/folder `{folderId, baseRev, folderRevision}` moves a public deck, using the
+  latest headRev and folderRevision from GET /decks/{slug}. `folderId` is a folder id, or JSON
+  null only for an explicit move to 분류 없음.
