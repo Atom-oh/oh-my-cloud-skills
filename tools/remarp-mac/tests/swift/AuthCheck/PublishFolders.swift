@@ -207,7 +207,8 @@ func checkPublishFolders() async throws {
     path.navigate(.everyone)
     path.slug = "claude-code/ch2_bedrock"
     let fresh = try path.choice()
-    check(fresh.newFolder == "claude-code" && fresh.target == (try PublishTarget(slug: "ch2-bedrock", customer: nil))
+    let bedrockTarget = try PublishTarget(slug: "ch2-bedrock", customer: nil)
+    check(fresh.newFolder == "claude-code" && fresh.target == bedrockTarget
           && fresh.typedDeck == "ch2_bedrock" && fresh.scope.contains("폴더 claude-code")
           && fresh.target.address(sessionBase).absoluteString == "https://platform.example.com/ch2-bedrock/",
           "claude-code is a new folder apart from Claude, and the deck part becomes a valid slug")
