@@ -145,9 +145,14 @@ import SwiftUI
             do {
                 let result = try await publisher.classify(deck, to: id)
                 pendingFolder = destination
-                actionNotice = result == .listingDelayed
-                    ? "\(deck.title) 덱을 \(label)(으)로 옮겼습니다. 웹 공개 목록에는 조금 늦게 반영됩니다. 다시 옮기지 마세요."
-                    : "\(deck.title) 덱을 \(label)(으)로 옮겼습니다. 주소와 공개 범위는 그대로입니다."
+                switch result {
+                case .unchanged:
+                    actionNotice = "\(deck.title) 덱은 이미 \(label)에 있습니다."
+                case .listingDelayed:
+                    actionNotice = "\(deck.title) 덱을 \(label)(으)로 옮겼습니다. 웹 공개 목록에는 조금 늦게 반영됩니다. 다시 옮기지 마세요."
+                case .moved:
+                    actionNotice = "\(deck.title) 덱을 \(label)(으)로 옮겼습니다. 주소와 공개 범위는 그대로입니다."
+                }
             } catch {
                 actionNotice = failureText(error)
             }

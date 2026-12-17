@@ -291,6 +291,8 @@ struct Publication: Codable {
 
     enum MoveResult: Equatable {
         case moved
+        /// The deck is already in the destination; nothing was sent.
+        case unchanged
         /// The server saved the classification; only the public listing is late (503 catalog_pending).
         case listingDelayed
     }
@@ -325,7 +327,7 @@ struct Publication: Codable {
               let head = detail["headRev"] as? Int else {
             throw CoreError.failed("덱의 상태나 폴더 분류가 바뀌어 옮길 수 없습니다. 새로고침한 다음 다시 선택하세요.")
         }
-        guard (remote as? String) != destination else { return .moved }
+        guard (remote as? String) != destination else { return .unchanged }
         // JSON null is the explicit move to unfiled. Omitting the field would mean no change.
         let body: [String: Any] = [
             "folderId": destination.map { $0 as Any } ?? NSNull(),

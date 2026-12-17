@@ -296,13 +296,18 @@ func checkPublishFolders() async throws {
         try await publisher.classify(introNow, to: "missing")
         check(false, "a move to an unknown folder is refused")
     } catch is CoreError {}
-    check(network.requests(to: "/api/v1/decks/intro/folder").count == putsBefore + 1, "an unknown destination sends no move")
+    check(network.requests(to: "/api/v1/decks/intro/folder").count == putsBefore + 3, "an unknown destination sends no move")
     decks["intro"]?["folderId"] = "common"
     do {
         try await publisher.classify(introNow, to: nil)
         check(false, "a stale move is refused")
     } catch is CoreError {}
-    check(network.requests(to: "/api/v1/decks/intro/folder").count == putsBefore + 1, "a stale classification sends no move")
+    check(network.requests(to: "/api/v1/decks/intro/folder").count == putsBefore + 3, "a stale classification sends no move")
+    let unchangedPuts = network.requests(to: "/api/v1/decks/intro/folder").count
+    let current = try await publisher.directory().decks.first { $0.slug == "intro" }!
+    check(try await publisher.classify(current, to: current.folderId) == .unchanged
+          && network.requests(to: "/api/v1/decks/intro/folder").count == unchangedPuts,
+          "a move to the current folder sends nothing and is not reported as a move")
     let vip = listing.decks.first { $0.slug == "vip" }!
     do {
         try await publisher.classify(vip, to: "claude")
