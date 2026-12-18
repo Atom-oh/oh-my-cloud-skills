@@ -52,13 +52,17 @@ private final class FieldWatcher: NSObject, NSTextFieldDelegate {
         let reason = NSTextField(wrappingLabelWithString: "")
         reason.textColor = .systemRed
         reason.font = .systemFont(ofSize: 11)
-        reason.isHidden = true
         reason.preferredMaxLayoutWidth = 380
+        reason.widthAnchor.constraint(equalToConstant: 380).isActive = true
+        // NSAlert does not lay its accessory out again, so the reason's room (two lines, more
+        // than the longest reason needs) is part of the accessory from the start.
+        let line = NSLayoutManager().defaultLineHeight(for: reason.font ?? .systemFont(ofSize: 11))
+        reason.heightAnchor.constraint(equalToConstant: ceil(line * 2) + 2).isActive = true
         let column = NSStackView(views: [field, reason])
         column.orientation = .vertical
         column.alignment = .leading
         column.spacing = 6
-        column.frame.size = NSSize(width: 380, height: column.fittingSize.height + 32)
+        column.frame.size = NSSize(width: 380, height: column.fittingSize.height)
         a.accessoryView = column
         a.addButton(withTitle: ok)
         a.addButton(withTitle: "취소")
@@ -70,7 +74,7 @@ private final class FieldWatcher: NSObject, NSTextFieldDelegate {
             let typed = normalize(field.stringValue)
             let why = typed.isEmpty ? nil : problem(typed)
             reason.stringValue = why ?? ""
-            reason.isHidden = why == nil
+            reason.setAccessibilityElement(why != nil)
             confirm.isEnabled = problem(typed) == nil
         }
         check()

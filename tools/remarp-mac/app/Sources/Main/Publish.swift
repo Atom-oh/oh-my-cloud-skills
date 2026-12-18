@@ -234,7 +234,11 @@ struct Publication: Codable {
     /// Change only the listed title of one of the user's decks: PATCH /api/v1/decks/{slug} with
     /// the one field `title`. Its address (slug), audience (customer), folder and versions are not
     /// sent and must come back unchanged. A server error is never retried: the deck is read again
-    /// to see whether the title was saved.
+    /// (GET /api/v1/decks/{slug}) to see whether the title was saved.
+    /// Platform contract this relies on (the platform's api/src handler.ts and decks.ts, outside
+    /// this repository): PATCH takes `title` when it is a non-empty string after trimming and
+    /// answers with the deck; it saves before rewriting the public lists, which can then fail
+    /// with 503 `catalog_pending`; GET answers with the same deck view.
     func rename(_ deck: PublishDirectory.Deck, to raw: String) async throws -> RenameResult {
         let title = ServerDeckTitle.normalized(raw)
         if let problem = ServerDeckTitle.problem(title) { throw CoreError.failed(problem) }

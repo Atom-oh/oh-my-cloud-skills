@@ -125,14 +125,20 @@ start_site() {
     mkdir -p "$site"
     local compiler="../../plugins/aws-content-plugin/skills/reactive-presentation/scripts/remarp_to_slides.py"
     python3 -B "$compiler" build tests/fixtures/steps.remarp.md -o "$site/deck" >"$work/site.log" 2>&1 || return 1
-    cp -R "$site/deck" "$site/broken" && rm "$site/broken/common/deck-pen.css"
-    cp -R "$site/deck/." "$site/"   # the same deck at the host root
-    printf '<!doctype html><html><head><title>x</title></head><body>hi</body></html>' > "$site/plain.html"
-    printf '%%PDF-1.4\n' > "$site/file.pdf"
-    cp -R tests/fixtures/foreign "$site/foreign"
-    cp -R ../../tests/fixtures/remarp-v1/basic "$site/v1"
-    mkdir -p "$site/v1/_fw"
-    cp -R ../../plugins/aws-content-plugin/skills/reactive-presentation/framework/4.0 "$site/v1/_fw/"
+    # The same deck missing one file, the deck at the host root, a plain page, a PDF, a foreign
+    # deck and a v1 deck with its framework. A step that fails says so in site.log.
+    if ! { cp -R "$site/deck" "$site/broken" && rm "$site/broken/common/deck-pen.css" &&
+           cp -R "$site/deck/." "$site/" &&
+           printf '<!doctype html><html><head><title>x</title></head><body>hi</body></html>' > "$site/plain.html" &&
+           printf '%%PDF-1.4\n' > "$site/file.pdf" &&
+           cp -R tests/fixtures/foreign "$site/foreign" &&
+           cp -R ../../tests/fixtures/remarp-v1/basic "$site/v1" &&
+           mkdir -p "$site/v1/_fw" &&
+           cp -R ../../plugins/aws-content-plugin/skills/reactive-presentation/framework/4.0 "$site/v1/_fw/"
+         } 2>>"$work/site.log"; then
+        echo "the fixture site's files could not be put in place" >>"$work/site.log"
+        return 1
+    fi
     python3 -B tests/swift/RemoteCheck/serve.py "$site" </dev/null >"$work/site.url" 2>>"$work/site.log" &
     server=$!
     # A fresh runner can take seconds to start Python: wait up to 30 s, or until the server exits.
