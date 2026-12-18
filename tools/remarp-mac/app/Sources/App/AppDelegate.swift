@@ -4,7 +4,10 @@ import AppKit
     private var main: MainWindowController?
     private var opener: ImportController?
     private var publishing: Task<Void, Never>? {
-        didSet { main?.home.setPlatformBusy(publishing != nil) }
+        didSet {
+            main?.home.setPlatformBusy(publishing != nil)
+            main?.refreshDeckActions()
+        }
     }
     #if canImport(Sparkle)
     private var updates: AppUpdates?

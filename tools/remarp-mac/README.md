@@ -141,7 +141,8 @@ available while presenting, while a deck opens, reloads, saves or writes back, d
 or a platform request. Going home keeps the last-deck setting, so the next launch still reopens
 that deck. Below a content width of 760 points, or when the two lists do not fit side by side,
 the home stacks its actions and lists and scrolls; it never widens the window. While a platform
-request (a download or a publish) or an open runs, the home's open and publish buttons wait.
+request (a download or a publish) or an open runs, the home's import, open and publish buttons
+wait.
 
 ## Present from a URL
 

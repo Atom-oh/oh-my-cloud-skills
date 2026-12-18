@@ -77,10 +77,11 @@ import AppKit
     }
 
     /// The home replaced the deck: stop its page (timers, media) and show nothing. Work queued
-    /// for the next ready page stays queued, as across a load.
+    /// for the closed deck's page is dropped, so it never runs against the next deck.
     func unload() {
         _ = view
         isReady = false
+        pending = []
         slide = 0
         failure = nil
         failureLabel.isHidden = true

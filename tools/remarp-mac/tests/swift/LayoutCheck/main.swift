@@ -234,7 +234,7 @@ MainActor.assumeIsolated {
         for _ in 0..<20 where !until() { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))
     }
-    check(workspaceReads == 0, "signed in behind a deck, nothing is workspaceReads yet")
+    check(workspaceReads == 0, "signed in behind a deck, no workspace read yet")
     leaving.closeDeck()
     spin { workspaceReads >= 1 && leaving.serverList.phase == .loaded }
     check(workspaceReads == 1 && leaving.home.serverList.rows.map(\.id) == ["intro"], "going home reads the server list once (\(workspaceReads))")

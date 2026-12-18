@@ -1012,16 +1012,24 @@ import UniformTypeIdentifiers
     func signOut(_ sender: Any?) { onSignOut?() }
     func accountInfo(_ sender: Any?) {}
 
+    /// The launch restore of the last deck is running (ImportController.restoreLast).
+    var restoring = false
+
     func setAccount(_ state: AccountSession.State) {
         accountState = state
         // Another account, signing in or signing out clears the server list first; a new account's
         // list loads at once while the home shows, otherwise when the home is next shown.
-        if serverList.accountChanged(state), isShowingEmptyState { serverList.load() }
+        // During the launch restore the home may be about to give way to the last deck: the list
+        // waits (idle) and loads when the restore ends on the home, or when the home next shows.
+        if serverList.accountChanged(state), isShowingEmptyState, !restoring { serverList.load() }
         home.setAccount(state)
         let name = AccountMenu.signedInName(state) ?? ""
         status.account.stringValue = name
         status.account.isHidden = name.isEmpty
     }
+
+    /// A platform request started or ended: 홈 and the other deck actions follow at once.
+    func refreshDeckActions() { updateDeckActions() }
 
     // AppKit validates only visible items. Keep overflow actions in sync with their own window.
     private func updateDeckActions() {
