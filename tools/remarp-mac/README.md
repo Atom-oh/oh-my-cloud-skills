@@ -137,7 +137,7 @@ controls (it stays light when macOS uses dark appearance):
 - 로그인… signs in to the platform, as the remarp menu does. Signed in, 내 서버 발표자료 lists your
   own published decks (전체 공개 and 고객 전용) with a search field and an audience filter.
   가져와서 열기 downloads the latest revision and opens it as a working copy.
-  File ▸ 내 발표자료 and the toolbar's 내 발표자료 bring you to this list (saving and closing the
+  파일 ▸ 내 발표자료 and the toolbar's 내 발표자료 bring you to this list (saving and closing the
   open deck first, as 홈으로 does, and signing in if needed) instead of opening a separate chooser.
   The list loads when you sign in while the home shows, and again on 새로고침 and every return to
   the home. It shows its own empty, loading, offline and error states; a failed reload keeps the
@@ -151,7 +151,7 @@ A working copy and a published deck each have a name, and they are renamed separ
 original file or folder is never renamed or moved.
 
 - A working copy: 이름 변경… under 최근 항목, the row's context menu (secondary click, or VoiceOver
-  actions), or File ▸ 이름 변경… for the open deck. The dialog starts with the current name selected;
+  actions), or 파일 ▸ 이름 변경… for the open deck. The dialog starts with the current name selected;
   이름 변경 applies it and 취소 or Escape leaves it. Only the copy's name changes: the core writes
   it into the copy's `head.json` (field `name`) under the copy's lock and replaces that file
   atomically. The generation, saved edits, the edited mark, publish state and the original file
