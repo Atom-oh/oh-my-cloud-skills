@@ -267,7 +267,7 @@ struct Publication: Codable {
         let manifest = try JSONDecoder().decode(Manifest.self, from: JSONSerialization.data(withJSONObject: listing))
         try manifest.validate(entry: entry, revision: deck.headRev)
         let manager = FileManager.default
-        let root = manager.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        let root = manager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("studio.reactive.presenter/Downloads")
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
         try manager.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])

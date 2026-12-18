@@ -248,7 +248,7 @@ JXA
   rm -rf "$previous" || say "Could not remove $previous; move it to the Trash."
 
   say "Installed remarp $version in $app_path"
-  say "Settings and working copies in ~/Library and the sign-in in Keychain were not touched."
+  say "Settings, working copies and any saved session in ~/Library were preserved."
   if [ -d "$legacy_app" ]; then
     say "Another copy remains at $legacy_app. Keep one: quit the copy you do not use and move it to the Trash."
   fi

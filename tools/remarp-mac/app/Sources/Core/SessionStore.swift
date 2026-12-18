@@ -70,6 +70,7 @@ struct LocalSessionStore: SessionStoring {
         let manager = FileManager.default
         try manager.createDirectory(at: directory, withIntermediateDirectories: true,
                                     attributes: [.posixPermissions: 0o700])
+        try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
         var folder = directory
         var values = URLResourceValues()
         values.isExcludedFromBackup = true

@@ -531,6 +531,9 @@ scripts/check.sh                                    # WebKit and core checks, sc
 - StageKeysCheck: arrow keys in the main window step through the deck on the stage.
 - AuthCheck (`scripts/auth-check.sh`): the platform sign-in core check and the publish browser,
   including topic folders, against a synthetic API.
+- SessionStore (`scripts/keychain-check.sh`) verifies a round trip, host binding, tamper detection
+  and deletion in a temporary directory. On a Mac without Secure Enclave the log reports the
+  memory-only fallback check instead.
 - RemoteCheck: checking a deck URL before presenting it, against a site served on 127.0.0.1.
 - NotesEditCheck: editing speaker notes in the notes pane and the presenter window, saved into
   the source or kept on this Mac.
@@ -584,9 +587,9 @@ update-test job uploads that folder as the `remarp-check-evidence` artifact.
 
 ## Platform sign-in
 
-Use 파일 ▸ 내 발표자료… to search your published decks and open a verified copy of the current revision. Customer decks use the signed-in editor API. The toolbar also offers 게시.
+Use 파일 ▸ 내 발표자료… to search your published decks and open a verified copy of the current revision. The app keeps each imported revision’s source files under `~/Library/Application Support/studio.reactive.presenter/Downloads` for reload. Customer decks use the signed-in editor API. The toolbar also offers 게시.
 
-The remarp menu has `플랫폼에 로그인…` and `로그아웃`. Signing in opens the platform's hosted sign-in page in a system browser sheet. The signed-in name appears at the right of the status bar. Sign in once after upgrading. Previous Keychain entries are left alone.
+The remarp menu has `플랫폼에 로그인…` and `로그아웃`. The explicit sign-in command always opens the platform's hosted sign-in page in a system browser sheet. Opening the library or publishing first tries to restore a saved session. The signed-in name appears at the right of the status bar. Sign in once after upgrading. Previous Keychain entries are left alone.
 
 The app encrypts the refresh token and its fixed deadline in a file under Application Support, scoped to the platform URL. Secure Enclave binds the key to this Mac. The session directory uses owner-only permissions. Other processes running as the same macOS user may also access the file. The app restores the session for up to 30 days from sign-in, including across updates. If Secure Enclave or local storage is unavailable the session lasts only until quit. Signing out removes the saved session and requests revocation.
 
@@ -625,8 +628,8 @@ example one Sparkle already updated, is left as it is. A copy there on another u
 as a personal-channel build, is refused without changes; to switch, quit it, move it to the Trash
 and run the command again. Before replacing an older copy, the script stops if remarp or its
 updater runs from it. It stages the new app beside the old one and swaps them with two renames.
-On a failure or an interruption it puts the old app back. Settings and working copies in
-`~/Library` and the sign-in in Keychain are not touched. A copy in `/Applications`, such as a
+On a failure or an interruption it puts the old app back. The installer preserves settings, working
+copies and any saved session in `~/Library`. A copy in `/Applications`, such as a
 0.2.0 that the earlier installer put there, is not inspected or changed; after installing, the
 script names it. Keep one copy: quit the other and move it to the Trash. Afterwards the app
 updates itself (see "In-app updates").

@@ -35,7 +35,11 @@ func verifyStore() throws {
     record["ciphertext"] = ciphertext
     try JSONEncoder().encode(record).write(to: file)
     precondition(reopened.load(host: host) == .unavailable)
+    let manager = FileManager.default
+    try manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path)
     try reopened.save(session, host: host)
+    let attributes = try manager.attributesOfItem(atPath: directory.path)
+    precondition((attributes[.posixPermissions] as? NSNumber)?.intValue == 0o700)
     precondition(store.load(host: host) == .found(session))
     precondition(store.delete(host: host))
     precondition(reopened.load(host: host) == .missing)
