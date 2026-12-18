@@ -9,7 +9,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use common::temp_dir;
-use remarp_core::agents::{animate, child_path, handoff, node_version, nvm_bins, path_from, strip_outer_fence, suggest, timeout_for,
+use remarp_core::agents::{animate, child_path, handoff, node_version, nvm_bins, nvm_node_bin, path_from, strip_outer_fence, suggest, timeout_for,
                           AnimateRequest, CLAUDE_LOGIN, NO_EXECUTABLE, is_claude_login_line};
 use remarp_core::python::{run_process, run_process_env};
 use remarp_core::library::NO_ORIGIN;
@@ -145,16 +145,38 @@ fn nvm_folders_are_newest_first_and_need_a_node() {
         ("v9.11.2", true), ("v20.9.0", true), ("v18.2.0", true), ("v20.11.1", true),
         ("v22.1.0", false), ("system", true), ("v20", true),
     ]);
-    let names: Vec<String> = nvm_bins(&home).iter()
-        .map(|bin| bin.parent().unwrap().file_name().unwrap().to_string_lossy().into_owned()).collect();
-    assert_eq!(names, ["v20.11.1", "v20.9.0", "v18.2.0", "v9.11.2"]);
+    let names = |bins: Vec<PathBuf>| -> Vec<String> {
+        bins.iter().map(|bin| bin.parent().unwrap().file_name().unwrap().to_string_lossy().into_owned()).collect()
+    };
+    assert_eq!(names(nvm_bins(&home)), ["v22.1.0", "v20.11.1", "v20.9.0", "v18.2.0", "v9.11.2"]);
+    // v22.1.0 has no node, so the next version stands in.
+    assert_eq!(names(nvm_node_bin(&home).into_iter().collect()), ["v20.11.1"]);
     assert!(nvm_bins(&home.join("no-such-home")).is_empty());
-    // Finder's PATH, then Homebrew, then nvm (newest first), then the system folders it lacks.
+    // Finder's PATH, then Homebrew, then one nvm folder, then the system folders it lacks.
     let cli = Path::new("/Users/u/.npm-global/bin/claude");
     let nvm = |v: &str| home.join(".nvm/versions/node").join(v).join("bin").to_string_lossy().into_owned();
     assert_eq!(child_path(cli, Some(OsStr::new("/usr/bin:/bin")), Some(&home)).to_string_lossy(),
-               format!("/Users/u/.npm-global/bin:/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin:{}:{}:{}:{}:/usr/sbin:/sbin",
-                       nvm("v20.11.1"), nvm("v20.9.0"), nvm("v18.2.0"), nvm("v9.11.2")));
+               format!("/Users/u/.npm-global/bin:/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin:{}:/usr/sbin:/sbin", nvm("v20.11.1")));
+}
+
+/// More entries than any cap would keep, valid and not, in whatever order the folder lists them:
+/// every valid version is kept and sorted, and the only `node` (in the oldest) is still found.
+#[test]
+fn every_nvm_entry_counts_however_many_there_are() {
+    let _serial = serial();
+    let mut versions: Vec<(String, bool)> = (0..260).map(|i| (format!("v{}.{}.{}", i % 13, i / 13, i % 7), false)).collect();
+    versions.extend((0..120).map(|i| (format!("not-a-version-{i}"), true)));
+    versions.push(("v0.0.1".into(), true));
+    let borrowed: Vec<(&str, bool)> = versions.iter().map(|(n, node)| (n.as_str(), *node)).collect();
+    let home = nvm_home("agents-nvm-many", &borrowed);
+    let mut expected: Vec<(u64, u64, u64)> = versions.iter().filter_map(|(n, _)| node_version(n)).collect();
+    expected.sort_by(|a, b| b.cmp(a));
+    expected.dedup();
+    let found: Vec<(u64, u64, u64)> = nvm_bins(&home).iter()
+        .map(|bin| node_version(&bin.parent().unwrap().file_name().unwrap().to_string_lossy()).unwrap()).collect();
+    assert_eq!(found.len(), 261);
+    assert_eq!(found, expected);
+    assert_eq!(nvm_node_bin(&home), Some(home.join(".nvm/versions/node/v0.0.1/bin")));
 }
 
 /// Finder with a split install: `~/.npm-global/bin/claude` is a `#!/usr/bin/env node` script

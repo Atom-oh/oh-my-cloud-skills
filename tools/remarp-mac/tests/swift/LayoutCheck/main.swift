@@ -35,6 +35,9 @@ MainActor.assumeIsolated {
         let dialog = AgentSettingsDialog(provider: "Codex") { $0 == "Codex" ? "/bin/ls" : nil }
         check(dialog.location.stringValue == "/bin/ls" && dialog.status.stringValue.contains("기존"),
               "a missing override visibly falls back to discovery")
+        let buttons = dialog.makeAlert().buttons
+        check(buttons.map(\.title) == ["저장", "취소"] && buttons[0].keyEquivalent == "\r"
+              && buttons[1].keyEquivalent == "\u{1b}", "AI 설정 saves with Return and cancels with Escape")
         dialog.resetPath()
         dialog.model.stringValue = "edited"
         dialog.selectProvider("Kiro")

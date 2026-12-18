@@ -70,6 +70,9 @@ extension Dialogs {
         location.lineBreakMode = .byTruncatingMiddle
         location.textColor = .secondaryLabelColor
         model.placeholderString = "비워 두면 CLI 기본 모델 사용"
+        for field in [location, model] {
+            field.widthAnchor.constraint(equalToConstant: 400).isActive = true
+        }
         selectProvider(provider)
     }
 
@@ -116,7 +119,8 @@ extension Dialogs {
         location.toolTip = location.stringValue
     }
 
-    func run() -> String? {
+    /// The dialog as `run` shows it: 저장 answers Return and 취소 answers Escape.
+    func makeAlert() -> NSAlert {
         let alert = NSAlert()
         alert.messageText = "AI 설정"
         let actions = NSStackView(views: [choose, automatic])
@@ -125,14 +129,16 @@ extension Dialogs {
         column.orientation = .vertical
         column.alignment = .leading
         column.spacing = 8
-        for field in [location, model] {
-            field.widthAnchor.constraint(equalToConstant: 400).isActive = true
-        }
         column.frame.size = column.fittingSize
         alert.accessoryView = column
         alert.addButton(withTitle: "저장")
-        alert.addButton(withTitle: "취소")
-        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        // NSAlert gives Escape only to a button titled "Cancel".
+        alert.addButton(withTitle: "취소").keyEquivalent = "\u{1b}"
+        return alert
+    }
+
+    func run() -> String? {
+        guard makeAlert().runModal() == .alertFirstButtonReturn else { return nil }
         save()
         return provider
     }

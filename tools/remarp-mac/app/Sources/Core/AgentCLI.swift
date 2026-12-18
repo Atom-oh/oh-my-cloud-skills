@@ -7,9 +7,6 @@ struct AgentCLI {
     let searchPath: String
     let systemDirectories: [String]
 
-    /// How many entries of `~/.nvm/versions/node` are looked at.
-    static let maxNodeVersions = 200
-
     init(home: URL = FileManager.default.homeDirectoryForCurrentUser,
          searchPath: String = ProcessInfo.processInfo.environment["PATH"] ?? "",
          systemDirectories: [String] = ["/opt/homebrew/bin", "/usr/local/bin"]) {
@@ -50,12 +47,13 @@ struct AgentCLI {
         return version
     }
 
-    /// The `bin` folders of the node versions nvm installed, newest first. Only the folder is
-    /// read; nvm's own scripts are not run.
+    /// The `bin` folders of every node version nvm installed, newest first. Every entry is read
+    /// before sorting, so neither the folder's order nor its size decides which comes first. Only
+    /// the folder is read; nvm's own scripts are not run.
     func nodeVersionDirectories() -> [String] {
         let root = home.appendingPathComponent(".nvm/versions/node", isDirectory: true)
         let names = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
-        return names.prefix(Self.maxNodeVersions)
+        return names
             .compactMap { name in Self.nodeVersion(name).map { (version: $0, name: name) } }
             .sorted { $1.version.lexicographicallyPrecedes($0.version) }
             .map { root.appendingPathComponent($0.name).appendingPathComponent("bin").path }

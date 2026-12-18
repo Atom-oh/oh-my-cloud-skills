@@ -70,6 +70,27 @@ func checkAgentCLI() throws {
     check(finder.suggestedDirectory(for: "Kiro").path == home.appendingPathComponent(".local/bin").path,
           "with nothing found the picker opens in ~/.local/bin")
 
+    // More nvm entries than any cap would keep, valid and not, in the folder's own order: all
+    // valid versions are kept and sorted, and the only install (in the oldest) is found.
+    let crowded = home.appendingPathComponent("crowded")
+    let crowdedNVM = crowded.appendingPathComponent(".nvm/versions/node")
+    var versions = (0..<260).map { "v\($0 % 13).\($0 / 13).\($0 % 7)" }
+    versions += (0..<120).map { "not-a-version-\($0)" } + ["v0.0.1"]
+    for name in versions {
+        try manager.createDirectory(at: crowdedNVM.appendingPathComponent(name + "/bin"), withIntermediateDirectories: true)
+    }
+    for name in versions where AgentCLI.nodeVersion(name) == nil {
+        _ = try executable("crowded/.nvm/versions/node/\(name)/bin/codex")
+    }
+    let oldest = try executable("crowded/.nvm/versions/node/v0.0.1/bin/codex")
+    let many = AgentCLI(home: crowded, searchPath: "", systemDirectories: [])
+    let expected = versions.compactMap(AgentCLI.nodeVersion).sorted { $1.lexicographicallyPrecedes($0) }
+    let listed = many.nodeVersionDirectories().map {
+        AgentCLI.nodeVersion(URL(fileURLWithPath: $0).deletingLastPathComponent().lastPathComponent) ?? []
+    }
+    check(listed.count == 261 && listed == expected, "every valid nvm version is kept and sorted, however many there are")
+    check(many.find("Codex") == oldest.path, "the only nvm install is found among hundreds of entries")
+
     let codex = try executable(".codex/packages/standalone/current/bin/codex")
     check(finder.find("Codex") == codex.path, "standalone Codex works without a PATH entry")
     _ = try executable(".local/bin/kirocrew")

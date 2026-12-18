@@ -22,8 +22,6 @@ const HOMEBREW_DIRS: [&str; 2] = ["/opt/homebrew/bin", "/usr/local/bin"];
 const SYSTEM_DIRS: [&str; 4] = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
 /// How many links of the chosen executable are followed for folders to add.
 const MAX_LINKS: usize = 8;
-/// How many entries of `~/.nvm/versions/node` are looked at.
-const MAX_NVM_VERSIONS: usize = 200;
 pub const NO_EXECUTABLE: &str = "설정에서 에이전트 CLI 실행 파일을 선택하세요.";
 pub const CLAUDE_LOGIN: &str = "Claude CLI에 로그인되어 있지 않습니다. 터미널에서 claude를 실행해 로그인한 뒤 다시 시도하세요.";
 /// How Claude Code's sign-in diagnostics begin and end (lower case). Only the first non-empty
@@ -43,19 +41,26 @@ pub fn node_version(name: &str) -> Option<(u64, u64, u64)> {
     parts.next().is_none().then_some(version)
 }
 
-/// `bin` folders of the node versions nvm installed under `home`, newest first, that hold an
-/// executable `node`. Only the folder is read; nvm's scripts are not run.
+/// `bin` folders of every node version nvm installed under `home`, newest first. Every entry is
+/// read before sorting, so neither the folder's order nor its size decides which version comes
+/// first. Only the folder is read; nvm's scripts are not run.
 pub fn nvm_bins(home: &Path) -> Vec<PathBuf> {
     let root = home.join(".nvm/versions/node");
     let mut versions: Vec<((u64, u64, u64), PathBuf)> = std::fs::read_dir(&root)
         .map(|entries| {
-            entries.filter_map(|e| e.ok()?.file_name().into_string().ok()).take(MAX_NVM_VERSIONS)
+            entries.filter_map(|e| e.ok()?.file_name().into_string().ok())
                 .filter_map(|name| Some((node_version(&name)?, root.join(name).join("bin"))))
                 .collect()
         })
         .unwrap_or_default();
     versions.sort_by(|a, b| b.0.cmp(&a.0));
-    versions.into_iter().map(|(_, bin)| bin).filter(|bin| is_runnable(&bin.join("node"))).collect()
+    versions.into_iter().map(|(_, bin)| bin).collect()
+}
+
+/// The newest nvm `bin` folder that holds an executable `node`; an older version stands in when
+/// a newer folder has none. One folder, so the child's PATH does not list every version.
+pub fn nvm_node_bin(home: &Path) -> Option<PathBuf> {
+    nvm_bins(home).into_iter().find(|bin| is_runnable(&bin.join("node")))
 }
 
 fn is_runnable(path: &Path) -> bool {
@@ -66,15 +71,15 @@ fn is_runnable(path: &Path) -> bool {
 }
 
 /// The PATH a provider CLI runs with: the folder of the executable as chosen, the folder of each
-/// further link it goes through, the absolute entries of `inherited`, Homebrew, the nvm node
-/// folders under `home` (newest first), then the system folders. An npm-installed CLI starts with
+/// further link it goes through, the absolute entries of `inherited`, Homebrew, the newest nvm
+/// node folder under `home` that holds `node`, then the system folders. An npm-installed CLI starts with
 /// `#!/usr/bin/env node`, and an app opened from Finder inherits only the system folders, where
 /// `node` is not. No shell profile is read.
 pub fn child_path(executable: &Path, inherited: Option<&OsStr>, home: Option<&Path>) -> OsString {
     path_from(executable, inherited, home, &HOMEBREW_DIRS, &SYSTEM_DIRS)
 }
 
-/// `child_path` with its fixed folders given: `before_nvm` come before the nvm folders and
+/// `child_path` with its fixed folders given: `before_nvm` come before the nvm folder and
 /// `after_nvm` after them.
 pub fn path_from(executable: &Path, inherited: Option<&OsStr>, home: Option<&Path>,
                  before_nvm: &[&str], after_nvm: &[&str]) -> OsString {
@@ -90,7 +95,7 @@ pub fn path_from(executable: &Path, inherited: Option<&OsStr>, home: Option<&Pat
     }
     dirs.extend(inherited.map(|path| std::env::split_paths(path).collect::<Vec<_>>()).unwrap_or_default());
     dirs.extend(before_nvm.iter().map(PathBuf::from));
-    dirs.extend(home.filter(|home| home.is_absolute()).map(nvm_bins).unwrap_or_default());
+    dirs.extend(home.filter(|home| home.is_absolute()).and_then(nvm_node_bin));
     dirs.extend(after_nvm.iter().map(PathBuf::from));
     let mut kept: Vec<PathBuf> = Vec::new();
     for dir in dirs {
