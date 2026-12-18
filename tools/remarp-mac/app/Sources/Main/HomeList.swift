@@ -101,7 +101,7 @@ final class HomeRowCell: NSTableCellView {
 @MainActor final class HomeList: NSView, NSTableViewDataSource, NSTableViewDelegate {
     let table = HomeTable()
     let scroll = NSScrollView()
-    let message = NSTextField(wrappingLabelWithString: "")
+    let message = HomeWrappingLabel(wrappingLabelWithString: "")
     let messageButton = NSButton(title: "", target: nil, action: nil)
     let spinner = NSProgressIndicator()
     private let messageBox = NSStackView()

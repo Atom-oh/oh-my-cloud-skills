@@ -66,9 +66,18 @@ MainActor.assumeIsolated {
         check(clipped.isEmpty, "\(name): every action and list is inside the home (\(Int(home.bounds.width)) pt)")
         // Laid out as drawn: the subtitle is whole when there is room, and the import card is as
         // tall as its rows in either layout.
+        // The card's natural height from its shown rows: wrapped text at its drawn width, and
+        // controls at their fitting height, with the stack's spacing and insets.
         let card = home.actionsCard
-        check(card.frame.height <= card.fittingSize.height + 1,
-              "\(name): the import card is not stretched (\(Int(card.frame.height)) of \(Int(card.fittingSize.height)))")
+        let rows = card.content.arrangedSubviews.filter { !$0.isHidden }
+        let natural = rows.reduce(CGFloat(0)) { sum, view in
+            let height = (view as? NSTextField)?.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: view.frame.width,
+                                                                                   height: .greatestFiniteMagnitude)).height
+                ?? view.fittingSize.height
+            return sum + height
+        } + card.content.spacing * CGFloat(max(0, rows.count - 1)) + card.content.edgeInsets.top + card.content.edgeInsets.bottom
+        check(card.frame.height <= natural + 2,
+              "\(name): the import card is as tall as its rows (\(Int(card.frame.height)) of \(Int(natural)); rows \(rows.map { Int($0.frame.height) }))")
         for list in [home.recentList, home.serverList] where list.shownMessage != nil {
             // The message wraps at the list's width (up to 360), is tall enough for its lines, and
             // it and its button are wholly in view; the button takes a click at its centre.

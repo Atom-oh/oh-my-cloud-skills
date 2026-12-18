@@ -94,16 +94,9 @@ import AppKit
     override var wantsUpdateLayer: Bool { true }
     override func updateLayer() { layer?.backgroundColor = HomeTheme.body.cgColor }
 
-    /// Wrapping labels wrap at the width layout gave them.
+    /// After each layout pass, see whether the side-by-side layout overflowed (`checkOverflow`).
     override func layout() {
         super.layout()
-        var changed = false
-        for label in [dropNote, serverStatus]
-        where label.frame.width > 0 && label.preferredMaxLayoutWidth != label.frame.width {
-            label.preferredMaxLayoutWidth = label.frame.width
-            changed = true
-        }
-        if changed { super.layout() }
         if !isNarrow && !overflowCheckQueued {
             overflowCheckQueued = true
             DispatchQueue.main.async { [weak self] in

@@ -41,11 +41,22 @@ enum HomeTheme {
     static let captionFont = NSFont.systemFont(ofSize: 11.5)
 
     @MainActor static func label(_ text: String, font: NSFont = bodyFont, color: NSColor = textPrimary, wraps: Bool = false) -> NSTextField {
-        let field = wraps ? NSTextField(wrappingLabelWithString: text) : NSTextField(labelWithString: text)
+        let field = wraps ? HomeWrappingLabel(wrappingLabelWithString: text) : NSTextField(labelWithString: text)
         field.font = font
         field.textColor = color
         if !wraps { field.lineBreakMode = .byTruncatingTail }
         return field
+    }
+}
+
+/// A wrapping label that wraps at the width layout gives it. Its height follows from that width
+/// in every layout pass, never from an earlier, narrower one.
+final class HomeWrappingLabel: NSTextField {
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        if newSize.width > 0, abs(preferredMaxLayoutWidth - newSize.width) > 0.5 {
+            preferredMaxLayoutWidth = newSize.width
+        }
     }
 }
 
