@@ -137,16 +137,16 @@ MainActor.assumeIsolated {
     check(home.isNarrow && home.bounds.width < HomeView.narrowWidth && actionsAndLists.allSatisfy { within($0, home) },
           "a narrow home stacks and keeps every action and list inside the window (\(home.bounds.width))")
     // The smallest content pane (420 points) on its own, signed in.
-    let small = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 560), styleMask: [.titled, .resizable],
+    let pane = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 560), styleMask: [.titled, .resizable],
                          backing: .buffered, defer: false)
     let alone = HomeView(frame: NSRect(x: 0, y: 0, width: 420, height: 560))
-    small.contentView = alone
+    pane.contentView = alone
     alone.setAccount(.signedIn(owner))
-    settle(small)
-    check(near(small.contentLayoutRect.width, 420) && alone.isNarrow
+    settle(pane)
+    check(near(pane.contentLayoutRect.width, 420) && alone.isNarrow
           && ([alone.importButton, alone.folderButton, alone.urlButton, alone.signOutButton, alone.searchField,
                alone.audienceFilter, alone.openServerButton, alone.recentList, alone.serverList] as [NSView]).allSatisfy { within($0, alone) },
-          "a 420-point home stacks and keeps every control inside (\(small.contentLayoutRect.width))")
+          "a 420-point home stacks and keeps every control inside (\(pane.contentLayoutRect.width))")
     // With a deck open and the inspector shown, the hidden home does not widen the window either.
     let tiny = try! Deck(["id": String(repeating: "f", count: 32), "title": "t", "generation": String(repeating: "f", count: 32),
                           "entry": "/tmp/x/index.html", "editable": true, "version": 0,
