@@ -452,7 +452,12 @@ import AppKit
                     status = text + " 아래는 이전에 받은 목록입니다."
                     statusIsError = true
                 }
-            case .idle, .loading:
+            case .idle:
+                // Signed in, nothing requested yet: the window asks when the home shows; never a
+                // spinner for a request that is not running.
+                serverList.showMessage("내 발표자료 목록을 아직 불러오지 않았습니다.",
+                                       button: ("불러오기", { [weak self] in self?.onRefreshServer?() }))
+            case .loading:
                 if server.decks.isEmpty { serverList.showMessage("목록을 불러오는 중…", spinning: true) }
             case .loaded, .signedOut, .signingIn:
                 break

@@ -7,6 +7,13 @@ The window has a sidebar of slide thumbnails, the slide on a stage at its own as
 speaker notes under it, and an editing inspector on the right that stays collapsed until you
 need it. It uses system fonts and colours and follows light and dark appearance.
 
+## 0.3.6 (8) release notes
+
+With no deck open, the window shows a home. Import a file, HTML page or folder, open a URL, or
+reopen a recent working copy or address. Signed in, the home also lists your own published decks
+to open, and publishes a working copy through the usual confirmation. 파일 ▸ 홈으로 (⇧⌘H) returns to
+it after saving your edits. See [Home](#home).
+
 ## 0.3.5 (7) release notes
 
 Sign in once after upgrading. This version uses a Secure Enclave key on this Mac to restore a

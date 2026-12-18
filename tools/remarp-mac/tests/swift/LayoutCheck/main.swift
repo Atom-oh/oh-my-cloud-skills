@@ -189,8 +189,23 @@ MainActor.assumeIsolated {
           && [controller.inspector.settingsButton, controller.inspector.animateButton, controller.inspector.suggestButton]
             .allSatisfy { $0.frame.width >= $0.intrinsicContentSize.width - 0.5 },
           "the open inspector's AI row keeps its buttons whole at 900 points (provider \(Int(controller.inspector.provider.frame.width)))")
+    // Signed in while a deck shows: the list waits, without a spinner, and loads when the home shows.
+    var later = 0
+    controller.serverList.fetch = {
+        later += 1
+        return [PublishDirectory.Deck(slug: "intro", customer: nil, title: "소개", headRev: 2, owned: true, editable: true, takenDown: nil)]
+    }
+    let third = IdClaims(sub: "home-u3", name: "Third", email: "t@example.com", groups: [], exp: Date().addingTimeInterval(3600))
+    controller.setAccount(.signedIn(third))
+    check(later == 0 && controller.serverList.phase == .idle && home.serverList.messageButton.title == "불러오기"
+          && home.serverList.shownMessage?.contains("아직 불러오지 않았습니다") == true,
+          "signed in behind a deck, the list waits with no spinner")
     controller.inspectorItem.isCollapsed = true
     controller.show(nil)
+    for _ in 0..<20 where home.serverList.rows.isEmpty { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+    check(later == 1 && home.serverList.rows.map(\.id) == ["intro"], "showing the home loads the waiting list")
+    controller.setAccount(.signedOut)
+    controller.serverList.fetch = nil
     controller.window?.setFrame(NSRect(x: 0, y: 0, width: 1600, height: 1000), display: true)
     settle(controller.window)
     check(!home.isNarrow && actionsAndLists.allSatisfy { within($0, home) }, "a wide window lays the lists side by side again")

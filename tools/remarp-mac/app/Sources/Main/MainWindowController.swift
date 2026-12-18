@@ -250,6 +250,8 @@ import UniformTypeIdentifiers
         if deck?.id != self.deck?.id { notesPane.box.cancel(); pendingNotes = [:] }
         self.deck = deck
         home.isHidden = deck != nil
+        // An account signed in while a deck was shown: its list loads once the home shows.
+        if deck == nil, serverList.phase == .idle { serverList.load() }
         deckArea.isHidden = deck == nil
         if let deck = deck { sidebar.load(deck) }
         if deck != nil {
