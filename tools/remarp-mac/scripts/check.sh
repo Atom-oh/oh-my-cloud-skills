@@ -8,9 +8,17 @@ cd "$(dirname "$0")/.."
 arch="$(uname -m)"
 work="$(mktemp -d)"
 failed=0
+guards=false
+[[ "${1:-}" == --update-guards ]] && guards=true
+# Checks the update guards must run: a skip there is a failure, never a pass.
+required=(RemoteCheck)
 result() { # name status [reason]
-    printf '%-16s %s\n' "$1" "$2${3:+ $3}"
-    [[ "$2" == FAIL ]] && failed=1
+    local status="$2" reason="${3:-}"
+    if [[ "$status" == SKIP && "$guards" == true && " ${required[*]} " == *" $1 "* ]]; then
+        status=FAIL reason="skipped, but the update guards require it${reason:+: $reason}"
+    fi
+    printf '%-16s %s\n' "$1" "$status${reason:+ $reason}"
+    [[ "$status" == FAIL ]] && failed=1
     return 0
 }
 
@@ -109,6 +117,37 @@ phone_remote_check() {
     result PhoneRemoteCheck PASS
 }
 
+# A deck site on 127.0.0.1 for the URL checks: the steps fixture compiled into $work/site and
+# served by RemoteCheck/serve.py ($server, its base URL in $work/site.url). False, with the
+# server stopped, when the deck does not compile or the server gives no URL.
+start_site() {
+    site="$work/site"
+    mkdir -p "$site"
+    local compiler="../../plugins/aws-content-plugin/skills/reactive-presentation/scripts/remarp_to_slides.py"
+    python3 -B "$compiler" build tests/fixtures/steps.remarp.md -o "$site/deck" >"$work/site.log" 2>&1 || return 1
+    cp -R "$site/deck" "$site/broken" && rm "$site/broken/common/deck-pen.css"
+    cp -R "$site/deck/." "$site/"   # the same deck at the host root
+    printf '<!doctype html><html><head><title>x</title></head><body>hi</body></html>' > "$site/plain.html"
+    printf '%%PDF-1.4\n' > "$site/file.pdf"
+    cp -R tests/fixtures/foreign "$site/foreign"
+    cp -R ../../tests/fixtures/remarp-v1/basic "$site/v1"
+    mkdir -p "$site/v1/_fw"
+    cp -R ../../plugins/aws-content-plugin/skills/reactive-presentation/framework/4.0 "$site/v1/_fw/"
+    python3 -B tests/swift/RemoteCheck/serve.py "$site" </dev/null >"$work/site.url" 2>>"$work/site.log" &
+    server=$!
+    for _ in 1 2 3 4 5 6 7 8 9 10; do [[ -s "$work/site.url" ]] && break; sleep 0.2; done
+    if [[ ! -s "$work/site.url" ]]; then
+        echo "the fixture server gave no URL" >>"$work/site.log"
+        stop_site
+        return 1
+    fi
+}
+stop_site() {
+    [[ -n "${server:-}" ]] && { kill "$server" 2>/dev/null; wait "$server" 2>/dev/null; }
+    server=
+    return 0
+}
+
 export REMARP_PRESENTER_JS="$PWD/app/presenter.js"
 export REMARP_COMPAT_JS="$PWD/app/compat.js"
 app_sources=()
@@ -144,7 +183,16 @@ REMARP_LIBRARY="$work/home-library" swift_check HomeCheck home-check "${app_sour
 swift_check RemoteProtocolCheck remote-protocol-check app/Sources/Remote/*.swift tests/swift/RemoteProtocolCheck/main.swift -- loopback
 phone_remote_check
 
-if [[ "${1:-}" == --update-guards ]]; then
+if [[ "$guards" == true ]]; then
+    # RemoteCheck (URL decks: opening, reloading, recents and the launch restore racing the home)
+    # on the loopback deck site. A site that cannot be prepared fails the guards.
+    if start_site; then
+        swift_check RemoteCheck remote-check "${app_sources[@]}" tests/swift/RemoteCheck/main.swift -- "$(head -1 "$work/site.url")"
+        stop_site
+    else
+        result RemoteCheck FAIL "could not prepare the fixture site (see $work/site.log)"
+        cat "$work/site.log" 2>/dev/null
+    fi
     echo "logs: $work"
     exit "$failed"
 fi
@@ -160,31 +208,16 @@ swift_check StageKeysCheck stage-keys-check "${app_sources[@]}" tests/swift/Stag
 swift_check RelayCheck relay-check app/Sources/Remote/*.swift tests/swift/RelayCheck/main.swift -- "$PWD/build/screenshots"
 if scripts/auth-check.sh >"$work/auth-check.log" 2>&1; then result AuthCheck PASS
 else result AuthCheck FAIL "$(tail -5 "$work/auth-check.log" | tr '\n' ' ')"; fi
-# A deck site on 127.0.0.1 for the URL checks.
-site="$work/site"
-mkdir -p "$site"
-compiler="../../plugins/aws-content-plugin/skills/reactive-presentation/scripts/remarp_to_slides.py"
-if python3 -B "$compiler" build tests/fixtures/steps.remarp.md -o "$site/deck" >"$work/site.log" 2>&1; then
-    cp -R "$site/deck" "$site/broken" && rm "$site/broken/common/deck-pen.css"
-    cp -R "$site/deck/." "$site/"   # the same deck at the host root
-    printf '<!doctype html><html><head><title>x</title></head><body>hi</body></html>' > "$site/plain.html"
-    printf '%%PDF-1.4\n' > "$site/file.pdf"
-    cp -R tests/fixtures/foreign "$site/foreign"
-    cp -R ../../tests/fixtures/remarp-v1/basic "$site/v1"
-    mkdir -p "$site/v1/_fw"
-    cp -R ../../plugins/aws-content-plugin/skills/reactive-presentation/framework/4.0 "$site/v1/_fw/"
-    python3 -B tests/swift/RemoteCheck/serve.py "$site" </dev/null >"$work/site.url" 2>>"$work/site.log" &
-    server=$!
-    for _ in 1 2 3 4 5 6 7 8 9 10; do [[ -s "$work/site.url" ]] && break; sleep 0.2; done
+if start_site; then
     swift_check RemoteCheck remote-check "${app_sources[@]}" tests/swift/RemoteCheck/main.swift -- "$(head -1 "$work/site.url")"
     swift_check NotesEditCheck notes-edit-check "${app_sources[@]}" tests/swift/NotesEditCheck/main.swift -- \
         "$PWD/tests/fixtures/steps.remarp.md" "$site/deck/default.html"
     swift_check ForeignDeckCheck foreign-deck-check "${app_sources[@]}" tests/swift/ForeignDeckCheck/main.swift -- "$(head -1 "$work/site.url")" "$PWD/tests/fixtures/foreign"
-    kill "$server" 2>/dev/null; wait "$server" 2>/dev/null
+    stop_site
 else
-    result RemoteCheck SKIP "could not compile the fixture site (see $work/site.log)"
-    result NotesEditCheck SKIP "could not compile the fixture site"
-    result ForeignDeckCheck SKIP "could not compile the fixture site"
+    result RemoteCheck SKIP "could not prepare the fixture site (see $work/site.log)"
+    result NotesEditCheck SKIP "could not prepare the fixture site"
+    result ForeignDeckCheck SKIP "could not prepare the fixture site"
 fi
 # Optional: a real deck with scenes and workshop assets (REMARP_EXTRA_DECK=<.md or .html>).
 if [[ -n "${REMARP_EXTRA_DECK:-}" ]]; then
