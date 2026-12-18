@@ -81,7 +81,7 @@ import AppKit
 
     @discardableResult
     func open(_ url: URL, canDisplay: () -> Bool = { true }) async -> Bool {
-        guard isIdle else { return false }
+        guard isIdle, canDisplay() else { return false }
         var opened = false
         var notice: String?
         var openedEditable = false
@@ -93,7 +93,11 @@ import AppKit
                 } else {
                     deck = try await main.store.importDeck(at: url)
                 }
-                guard canDisplay() else { return }
+                guard canDisplay() else {
+                    // The core has committed a working copy while the window changed.
+                    await refreshRecent()
+                    return
+                }
                 await display(deck)
                 opened = true
                 notice = deck.notice
