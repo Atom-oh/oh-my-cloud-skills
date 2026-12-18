@@ -168,22 +168,27 @@ MainActor.assumeIsolated {
     let tiny = try! Deck(["id": String(repeating: "f", count: 32), "title": "t", "generation": String(repeating: "f", count: 32),
                           "entry": "/tmp/x/index.html", "editable": true, "version": 0,
                           "slides": [["title": "장", "body": "", "notes": ""]]])
+    // At the window's minimum width (900) the narrowest sidebar (140), the stage (420), the open
+    // inspector's controls and two dividers fit: opening the inspector widens nothing.
+    controller.window?.setFrame(NSRect(x: 0, y: 0, width: 900, height: 760), display: true)
+    settle(controller.window)
     controller.show(tiny)
     let panes = { () -> String in
         let widths = controller.split.splitViewItems.map { $0.isCollapsed ? 0 : Int($0.viewController.view.frame.width) }
-        return "window \(Int(controller.window?.contentLayoutRect.width ?? 0)), panes \(widths), home fits \(Int(home.fittingSize.width))"
+        return "window \(Int(controller.window?.contentLayoutRect.width ?? 0)), panes \(widths), inspector fits \(Int(controller.inspector.view.fittingSize.width)), home fits \(Int(home.fittingSize.width))"
     }
-    print("     before the inspector: \(panes())")
     controller.inspectorItem.isCollapsed = false
     settle(controller.window)
     print("     inspector open: \(panes())")
+    check(controller.window?.minSize.width == 900, "the window's minimum width is 900")
     check(near(controller.window?.contentLayoutRect.width ?? 0, 900), "a deck with the inspector open keeps a 900-point window (\(panes()))")
-    if let window = controller.window, !near(window.contentLayoutRect.width, 900) {
-        // Tells growth on uncollapse apart from minimums that do not fit: back to 900 with it open.
-        window.setFrame(NSRect(x: 0, y: 0, width: 900, height: window.frame.height), display: true)
-        settle(window)
-        print("     set back to 900 with the inspector open: \(panes())")
-    }
+    let stage = controller.contentItem.viewController.view.frame.width
+    check(stage >= controller.contentItem.minimumThickness - 0.5 && home.fittingSize.width <= stage,
+          "the hidden home needs less than the stage's width (\(panes()))")
+    check(controller.inspector.narrowRows.isEmpty && controller.inspector.provider.frame.width >= 48
+          && [controller.inspector.settingsButton, controller.inspector.animateButton, controller.inspector.suggestButton]
+            .allSatisfy { $0.frame.width >= $0.intrinsicContentSize.width - 0.5 },
+          "the open inspector's AI row keeps its buttons whole at 900 points (provider \(Int(controller.inspector.provider.frame.width)))")
     controller.inspectorItem.isCollapsed = true
     controller.show(nil)
     controller.window?.setFrame(NSRect(x: 0, y: 0, width: 1600, height: 1000), display: true)
