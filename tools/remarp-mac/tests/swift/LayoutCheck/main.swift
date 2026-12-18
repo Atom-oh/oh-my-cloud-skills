@@ -112,10 +112,27 @@ MainActor.assumeIsolated {
     home.openServerButton.performClick(nil)
     check(downloaded == ["plan"], "가져와서 열기 hands the chosen deck to the download flow")
     controller.onOpenServerDeck = nil
-    home.audienceFilter.selectedSegment = HomeAudience.all.rawValue
+    // The search and audience belong to the account: a token refresh keeps them, another account
+    // and signing out drop them.
+    home.searchField.stringValue = "plan"
+    home.reloadServer()
+    controller.setAccount(.signedIn(owner))
+    check(home.searchField.stringValue == "plan" && home.audienceFilter.selectedSegment == HomeAudience.customer.rawValue
+          && home.serverList.rows.map(\.id) == ["acme/plan"], "a token refresh keeps the search and the audience filter")
+    let second = IdClaims(sub: "home-u2", name: "Second", email: "s@example.com", groups: [], exp: Date().addingTimeInterval(3600))
+    controller.setAccount(.signedIn(second))
+    check(home.searchField.stringValue.isEmpty && home.audienceFilter.selectedSegment == HomeAudience.all.rawValue,
+          "another account starts with no search and every audience")
+    for _ in 0..<20 where home.serverList.rows.count < 2 { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+    check(home.serverList.rows.count == 2, "the other account's list is not filtered by the previous search")
+    home.searchField.stringValue = "intro"
+    home.audienceFilter.selectedSegment = HomeAudience.everyone.rawValue
+    home.reloadServer()
     controller.setAccount(.signedOut)
     check(home.serverList.rows.isEmpty && controller.serverList.decks.isEmpty && !home.openServerButton.isEnabled,
           "signing out clears the server list at once")
+    check(home.searchField.stringValue.isEmpty && home.audienceFilter.selectedSegment == HomeAudience.all.rawValue,
+          "signing out drops the search and the audience filter")
     controller.serverList.fetch = nil
 
     // Narrow: the actions and the two lists stack inside the window, which keeps its size.
@@ -152,9 +169,21 @@ MainActor.assumeIsolated {
                           "entry": "/tmp/x/index.html", "editable": true, "version": 0,
                           "slides": [["title": "장", "body": "", "notes": ""]]])
     controller.show(tiny)
+    let panes = { () -> String in
+        let widths = controller.split.splitViewItems.map { $0.isCollapsed ? 0 : Int($0.viewController.view.frame.width) }
+        return "window \(Int(controller.window?.contentLayoutRect.width ?? 0)), panes \(widths), home fits \(Int(home.fittingSize.width))"
+    }
+    print("     before the inspector: \(panes())")
     controller.inspectorItem.isCollapsed = false
     settle(controller.window)
-    check(near(controller.window?.contentLayoutRect.width ?? 0, 900), "a deck with the inspector open keeps a 900-point window")
+    print("     inspector open: \(panes())")
+    check(near(controller.window?.contentLayoutRect.width ?? 0, 900), "a deck with the inspector open keeps a 900-point window (\(panes()))")
+    if let window = controller.window, !near(window.contentLayoutRect.width, 900) {
+        // Tells growth on uncollapse apart from minimums that do not fit: back to 900 with it open.
+        window.setFrame(NSRect(x: 0, y: 0, width: 900, height: window.frame.height), display: true)
+        settle(window)
+        print("     set back to 900 with the inspector open: \(panes())")
+    }
     controller.inspectorItem.isCollapsed = true
     controller.show(nil)
     controller.window?.setFrame(NSRect(x: 0, y: 0, width: 1600, height: 1000), display: true)

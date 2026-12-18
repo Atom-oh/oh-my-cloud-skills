@@ -61,6 +61,8 @@ import AppKit
 
     private(set) var recents = HomeRecents([])
     private(set) var account: AccountSession.State = .signedOut
+    /// The account whose search and audience filter the server card shows.
+    private var filterOwner: String?
     private weak var server: HomeServerList?
     /// The server decks shown, in row order.
     private var shownDecks: [PublishDirectory.Deck] = []
@@ -365,6 +367,15 @@ import AppKit
     /// The account in the header and the server list's state.
     func setAccount(_ state: AccountSession.State) {
         account = state
+        // Another account, signing in or signing out drops the previous search and audience; a token
+        // refresh of the same account keeps them.
+        var owner: String?
+        if case .signedIn(let claims) = state { owner = claims.sub }
+        if owner == nil || owner != filterOwner {
+            searchField.stringValue = ""
+            audienceFilter.selectedSegment = HomeAudience.all.rawValue
+        }
+        filterOwner = owner
         switch state {
         case .signedOut:
             accountLabel.stringValue = "로그인하지 않음"
