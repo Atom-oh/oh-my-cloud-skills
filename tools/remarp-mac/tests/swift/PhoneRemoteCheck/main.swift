@@ -152,8 +152,12 @@ func holdsDisplayAwake() -> Bool {
     check((first?["notes"] as? String)?.contains("도입 말입니다.↓") == true, "the slide's notes come from the deck source")
     check(first?["nextIndex"] as? Int == 1 && first?["nextTitle"] as? String == "마지막 장", "the next slide's title")
     check(first?["deck"] as? String == "단계 확인", "the deck title")
-    let thumb = await phone.state(timeout: 5) { $0["nextThumb"] as? Int == 1 }
-    check(thumb != nil, "a thumbnail of the next slide is announced")
+    // A fast preview can already be present in the initial state. The server only sends changes.
+    var thumb = first
+    if thumb?["nextThumb"] as? Int != 1 {
+        thumb = await phone.state(timeout: 5) { $0["nextThumb"] as? Int == 1 }
+    }
+    check(thumb?["nextThumb"] as? Int == 1, "a thumbnail of the next slide is announced")
     if let key = phone.key, let url = URL(string: "http://127.0.0.1:\(page.port!)/next/\(key).jpg?i=1"),
        let (data, response) = try? await URLSession.shared.data(from: url) {
         check((response as? HTTPURLResponse)?.statusCode == 200 && NSImage(data: data) != nil, "the thumbnail downloads with the device key")

@@ -228,6 +228,17 @@ struct Publication: Codable {
             let size: Int
             let sha256: String
             let url: URL
+
+            // Hash and write the object on the generic executor, outside the UI actor.
+            func verifyAndWrite(_ data: Data, to root: URL) async throws {
+                guard data.count == size, sha256Hex(data) == sha256 else {
+                    throw CoreError.failed("파일을 확인할 수 없습니다. 내 발표자료에서 다시 열어 주세요.")
+                }
+                try Task.checkCancellation()
+                let file = root.appendingPathComponent(path)
+                try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try data.write(to: file, options: .withoutOverwriting)
+            }
         }
         let rev: Int
         let files: [File]
@@ -352,12 +363,8 @@ struct Publication: Codable {
             try checkSession()
             let (data, response) = try await transport.send(URLRequest(url: row.url))
             try checkSession()
-            guard response.statusCode == 200, data.count == row.size, sha256Hex(data) == row.sha256 else {
-                throw CoreError.failed("파일을 확인할 수 없습니다. 내 발표자료에서 다시 열어 주세요.")
-            }
-            let file = root.appendingPathComponent(row.path)
-            try manager.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: file, options: .withoutOverwriting)
+            guard response.statusCode == 200 else { throw AccountError.server(response.statusCode) }
+            try await row.verifyAndWrite(data, to: root)
         }
         try checkSession()
         while true {
