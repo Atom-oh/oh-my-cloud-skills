@@ -7,6 +7,14 @@ The window has a sidebar of slide thumbnails, the slide on a stage at its own as
 speaker notes under it, and an editing inspector on the right that stays collapsed until you
 need it. It uses system fonts and colours and follows light and dark appearance.
 
+## 0.3.7 (9) release notes
+
+Rename from the home or 파일 ▸ 이름 변경…: a working copy's name changes on this Mac only, and
+its original file keeps its name and place; a published deck's title changes on the platform,
+with its address, audience, folder and versions kept. 파일 ▸ 내 발표자료 now brings the home's
+own server list forward to open a deck from, instead of a separate chooser. See
+[Renaming](#renaming).
+
 ## 0.3.6 (8) release notes
 
 With no deck open, the window shows a home. Import a file, HTML page or folder, open a URL, or
