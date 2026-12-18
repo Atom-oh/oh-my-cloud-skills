@@ -45,10 +45,13 @@ private struct MyDeckList: View {
 }
 
 extension ImportController {
+    /// A library list or download stops when the window opens another deck or starts presenting.
+    static let libraryChanged = "열린 자료나 발표 상태가 바뀌어 내 발표자료 요청을 멈췄습니다. 내 발표자료에서 다시 선택하세요."
+
     /// The publisher for listing and downloading the signed-in user's decks. Its requests stop
     /// when the window starts presenting, opens another deck or another open starts.
     private func libraryPublisher(_ account: AccountSession, _ transport: HTTPTransport, original: Deck?) throws -> Publisher {
-        try Publisher(account, transport: transport) { [weak self] in
+        try Publisher(account, transport: transport, stale: Self.libraryChanged) { [weak self] in
             guard let self else { return false }
             return self.isIdle && self.main.deck == original && self.main.session == nil && !self.main.startingPresentation
         }

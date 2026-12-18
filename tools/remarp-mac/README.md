@@ -385,7 +385,9 @@ the audience screen behind it; P or 화면 맞바꾸기 switches to the audience
 재생 ▸ 휴대폰 리모컨… (or 휴대폰 리모컨… in the presenter window) turns on a remote for the
 current presentation. It starts off. A panel shows a QR code and the address. A phone on the
 same Wi‑Fi opens it in its browser; no app is installed. The phone shows large 이전 and 다음 buttons.
-Swipe down for the next step and up to reverse. Left and right swipes also work. The presenter card shows the slide number and
+Swipe down for the next step and up to reverse. Left and right swipes also work. On notes or a
+card long enough to scroll, a vertical swipe only scrolls them, even at the top or bottom; use the
+buttons or a left or right swipe there. The presenter card shows the slide number and
 total, the title and the step cue. It also shows the speaker notes with ↓ marks, highlighting
 the text for the current step. The next slide's title and thumbnail and the elapsed time follow.
 The thumbnail comes from the presenter window's next-slide preview, so with 발표 방식 ▸ 전체

@@ -75,6 +75,15 @@ func checkHomeServerList() async throws {
 
     try await session.signIn()
     check(list.account == "u-1" && list.phase == .idle, "signing in gives the list to that account")
+    // A library request that the window overtook says so, not that a publish stopped.
+    let overtaken = try Publisher(session, transport: network, stale: ImportController.libraryChanged, current: { false })
+    do {
+        _ = try await overtaken.ownedDecks()
+        check(false, "an overtaken library request stops")
+    } catch {
+        check(error.localizedDescription == ImportController.libraryChanged && !error.localizedDescription.contains("게시를 멈췄습니다"),
+              "an overtaken library request names the library, not publishing (\(error.localizedDescription))")
+    }
     await list.load()?.value
     check(list.phase == .loaded && list.decks.map(\.slug) == ["plan", "intro"],
           "the list holds the user's own available decks, public and customer-only (\(list.decks.map(\.slug)))")
