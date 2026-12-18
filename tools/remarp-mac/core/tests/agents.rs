@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use common::temp_dir;
 use remarp_core::agents::{animate, child_path, handoff, node_version, nvm_bins, path_from, strip_outer_fence, suggest, timeout_for,
-                          AnimateRequest, CLAUDE_LOGIN, NO_EXECUTABLE};
+                          AnimateRequest, CLAUDE_LOGIN, NO_EXECUTABLE, is_claude_login_line};
 use remarp_core::python::{run_process, run_process_env};
 use remarp_core::library::NO_ORIGIN;
 
@@ -180,6 +180,26 @@ fn an_npm_global_cli_runs_with_node_only_under_nvm() {
 const SIGNED_OUT: &str = "#!/bin/sh\n/bin/cat >/dev/null\necho 'Invalid API key · Please run /login'\necho 'token sk-ant-secret-0000' >&2\nexit 1\n";
 
 #[test]
+fn claude_sign_in_diagnostics_are_told_apart_from_quotes() {
+    for line in [
+        "Invalid API key · Please run /login", "Not logged in · Please run /login", "Login expired · Please run /login",
+        "OAuth token revoked · Please run /login", "Not logged in. Run claude auth login to authenticate.",
+        "Your session has expired. Please run /login to sign in again.",
+        "API Error: 401 {\"type\":\"error\",\"error\":{\"type\":\"authentication_error\"}} · Please run /login",
+        "  OAuth token has expired. Please obtain a new token or refresh your existing token.  ",
+    ] {
+        assert!(is_claude_login_line(line), "{line}");
+    }
+    for line in [
+        "Error: request failed: the slide says \"not logged in\"",
+        "API Error: 500 the prompt quoted 'Please run /login' in the middle",
+        "Error: rate limited", "", "/login",
+    ] {
+        assert!(!is_claude_login_line(line), "{line}");
+    }
+}
+
+#[test]
 fn a_signed_out_claude_says_to_log_in_without_its_output() {
     let _serial = serial();
     let dir = temp_dir("agents-login");
@@ -190,13 +210,23 @@ fn a_signed_out_claude_says_to_log_in_without_its_output() {
     for raw in ["sk-ant", "Invalid API key", "/login"] {
         assert!(!err.contains(raw), "{err}");
     }
-    // Other providers, and a Claude failure that is not about signing in, keep the plain message.
+    // A diagnostic that only reaches stderr counts as well.
+    let stderr = dir.join("stderr");
+    executable(&stderr, "#!/bin/sh\n/bin/cat >/dev/null\necho 'Not logged in · Please run /login' >&2\nexit 1\n");
+    assert_eq!(suggest("Claude", &stderr.to_string_lossy(), "", "x", "y", "body").unwrap_err(), CLAUDE_LOGIN);
+    // Other providers, a plain failure, and a phrase quoted after a general error keep the plain message.
     let err = suggest("Codex", &cli.to_string_lossy(), "", "x", "y", "body").unwrap_err();
     assert!(err.starts_with("Codex CLI 실패") && !err.contains("sk-ant"), "{err}");
-    let plain = dir.join("plain");
-    executable(&plain, "#!/bin/sh\n/bin/cat >/dev/null\necho 'rate limited sk-ant-secret-0000' >&2\nexit 2\n");
-    let err = suggest("Claude", &plain.to_string_lossy(), "", "x", "y", "body").unwrap_err();
-    assert!(err.starts_with("Claude CLI 실패") && !err.contains("sk-ant"), "{err}");
+    for (name, script) in [
+        ("plain", "echo 'rate limited sk-ant-secret-0000' >&2\nexit 2"),
+        ("quoted", "echo 'Error: the slide says \"not logged in\"'\nexit 1"),
+        ("later", "echo 'Error: request failed'\necho 'Not logged in · Please run /login'\necho 'Error: failed' >&2\necho 'not logged in' >&2\nexit 1"),
+    ] {
+        let failing = dir.join(name);
+        executable(&failing, &format!("#!/bin/sh\n/bin/cat >/dev/null\n{script}\n"));
+        let err = suggest("Claude", &failing.to_string_lossy(), "", "x", "y", "body").unwrap_err();
+        assert!(err.starts_with("Claude CLI 실패") && !err.contains("sk-ant") && !err.contains("logged"), "{name}: {err}");
+    }
 }
 
 /// Python helpers and every other child keep the app's PATH as it is.

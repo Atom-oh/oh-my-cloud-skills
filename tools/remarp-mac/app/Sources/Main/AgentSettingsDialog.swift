@@ -2,8 +2,13 @@ import AppKit
 
 extension Dialogs {
     static func chooseExecutable(for provider: String, missing: Bool = false) -> String? {
+        let title = "\(provider) 실행 파일 선택"
+        if let answer = answer {
+            guard answer(title) else { return nil }
+            return executableAnswer.flatMap { AgentCLI.isExecutable($0) ? $0 : nil }
+        }
         let panel = NSOpenPanel()
-        panel.title = "\(provider) 실행 파일 선택"
+        panel.title = title
         let reason = missing ? "\(provider) CLI를 찾지 못했습니다. " : ""
         panel.message = reason + "실행 파일을 선택하세요. ⇧⌘G로 경로를 입력할 수 있습니다."
         panel.prompt = "선택"

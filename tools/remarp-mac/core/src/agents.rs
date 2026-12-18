@@ -26,12 +26,14 @@ const MAX_LINKS: usize = 8;
 const MAX_NVM_VERSIONS: usize = 200;
 pub const NO_EXECUTABLE: &str = "설정에서 에이전트 CLI 실행 파일을 선택하세요.";
 pub const CLAUDE_LOGIN: &str = "Claude CLI에 로그인되어 있지 않습니다. 터미널에서 claude를 실행해 로그인한 뒤 다시 시도하세요.";
-/// Phrases Claude Code prints when it has no valid sign-in (lower case). Only the fact that one
-/// appears is used; the CLI's output itself is never shown.
-const CLAUDE_LOGIN_MARKERS: [&str; 7] = [
-    "please run /login", "not logged in", "invalid api key", "run claude auth login",
-    "oauth token has expired", "oauth token revoked", "login expired",
+/// How Claude Code's sign-in diagnostics begin and end (lower case). Only the first non-empty
+/// line of stdout and of stderr is classified, so a phrase quoted later in an error is not taken
+/// for one. The CLI's output itself is never shown.
+const CLAUDE_LOGIN_STARTS: [&str; 7] = [
+    "not logged in", "invalid api key", "oauth token has expired", "oauth token revoked", "login expired",
+    "session expired", "your session has expired",
 ];
+const CLAUDE_LOGIN_ENDS: [&str; 3] = ["please run /login", "please run /login to sign in again", "run claude auth login to authenticate"];
 
 /// `MAJOR.MINOR.PATCH` of an nvm folder name such as `v20.11.1`; anything else is not a version.
 pub fn node_version(name: &str) -> Option<(u64, u64, u64)> {
@@ -100,10 +102,17 @@ pub fn path_from(executable: &Path, inherited: Option<&OsStr>, home: Option<&Pat
     std::env::join_paths(kept).unwrap_or_else(|_| SYSTEM_DIRS.join(":").into())
 }
 
-/// Whether a failed Claude run printed that it is not signed in.
+/// Whether `line` is one of Claude Code's sign-in diagnostics.
+pub fn is_claude_login_line(line: &str) -> bool {
+    let line = line.trim().to_lowercase();
+    let line = line.trim_end_matches(['.', '!', ' ']);
+    CLAUDE_LOGIN_STARTS.iter().any(|start| line.starts_with(start)) || CLAUDE_LOGIN_ENDS.iter().any(|end| line.ends_with(end))
+}
+
+/// Whether a failed Claude run's first stdout or stderr line says it is not signed in.
 fn needs_claude_login(done: &crate::python::Finished) -> bool {
-    let text = format!("{}\n{}", done.stdout, done.stderr).to_lowercase();
-    CLAUDE_LOGIN_MARKERS.iter().any(|marker| text.contains(marker))
+    [&done.stdout, &done.stderr].iter()
+        .any(|text| text.lines().map(str::trim).find(|line| !line.is_empty()).is_some_and(is_claude_login_line))
 }
 
 pub fn suggest(provider: &str, executable: &str, model: &str, instruction: &str, text: &str, target: &str) -> Result<String, String> {

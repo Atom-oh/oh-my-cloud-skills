@@ -55,6 +55,22 @@ MainActor.assumeIsolated {
         let chosen = Dialogs.agentExecutable(for: "Codex", resolved: "") { prompts.append($0); return "/bin/ls" }
         check(chosen == "/bin/ls" && Settings.agentPathOverride("Codex") == chosen && prompts == ["Codex", "Codex"],
               "first-use selection supplies the same request and saves the correct provider")
+
+        // With the window checks' answer set, the file picker is answered, never shown.
+        var asked: [String] = []
+        let earlier = Dialogs.answer
+        defer { Dialogs.answer = earlier; Dialogs.executableAnswer = nil }
+        Dialogs.answer = { title in asked.append(title); return false }
+        Dialogs.executableAnswer = "/bin/ls"
+        check(Dialogs.chooseExecutable(for: "Kiro", missing: true) == nil && asked == ["Kiro 실행 파일 선택"],
+              "a cancelled picker answer stops without a panel")
+        Dialogs.answer = { title in asked.append(title); return true }
+        check(Dialogs.chooseExecutable(for: "Kiro") == "/bin/ls", "an answered picker returns its executable")
+        Dialogs.executableAnswer = "/missing-\(UUID().uuidString)/kiro-cli"
+        check(Dialogs.chooseExecutable(for: "Kiro") == nil, "an answered picker still refuses a file it cannot run")
+        let picked = Dialogs.agentExecutable(for: "Kiro", resolved: "") { Dialogs.chooseExecutable(for: $0, missing: true) }
+        check(picked == nil && Settings.agentPathOverride("Kiro") == "/bin/sh",
+              "a refused first-use pick keeps the saved setting")
     }
 
     // First launch: 85 % of the visible frame, centred.
