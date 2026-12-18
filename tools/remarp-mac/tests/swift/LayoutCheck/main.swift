@@ -80,6 +80,15 @@ MainActor.assumeIsolated {
     home.publishButton.performClick(nil)
     check(reopened == [copyID] && published == [copyID] && controller.homeActions == 2,
           "the home opens and publishes the chosen working copy through the window's actions")
+    // Renaming from the home and 내 발표자료 are the user's choice too: the launch restore then
+    // leaves the home as it is (ImportController.restoreLast).
+    var renamed: [String?] = []
+    controller.onRenameCopy = { renamed.append($0) }
+    home.renameRecentButton.performClick(nil)
+    controller.myDecks(nil)
+    check(renamed == [copyID] && controller.homeActions == 4,
+          "renaming from the home and 내 발표자료 count as the user's choice (\(controller.homeActions))")
+    controller.onRenameCopy = nil
     home.setBusy(true)
     check(!home.importButton.isEnabled && !home.publishButton.isEnabled && !home.openRecentButton.isEnabled,
           "while a deck opens, the home's actions wait")

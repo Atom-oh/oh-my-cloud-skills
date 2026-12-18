@@ -328,6 +328,8 @@ import AppKit
     /// At launch: reopen the last working copy if it still exists. A deck the user opened while
     /// this ran (a URL check can take a while) wins: the restore then shows nothing.
     func restoreLast() async {
+        // What the user does on the home from here on (also while the recent list is read) wins.
+        let actions = main.homeActions
         main.restoring = true
         defer {
             main.restoring = false
@@ -336,7 +338,6 @@ import AppKit
         }
         // The home lists recent items at once, also while a URL deck is checked (up to 20 s).
         await refreshRecent()
-        let actions = main.homeActions
         var userOpened: Bool { main.deck != nil || !isIdle || main.homeActions != actions }
         if let id = Settings.lastDeckID, id.hasPrefix("url:"), let url = URL(string: String(id.dropFirst(4))) {
             // Reopen a URL deck only if it still passes its checks; say nothing otherwise.

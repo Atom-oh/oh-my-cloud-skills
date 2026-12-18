@@ -275,6 +275,9 @@ func checkHomeServerRename() async throws {
     let stranger = PublishDirectory.Deck(slug: "other", customer: nil, title: "남의 덱", headRev: 1, owned: false, editable: true, takenDown: nil)
     let notMine = await message { _ = try await list.rename(stranger, to: "가로채기") }
     check(notMine?.contains("찾을 수 없습니다") == true && patches().count == before, "a deck not in the user's list is never sent")
+    let malformed = PublishDirectory.Deck(slug: "../decks/intro", customer: nil, title: "이상한 주소", headRev: 1, owned: true, editable: true, takenDown: nil)
+    let badPath = await message { _ = try await Publisher(session, transport: network, current: { true }).rename(malformed, to: "새 제목") }
+    check(badPath?.contains("경로") == true && patches().count == before, "a malformed slug never reaches the request path")
 
     // Refusals and failures, in Korean and never retried.
     for (status, says) in [(403, "권한"), (404, "찾을 수 없습니다"), (400, "빈 제목")] {

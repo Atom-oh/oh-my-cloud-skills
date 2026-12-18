@@ -9,18 +9,16 @@ need it. It uses system fonts and colours and follows light and dark appearance.
 
 ## 0.3.7 (9) release notes
 
+With no deck open, the window shows a home. Import a file, HTML page or folder, open a URL, or
+reopen a recent working copy or address. Signed in, the home also lists your own published decks
+to open, and publishes a working copy through the usual confirmation. 파일 ▸ 홈으로 (⇧⌘H) returns to
+it after saving your edits. See [Home](#home).
+
 Rename from the home or 파일 ▸ 이름 변경…: a working copy's name changes on this Mac only, and
 its original file keeps its name and place; a published deck's title changes on the platform,
 with its address, audience, folder and versions kept. 파일 ▸ 내 발표자료 now brings the home's
 own server list forward to open a deck from, instead of a separate chooser. See
 [Renaming](#renaming).
-
-## 0.3.6 (8) release notes
-
-With no deck open, the window shows a home. Import a file, HTML page or folder, open a URL, or
-reopen a recent working copy or address. Signed in, the home also lists your own published decks
-to open, and publishes a working copy through the usual confirmation. 파일 ▸ 홈으로 (⇧⌘H) returns to
-it after saving your edits. See [Home](#home).
 
 ## 0.3.5 (7) release notes
 
@@ -176,7 +174,8 @@ File ▸ 홈으로 (⇧⌘H) and the toolbar's 홈 close the open deck and show 
 note being typed are saved first; if a save fails and you cancel, the deck stays. It is not
 available while presenting, while a deck opens, reloads, saves or writes back, during an AI request
 or a platform request. Going home keeps the last-deck setting, so the next launch still reopens
-that deck. Below a content width of 760 points, or when the two lists do not fit side by side,
+that deck, unless you open, publish or rename something on the home, or choose 내 발표자료, while
+that reopening is still checking the deck: the home then stays. Below a content width of 760 points, or when the two lists do not fit side by side,
 the home stacks its actions and lists and scrolls; it never widens the window. While a platform
 request (a download or a publish) or an open runs, the home's import, open and publish buttons
 wait.

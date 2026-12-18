@@ -238,7 +238,8 @@ struct Publication: Codable {
     func rename(_ deck: PublishDirectory.Deck, to raw: String) async throws -> RenameResult {
         let title = ServerDeckTitle.normalized(raw)
         if let problem = ServerDeckTitle.problem(title) { throw CoreError.failed(problem) }
-        let path = "decks/" + deck.slug
+        // The slug goes into the request path only once it is a valid deck address (as download).
+        let path = "decks/" + (try PublishTarget(slug: deck.slug, customer: deck.customer)).slug
         let result: [String: Any]
         do {
             result = try await api(path, ["title": title], method: "PATCH")

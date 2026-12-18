@@ -165,7 +165,6 @@ MainActor.assumeIsolated {
         Dialogs.answer = { _ in true }
         Dialogs.renameAnswer = "\n"
         check(!(await opener.rename(copy: nil)) && main.deck?.title == "리허설 덱", "an empty name is not applied")
-        check(!(await opener.rename(copy: "url:https://example.com/deck/")), "an address is never renamed")
 
         // (9) 내 발표자료 goes to the home's server card: unsaved edits are saved and the deck closes
         // first, and no chooser appears.
@@ -194,6 +193,15 @@ MainActor.assumeIsolated {
         }
         check(main.home.recents.items.first { $0.id == open.id }?.title == "홈에서 바꾼 이름" && main.deck == nil,
               "the home renames the recent copy without opening it")
+        // An address listed on the home, with no deck open: refused for being an address, before
+        // any dialog.
+        let link = "url:https://example.com/deck/"
+        main.setRecent(main.home.recents.items + [RecentItem(id: link, title: "🌐 웹 덱", touched: Date())])
+        asked = []
+        Dialogs.renameAnswer = "주소에 붙인 이름"
+        Dialogs.answer = { title in asked.append(title); return true }
+        check(main.deck == nil && main.home.recents.items.contains { $0.id == link }, "the home lists an address")
+        check(!(await opener.rename(copy: link)) && asked.isEmpty, "an address on the home is never renamed (\(asked))")
         Dialogs.renameAnswer = nil
         Dialogs.answer = { title in asked.append(title); return false }
 

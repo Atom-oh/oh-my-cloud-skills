@@ -61,7 +61,9 @@ fn clean_name(raw: &str) -> Result<String, String> {
     if name.is_empty() {
         return Err("작업본 이름을 입력하세요.".into());
     }
-    if name.chars().any(char::is_control) {
+    // Controls (Cc, which holds U+0085) and the line and paragraph separators: the same set
+    // the app refuses (Rename.swift, CharacterSet.newlines plus Cc).
+    if name.chars().any(|c| c.is_control() || c == '\u{2028}' || c == '\u{2029}') {
         return Err("작업본 이름에는 줄바꿈이나 제어 문자를 넣을 수 없습니다.".into());
     }
     if name.chars().count() > NAME_LIMIT {
@@ -676,12 +678,17 @@ impl Library {
 
     pub fn view(&self, folder: &Path) -> Result<Value, String> {
         let meta = read_json(&folder.join("head.json")).map_err(|_| "작업본을 찾을 수 없습니다.".to_string())?;
+        self.view_of(folder, &meta)
+    }
+
+    /// The deck as `meta` (a head.json, written or about to be) describes it.
+    fn view_of(&self, folder: &Path, meta: &Value) -> Result<Value, String> {
         let generation = meta["gen"].as_str().ok_or("작업본을 찾을 수 없습니다.")?;
         let data = read_json(&folder.join(generation).join("data.json"))?;
         let private = &data["private"];
         let mut deck = json!({
             "id": folder.file_name().unwrap_or_default().to_string_lossy(),
-            "title": shown_title(&meta), "source_title": meta["title"], "named": meta["name"].as_str().is_some_and(|n| !n.is_empty()),
+            "title": shown_title(meta), "source_title": meta["title"], "named": meta["name"].as_str().is_some_and(|n| !n.is_empty()),
             "version": meta["version"].as_i64().unwrap_or(0), "generation": generation,
             "entry": folder.join(generation).join("public/index.html").to_string_lossy(),
             "slides": data["slides"], "sizes": private["sizes"].clone(), "editable": !private.is_null(),
@@ -786,11 +793,15 @@ impl Library {
         if meta["gen"].as_str().is_none() {
             return Err("작업본을 찾을 수 없습니다.".into());
         }
-        if meta["name"].as_str() != Some(name.as_str()) {
-            meta["name"] = json!(name);
-            write_json(&folder.join("head.json"), &meta)?;
+        if meta["name"].as_str() == Some(name.as_str()) {
+            return self.view_of(&folder, &meta);
         }
-        self.view(&folder)
+        meta["name"] = json!(name);
+        // The reply is made before head.json changes: a copy whose generation cannot be read
+        // (a damaged data.json) is refused without a write, never left renamed behind an error.
+        let deck = self.view_of(&folder, &meta)?;
+        write_json(&folder.join("head.json"), &meta)?;
+        Ok(deck)
     }
 
     pub fn delete(&self, id: &str) -> Result<Value, String> {

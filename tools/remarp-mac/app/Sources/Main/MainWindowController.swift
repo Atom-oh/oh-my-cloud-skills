@@ -80,8 +80,8 @@ import UniformTypeIdentifiers
     var onRenameServerDeck: ((PublishDirectory.Deck) -> Void)?
     /// A platform request (library, download, publish) is running in the app delegate.
     var platformBusy: (() -> Bool)?
-    /// Bumped by every open or publish the user starts from the home, so the launch restore of
-    /// the last deck never replaces what the user chose meanwhile.
+    /// Bumped by every open, publish or rename the user starts from the home, and by 내 발표자료,
+    /// so the launch restore of the last deck never replaces what the user chose meanwhile.
     private(set) var homeActions = 0
     private var accountState: AccountSession.State = .signedOut
     /// Picks text on the stage for the inspector and shows typed text there (see StagePicker).
@@ -214,7 +214,8 @@ import UniformTypeIdentifiers
 
     var isShowingEmptyState: Bool { !home.isHidden }
 
-    /// The home's buttons send the window's own actions; an open or publish counts as the user's choice.
+    /// The home's buttons send the window's own actions; an open, publish or rename counts as the
+    /// user's choice.
     private func wireHome() {
         home.bind(serverList)
         home.onImport = { [weak self] in self?.homeActions += 1; self?.onImport?() }
@@ -226,8 +227,8 @@ import UniformTypeIdentifiers
         home.onSignIn = { [weak self] in self?.onSignIn?() }
         home.onSignOut = { [weak self] in self?.onSignOut?() }
         home.onRefreshServer = { [weak self] in self?.serverList.load() }
-        home.onRenameRecent = { [weak self] id in self?.onRenameCopy?(id) }
-        home.onRenameServer = { [weak self] deck in self?.onRenameServerDeck?(deck) }
+        home.onRenameRecent = { [weak self] id in self?.homeActions += 1; self?.onRenameCopy?(id) }
+        home.onRenameServer = { [weak self] deck in self?.homeActions += 1; self?.onRenameServerDeck?(deck) }
     }
 
     /// The open working copy can be renamed now: kept on this Mac (not a URL deck), and nothing
@@ -1034,7 +1035,11 @@ import UniformTypeIdentifiers
     }
 
     func rebuildDraft(_ sender: Any?) { onRebuild?() }
-    func myDecks(_ sender: Any?) { onMyDecks?() }
+    /// 내 발표자료 brings the home's server list forward: the user's choice, as a home action is.
+    func myDecks(_ sender: Any?) {
+        homeActions += 1
+        onMyDecks?()
+    }
     /// 파일 ▸ 이름 변경…: the open working copy, or on the home the selected row.
     func renameDeck(_ sender: Any?) {
         if deck != nil {

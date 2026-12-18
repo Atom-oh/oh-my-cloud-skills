@@ -102,6 +102,16 @@ MainActor.assumeIsolated {
         await ImportController(main: relaunched).restoreLast()
         check(relaunched.deck?.remote != nil, "the URL deck comes back at launch")
         check(Settings.lastDeckID?.hasPrefix("url:http") == true, "and stays restorable afterwards (\(Settings.lastDeckID ?? "nil"))")
+        // 내 발표자료 (or a rename on the home) while the URL deck is still being checked: the
+        // restore leaves the home the user turned to.
+        let racing = MainWindowController()
+        let restore = Task { await ImportController(main: racing).restoreLast() }
+        for _ in 0..<200 where !racing.restoring { await Task.yield() }
+        check(racing.restoring, "the launch restore is running")
+        racing.myDecks(nil)
+        await restore.value
+        check(racing.deck == nil && racing.isShowingEmptyState,
+              "내 발표자료 during the launch restore keeps the home (\(racing.deck?.title ?? "home"))")
 
         // (2) A deck at the root of its host loads, and the guard still keeps other folders out.
         check(DeckView.isInside(url("/default.html"), root: url("/")) && DeckView.isInside(url("/a/b.js"), root: url("/")),

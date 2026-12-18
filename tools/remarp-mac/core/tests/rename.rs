@@ -133,12 +133,14 @@ fn bad_names_and_unknown_copies_are_refused_without_a_write() {
     let lib = library("rename-bad");
     let deck = lib.import_path(&example_copy("rename-bad-src")).unwrap();
     let before = fs::read(lib.root.join(id(&deck)).join("head.json")).unwrap();
-    for (name, says) in [("", "입력"), ("   ", "입력"), ("첫 줄\n둘째 줄", "줄바꿈"), ("탭\t이름", "제어 문자")] {
+    for (name, says) in [("", "입력"), ("   ", "입력"), ("첫 줄\n둘째 줄", "줄바꿈"), ("탭\t이름", "제어 문자"),
+                         ("줄\u{2028}구분", "줄바꿈"), ("문단\u{2029}구분", "줄바꿈"), ("다음\u{85}줄", "줄바꿈")] {
         let err = lib.rename(&id(&deck), name).unwrap_err();
         assert!(err.contains(says), "{name:?}: {err}");
     }
     let long = "가".repeat(NAME_LIMIT + 1);
     assert!(lib.rename(&id(&deck), &long).unwrap_err().contains(&NAME_LIMIT.to_string()));
+    assert_eq!(fs::read(lib.root.join(id(&deck)).join("head.json")).unwrap(), before, "a refused name writes nothing");
     assert_eq!(lib.rename(&id(&deck), &"가".repeat(NAME_LIMIT)).unwrap()["title"], "가".repeat(NAME_LIMIT));
     lib.rename(&id(&deck), "원래대로").unwrap();
     assert_ne!(fs::read(lib.root.join(id(&deck)).join("head.json")).unwrap(), before);
@@ -147,6 +149,20 @@ fn bad_names_and_unknown_copies_are_refused_without_a_write() {
     assert!(lib.rename("../escape", "이름").is_err());
     assert!(lib.rename(&"0".repeat(32), "이름").unwrap_err().contains("찾을 수 없습니다"));
     assert!(!lib.root.join("0".repeat(32)).exists(), "a rename never creates a copy");
+}
+
+#[test]
+fn a_copy_that_cannot_be_read_is_not_renamed() {
+    let lib = library("rename-damaged");
+    let deck = lib.import_path(&example_copy("rename-damaged-src")).unwrap();
+    let folder = lib.root.join(id(&deck));
+    let data = folder.join(deck["generation"].as_str().unwrap()).join("data.json");
+    fs::write(&data, b"{ not json").unwrap();
+    let before = fs::read(folder.join("head.json")).unwrap();
+    assert!(lib.rename(&id(&deck), "손상된 작업본").is_err(), "the reply cannot be made from a damaged generation");
+    assert_eq!(fs::read(folder.join("head.json")).unwrap(), before, "head.json is not renamed behind the error");
+    assert!(head(&lib, &id(&deck)).get("name").is_none());
+    assert_eq!(names(&folder).iter().filter(|n| n.starts_with("head")).count(), 1, "no temporary head is left");
 }
 
 #[test]

@@ -35,6 +35,8 @@ enum WorkingCopyName {
 
 /// The title of a published deck as the platform lists it (PATCH /api/v1/decks/{slug} {title}).
 enum ServerDeckTitle {
+    /// The app's own limit, so a title stays readable in the lists: the platform's PATCH accepts
+    /// any non-empty title (decks.ts PATCH_FIELDS.title) and sets no length of its own.
     static let limit = 200
 
     static func normalized(_ raw: String) -> String { WorkingCopyName.normalized(raw) }
