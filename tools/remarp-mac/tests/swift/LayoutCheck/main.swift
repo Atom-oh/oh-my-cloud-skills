@@ -47,6 +47,220 @@ MainActor.assumeIsolated {
     check(controller.window?.toolbar?.items.contains { $0.itemIdentifier == .present } == true, "the toolbar has Present")
     check(controller.window?.frameAutosaveName == "remarp.main", "the window frame is remembered")
 
+    // The home: import, folder import, URL and sign-in in view, in the light Butter theme.
+    let home = controller.home
+    func inside(_ view: NSView) -> Bool {
+        let frame = home.convert(view.bounds, from: view)
+        return view.window != nil && frame.minX >= home.bounds.minX - 0.5 && frame.maxX <= home.bounds.maxX + 0.5
+    }
+    check(home.importButton.title == "파일·HTML 가져오기…" && home.folderButton.title == "폴더 가져오기…"
+          && home.urlButton.title == "URL 열기…" && !home.signInButton.isHidden && home.signInButton.title == "로그인…",
+          "the home offers file and HTML import, folder import, a URL and sign-in")
+    check(home.appearance?.name == .aqua && home.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua,
+          "the home stays light in dark mode")
+    check(!home.isNarrow && [home.importButton, home.folderButton, home.urlButton, home.signInButton].allSatisfy(inside),
+          "a wide home shows every action inside the window")
+    check(home.recentList.shownMessage?.contains("아직 최근 항목이 없습니다") == true, "no recent item says how to add one")
+    check(home.serverList.shownMessage?.contains("로그인하면") == true && home.serverList.messageButton.title == "로그인…",
+          "signed out, the server list asks to sign in")
+    let copyID = String(repeating: "c", count: 32)
+    controller.setRecent([RecentItem(id: copyID, title: "작업본", touched: Date()),
+                          RecentItem(id: "url:https://example.com/d/", title: "🌐 웹 덱", touched: Date())])
+    check(home.recentList.rows.map(\.badge) == ["작업본", "URL"] && home.recentList.rows[1].title == "웹 덱",
+          "recent working copies and addresses are listed with their kind")
+    check(!home.openRecentButton.isEnabled && !home.publishButton.isEnabled, "nothing to open or publish before a choice")
+    home.recentList.table.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+    check(home.openRecentButton.isEnabled && !home.publishButton.isEnabled, "an address opens again but is not published")
+    home.recentList.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+    check(home.publishButton.isEnabled, "a working copy can be published from the home")
+    var reopened: [String] = [], published: [String] = []
+    controller.onRecent = { reopened.append($0) }
+    controller.onPublishCopy = { published.append($0) }
+    home.openRecentButton.performClick(nil)
+    home.publishButton.performClick(nil)
+    check(reopened == [copyID] && published == [copyID] && controller.homeActions == 2,
+          "the home opens and publishes the chosen working copy through the window's actions")
+    home.setBusy(true)
+    check(!home.importButton.isEnabled && !home.publishButton.isEnabled && !home.openRecentButton.isEnabled,
+          "while a deck opens, the home's actions wait")
+    home.setBusy(false)
+    controller.onRecent = nil
+    controller.onPublishCopy = nil
+
+    // Signed in: the server list loads for that account and empties at once on sign-out.
+    let owner = IdClaims(sub: "home-u", name: "Owner", email: "o@example.com", groups: [], exp: Date().addingTimeInterval(3600))
+    var fetched = 0
+    controller.serverList.fetch = {
+        fetched += 1
+        return [PublishDirectory.Deck(slug: "intro", customer: nil, title: "소개", headRev: 2, owned: true, editable: true, takenDown: nil),
+                PublishDirectory.Deck(slug: "plan", customer: "acme", title: "고객 계획", headRev: 1, owned: true, editable: true, takenDown: nil)]
+    }
+    controller.setAccount(.signedIn(owner))
+    for _ in 0..<20 where home.serverList.rows.count < 2 { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+    check(fetched == 1 && home.serverList.rows.map(\.badge) == ["전체 공개", "고객 전용 · acme"] && home.serverList.shownMessage == nil,
+          "signed in, the home lists the user's public and customer-only decks")
+    check(home.signInButton.isHidden && !home.signOutButton.isHidden && home.accountLabel.stringValue == "Owner로 로그인됨",
+          "the header names the account and offers sign-out")
+    controller.setAccount(.signedIn(owner))
+    check(fetched == 1, "a token refresh of the same account does not reload the list")
+    home.audienceFilter.selectedSegment = HomeAudience.customer.rawValue
+    home.reloadServer()
+    check(home.serverList.rows.map(\.id) == ["acme/plan"], "the audience filter shows customer-only decks")
+    home.serverList.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+    var downloaded: [String] = []
+    controller.onOpenServerDeck = { downloaded.append($0.slug) }
+    home.openServerButton.performClick(nil)
+    check(downloaded == ["plan"], "가져와서 열기 hands the chosen deck to the download flow")
+    controller.onOpenServerDeck = nil
+    // The search and audience belong to the account: a token refresh keeps them, another account
+    // and signing out drop them.
+    home.searchField.stringValue = "plan"
+    home.reloadServer()
+    controller.setAccount(.signedIn(owner))
+    check(home.searchField.stringValue == "plan" && home.audienceFilter.selectedSegment == HomeAudience.customer.rawValue
+          && home.serverList.rows.map(\.id) == ["acme/plan"], "a token refresh keeps the search and the audience filter")
+    let second = IdClaims(sub: "home-u2", name: "Second", email: "s@example.com", groups: [], exp: Date().addingTimeInterval(3600))
+    controller.setAccount(.signedIn(second))
+    check(home.searchField.stringValue.isEmpty && home.audienceFilter.selectedSegment == HomeAudience.all.rawValue,
+          "another account starts with no search and every audience")
+    for _ in 0..<20 where home.serverList.rows.count < 2 { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+    check(home.serverList.rows.count == 2, "the other account's list is not filtered by the previous search")
+    home.searchField.stringValue = "intro"
+    home.audienceFilter.selectedSegment = HomeAudience.everyone.rawValue
+    home.reloadServer()
+    controller.setAccount(.signedOut)
+    check(home.serverList.rows.isEmpty && controller.serverList.decks.isEmpty && !home.openServerButton.isEnabled,
+          "signing out clears the server list at once")
+    check(home.searchField.stringValue.isEmpty && home.audienceFilter.selectedSegment == HomeAudience.all.rawValue,
+          "signing out drops the search and the audience filter")
+    controller.serverList.fetch = nil
+
+    // Narrow: the actions and the two lists stack inside the window, which keeps its size.
+    func within(_ view: NSView, _ box: NSView) -> Bool {
+        let frame = box.convert(view.bounds, from: view)
+        return view.window != nil && frame.minX >= box.bounds.minX - 0.5 && frame.maxX <= box.bounds.maxX + 0.5
+    }
+    func settle(_ window: NSWindow?) {
+        window?.contentView?.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1)) // the home's overflow check runs after layout
+        window?.contentView?.layoutSubtreeIfNeeded()
+    }
+    let actionsAndLists: [NSView] = [home.importButton, home.folderButton, home.urlButton, home.signInButton,
+                                     home.openRecentButton, home.publishButton, home.openServerButton,
+                                     home.recentList, home.serverList]
+    controller.window?.setContentSize(NSSize(width: 900, height: 640))
+    settle(controller.window)
+    check(near(controller.window?.contentLayoutRect.width ?? 0, 900), "the home never widens a 900-point window (\(controller.window?.contentLayoutRect.width ?? 0))")
+    check(home.isNarrow && home.bounds.width < HomeView.narrowWidth && actionsAndLists.allSatisfy { within($0, home) },
+          "a narrow home stacks and keeps every action and list inside the window (\(home.bounds.width))")
+    // The smallest content pane (420 points) on its own, signed in.
+    let pane = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 560), styleMask: [.titled, .resizable],
+                         backing: .buffered, defer: false)
+    let alone = HomeView(frame: NSRect(x: 0, y: 0, width: 420, height: 560))
+    pane.contentView = alone
+    alone.setAccount(.signedIn(owner))
+    settle(pane)
+    check(near(pane.contentLayoutRect.width, 420) && alone.isNarrow
+          && ([alone.importButton, alone.folderButton, alone.urlButton, alone.signOutButton, alone.searchField,
+               alone.audienceFilter, alone.openServerButton, alone.recentList, alone.serverList] as [NSView]).allSatisfy { within($0, alone) },
+          "a 420-point home stacks and keeps every control inside (\(pane.contentLayoutRect.width))")
+    // With a deck open and the inspector shown, the hidden home does not widen the window either.
+    let tiny = try! Deck(["id": String(repeating: "f", count: 32), "title": "t", "generation": String(repeating: "f", count: 32),
+                          "entry": "/tmp/x/index.html", "editable": true, "version": 0,
+                          "slides": [["title": "장", "body": "", "notes": ""]]])
+    // At the window's minimum width (900) the narrowest sidebar (140), the stage (420), the open
+    // inspector's controls and two dividers fit: opening the inspector widens nothing.
+    controller.window?.setFrame(NSRect(x: 0, y: 0, width: 900, height: 760), display: true)
+    settle(controller.window)
+    controller.show(tiny)
+    let panes = { () -> String in
+        let widths = controller.split.splitViewItems.map { $0.isCollapsed ? 0 : Int($0.viewController.view.frame.width) }
+        return "window \(Int(controller.window?.contentLayoutRect.width ?? 0)), panes \(widths), inspector fits \(Int(controller.inspector.view.fittingSize.width)), home fits \(Int(home.fittingSize.width))"
+    }
+    controller.inspectorItem.isCollapsed = false
+    settle(controller.window)
+    print("     inspector open: \(panes())")
+    check(controller.window?.minSize.width == 900, "the window's minimum width is 900")
+    check(near(controller.window?.contentLayoutRect.width ?? 0, 900), "a deck with the inspector open keeps a 900-point window (\(panes()))")
+    let stage = controller.contentItem.viewController.view.frame.width
+    check(stage >= controller.contentItem.minimumThickness - 0.5 && home.fittingSize.width <= stage,
+          "the hidden home needs less than the stage's width (\(panes()))")
+    check(controller.inspector.narrowRows.isEmpty && controller.inspector.provider.frame.width >= 48
+          && [controller.inspector.settingsButton, controller.inspector.animateButton, controller.inspector.suggestButton]
+            .allSatisfy { $0.frame.width >= $0.intrinsicContentSize.width - 0.5 },
+          "the open inspector's AI row keeps its buttons whole at 900 points (provider \(Int(controller.inspector.provider.frame.width)))")
+    // Signed in while a deck shows: the list waits, without a spinner, and loads when the home shows.
+    var later = 0
+    controller.serverList.fetch = {
+        later += 1
+        return [PublishDirectory.Deck(slug: "intro", customer: nil, title: "소개", headRev: 2, owned: true, editable: true, takenDown: nil)]
+    }
+    let third = IdClaims(sub: "home-u3", name: "Third", email: "t@example.com", groups: [], exp: Date().addingTimeInterval(3600))
+    controller.setAccount(.signedIn(third))
+    check(later == 0 && controller.serverList.phase == .idle && home.serverList.messageButton.title == "불러오기"
+          && home.serverList.shownMessage?.contains("아직 불러오지 않았습니다") == true,
+          "signed in behind a deck, the list waits with no spinner")
+    controller.inspectorItem.isCollapsed = true
+    controller.show(nil)
+    for _ in 0..<20 where home.serverList.rows.isEmpty { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+    check(later == 1 && home.serverList.rows.map(\.id) == ["intro"], "showing the home loads the waiting list")
+    controller.setAccount(.signedOut)
+    controller.serverList.fetch = nil
+    controller.window?.setFrame(NSRect(x: 0, y: 0, width: 1600, height: 1000), display: true)
+    settle(controller.window)
+    check(!home.isNarrow && actionsAndLists.allSatisfy { within($0, home) }, "a wide window lays the lists side by side again")
+
+    // 홈으로: closing a deck shows the home and clears the deck's views; refused while busy.
+    let leaving = MainWindowController()
+    leaving.show(try! Deck(["id": String(repeating: "d", count: 32), "title": "닫을 덱", "generation": String(repeating: "e", count: 32),
+                            "entry": "/tmp/x/index.html", "editable": true, "version": 0,
+                            "slides": (1...2).map { ["title": "장 \($0)", "body": "", "notes": ""] }]))
+    leaving.showSlide(1)
+    check(leaving.canGoHome && !leaving.isShowingEmptyState, "a deck that is not busy can go home")
+    leaving.platformBusy = { true }
+    check(!leaving.canGoHome, "no home while a platform request runs")
+    leaving.platformBusy = nil
+    leaving.inspector.busy = true
+    check(!leaving.canGoHome, "no home while a save or open runs")
+    leaving.inspector.busy = false
+    var workspaceReads = 0
+    leaving.serverList.fetch = {
+        workspaceReads += 1
+        return [PublishDirectory.Deck(slug: "intro", customer: nil, title: "소개", headRev: 2, owned: true, editable: true, takenDown: nil)]
+    }
+    let leaver = IdClaims(sub: "home-leaver", name: "Leaver", email: "l@example.com", groups: [], exp: Date().addingTimeInterval(3600))
+    leaving.setAccount(.signedIn(leaver))
+    let spin = { (until: () -> Bool) in
+        for _ in 0..<20 where !until() { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+    }
+    check(workspaceReads == 0, "signed in behind a deck, no workspace read yet")
+    leaving.closeDeck()
+    spin { workspaceReads >= 1 && leaving.serverList.phase == .loaded }
+    check(workspaceReads == 1 && leaving.home.serverList.rows.map(\.id) == ["intro"], "going home reads the server list once (\(workspaceReads))")
+    leaving.show(nil)
+    spin { false }
+    check(workspaceReads == 1, "showing the home again asks nothing more (\(workspaceReads))")
+    leaving.home.refreshButton.performClick(nil)
+    spin { workspaceReads >= 2 && leaving.serverList.phase == .loaded }
+    check(workspaceReads == 2, "새로고침 asks again (\(workspaceReads))")
+    leaving.setAccount(.signedIn(leaver))
+    spin { false }
+    check(workspaceReads == 2, "a token refresh asks nothing more (\(workspaceReads))")
+    leaving.setAccount(.signedIn(IdClaims(sub: "home-leaver-2", name: "Other", email: "o2@example.com", groups: [], exp: Date().addingTimeInterval(3600))))
+    spin { workspaceReads >= 3 && leaving.serverList.phase == .loaded }
+    check(workspaceReads == 3, "another account asks once for its own list (\(workspaceReads))")
+    leaving.setAccount(.signedOut)
+    leaving.serverList.fetch = nil
+    check(leaving.isShowingEmptyState && leaving.deck == nil && leaving.sidebar.table.numberOfRows == 0
+          && leaving.inspector.buffer == nil && !leaving.hasUnsavedEdits && leaving.window?.title == "remarp",
+          "going home closes the deck and empties the sidebar and inspector")
+    check(!leaving.canGoHome, "the home itself has no home action")
+    let homeItem = MainMenu.build().items.first { $0.title == "파일" }?.submenu?.items.first
+    check(homeItem?.action == #selector(DeckActions.goHome(_:)) && homeItem?.keyEquivalent == "H",
+          "파일 ▸ 홈으로 (⇧⌘H) comes first")
+    check(leaving.toolbar.toolbarDefaultItemIdentifiers(leaving.toolbar.toolbar).contains(.home), "the toolbar has 홈")
+
     let status = StatusBar()
     status.update(deck: nil, edited: false, position: 0)
     check(status.pill.isHidden, "no deck, no state pill")

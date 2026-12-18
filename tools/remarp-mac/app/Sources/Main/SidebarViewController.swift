@@ -39,6 +39,16 @@ import AppKit
         quiet = false
     }
 
+    /// No deck: no rows.
+    func clear() {
+        _ = view
+        titles = []
+        images = [:]
+        quiet = true
+        table.reloadData()
+        quiet = false
+    }
+
     func setImage(_ image: NSImage, at index: Int) {
         guard titles.indices.contains(index) else { return }
         images[index] = image

@@ -7,6 +7,13 @@ The window has a sidebar of slide thumbnails, the slide on a stage at its own as
 speaker notes under it, and an editing inspector on the right that stays collapsed until you
 need it. It uses system fonts and colours and follows light and dark appearance.
 
+## 0.3.6 (8) release notes
+
+With no deck open, the window shows a home. Import a file, HTML page or folder, open a URL, or
+reopen a recent working copy or address. Signed in, the home also lists your own published decks
+to open, and publishes a working copy through the usual confirmation. 파일 ▸ 홈으로 (⇧⌘H) returns to
+it after saving your edits. See [Home](#home).
+
 ## 0.3.5 (7) release notes
 
 Sign in once after upgrading. This version uses a Secure Enclave key on this Mac to restore a
@@ -108,9 +115,38 @@ script builds entirely, and text inside SVG, are read-only. Pages that change th
 text nodes at load can leave a repeated text read-only. Text written in `<head>` (which WebKit
 moves into the body) is listed as text a script made, and is read-only.
 
+## Home
+
+With no deck open the window shows the home, in the Astryx Butter light theme with native
+controls (it stays light when macOS uses dark appearance):
+
+- 파일·HTML 가져오기…, 폴더 가져오기… and URL 열기… open the import panel (files and folders, or
+  folders only) and the URL check. Files, folders and links can also be dropped on the window.
+- 최근 항목 lists the recent working copies and addresses, the same list as File ▸ Recent, with a
+  모두 / 작업본 / URL filter. Double-click, Return or 열기 reopens one. 게시… opens the chosen working
+  copy and then runs 초안 게시: the same destination browser and final confirmation, so nothing is
+  published without that confirmation. Addresses cannot be published.
+- 로그인… signs in to the platform, as the remarp menu does. Signed in, 내 서버 발표자료 lists your
+  own published decks (전체 공개 and 고객 전용) with a search field and an audience filter.
+  가져와서 열기 downloads the latest revision and opens it as a working copy, as 내 발표자료 does.
+  The list loads when you sign in while the home shows, and again on 새로고침 and every return to
+  the home. It shows its own empty, loading, offline and error states; a failed reload keeps the
+  rows it had.
+- Signing out, signing in again or switching accounts empties the list at once, and a reply to a
+  request made before that is ignored. The home never signs in by itself.
+
+File ▸ 홈으로 (⇧⌘H) and the toolbar's 홈 close the open deck and show the home. Unsaved edits and a
+note being typed are saved first; if a save fails and you cancel, the deck stays. It is not
+available while presenting, while a deck opens, reloads, saves or writes back, during an AI request
+or a platform request. Going home keeps the last-deck setting, so the next launch still reopens
+that deck. Below a content width of 760 points, or when the two lists do not fit side by side,
+the home stacks its actions and lists and scrolls; it never widens the window. While a platform
+request (a download or a publish) or an open runs, the home's import, open and publish buttons
+wait.
+
 ## Present from a URL
 
-URL 열기 (⇧⌘O, the toolbar or the empty window) presents a deck that was built with the
+URL 열기 (⇧⌘O, the toolbar or the home) presents a deck that was built with the
 `reactive-presentation` skill and published on the web, straight from its address; nothing is
 downloaded. Before it opens, the app checks the address:
 
@@ -350,7 +386,9 @@ the audience screen behind it; P or 화면 맞바꾸기 switches to the audience
 재생 ▸ 휴대폰 리모컨… (or 휴대폰 리모컨… in the presenter window) turns on a remote for the
 current presentation. It starts off. A panel shows a QR code and the address. A phone on the
 same Wi‑Fi opens it in its browser; no app is installed. The phone shows large 이전 and 다음 buttons.
-Swipe down for the next step and up to reverse. Left and right swipes also work. The presenter card shows the slide number and
+Swipe down for the next step and up to reverse. Left and right swipes also work. On notes or a
+card long enough to scroll, a vertical swipe only scrolls them, even at the top or bottom; use the
+buttons or a left or right swipe there. The presenter card shows the slide number and
 total, the title and the step cue. It also shows the speaker notes with ↓ marks, highlighting
 the text for the current step. The next slide's title and thumbnail and the elapsed time follow.
 The thumbnail comes from the presenter window's next-slide preview, so with 발표 방식 ▸ 전체
@@ -537,8 +575,9 @@ scripts/check.sh                                    # WebKit and core checks, sc
 - ScreenshotCheck: screenshots of the main window in light and dark appearance under
   `build/screenshots/`. It shows the window on screen for a few seconds.
 - StageKeysCheck: arrow keys in the main window step through the deck on the stage.
-- AuthCheck (`scripts/auth-check.sh`): the platform sign-in core check and the publish browser,
-  including topic folders, against a synthetic API.
+- AuthCheck (`scripts/auth-check.sh`): the platform sign-in core check, the publish browser
+  (including topic folders) and the home's recent rows and server list (sign-out and account
+  switch clear it, late replies are dropped), against a synthetic API.
 - RemoteCheck: checking a deck URL before presenting it, against a site served on 127.0.0.1.
 - NotesEditCheck: editing speaker notes in the notes pane and the presenter window, saved into
   the source or kept on this Mac.
@@ -584,14 +623,18 @@ scripts/check.sh                                    # WebKit and core checks, sc
   before saving, and that picking is off with the inspector closed or while presenting. With
   `REMARP_EVIDENCE` set it writes numbered PNG captures and `edit-select.json` under
   `edit-select/`.
+- HomeCheck draws the home with no deck open into PNGs and `home.json` under `home/`: first run,
+  recent items signed out, the user's server decks signed in, the window at its minimum size,
+  system dark mode, offline and an empty server list. It checks that every action and list
+  stays inside the home in each state.
 
 `check.sh` stops at the first Swift harness run through `swift_check` that ends on a signal (a
 crash) and reports it as FAIL, rather than going on to the next check. Set `REMARP_EVIDENCE` to a folder to keep the
-GeneralHTMLCheck, PenCheck and EditSelectCheck snapshots and measurements; the release workflow's
+GeneralHTMLCheck, PenCheck, EditSelectCheck and HomeCheck snapshots and measurements; the release workflow's
 update-test job uploads that folder as the `remarp-check-evidence` artifact.
 
-The release workflow runs RemoteProtocolCheck and PhoneRemoteCheck in the macOS `update-test`
-job through `scripts/check.sh --update-guards`. The `build` job installs Playwright and Chromium
+The release workflow's macOS `update-test` job runs `scripts/check.sh --update-guards`: the
+checks from EditFlowCheck through HomeCheck, then RemoteProtocolCheck and PhoneRemoteCheck. The `build` job installs Playwright and Chromium
 and requires the phone browser tests to run. It also runs `scripts/session-store-check.sh`
 separately. SessionStoreCheck reports which branch ran in the log and job summary. Macs with
 Secure Enclave check a round trip, directory permissions, host binding, tamper detection and

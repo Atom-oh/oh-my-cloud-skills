@@ -1,0 +1,233 @@
+// The home as AppKit draws it: each state composited from the window's own views into a PNG, with
+// the measurements beside it. AppKit only, no network, no deck. Run by scripts/check.sh:
+//   home-check <evidence dir>
+import AppKit
+
+var failures = 0
+func check(_ ok: Bool, _ what: String) {
+    print(ok ? "ok  " : "FAIL", what)
+    if !ok { failures += 1 }
+}
+
+guard CommandLine.arguments.count > 1 else {
+    print("usage: home-check <evidence dir>")
+    exit(2)
+}
+let evidence = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+try? FileManager.default.createDirectory(at: evidence, withIntermediateDirectories: true)
+
+MainActor.assumeIsolated {
+    NSApplication.shared.setActivationPolicy(.accessory)
+    for key in ["NSWindow Frame remarp.main", "NSSplitView Subview Frames remarp.main.split"] {
+        UserDefaults.standard.removeObject(forKey: key)
+    }
+    let controller = MainWindowController()
+    let home = controller.home
+    var log: [String: Any] = [:]
+
+    @MainActor func settle() {
+        for _ in 0..<3 {
+            controller.window?.contentView?.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1)) // the home's overflow check runs after layout
+        }
+    }
+    @MainActor func waitFor(_ done: () -> Bool) {
+        for _ in 0..<40 where !done() { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+    }
+    @MainActor func size(_ width: CGFloat, _ height: CGFloat) {
+        controller.window?.setContentSize(NSSize(width: width, height: height))
+        settle()
+    }
+    /// Every view of the window drawn by AppKit into one bitmap (no screen recording).
+    @MainActor func capture(_ name: String) {
+        settle()
+        guard let content = controller.window?.contentView,
+              let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) else {
+            check(false, "\(name): the window can be drawn")
+            return
+        }
+        content.cacheDisplay(in: content.bounds, to: rep)
+        guard let png = rep.representation(using: .png, properties: [:]) else {
+            check(false, "\(name): the drawing encodes as PNG")
+            return
+        }
+        try? png.write(to: evidence.appendingPathComponent(name + ".png"))
+        let inside: [NSView] = [home.importButton, home.folderButton, home.urlButton, home.recentList, home.serverList,
+                                home.openRecentButton, home.publishButton, home.openServerButton]
+        let clipped = inside.filter { view in
+            let frame = home.convert(view.bounds, from: view)
+            return view.window == nil || frame.minX < home.bounds.minX - 0.5 || frame.maxX > home.bounds.maxX + 0.5
+        }
+        log[name] = ["window": ["width": content.bounds.width, "height": content.bounds.height],
+                     "home": ["width": home.bounds.width, "height": home.bounds.height],
+                     "narrow": home.isNarrow, "recentRows": home.recentList.rows.count,
+                     "serverRows": home.serverList.rows.count, "serverMessage": home.serverList.shownMessage ?? "",
+                     "clipped": clipped.map { $0.accessibilityLabel() ?? String(describing: type(of: $0)) }] as [String: Any]
+        check(clipped.isEmpty, "\(name): every action and list is inside the home (\(Int(home.bounds.width)) pt)")
+        // Laid out as drawn: the subtitle is whole when there is room, and the import card is as
+        // tall as its rows in either layout.
+        // The card's natural height from its shown rows: wrapped text at its drawn width, and
+        // controls at their fitting height, with the stack's spacing and insets.
+        let card = home.actionsCard
+        let rows = card.content.arrangedSubviews.filter { !$0.isHidden }
+        let natural = rows.reduce(CGFloat(0)) { sum, view in
+            let height = (view as? NSTextField)?.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: view.frame.width,
+                                                                                   height: .greatestFiniteMagnitude)).height
+                ?? view.fittingSize.height
+            return sum + height
+        } + card.content.spacing * CGFloat(max(0, rows.count - 1)) + card.content.edgeInsets.top + card.content.edgeInsets.bottom
+        check(card.frame.height <= natural + 2,
+              "\(name): the import card is as tall as its rows (\(Int(card.frame.height)) of \(Int(natural)); rows \(rows.map { Int($0.frame.height) }))")
+        for list in [home.recentList, home.serverList] where list.shownMessage != nil {
+            // The message wraps at the list's width (up to 360), is tall enough for its lines, and
+            // it and its button are wholly in view; the button takes a click at its centre.
+            let text = list.message, button = list.messageButton
+            let wanted = min(360, list.bounds.width - 2 * HomeTheme.space(4))
+            let needed = text.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: text.frame.width,
+                                                                height: .greatestFiniteMagnitude)).height ?? .greatestFiniteMagnitude
+            let lines = Int((needed / max(1, text.font?.boundingRectForFont.height ?? 16)).rounded())
+            let visible = list.visibleRect
+            check(text.frame.width >= wanted - 1 && text.frame.height >= needed - 1 && (1...6).contains(lines)
+                  && visible.contains(list.convert(text.bounds, from: text).insetBy(dx: 0.5, dy: 0.5)),
+                  "\(name): \(list.accessibilityLabel() ?? "list") message wraps in view (\(Int(text.frame.width)) of \(Int(wanted)) wide, \(Int(text.frame.height)) of \(Int(needed)) tall, \(lines) lines)")
+            if !button.isHidden, let window = controller.window {
+                let centre = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+                let hit = window.contentView?.superview?.hitTest(centre)
+                check(button.isEnabled && visible.contains(list.convert(button.bounds, from: button).insetBy(dx: 0.5, dy: 0.5))
+                      && (hit === button || hit?.isDescendant(of: button) == true),
+                      "\(name): '\(button.title)' is in view and takes a click")
+            }
+        }
+        if home.bounds.width >= 900 {
+            check(home.subtitle.frame.width >= home.subtitle.intrinsicContentSize.width - 0.5,
+                  "\(name): the subtitle is not cut (\(Int(home.subtitle.frame.width)) of \(Int(home.subtitle.intrinsicContentSize.width)))")
+        }
+        print("     captured \(name).png")
+    }
+
+    /// The whole window with its title bar and toolbar, drawn by AppKit.
+    @MainActor func captureWindow(_ name: String) {
+        settle()
+        guard let frame = controller.window?.contentView?.superview,
+              let rep = frame.bitmapImageRepForCachingDisplay(in: frame.bounds) else {
+            check(false, "\(name): the window can be drawn")
+            return
+        }
+        frame.cacheDisplay(in: frame.bounds, to: rep)
+        guard let png = rep.representation(using: .png, properties: [:]) else {
+            check(false, "\(name): the drawing encodes as PNG")
+            return
+        }
+        try? png.write(to: evidence.appendingPathComponent(name + ".png"))
+        log[name] = ["window": ["width": frame.bounds.width, "height": frame.bounds.height],
+                     "toolbar": controller.window?.toolbar?.visibleItems?.map(\.itemIdentifier.rawValue) ?? []] as [String: Any]
+        print("     captured \(name).png")
+    }
+
+    controller.window?.setFrameOrigin(NSPoint(x: 40, y: 40))
+    size(1280, 820)
+    check(controller.isShowingEmptyState, "with no deck the home shows")
+
+    // First run: nothing recent, signed out.
+    capture("home-first-run")
+
+    // Recent working copies and addresses, signed out.
+    let now = Date()
+    controller.setRecent([
+        RecentItem(id: String(repeating: "a", count: 32), title: "2026 하반기 고객 브리핑", touched: now.addingTimeInterval(-600)),
+        RecentItem(id: "url:https://example.com/decks/eks-intro/", title: "🌐 EKS 소개", touched: now.addingTimeInterval(-3600 * 5)),
+        RecentItem(id: String(repeating: "b", count: 32), title: "Bedrock AgentCore 워크숍", touched: now.addingTimeInterval(-86_400)),
+        RecentItem(id: String(repeating: "c", count: 32), title: "보안 점검 결과 보고", touched: now.addingTimeInterval(-86_400 * 9)),
+    ])
+    home.recentList.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+    check(home.publishButton.isEnabled && home.openRecentButton.isEnabled, "a chosen working copy can be opened or published")
+    capture("home-signed-out")
+
+    // Signed in: the user's own public and customer-only decks.
+    let listing: @MainActor () async throws -> [PublishDirectory.Deck] = {
+        [PublishDirectory.Deck(slug: "agentcore-workshop", customer: nil, title: "Bedrock AgentCore 워크숍", headRev: 4, owned: true, editable: true, takenDown: nil),
+         PublishDirectory.Deck(slug: "h2-briefing", customer: "acme", title: "2026 하반기 고객 브리핑", headRev: 2, owned: true, editable: true, takenDown: nil),
+         PublishDirectory.Deck(slug: "eks-intro", customer: nil, title: "EKS 소개", headRev: 7, owned: true, editable: true, takenDown: nil),
+         PublishDirectory.Deck(slug: "security-review", customer: "globex", title: "보안 점검 결과 보고", headRev: 1, owned: true, editable: true, takenDown: nil)]
+    }
+    controller.serverList.fetch = listing
+    let owner = IdClaims(sub: "home-check", name: "발표자", email: "presenter@example.com", groups: [], exp: now.addingTimeInterval(3600))
+    controller.setAccount(.signedIn(owner))
+    waitFor { home.serverList.rows.count == 4 }
+    check(home.serverList.rows.count == 4 && home.serverList.shownMessage == nil, "signed in, the home lists the user's decks")
+    home.serverList.table.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+    check(home.openServerButton.isEnabled, "a chosen server deck can be downloaded and opened")
+    capture("home-signed-in")
+
+    // The smallest window the user can make: the lists stack and the window keeps its size.
+    let minimum = controller.window?.minSize ?? NSSize(width: 900, height: 600)
+    controller.window?.setFrame(NSRect(origin: NSPoint(x: 40, y: 40), size: minimum), display: true)
+    settle()
+    check(home.isNarrow && abs((controller.window?.frame.width ?? 0) - minimum.width) <= 1,
+          "the smallest window stacks the home and keeps its width (\(Int(home.bounds.width)) pt)")
+    capture("home-signed-in-narrow")
+    size(1280, 820)
+
+    // Dark mode elsewhere: the home stays in its light theme.
+    NSApp.appearance = NSAppearance(named: .darkAqua)
+    check(home.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua, "the home stays light in dark mode")
+    capture("home-system-dark")
+    NSApp.appearance = nil
+
+    // Offline with nothing listed yet: another account whose list cannot load.
+    controller.serverList.fetch = { throw URLError(.notConnectedToInternet) }
+    let other = IdClaims(sub: "home-check-2", name: "다른 사용자", email: "other@example.com", groups: [], exp: now.addingTimeInterval(3600))
+    controller.setAccount(.signedIn(other))
+    waitFor { home.serverList.shownMessage?.contains("연결할 수 없습니다") == true }
+    check(home.serverList.rows.isEmpty && home.serverList.shownMessage?.contains("연결할 수 없습니다") == true
+          && home.serverList.messageButton.title == "다시 시도", "offline, the server list says so and offers to retry")
+    capture("home-offline")
+
+    // An account whose list is empty.
+    controller.serverList.fetch = { [] }
+    home.serverList.messageButton.performClick(nil)
+    waitFor { home.serverList.shownMessage?.contains("연결할 수 없습니다") != true }
+    capture("home-signed-in-empty")
+
+    // A deck restored at launch: 홈 is in the toolbar itself (not its overflow menu) at full and
+    // minimum width, 파일 ▸ 홈으로 comes first, and going home shows the server list at once.
+    controller.serverList.fetch = listing
+    controller.setAccount(.signedIn(owner))
+    waitFor { home.serverList.rows.count == 4 }
+    let restored = try! Deck(["id": String(repeating: "d", count: 32), "title": "2026 하반기 고객 브리핑",
+                              "generation": String(repeating: "e", count: 32), "entry": "/tmp/remarp-home-check/index.html",
+                              "editable": true, "version": 0,
+                              "slides": (1...3).map { ["title": "장 \($0)", "body": "", "notes": ""] }])
+    controller.showWindow(nil)
+    controller.show(restored)
+    @MainActor func homeInToolbar() -> Bool {
+        controller.window?.toolbar?.visibleItems?.contains { $0.itemIdentifier == .home } == true
+    }
+    settle()
+    check(controller.canGoHome && homeInToolbar(), "with a restored deck, 홈 shows in the toolbar")
+    captureWindow("deck-toolbar")
+    controller.window?.setFrame(NSRect(origin: NSPoint(x: 40, y: 40), size: minimum), display: true)
+    settle()
+    check(homeInToolbar(), "at the minimum width, 홈 stays in the toolbar")
+    captureWindow("deck-toolbar-minimum")
+    size(1280, 820)
+    let first = MainMenu.build().items.first { $0.title == "파일" }?.submenu?.items.first
+    check(first?.title == "홈으로" && first?.keyEquivalent == "H" && first?.action == #selector(DeckActions.goHome(_:)),
+          "파일 ▸ 홈으로 (⇧⌘H) comes first")
+    controller.closeDeck()
+    waitFor { home.serverList.rows.count == 4 && !controller.serverList.refreshing }
+    check(controller.isShowingEmptyState && home.serverList.rows.count == 4 && NSApp.modalWindow == nil
+          && controller.window?.attachedSheet == nil, "going home lists the server decks at once, with no dialog")
+    capture("home-after-deck")
+
+    controller.setAccount(.signedOut)
+    check(home.serverList.rows.isEmpty && !home.signInButton.isHidden, "signing out clears the list and offers sign-in again")
+    controller.serverList.fetch = nil
+
+    if let data = try? JSONSerialization.data(withJSONObject: log, options: [.prettyPrinted, .sortedKeys]) {
+        try? data.write(to: evidence.appendingPathComponent("home.json"))
+    }
+}
+
+print(failures == 0 ? "HomeCheck PASS" : "HomeCheck: \(failures) failed")
+exit(failures == 0 ? 0 : 1)

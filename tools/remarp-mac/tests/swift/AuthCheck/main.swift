@@ -1356,6 +1356,8 @@ Task { @MainActor in
     await runSessionChecks()
     do { try await checkPublishing() } catch { check(false, "publication failed \(error)") }
     do { try await checkPublishFolders() } catch { check(false, "topic folders failed \(error)") }
+    checkHomeRecents()
+    do { try await checkHomeServerList() } catch { check(false, "home server list failed \(error)") }
     sessionChecksDone = true
 }
 let sessionDeadline = Date().addingTimeInterval(60)

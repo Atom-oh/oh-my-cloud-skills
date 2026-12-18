@@ -76,6 +76,21 @@ import AppKit
         deckView.open(address)
     }
 
+    /// The home replaced the deck: stop its page (timers, media) and show nothing. Work queued
+    /// for the closed deck's page is dropped, so it never runs against the next deck.
+    func unload() {
+        _ = view
+        isReady = false
+        pending = []
+        slide = 0
+        failure = nil
+        failureLabel.isHidden = true
+        deckView.onReady = nil
+        deckView.onFail = nil
+        deckView.stopLoading()
+        if let blank = URL(string: "about:blank") { deckView.load(URLRequest(url: blank)) }
+    }
+
     func show(slide index: Int) {
         slide = index
         if isReady { deckView.show(slide: index) }

@@ -146,18 +146,24 @@ struct Publication: Codable {
     private let generation: Int
     private let subject: String
     private let current: () -> Bool
+    /// Why a request stopped when `current` turned false: publishing a draft by default.
+    private let stale: String
     private(set) var outcomeUnknown = false
     private(set) var confirmedPriorRevision: Int?
     /// The `code` of the last error response, such as `folder_limit`.
     private(set) var lastErrorCode: String?
 
-    init(_ session: AccountSession, transport: HTTPTransport, current: @escaping () -> Bool) throws {
+    static let draftChanged = "초안이 바뀌어 게시를 멈췄습니다. 저장한 다음 다시 게시하세요."
+
+    init(_ session: AccountSession, transport: HTTPTransport, stale: String = Publisher.draftChanged,
+         current: @escaping () -> Bool) throws {
         guard case .signedIn(let user) = session.state else { throw AccountError.notSignedIn }
         self.session = session
         self.transport = transport
         self.generation = session.generation
         self.subject = user.sub
         self.current = current
+        self.stale = stale
     }
 
     private func checkSession() throws {
@@ -165,7 +171,7 @@ struct Publication: Codable {
         session.expireIfNeeded()
         guard session.generation == generation, case .signedIn(let user) = session.state,
               user.sub == subject else { throw AccountError.notSignedIn }
-        guard current() else { throw CoreError.failed("초안이 바뀌어 게시를 멈췄습니다. 저장한 다음 다시 게시하세요.") }
+        guard current() else { throw CoreError.failed(stale) }
     }
 
     private func api(_ suffix: String, _ body: [String: Any]? = nil, method: String? = nil) async throws -> [String: Any] {

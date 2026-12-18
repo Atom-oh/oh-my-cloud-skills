@@ -83,6 +83,10 @@ import AppKit
         writeButton.toolTip = "저장한 텍스트를 원래 HTML 파일에 씁니다. 쓰기 전에 지금 파일을 백업합니다"
         animateButton.toolTip = "기법을 골라 이 슬라이드를 애니메이션으로 바꾸는 제안을 받거나 Claude Code로 넘깁니다"
         let ai = NSStackView(views: [provider, settingsButton, NSView(), animateButton, suggestButton])
+        // At the window's minimum width (900) the inspector gets 338 points: the row's buttons keep
+        // their labels and the provider menu, sized for its longest name, gives up the rest.
+        ai.spacing = 6
+        provider.setContentCompressionResistancePriority(.init(490), for: .horizontal)
         style(sourceCaption)
         style(notesCaption)
         let sizeCaption = caption("본문 글자 크기"), aiCaption = caption("AI 수정 제안"), aiSeparator = separator()
@@ -278,6 +282,17 @@ import AppKit
         sizeField.stringValue = buffer.size
         scope.selectItem(at: buffer.allSlides ? 1 : 0)
         self.editable = editable
+        refreshEnabled()
+    }
+
+    /// No deck: no buffer, nothing to type into.
+    func unload() {
+        _ = view
+        buffer = nil
+        source.string = ""
+        notes.string = ""
+        clearTexts()
+        editable = false
         refreshEnabled()
     }
 

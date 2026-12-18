@@ -1,6 +1,7 @@
 import AppKit
 
 extension NSToolbarItem.Identifier {
+    static let home = Self("remarp.home")
     static let importDeck = Self("remarp.import")
     static let recent = Self("remarp.recent")
     static let myDecks = Self("remarp.myDecks")
@@ -14,7 +15,7 @@ extension NSToolbarItem.Identifier {
 
 /// The unified toolbar. Its items send `DeckActions` down the responder chain.
 @MainActor final class MainToolbar: NSObject, NSToolbarDelegate {
-    static let deckActions: Set<NSToolbarItem.Identifier> = [.present, .publishDeck, .myDecks, .reload, .editor]
+    static let deckActions: Set<NSToolbarItem.Identifier> = [.present, .publishDeck, .myDecks, .reload, .editor, .home]
     let toolbar = NSToolbar(identifier: "remarp.main")
     let recentMenu = NSMenu(title: "최근 작업본")
     let presenterMode = NSPopUpButton()
@@ -36,7 +37,7 @@ extension NSToolbarItem.Identifier {
     @objc private func modeChanged() { UserDefaults.standard.set(!presenterEnabled, forKey: "presenterOff") }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.toggleSidebar, .importDeck, .myDecks, .publishDeck, .openURL, .recent, .reload, .flexibleSpace, .editor, .presenterMode, .present]
+        [.toggleSidebar, .home, .importDeck, .myDecks, .publishDeck, .openURL, .recent, .reload, .flexibleSpace, .editor, .presenterMode, .present]
     }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         toolbarDefaultItemIdentifiers(toolbar) + [.space]
@@ -45,6 +46,8 @@ extension NSToolbarItem.Identifier {
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,
                  willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
         switch id {
+        case .home:
+            return button(id, "홈", "house", #selector(DeckActions.goHome(_:)), "홈으로 돌아가기 (⇧⌘H). 편집한 내용은 먼저 저장합니다.")
         case .importDeck:
             return button(id, "가져오기", "plus", #selector(DeckActions.importDeck(_:)), "원본, 빌드한 HTML 또는 프로젝트 폴더 가져오기 (⌘O)")
         case .myDecks:

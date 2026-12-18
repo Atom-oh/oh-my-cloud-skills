@@ -3,7 +3,12 @@ import AppKit
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     private var main: MainWindowController?
     private var opener: ImportController?
-    private var publishing: Task<Void, Never>?
+    private var publishing: Task<Void, Never>? {
+        didSet {
+            main?.home.setPlatformBusy(publishing != nil)
+            main?.refreshDeckActions()
+        }
+    }
     #if canImport(Sparkle)
     private var updates: AppUpdates?
     #endif
@@ -66,8 +71,16 @@ import AppKit
         }
         controller.hasStoredSession = { session.hasStoredSession }
         let network = PlatformNetwork.session()
-        controller.onMyDecks = { [weak self] in self?.usePlatform(session, network, openLibrary: true) }
-        controller.onPublish = { [weak self] in self?.usePlatform(session, network, openLibrary: false) }
+        controller.onMyDecks = { [weak self] in self?.usePlatform(session, network, .library) }
+        controller.onPublish = { [weak self] in self?.usePlatform(session, network, .publish) }
+        controller.onOpenServerDeck = { [weak self] deck in self?.usePlatform(session, network, .openServer(deck)) }
+        controller.onPublishCopy = { [weak self] id in self?.usePlatform(session, network, .publishCopy(id)) }
+        controller.platformBusy = { [weak self] in self?.publishing != nil }
+        // The home's list of the user's decks. It never signs in: a signed-out session throws, and a
+        // reply that arrives after a sign-out or an account switch is dropped by the list.
+        controller.serverList.fetch = {
+            try await Publisher(session, transport: network, current: { true }).ownedDecks()
+        }
         controller.onSignOut = { [weak self] in
             self?.publishing?.cancel()
             Task {
@@ -79,7 +92,16 @@ import AppKit
         Task { await session.restore() }
     }
 
-    private func usePlatform(_ session: AccountSession, _ network: HTTPTransport, openLibrary: Bool) {
+    /// What a platform request does once signed in. The home's two run the same flows as the
+    /// menus: a server deck downloads and opens like 내 발표자료, and a working copy opens and then
+    /// goes through the destination browser and the final confirmation like 초안 게시.
+    private enum PlatformAction {
+        case library, publish
+        case openServer(PublishDirectory.Deck)
+        case publishCopy(String)
+    }
+
+    private func usePlatform(_ session: AccountSession, _ network: HTTPTransport, _ action: PlatformAction) {
         guard let main, let opener, publishing == nil, main.session == nil else { return }
         let original = main.deck
         publishing = Task {
@@ -93,9 +115,16 @@ import AppKit
                 }
                 guard case .signedIn = session.state, main.session == nil, !main.startingPresentation, main.deck == original,
                       !Task.isCancelled else { return }
-                if openLibrary {
+                switch action {
+                case .library:
                     try await opener.myDecks(account: session, transport: network)
-                } else {
+                case .publish:
+                    await main.publish(session, transport: network)
+                case .openServer(let deck):
+                    try await opener.openOwned(deck, account: session, transport: network)
+                case .publishCopy(let id):
+                    guard await opener.openRecent(id: id), main.deck?.id == id, main.deck?.remote == nil,
+                          case .signedIn = session.state, !Task.isCancelled else { return }
                     await main.publish(session, transport: network)
                 }
             } catch {

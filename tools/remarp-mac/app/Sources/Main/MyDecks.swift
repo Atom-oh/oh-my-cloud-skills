@@ -45,13 +45,22 @@ private struct MyDeckList: View {
 }
 
 extension ImportController {
-    func myDecks(account: AccountSession, transport: HTTPTransport) async throws {
-        guard isIdle else { return }
-        let original = main.deck
-        let publisher = try Publisher(account, transport: transport) { [weak self] in
+    /// A library list or download stops when the window opens another deck or starts presenting.
+    static let libraryChanged = "열린 자료나 발표 상태가 바뀌어 내 발표자료 요청을 멈췄습니다. 내 발표자료에서 다시 선택하세요."
+
+    /// The publisher for listing and downloading the signed-in user's decks. Its requests stop
+    /// when the window starts presenting, opens another deck or another open starts.
+    private func libraryPublisher(_ account: AccountSession, _ transport: HTTPTransport, original: Deck?) throws -> Publisher {
+        try Publisher(account, transport: transport, stale: Self.libraryChanged) { [weak self] in
             guard let self else { return false }
             return self.isIdle && self.main.deck == original && self.main.session == nil && !self.main.startingPresentation
         }
+    }
+
+    func myDecks(account: AccountSession, transport: HTTPTransport) async throws {
+        guard isIdle else { return }
+        let original = main.deck
+        let publisher = try libraryPublisher(account, transport, original: original)
         main.setActivity("내 발표자료 불러오는 중…")
         defer { main.setActivity(nil) }
         let decks = try await publisher.ownedDecks()
@@ -68,6 +77,20 @@ extension ImportController {
         alert.accessoryView = view
         alert.runModal()
         guard let selected else { return }
+        try await download(selected, with: publisher, original: original)
+    }
+
+    /// The home's 가져와서 열기: the latest published version of one of the user's decks, opened
+    /// as a working copy. The publisher checks ownership and the account again before the files.
+    func openOwned(_ deck: PublishDirectory.Deck, account: AccountSession, transport: HTTPTransport) async throws {
+        guard isIdle else { return }
+        let original = main.deck
+        let publisher = try libraryPublisher(account, transport, original: original)
+        defer { main.setActivity(nil) }
+        try await download(deck, with: publisher, original: original)
+    }
+
+    private func download(_ selected: PublishDirectory.Deck, with publisher: Publisher, original: Deck?) async throws {
         main.setActivity("발표자료 내려받는 중…")
         let download = try await publisher.download(selected)
         guard await main.saveBeforeLeaving(), isIdle, main.deck?.id == original?.id,
