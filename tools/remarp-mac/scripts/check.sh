@@ -135,12 +135,21 @@ start_site() {
     cp -R ../../plugins/aws-content-plugin/skills/reactive-presentation/framework/4.0 "$site/v1/_fw/"
     python3 -B tests/swift/RemoteCheck/serve.py "$site" </dev/null >"$work/site.url" 2>>"$work/site.log" &
     server=$!
-    for _ in 1 2 3 4 5 6 7 8 9 10; do [[ -s "$work/site.url" ]] && break; sleep 0.2; done
+    # A fresh runner can take seconds to start Python: wait up to 30 s, or until the server exits.
+    local tries=0
+    while [[ ! -s "$work/site.url" ]] && kill -0 "$server" 2>/dev/null && (( tries < 150 )); do
+        sleep 0.2; tries=$((tries + 1))
+    done
     if [[ ! -s "$work/site.url" ]]; then
-        echo "the fixture server gave no URL" >>"$work/site.log"
+        if kill -0 "$server" 2>/dev/null; then
+            echo "the fixture server gave no URL in 30 s" >>"$work/site.log"
+        else
+            echo "the fixture server exited before giving a URL" >>"$work/site.log"
+        fi
         stop_site
         return 1
     fi
+    echo "the fixture server answered at $(head -1 "$work/site.url") after $((tries * 2 / 10)) s" >>"$work/site.log"
 }
 stop_site() {
     [[ -n "${server:-}" ]] && { kill "$server" 2>/dev/null; wait "$server" 2>/dev/null; }
