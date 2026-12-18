@@ -160,13 +160,15 @@ final class HomeRowCell: NSTableCellView {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
-        // A wrapping label has no width of its own: it takes the list's width, up to 360 points,
-        // or it narrows to a column of single characters.
-        let fill = message.widthAnchor.constraint(equalTo: widthAnchor, constant: -2 * HomeTheme.space(4))
-        fill.priority = .init(760)
+        // A wrapping label has no width of its own: it prefers 360 points, never more than the list
+        // leaves, or it narrows to a column of single characters. The preference is weaker than
+        // the window's size (500), so the message follows the list and never sizes it.
+        let prefer = message.widthAnchor.constraint(equalToConstant: 360)
+        prefer.priority = .init(300)
         message.setContentCompressionResistancePriority(.init(250), for: .horizontal)
         NSLayoutConstraint.activate([
-            fill,
+            prefer,
+            message.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -2 * HomeTheme.space(4)),
             scroll.topAnchor.constraint(equalTo: topAnchor),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
