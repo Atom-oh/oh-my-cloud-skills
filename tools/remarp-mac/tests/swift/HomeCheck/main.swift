@@ -96,6 +96,25 @@ MainActor.assumeIsolated {
         print("     captured \(name).png")
     }
 
+    /// The whole window with its title bar and toolbar, drawn by AppKit.
+    @MainActor func captureWindow(_ name: String) {
+        settle()
+        guard let frame = controller.window?.contentView?.superview,
+              let rep = frame.bitmapImageRepForCachingDisplay(in: frame.bounds) else {
+            check(false, "\(name): the window can be drawn")
+            return
+        }
+        frame.cacheDisplay(in: frame.bounds, to: rep)
+        guard let png = rep.representation(using: .png, properties: [:]) else {
+            check(false, "\(name): the drawing encodes as PNG")
+            return
+        }
+        try? png.write(to: evidence.appendingPathComponent(name + ".png"))
+        log[name] = ["window": ["width": frame.bounds.width, "height": frame.bounds.height],
+                     "toolbar": controller.window?.toolbar?.visibleItems?.map(\.itemIdentifier.rawValue) ?? []] as [String: Any]
+        print("     captured \(name).png")
+    }
+
     controller.window?.setFrameOrigin(NSPoint(x: 40, y: 40))
     size(1280, 820)
     check(controller.isShowingEmptyState, "with no deck the home shows")
@@ -116,12 +135,13 @@ MainActor.assumeIsolated {
     capture("home-signed-out")
 
     // Signed in: the user's own public and customer-only decks.
-    controller.serverList.fetch = {
+    let listing: @MainActor () async throws -> [PublishDirectory.Deck] = {
         [PublishDirectory.Deck(slug: "agentcore-workshop", customer: nil, title: "Bedrock AgentCore 워크숍", headRev: 4, owned: true, editable: true, takenDown: nil),
          PublishDirectory.Deck(slug: "h2-briefing", customer: "acme", title: "2026 하반기 고객 브리핑", headRev: 2, owned: true, editable: true, takenDown: nil),
          PublishDirectory.Deck(slug: "eks-intro", customer: nil, title: "EKS 소개", headRev: 7, owned: true, editable: true, takenDown: nil),
          PublishDirectory.Deck(slug: "security-review", customer: "globex", title: "보안 점검 결과 보고", headRev: 1, owned: true, editable: true, takenDown: nil)]
     }
+    controller.serverList.fetch = listing
     let owner = IdClaims(sub: "home-check", name: "발표자", email: "presenter@example.com", groups: [], exp: now.addingTimeInterval(3600))
     controller.setAccount(.signedIn(owner))
     waitFor { home.serverList.rows.count == 4 }
@@ -159,6 +179,37 @@ MainActor.assumeIsolated {
     home.serverList.messageButton.performClick(nil)
     waitFor { home.serverList.shownMessage?.contains("연결할 수 없습니다") != true }
     capture("home-signed-in-empty")
+
+    // A deck restored at launch: 홈 is in the toolbar itself (not its overflow menu) at full and
+    // minimum width, 파일 ▸ 홈으로 comes first, and going home shows the server list at once.
+    controller.serverList.fetch = listing
+    controller.setAccount(.signedIn(owner))
+    waitFor { home.serverList.rows.count == 4 }
+    let restored = try! Deck(["id": String(repeating: "d", count: 32), "title": "2026 하반기 고객 브리핑",
+                              "generation": String(repeating: "e", count: 32), "entry": "/tmp/remarp-home-check/index.html",
+                              "editable": true, "version": 0,
+                              "slides": (1...3).map { ["title": "장 \($0)", "body": "", "notes": ""] }])
+    controller.showWindow(nil)
+    controller.show(restored)
+    @MainActor func homeInToolbar() -> Bool {
+        controller.window?.toolbar?.visibleItems?.contains { $0.itemIdentifier == .home } == true
+    }
+    settle()
+    check(controller.canGoHome && homeInToolbar(), "with a restored deck, 홈 shows in the toolbar")
+    captureWindow("deck-toolbar")
+    controller.window?.setFrame(NSRect(origin: NSPoint(x: 40, y: 40), size: minimum), display: true)
+    settle()
+    check(homeInToolbar(), "at the minimum width, 홈 stays in the toolbar")
+    captureWindow("deck-toolbar-minimum")
+    size(1280, 820)
+    let first = MainMenu.build().items.first { $0.title == "파일" }?.submenu?.items.first
+    check(first?.title == "홈으로" && first?.keyEquivalent == "H" && first?.action == #selector(DeckActions.goHome(_:)),
+          "파일 ▸ 홈으로 (⇧⌘H) comes first")
+    controller.closeDeck()
+    waitFor { home.serverList.rows.count == 4 && !controller.serverList.refreshing }
+    check(controller.isShowingEmptyState && home.serverList.rows.count == 4 && NSApp.modalWindow == nil
+          && controller.window?.attachedSheet == nil, "going home lists the server decks at once, with no dialog")
+    capture("home-after-deck")
 
     controller.setAccount(.signedOut)
     check(home.serverList.rows.isEmpty && !home.signInButton.isHidden, "signing out clears the list and offers sign-in again")

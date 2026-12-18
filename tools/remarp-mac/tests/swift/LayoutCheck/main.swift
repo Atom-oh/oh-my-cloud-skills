@@ -223,9 +223,9 @@ MainActor.assumeIsolated {
     leaving.inspector.busy = true
     check(!leaving.canGoHome, "no home while a save or open runs")
     leaving.inspector.busy = false
-    var asked = 0
+    var workspaceReads = 0
     leaving.serverList.fetch = {
-        asked += 1
+        workspaceReads += 1
         return [PublishDirectory.Deck(slug: "intro", customer: nil, title: "소개", headRev: 2, owned: true, editable: true, takenDown: nil)]
     }
     let leaver = IdClaims(sub: "home-leaver", name: "Leaver", email: "l@example.com", groups: [], exp: Date().addingTimeInterval(3600))
@@ -234,22 +234,22 @@ MainActor.assumeIsolated {
         for _ in 0..<20 where !until() { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))
     }
-    check(asked == 0, "signed in behind a deck, nothing is asked yet")
+    check(workspaceReads == 0, "signed in behind a deck, nothing is workspaceReads yet")
     leaving.closeDeck()
-    spin { asked >= 1 && leaving.serverList.phase == .loaded }
-    check(asked == 1 && leaving.home.serverList.rows.map(\.id) == ["intro"], "going home reads the server list once (\(asked))")
+    spin { workspaceReads >= 1 && leaving.serverList.phase == .loaded }
+    check(workspaceReads == 1 && leaving.home.serverList.rows.map(\.id) == ["intro"], "going home reads the server list once (\(workspaceReads))")
     leaving.show(nil)
     spin { false }
-    check(asked == 1, "showing the home again asks nothing more (\(asked))")
+    check(workspaceReads == 1, "showing the home again asks nothing more (\(workspaceReads))")
     leaving.home.refreshButton.performClick(nil)
-    spin { asked >= 2 && leaving.serverList.phase == .loaded }
-    check(asked == 2, "새로고침 asks again (\(asked))")
+    spin { workspaceReads >= 2 && leaving.serverList.phase == .loaded }
+    check(workspaceReads == 2, "새로고침 asks again (\(workspaceReads))")
     leaving.setAccount(.signedIn(leaver))
     spin { false }
-    check(asked == 2, "a token refresh asks nothing more (\(asked))")
+    check(workspaceReads == 2, "a token refresh asks nothing more (\(workspaceReads))")
     leaving.setAccount(.signedIn(IdClaims(sub: "home-leaver-2", name: "Other", email: "o2@example.com", groups: [], exp: Date().addingTimeInterval(3600))))
-    spin { asked >= 3 && leaving.serverList.phase == .loaded }
-    check(asked == 3, "another account asks once for its own list (\(asked))")
+    spin { workspaceReads >= 3 && leaving.serverList.phase == .loaded }
+    check(workspaceReads == 3, "another account asks once for its own list (\(workspaceReads))")
     leaving.setAccount(.signedOut)
     leaving.serverList.fetch = nil
     check(leaving.isShowingEmptyState && leaving.deck == nil && leaving.sidebar.table.numberOfRows == 0
