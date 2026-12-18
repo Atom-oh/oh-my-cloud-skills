@@ -11,7 +11,10 @@ import UniformTypeIdentifiers
     let sidebarItem: NSSplitViewItem, contentItem: NSSplitViewItem, inspectorItem: NSSplitViewItem
     let toolbar = MainToolbar()
     let status = StatusBar()
-    let empty = EmptyStateView()
+    /// Shown while no deck is open (see HomeView).
+    let home = HomeView()
+    /// The signed-in user's published decks the home lists.
+    let serverList = HomeServerList()
     /// Holds the deck UI: the stage over the notes, with a remembered divider.
     let deckArea = NSView()
     let stage = StageViewController()
@@ -65,6 +68,17 @@ import UniformTypeIdentifiers
     var onSignIn: (() -> Void)?
     var hasStoredSession: (() -> Bool)?
     var onSignOut: (() -> Void)?
+    var onImportFolder: (() -> Void)?
+    /// 홈으로: close the deck and show the home (ImportController.goHome).
+    var onHome: (() -> Void)?
+    var onOpenServerDeck: ((PublishDirectory.Deck) -> Void)?
+    /// Publish a recent working copy from the home: it opens first, then the usual publish flow runs.
+    var onPublishCopy: ((String) -> Void)?
+    /// A platform request (library, download, publish) is running in the app delegate.
+    var platformBusy: (() -> Bool)?
+    /// Bumped by every open or publish the user starts from the home, so the launch restore of
+    /// the last deck never replaces what the user chose meanwhile.
+    private(set) var homeActions = 0
     private var accountState: AccountSession.State = .signedOut
     /// Picks text on the stage for the inspector and shows typed text there (see StagePicker).
     private(set) lazy var picker = StagePicker(main: self)
@@ -105,6 +119,7 @@ import UniformTypeIdentifiers
         inspectorItem.isCollapsed = true
         sidebarItem.viewController.view.widthAnchor.constraint(greaterThanOrEqualToConstant: 140).isActive = true
         layoutContent()
+        wireHome()
         inspectorShown = inspectorItem.observe(\.isCollapsed) { [weak self] _, _ in
             MainActor.assumeIsolated { self?.picker.update() }
         }
@@ -126,7 +141,7 @@ import UniformTypeIdentifiers
         dropHint.layer?.borderColor = NSColor.controlAccentColor.cgColor
         dropHint.layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.92).cgColor
         dropHint.isHidden = true
-        for view in [deckArea, empty, status, dropHint] {
+        for view in [deckArea, home, status, dropHint] {
             view.translatesAutoresizingMaskIntoConstraints = false
             host.addSubview(view)
         }
@@ -168,10 +183,10 @@ import UniformTypeIdentifiers
             deckArea.leadingAnchor.constraint(equalTo: host.leadingAnchor),
             deckArea.trailingAnchor.constraint(equalTo: host.trailingAnchor),
             deckArea.bottomAnchor.constraint(equalTo: status.topAnchor),
-            empty.topAnchor.constraint(equalTo: host.safeAreaLayoutGuide.topAnchor),
-            empty.leadingAnchor.constraint(equalTo: host.leadingAnchor),
-            empty.trailingAnchor.constraint(equalTo: host.trailingAnchor),
-            empty.bottomAnchor.constraint(equalTo: status.topAnchor),
+            home.topAnchor.constraint(equalTo: host.safeAreaLayoutGuide.topAnchor),
+            home.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            home.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+            home.bottomAnchor.constraint(equalTo: status.topAnchor),
             dropHint.centerXAnchor.constraint(equalTo: host.centerXAnchor),
             dropHint.centerYAnchor.constraint(equalTo: host.centerYAnchor),
             dropHint.widthAnchor.constraint(equalToConstant: 320),
@@ -193,14 +208,48 @@ import UniformTypeIdentifiers
         }
     }
 
-    var isShowingEmptyState: Bool { !empty.isHidden }
+    var isShowingEmptyState: Bool { !home.isHidden }
+
+    /// The home's buttons send the window's own actions; an open or publish counts as the user's choice.
+    private func wireHome() {
+        home.bind(serverList)
+        home.onImport = { [weak self] in self?.homeActions += 1; self?.onImport?() }
+        home.onImportFolder = { [weak self] in self?.homeActions += 1; self?.onImportFolder?() }
+        home.onOpenURL = { [weak self] in self?.homeActions += 1; self?.onOpenURL?() }
+        home.onOpenRecent = { [weak self] id in self?.homeActions += 1; self?.onRecent?(id) }
+        home.onPublishCopy = { [weak self] id in self?.homeActions += 1; self?.onPublishCopy?(id) }
+        home.onOpenServerDeck = { [weak self] deck in self?.homeActions += 1; self?.onOpenServerDeck?(deck) }
+        home.onSignIn = { [weak self] in self?.onSignIn?() }
+        home.onSignOut = { [weak self] in self?.onSignOut?() }
+        home.onRefreshServer = { [weak self] in self?.serverList.load() }
+    }
+
+    /// The home can be shown: a deck is open and nothing would be cut off by closing it (a show,
+    /// a save, a reload, an AI request, an open or a platform request).
+    var canGoHome: Bool {
+        deck != nil && session == nil && !startingPresentation && !inspector.busy && !suggesting &&
+            reloading == nil && !writingOrigin && platformBusy?() != true
+    }
+
+    /// Close the deck and show the home. The caller has saved; `Settings.lastDeckID` is kept, so
+    /// the next launch still reopens this deck as before.
+    func closeDeck() {
+        stage.unload()
+        sidebar.clear()
+        inspector.unload()
+        position = 0
+        stageEpoch += 1
+        stageConfirmed = false
+        stuckOn = nil
+        show(nil)
+    }
 
     /// Switch between the empty state and a deck.
     func show(_ deck: Deck?) {
         // A note being typed belongs to the deck shown; another deck discards it.
         if deck?.id != self.deck?.id { notesPane.box.cancel(); pendingNotes = [:] }
         self.deck = deck
-        empty.isHidden = deck != nil
+        home.isHidden = deck != nil
         deckArea.isHidden = deck == nil
         if let deck = deck { sidebar.load(deck) }
         if deck != nil {
@@ -256,6 +305,7 @@ import UniformTypeIdentifiers
     /// Show a long-running step (a save, a URL check) in the status bar; nil clears it.
     func setActivity(_ text: String?) {
         activity = text
+        home.setActivity(text)
         refreshStatus()
     }
 
@@ -278,6 +328,7 @@ import UniformTypeIdentifiers
     /// Refill the toolbar and File menus of recent working copies.
     func setRecent(_ items: [RecentItem]) {
         recentCount = items.count
+        home.setRecent(items)
         for menu in [toolbar.recentMenu, MainMenu.recent] {
             menu.removeAllItems()
             if items.isEmpty {
@@ -884,6 +935,10 @@ import UniformTypeIdentifiers
     func saveSlide(_ sender: Any?) { Task { _ = await saveIfNeeded() } }
 
     func importDeck(_ sender: Any?) { onImport?() }
+    func goHome(_ sender: Any?) {
+        guard canGoHome else { NSSound.beep(); return }
+        onHome?()
+    }
     func openURL(_ sender: Any?) { onOpenURL?() }
     func reloadDeck(_ sender: Any?) {
         guard deck != nil, session == nil else { NSSound.beep(); return }
@@ -956,6 +1011,10 @@ import UniformTypeIdentifiers
 
     func setAccount(_ state: AccountSession.State) {
         accountState = state
+        // Another account, signing in or signing out clears the server list first; a new account's
+        // list loads at once while the home shows, otherwise when the home is next shown.
+        if serverList.accountChanged(state), isShowingEmptyState { serverList.load() }
+        home.setAccount(state)
         let name = AccountMenu.signedInName(state) ?? ""
         status.account.stringValue = name
         status.account.isHidden = name.isEmpty
@@ -973,6 +1032,7 @@ import UniformTypeIdentifiers
     func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
         switch item.itemIdentifier {
         case .myDecks: return session == nil && !startingPresentation
+        case .home: return canGoHome
         case .publishDeck: return deck != nil && deck?.remote == nil && session == nil && !startingPresentation
         case .editor: return deck?.editable == true
         case .present: return deck != nil && session == nil && !startingPresentation
@@ -986,6 +1046,7 @@ import UniformTypeIdentifiers
         // A Remarp page is refused with the reason (ImportController.rebuild), not hidden.
         case #selector(rebuildDraft(_:)): return (deck?.editable == false || deck?.isPage == true) && stage.isReady && session == nil
         case #selector(myDecks(_:)): return session == nil && !startingPresentation
+        case #selector(goHome(_:)): return canGoHome
         case #selector(publishDraft(_:)):
             return deck != nil && deck?.remote == nil && session == nil && !startingPresentation
         case #selector(signIn(_:)), #selector(signOut(_:)): return AccountMenu.isEnabled(item.action!, state: accountState, hasStoredSession: hasStoredSession?() ?? false)

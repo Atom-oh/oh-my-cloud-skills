@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds the Rust core and the app sources (minus main.swift) with every tests/swift/AuthCheck source,
-# then runs the sign-in core and publish browser checks (including topic folders).
+# then runs the sign-in core, publish browser (including topic folders) and home library checks.
 # macOS only; exits non-zero when the check fails or does not compile.
 set -euo pipefail
 cd "$(dirname "$0")/.."

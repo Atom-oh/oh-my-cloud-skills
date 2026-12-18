@@ -6,6 +6,7 @@ import AppKit
     func myDecks(_ sender: Any?)
     func publishDraft(_ sender: Any?)
     func importDeck(_ sender: Any?)
+    func goHome(_ sender: Any?)
     func openRecentDeck(_ sender: Any?)
     func present(_ sender: Any?)
     func presentFromStart(_ sender: Any?)
@@ -42,6 +43,8 @@ import AppKit
         let recentItem = NSMenuItem(title: "최근 작업본", action: nil, keyEquivalent: "")
         recentItem.submenu = recent
         bar.addItem(submenu(NSMenu(title: "파일"), [
+            item("홈으로", #selector(DeckActions.goHome(_:)), "H"),
+            .separator(),
             item("가져오기…", #selector(DeckActions.importDeck(_:)), "o"),
             item("URL 열기…", #selector(DeckActions.openURL(_:)), "O"),
             item("내 발표자료…", #selector(DeckActions.myDecks(_:))),

@@ -281,6 +281,17 @@ import AppKit
         refreshEnabled()
     }
 
+    /// No deck: no buffer, nothing to type into.
+    func unload() {
+        _ = view
+        buffer = nil
+        source.string = ""
+        notes.string = ""
+        clearTexts()
+        editable = false
+        refreshEnabled()
+    }
+
     private func refreshEnabled() {
         let open = editable && !busy
         for control in [saveButton, revertButton, settingsButton, sizeField, scope, provider] as [NSControl] {

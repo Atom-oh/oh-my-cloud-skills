@@ -1,0 +1,237 @@
+import AppKit
+
+/// One row of a home list.
+struct HomeRow: Equatable {
+    enum Tone: Equatable { case blue, green, orange, gray }
+    let id: String
+    let title: String
+    let detail: String
+    let badge: String
+    let tone: Tone
+
+    /// What VoiceOver reads for the row.
+    var spoken: String { [title, badge, detail].filter { !$0.isEmpty }.joined(separator: ", ") }
+}
+
+/// A home table: Return or Enter opens the selected row, as a double click does.
+final class HomeTable: NSTableView {
+    var onActivate: ((Int) -> Void)?
+    override func keyDown(with event: NSEvent) {
+        if [36, 76].contains(event.keyCode), selectedRow >= 0,
+           event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
+            onActivate?(selectedRow)
+            return
+        }
+        super.keyDown(with: event)
+    }
+}
+
+/// The selection in Butter colours: the accent while the list has focus, muted otherwise.
+final class HomeRowView: NSTableRowView {
+    override func drawSelection(in dirtyRect: NSRect) {
+        (isEmphasized ? HomeTheme.accent : HomeTheme.muted).setFill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 1),
+                     xRadius: HomeTheme.radiusInner, yRadius: HomeTheme.radiusInner).fill()
+    }
+}
+
+/// Title, detail and badge. Text turns white on the focused accent selection.
+final class HomeRowCell: NSTableCellView {
+    let title = NSTextField(labelWithString: "")
+    let detail = NSTextField(labelWithString: "")
+    let badge = HomeBadge()
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        identifier = .init("homeRow")
+        title.font = HomeTheme.bodyFont
+        title.lineBreakMode = .byTruncatingTail
+        detail.font = HomeTheme.captionFont
+        detail.lineBreakMode = .byTruncatingMiddle
+        for field in [title, detail] {
+            field.setContentCompressionResistancePriority(.init(200), for: .horizontal)
+        }
+        textField = title
+        let text = NSStackView(views: [title, detail])
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 1
+        let row = NSStackView(views: [text, badge])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = HomeTheme.space(2)
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: HomeTheme.space(2)),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -HomeTheme.space(2)),
+            row.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+        recolor()
+    }
+    required init?(coder: NSCoder) { fatalError("HomeRowCell is built in code") }
+
+    override var backgroundStyle: NSView.BackgroundStyle { didSet { recolor() } }
+
+    private func recolor() {
+        let selected = backgroundStyle == .emphasized
+        title.textColor = selected ? .white : HomeTheme.textPrimary
+        detail.textColor = selected ? .white : HomeTheme.textSecondary
+    }
+
+    func show(_ row: HomeRow) {
+        title.stringValue = row.title
+        detail.stringValue = row.detail
+        detail.isHidden = row.detail.isEmpty
+        badge.text.stringValue = row.badge
+        badge.isHidden = row.badge.isEmpty
+        switch row.tone {
+        case .blue: badge.tone = HomeTheme.blue
+        case .green: badge.tone = HomeTheme.green
+        case .orange: badge.tone = HomeTheme.orange
+        case .gray: badge.tone = HomeTheme.gray
+        }
+        setAccessibilityLabel(row.spoken)
+        toolTip = row.detail.isEmpty ? row.title : row.title + "\n" + row.detail
+    }
+}
+
+/// A list on the home: a table, or a message (empty, loading, signed out, failed) with an
+/// optional button in its place.
+@MainActor final class HomeList: NSView, NSTableViewDataSource, NSTableViewDelegate {
+    let table = HomeTable()
+    let scroll = NSScrollView()
+    let message = NSTextField(wrappingLabelWithString: "")
+    let messageButton = NSButton(title: "", target: nil, action: nil)
+    let spinner = NSProgressIndicator()
+    private let messageBox = NSStackView()
+    private(set) var rows: [HomeRow] = []
+    private var messageAction: (() -> Void)?
+    private var quiet = false
+
+    var onSelect: ((HomeRow?) -> Void)?
+    var onActivate: ((HomeRow) -> Void)?
+
+    init(label: String) {
+        super.init(frame: .zero)
+        let column = NSTableColumn(identifier: .init("row"))
+        column.resizingMask = .autoresizingMask
+        table.addTableColumn(column)
+        table.headerView = nil
+        table.style = .plain
+        table.rowHeight = 42
+        table.intercellSpacing = NSSize(width: 0, height: 2)
+        table.backgroundColor = HomeTheme.surface
+        table.usesAlternatingRowBackgroundColors = false
+        table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        table.allowsEmptySelection = true
+        table.dataSource = self
+        table.delegate = self
+        table.target = self
+        table.doubleAction = #selector(doubleClicked)
+        table.onActivate = { [weak self] index in self?.activate(index) }
+        table.setAccessibilityLabel(label)
+        scroll.documentView = table
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.drawsBackground = true
+        scroll.backgroundColor = HomeTheme.surface
+        scroll.borderType = .noBorder
+        scroll.wantsLayer = true
+        scroll.layer?.cornerRadius = HomeTheme.radiusElement
+        scroll.layer?.borderWidth = 1
+        scroll.layer?.borderColor = HomeTheme.borderEmphasized.cgColor
+        message.font = HomeTheme.bodyFont
+        message.textColor = HomeTheme.textSecondary
+        message.alignment = .center
+        messageButton.bezelStyle = .rounded
+        messageButton.controlSize = .large
+        messageButton.target = self
+        messageButton.action = #selector(runMessageAction)
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        spinner.isDisplayedWhenStopped = false
+        ([spinner, message, messageButton] as [NSView]).forEach(messageBox.addArrangedSubview)
+        messageBox.orientation = .vertical
+        messageBox.alignment = .centerX
+        messageBox.spacing = HomeTheme.space(3)
+        messageBox.isHidden = true
+        for view in [scroll, messageBox] as [NSView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+        }
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo: topAnchor),
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+            messageBox.centerXAnchor.constraint(equalTo: centerXAnchor),
+            messageBox.centerYAnchor.constraint(equalTo: centerYAnchor),
+            messageBox.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: HomeTheme.space(4)),
+            messageBox.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -HomeTheme.space(4)),
+            message.widthAnchor.constraint(lessThanOrEqualToConstant: 360),
+            heightAnchor.constraint(greaterThanOrEqualToConstant: 132),
+        ])
+        setContentHuggingPriority(.init(1), for: .vertical)
+    }
+    required init?(coder: NSCoder) { fatalError("HomeList is built in code") }
+
+    var selected: HomeRow? { rows.indices.contains(table.selectedRow) ? rows[table.selectedRow] : nil }
+
+    /// What the list area shows instead of rows, if anything.
+    var shownMessage: String? { messageBox.isHidden ? nil : message.stringValue }
+
+    /// Replace the rows, keeping the selected row (by id) when it is still there.
+    func set(_ next: [HomeRow]) {
+        let kept = selected?.id
+        quiet = true
+        rows = next
+        table.reloadData()
+        if let kept, let index = rows.firstIndex(where: { $0.id == kept }) {
+            table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
+        } else {
+            table.deselectAll(nil)
+        }
+        quiet = false
+        onSelect?(selected)
+    }
+
+    /// Show `text` over the list (rows hidden), with a spinner or one button; nil shows the rows.
+    func showMessage(_ text: String?, spinning: Bool = false, button: (title: String, action: () -> Void)? = nil) {
+        let changed = text != shownMessage
+        messageBox.isHidden = text == nil
+        table.isHidden = text != nil
+        message.stringValue = text ?? ""
+        if spinning { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
+        messageButton.isHidden = button == nil
+        messageButton.title = button?.title ?? ""
+        messageAction = button?.action
+        if changed, let text, window != nil {
+            NSAccessibility.post(element: self, notification: .announcementRequested,
+                                 userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+        }
+    }
+
+    @objc private func runMessageAction() { messageAction?() }
+
+    private func activate(_ index: Int) {
+        guard rows.indices.contains(index) else { return }
+        onActivate?(rows[index])
+    }
+
+    @objc private func doubleClicked() { activate(table.clickedRow) }
+
+    func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        let cell = tableView.makeView(withIdentifier: .init("homeRow"), owner: self) as? HomeRowCell ?? HomeRowCell()
+        if rows.indices.contains(row) { cell.show(rows[row]) }
+        return cell
+    }
+
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { HomeRowView() }
+
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        if !quiet { onSelect?(selected) }
+    }
+}

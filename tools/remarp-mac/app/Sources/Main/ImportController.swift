@@ -21,15 +21,18 @@ import AppKit
         isOpening = true
         let wasBusy = main.inspector.busy
         main.inspector.busy = true
+        main.home.setBusy(true)
         let notes = main.notesPane.box.editButton, couldEdit = notes.isEnabled
         notes.isEnabled = false
-        defer { isOpening = false; main.inspector.busy = wasBusy; notes.isEnabled = couldEdit }
+        defer { isOpening = false; main.inspector.busy = wasBusy; notes.isEnabled = couldEdit; main.home.setBusy(false) }
         await work()
     }
 
     init(main: MainWindowController) {
         self.main = main
         main.onImport = { [weak self] in Task { await self?.runImportPanel() } }
+        main.onImportFolder = { [weak self] in Task { await self?.runImportPanel(folders: true) } }
+        main.onHome = { [weak self] in Task { await self?.goHome() } }
         main.onRecent = { [weak self] id in Task { await self?.openRecent(id: id) } }
         main.onOpenURL = { [weak self] in Task { await self?.runURLPanel() } }
         main.onRebuild = { [weak self] in Task { await self?.rebuild() } }
@@ -46,14 +49,16 @@ import AppKit
         }
     }
 
-    func runImportPanel() async {
+    /// The import panel; `folders` (the home's 폴더 가져오기…) offers folders only.
+    func runImportPanel(folders: Bool = false) async {
         guard isIdle, await main.saveBeforeLeaving() else { return }
         let panel = NSOpenPanel()
-        panel.canChooseFiles = true
+        panel.canChooseFiles = !folders
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
-        panel.message = "Markdown, HTML, PDF, PPTX 또는 블록 프로젝트 폴더를 선택하세요."
-        panel.prompt = "가져오기"
+        panel.message = folders ? "블록 프로젝트 폴더나 HTML 덱 폴더를 선택하세요."
+            : "Markdown, HTML, PDF, PPTX 또는 블록 프로젝트 폴더를 선택하세요."
+        panel.prompt = folders ? "폴더 가져오기" : "가져오기"
         guard let window = main.window else { return }
         let response = await panel.beginSheetModal(for: window)
         guard response == .OK, let url = panel.url else { return }
@@ -178,10 +183,12 @@ import AppKit
         }
         isChecking = true
         main.inspector.busy = true
+        main.home.setBusy(true)
         main.setActivity("\(url.host ?? "URL") 확인 중…")
         let found = await URLInspector.inspect(url)
         isChecking = false
         main.inspector.busy = false
+        main.home.setBusy(false)
         main.setActivity(nil)
         guard let deck = found.deck, found.errors.isEmpty else {
             Dialogs.alert("URL을 열 수 없습니다", (found.errors + found.info).joined(separator: "\n"), style: .warning)
@@ -271,26 +278,53 @@ import AppKit
         }
     }
 
-    func openRecent(id: String) async {
+    /// True when the working copy (or the address) is now the window's deck.
+    @discardableResult
+    func openRecent(id: String) async -> Bool {
         if id.hasPrefix("url:"), let url = URL(string: String(id.dropFirst(4))) {
             await openURL(url)
-            return
+            return main.deck?.remote == url
         }
-        guard isIdle, await main.saveBeforeLeaving(), isIdle else { return }
+        guard isIdle, await main.saveBeforeLeaving(), isIdle else { return false }
+        var opened = false
         await reserving {
             do {
                 await display(try await main.store.open(id: id))
+                opened = true
             } catch {
                 Dialogs.alert("작업본을 열지 못했습니다", error.localizedDescription, style: .warning)
                 await refreshRecent()
             }
         }
+        return opened && main.deck?.id == id
+    }
+
+    /// 홈으로: save what is unsaved (a failed save the user does not wave through keeps the deck),
+    /// then close the deck and show the home with fresh recent and server lists. Refused while
+    /// presenting, opening, reloading, saving, writing, asking an AI or using the platform. The
+    /// last-deck setting is kept, so the next launch reopens this deck as before.
+    @discardableResult
+    func goHome() async -> Bool {
+        guard let deck = main.deck, isIdle, main.canGoHome else { NSSound.beep(); return false }
+        guard await main.saveBeforeLeaving() else { return false }
+        // The save can take a while: anything that started meanwhile wins.
+        guard isIdle, main.deck?.id == deck.id, main.canGoHome, !main.hasUnsavedEdits,
+              !main.notesPane.box.isEditing else { return false }
+        thumbnails?.cancel()
+        thumbnails = nil
+        main.closeDeck()
+        await refreshRecent()
+        main.serverList.load()
+        return true
     }
 
     /// At launch: reopen the last working copy if it still exists. A deck the user opened while
     /// this ran (a URL check can take a while) wins: the restore then shows nothing.
     func restoreLast() async {
-        var userOpened: Bool { main.deck != nil || !isIdle }
+        // The home lists recent items at once, also while a URL deck is checked (up to 20 s).
+        await refreshRecent()
+        let actions = main.homeActions
+        var userOpened: Bool { main.deck != nil || !isIdle || main.homeActions != actions }
         if let id = Settings.lastDeckID, id.hasPrefix("url:"), let url = URL(string: String(id.dropFirst(4))) {
             // Reopen a URL deck only if it still passes its checks; say nothing otherwise.
             let found = await URLInspector.inspect(url)
