@@ -14,6 +14,7 @@ extension NSToolbarItem.Identifier {
 
 /// The unified toolbar. Its items send `DeckActions` down the responder chain.
 @MainActor final class MainToolbar: NSObject, NSToolbarDelegate {
+    static let deckActions: Set<NSToolbarItem.Identifier> = [.present, .publishDeck, .reload, .editor]
     let toolbar = NSToolbar(identifier: "remarp.main")
     let recentMenu = NSMenu(title: "최근 작업본")
     let presenterMode = NSPopUpButton()
@@ -72,6 +73,7 @@ extension NSToolbarItem.Identifier {
             return item
         case .present:
             let item = button(id, "발표 시작", "play.fill", #selector(DeckActions.present(_:)), "현재 슬라이드부터 발표 (⌥⌘P). 처음부터는 ⇧⌥⌘P")
+            item.visibilityPriority = .high
             return item
         default:
             return nil

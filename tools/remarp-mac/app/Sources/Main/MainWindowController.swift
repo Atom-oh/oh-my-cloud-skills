@@ -20,7 +20,9 @@ import UniformTypeIdentifiers
     /// Shown while a deck file or link is dragged over the window.
     let dropHint = NSTextField(labelWithString: "놓으면 엽니다")
     private(set) var deck: Deck?
-    private(set) var session: PresentationController?
+    private(set) var session: PresentationController? {
+        didSet { updateDeckActions() }
+    }
     private var saving: Task<Bool, Never>?
     /// A running `saveIfNeeded` pass: the inspector, then every pending note.
     private var savePass: Task<Bool, Never>?
@@ -28,7 +30,9 @@ import UniformTypeIdentifiers
     private var noteSave: Task<Void, Never>?
     /// A reload rebuilding the current deck. Note saves wait for it and use the reloaded deck.
     var reloading: Task<Void, Never>?
-    private(set) var startingPresentation = false
+    private(set) var startingPresentation = false {
+        didSet { updateDeckActions() }
+    }
     /// A long core call in progress, shown in the status bar.
     private var activity: String?
     var position = 0
@@ -205,7 +209,7 @@ import UniformTypeIdentifiers
         }
         window?.title = deck?.title ?? "remarp"
         window?.subtitle = deck.map { "\($0.slides.count)장 · " + ($0.isPage ? "HTML 편집" : $0.editable ? "편집 가능" : $0.remote != nil ? "온라인" : "발표 전용") } ?? ""
-        toolbar.editorItem?.isEnabled = deck?.editable == true
+        updateDeckActions()
         toolbar.editorItem?.toolTip = deck?.editable == false
             ? "발표 전용 덱입니다. 원본(.md)이나 프로젝트 폴더를 가져오면 편집할 수 있습니다."
             : "편집 패널 보이기/숨기기 (⌥⌘I)"
@@ -955,6 +959,14 @@ import UniformTypeIdentifiers
         let name = AccountMenu.signedInName(state) ?? ""
         status.account.stringValue = name
         status.account.isHidden = name.isEmpty
+    }
+
+    // AppKit validates only visible items. Keep overflow actions in sync with their own window.
+    private func updateDeckActions() {
+        for item in toolbar.toolbar.items where MainToolbar.deckActions.contains(item.itemIdentifier) {
+            item.target = self
+            item.isEnabled = validateToolbarItem(item)
+        }
     }
 
     /// Toolbar autovalidation asks here; without it AppKit re-enables Edit for read-only decks.
