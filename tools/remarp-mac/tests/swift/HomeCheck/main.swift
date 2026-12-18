@@ -25,21 +25,21 @@ MainActor.assumeIsolated {
     let home = controller.home
     var log: [String: Any] = [:]
 
-    func settle() {
+    @MainActor func settle() {
         for _ in 0..<3 {
             controller.window?.contentView?.layoutSubtreeIfNeeded()
             RunLoop.main.run(until: Date().addingTimeInterval(0.1)) // the home's overflow check runs after layout
         }
     }
-    func waitFor(_ done: () -> Bool) {
+    @MainActor func waitFor(_ done: () -> Bool) {
         for _ in 0..<40 where !done() { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
     }
-    func size(_ width: CGFloat, _ height: CGFloat) {
+    @MainActor func size(_ width: CGFloat, _ height: CGFloat) {
         controller.window?.setContentSize(NSSize(width: width, height: height))
         settle()
     }
     /// Every view of the window drawn by AppKit into one bitmap (no screen recording).
-    func capture(_ name: String) {
+    @MainActor func capture(_ name: String) {
         settle()
         guard let content = controller.window?.contentView,
               let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) else {
