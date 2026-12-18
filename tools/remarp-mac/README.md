@@ -608,10 +608,14 @@ scripts/check.sh                                    # WebKit and core checks, sc
   before saving, and that picking is off with the inspector closed or while presenting. With
   `REMARP_EVIDENCE` set it writes numbered PNG captures and `edit-select.json` under
   `edit-select/`.
+- HomeCheck draws the home with no deck open into PNGs and `home.json` under `home/`: first run,
+  recent items signed out, the user's server decks signed in, the window at its minimum size,
+  system dark mode, offline and an empty server list. It checks that every action and list
+  stays inside the home in each state.
 
 `check.sh` stops at the first Swift harness run through `swift_check` that ends on a signal (a
 crash) and reports it as FAIL, rather than going on to the next check. Set `REMARP_EVIDENCE` to a folder to keep the
-GeneralHTMLCheck, PenCheck and EditSelectCheck snapshots and measurements; the release workflow's
+GeneralHTMLCheck, PenCheck, EditSelectCheck and HomeCheck snapshots and measurements; the release workflow's
 update-test job uploads that folder as the `remarp-check-evidence` artifact.
 
 ## Platform sign-in
