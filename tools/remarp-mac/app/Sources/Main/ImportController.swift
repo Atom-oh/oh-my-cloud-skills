@@ -334,13 +334,12 @@ import AppKit
         if let id = Settings.lastDeckID, id.hasPrefix("url:"), let url = URL(string: String(id.dropFirst(4))) {
             // Reopen a URL deck only if it still passes its checks; say nothing otherwise.
             let found = await URLInspector.inspect(url)
-            if let deck = found.deck, found.errors.isEmpty, !userOpened { await display(deck) } else { await refreshRecent() }
+            if let deck = found.deck, found.errors.isEmpty, !userOpened { await display(deck) }
             return
         }
+        // Nothing opened: the list read above is current.
         if let id = Settings.lastDeckID, let deck = try? await main.store.open(id: id), !userOpened {
             await display(deck)
-        } else {
-            await refreshRecent()
         }
     }
 

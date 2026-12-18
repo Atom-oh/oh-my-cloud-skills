@@ -119,6 +119,15 @@ import AppKit
         applyWidth(newSize.width)
     }
 
+    /// Each time the home shows again it tries the side-by-side layout afresh: the width it was
+    /// seen to need (text size, labels) may have changed meanwhile.
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        guard wideNeeds > 0 else { return }
+        wideNeeds = 0
+        applyWidth(bounds.width)
+    }
+
     // MARK: Building
 
     private func button(_ control: NSButton, symbol: String?, _ action: Selector, primary: Bool = false, tip: String? = nil) {
@@ -439,7 +448,6 @@ import AppKit
         var status: String?
         var statusIsError = false
         if !signedIn {
-            serverList.set([])
             if case .signingIn = account {
                 serverList.showMessage("로그인하는 중…", spinning: true)
             } else {

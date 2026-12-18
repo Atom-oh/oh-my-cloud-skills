@@ -632,8 +632,8 @@ crash) and reports it as FAIL, rather than going on to the next check. Set `REMA
 GeneralHTMLCheck, PenCheck, EditSelectCheck and HomeCheck snapshots and measurements; the release workflow's
 update-test job uploads that folder as the `remarp-check-evidence` artifact.
 
-The release workflow runs RemoteProtocolCheck and PhoneRemoteCheck in the macOS `update-test`
-job through `scripts/check.sh --update-guards`. The `build` job installs Playwright and Chromium
+The release workflow's macOS `update-test` job runs `scripts/check.sh --update-guards`: the
+checks from EditFlowCheck through HomeCheck, then RemoteProtocolCheck and PhoneRemoteCheck. The `build` job installs Playwright and Chromium
 and requires the phone browser tests to run. It also runs `scripts/session-store-check.sh`
 separately. SessionStoreCheck reports which branch ran in the log and job summary. Macs with
 Secure Enclave check a round trip, directory permissions, host binding, tamper detection and
