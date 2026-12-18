@@ -64,6 +64,35 @@ MainActor.assumeIsolated {
                      "serverRows": home.serverList.rows.count, "serverMessage": home.serverList.shownMessage ?? "",
                      "clipped": clipped.map { $0.accessibilityLabel() ?? String(describing: type(of: $0)) }] as [String: Any]
         check(clipped.isEmpty, "\(name): every action and list is inside the home (\(Int(home.bounds.width)) pt)")
+        // Laid out as drawn: the subtitle is whole when there is room, and the import card is as
+        // tall as its rows in either layout.
+        let card = home.actionsCard
+        check(card.frame.height <= card.fittingSize.height + 1,
+              "\(name): the import card is not stretched (\(Int(card.frame.height)) of \(Int(card.fittingSize.height)))")
+        for list in [home.recentList, home.serverList] where list.shownMessage != nil {
+            // The message wraps at the list's width (up to 360), is tall enough for its lines, and
+            // it and its button are wholly in view; the button takes a click at its centre.
+            let text = list.message, button = list.messageButton
+            let wanted = min(360, list.bounds.width - 2 * HomeTheme.space(4))
+            let needed = text.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: text.frame.width,
+                                                                height: .greatestFiniteMagnitude)).height ?? .greatestFiniteMagnitude
+            let lines = Int((needed / max(1, text.font?.boundingRectForFont.height ?? 16)).rounded())
+            let visible = list.visibleRect
+            check(text.frame.width >= wanted - 1 && text.frame.height >= needed - 1 && (1...6).contains(lines)
+                  && visible.contains(list.convert(text.bounds, from: text).insetBy(dx: 0.5, dy: 0.5)),
+                  "\(name): \(list.accessibilityLabel() ?? "list") message wraps in view (\(Int(text.frame.width)) of \(Int(wanted)) wide, \(Int(text.frame.height)) of \(Int(needed)) tall, \(lines) lines)")
+            if !button.isHidden, let window = controller.window {
+                let centre = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+                let hit = window.contentView?.superview?.hitTest(centre)
+                check(button.isEnabled && visible.contains(list.convert(button.bounds, from: button).insetBy(dx: 0.5, dy: 0.5))
+                      && (hit === button || hit?.isDescendant(of: button) == true),
+                      "\(name): '\(button.title)' is in view and takes a click")
+            }
+        }
+        if home.bounds.width >= 900 {
+            check(home.subtitle.frame.width >= home.subtitle.intrinsicContentSize.width - 0.5,
+                  "\(name): the subtitle is not cut (\(Int(home.subtitle.frame.width)) of \(Int(home.subtitle.intrinsicContentSize.width)))")
+        }
         print("     captured \(name).png")
     }
 

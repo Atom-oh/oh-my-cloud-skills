@@ -160,7 +160,13 @@ final class HomeRowCell: NSTableCellView {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
+        // A wrapping label has no width of its own: it takes the list's width, up to 360 points,
+        // or it narrows to a column of single characters.
+        let fill = message.widthAnchor.constraint(equalTo: widthAnchor, constant: -2 * HomeTheme.space(4))
+        fill.priority = .init(760)
+        message.setContentCompressionResistancePriority(.init(250), for: .horizontal)
         NSLayoutConstraint.activate([
+            fill,
             scroll.topAnchor.constraint(equalTo: topAnchor),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -175,6 +181,14 @@ final class HomeRowCell: NSTableCellView {
         setContentHuggingPriority(.init(1), for: .vertical)
     }
     required init?(coder: NSCoder) { fatalError("HomeList is built in code") }
+
+    override func layout() {
+        super.layout()
+        if message.frame.width > 0, message.preferredMaxLayoutWidth != message.frame.width {
+            message.preferredMaxLayoutWidth = message.frame.width
+            super.layout()
+        }
+    }
 
     var selected: HomeRow? { rows.indices.contains(table.selectedRow) ? rows[table.selectedRow] : nil }
 

@@ -52,6 +52,8 @@ import AppKit
     private let accountRow = NSStackView()
     private let actionRow = NSStackView()
     private let lists = NSStackView()
+    /// The import and open card: as tall as its rows, never stretched.
+    let actionsCard = HomeCard(label: "가져오기와 열기")
     private let recentCard = HomeCard(label: "최근 항목")
     private let serverCard = HomeCard(label: "내 서버 발표자료")
     /// Side by side, both list cards fill the height the home leaves them.
@@ -96,7 +98,7 @@ import AppKit
     override func layout() {
         super.layout()
         var changed = false
-        for label in [dropNote, serverStatus, recentList.message, serverList.message]
+        for label in [dropNote, serverStatus]
         where label.frame.width > 0 && label.preferredMaxLayoutWidth != label.frame.width {
             label.preferredMaxLayoutWidth = label.frame.width
             changed = true
@@ -169,7 +171,9 @@ import AppKit
         activitySpinner.style = .spinning
         activitySpinner.controlSize = .small
         activitySpinner.isDisplayedWhenStopped = false
-        subtitle.setContentCompressionResistancePriority(.init(200), for: .horizontal)
+        // Above the title stack's own hugging (250), so the subtitle is not cut to the title's
+        // width; below the window's (500), so a narrow window truncates it instead of widening.
+        subtitle.setContentCompressionResistancePriority(.init(260), for: .horizontal)
 
         // Header: the title, and the account with its sign-in or sign-out.
         let titles = NSStackView(views: [titleLabel, subtitle])
@@ -187,7 +191,8 @@ import AppKit
         header.spacing = HomeTheme.space(4)
 
         // Import and open.
-        let actions = HomeCard(label: "가져오기와 열기")
+        let actions = actionsCard
+        actions.content.setHuggingPriority(.defaultHigh, for: .vertical)
         actions.add(heading("가져오기와 열기"))
         actionRow.setViews([importButton, folderButton, urlButton], in: .leading)
         actionRow.spacing = HomeTheme.space(2)
