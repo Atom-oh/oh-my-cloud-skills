@@ -28,7 +28,7 @@ struct PublishTarget: Codable, Equatable {
 
     // Platform api/src/slug.ts, restricted to names that match the slug format.
     private static let reserved: Set<String> = [
-        "api", "assets", "hub", "download", "static", "meta", "decks", "blobs", "login", "admin",
+        "api", "assets", "hub", "download", "static", "meta", "decks", "blobs", "login", "admin", "mac",
         "common", "architecture-diagrams", "eks-capabilities"
     ]
 
@@ -162,6 +162,7 @@ struct Publication: Codable {
 
     private func checkSession() throws {
         try Task.checkCancellation()
+        session.expireIfNeeded()
         guard session.generation == generation, case .signedIn(let user) = session.state,
               user.sub == subject else { throw AccountError.notSignedIn }
         guard current() else { throw CoreError.failed("초안이 바뀌어 게시를 멈췄습니다. 저장한 다음 다시 게시하세요.") }
@@ -200,6 +201,91 @@ struct Publication: Codable {
             return result
         }
         throw AccountError.server(401)
+    }
+
+    func ownedDecks() async throws -> [PublishDirectory.Deck] {
+        let response = try await api("workspace")
+        let listing = try JSONDecoder().decode(PublishDirectory.self, from: JSONSerialization.data(withJSONObject: response))
+        return listing.decks.filter { $0.owned == true && $0.available && $0.headRev > 0 }
+            .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+    }
+
+    struct Download {
+        let root: URL
+        let entry: URL
+    }
+
+    private struct Manifest: Decodable {
+        struct File: Decodable {
+            let path: String
+            let size: Int
+            let sha256: String
+            let url: URL
+        }
+        let rev: Int
+        let files: [File]
+
+        func validate(entry: String, revision: Int) throws {
+            guard rev == revision, files.count <= 2000, files.contains(where: { $0.path == entry }),
+                  ["html", "htm"].contains((entry as NSString).pathExtension.lowercased()) else {
+                throw CoreError.failed("게시 버전 또는 시작 HTML을 확인할 수 없습니다.")
+            }
+            var remaining = 1 << 30
+            var names = Set<String>()
+            for file in files {
+                let parts = file.path.components(separatedBy: "/")
+                let url = file.url
+                guard parts.allSatisfy({ !$0.isEmpty && !$0.hasPrefix(".") }),
+                      !file.path.contains("\\"), !file.path.contains(":"),
+                      file.path.rangeOfCharacter(from: .controlCharacters) == nil,
+                      names.insert(file.path.uppercased().lowercased()).inserted,
+                      file.size >= 0, file.size <= remaining, file.size <= 100 << 20,
+                      file.sha256.range(of: #"\A[0-9a-f]{64}\z"#, options: .regularExpression) != nil,
+                      url.scheme == "https", url.user == nil, url.password == nil, url.port == nil,
+                      url.host?.range(of: #"\A(?:[a-z0-9.-]+\.)?s3(?:[.-][a-z0-9-]+)?\.amazonaws\.com\z"#,
+                                      options: .regularExpression) != nil else {
+                    throw CoreError.failed("게시 파일의 경로, 주소 또는 크기를 확인할 수 없습니다.")
+                }
+                remaining -= file.size
+            }
+        }
+    }
+
+    /// Recheck ownership before requesting the signed object URLs. Object GETs omit platform headers.
+    func download(_ deck: PublishDirectory.Deck) async throws -> Download {
+        guard deck.owned == true, deck.available, deck.headRev > 0 else { throw AuthError.malformed }
+        let target = try PublishTarget(slug: deck.slug, customer: deck.customer)
+        let path = "decks/" + target.slug
+        let detail = try await api(path)
+        guard detail["ownerSub"] as? String == subject, detail["slug"] as? String == target.slug,
+              detail["takenDown"] as? Bool != true, detail["headRev"] as? Int == deck.headRev,
+              detail["customer"] == nil || detail["customer"] is NSNull || detail["customer"] is String,
+              detail["customer"] as? String == target.customer, let entry = detail["entry"] as? String else {
+            throw CoreError.failed("게시본이나 접근 권한이 변경되었습니다. 목록에서 다시 선택하세요.")
+        }
+        let listing = try await api(path + "/files")
+        let manifest = try JSONDecoder().decode(Manifest.self, from: JSONSerialization.data(withJSONObject: listing))
+        try manifest.validate(entry: entry, revision: deck.headRev)
+        let manager = FileManager.default
+        let root = manager.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("studio.reactive.presenter/Downloads")
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try manager.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        var completed = false
+        defer { if !completed { try? manager.removeItem(at: root) } }
+        for row in manifest.files {
+            try checkSession()
+            let (data, response) = try await transport.send(URLRequest(url: row.url))
+            try checkSession()
+            guard response.statusCode == 200, data.count == row.size, sha256Hex(data) == row.sha256 else {
+                throw CoreError.failed("파일을 확인할 수 없습니다. 내 발표자료에서 다시 열어 주세요.")
+            }
+            let file = root.appendingPathComponent(row.path)
+            try manager.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: file, options: .withoutOverwriting)
+        }
+        completed = true
+        return Download(root: root, entry: root.appendingPathComponent(entry))
     }
 
     func directory() async throws -> PublishDirectory {

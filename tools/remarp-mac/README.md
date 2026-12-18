@@ -342,7 +342,7 @@ the audience screen behind it; P or 화면 맞바꾸기 switches to the audience
 재생 ▸ 휴대폰 리모컨… (or 휴대폰 리모컨… in the presenter window) turns on a remote for the
 current presentation. It starts off. A panel shows a QR code and the address. A phone on the
 same Wi‑Fi opens it in its browser; no app is installed. The phone shows large 이전 and 다음 buttons.
-Swiping left or right on the card does the same. The presenter card shows the slide number and
+Swipe down for the next step and up to reverse. Left and right swipes also work. The presenter card shows the slide number and
 total, the title and the step cue. It also shows the speaker notes with ↓ marks, highlighting
 the text for the current step. The next slide's title and thumbnail and the elapsed time follow.
 The thumbnail comes from the presenter window's next-slide preview, so with 발표 방식 ▸ 전체
@@ -350,7 +350,12 @@ The thumbnail comes from the presenter window's next-slide preview, so with 발�
 Tapping the time pauses the timer. 처음부터 goes to the first slide at its first step and
 화면 가리기 blacks out the audience screen. A slide without notes shows 노트 없음.
 
-- Commands take the presenter window's path, the same as → and ←. Click steps, animations and
+- Put a hidden keyword card inside a slide with `<template class="card">Opening ↓ Example ↓ Conclusion</template>`.
+  The first phrase is step zero. A separate `<template class="card" data-step="1">Example</template>`
+  overrides that step. An explicit `data-remarp-card` element also works. The phone receives just the
+  current cue. Without a card it receives the slide notes. Imported HTML can use `<template class="note">`
+  or `<aside class="note" hidden>` to distinguish notes from visible callouts.
+- Commands take the presenter window's path, the same as ↓ and ↑. Click steps, animations and
   the presenter window stay in step, and the deck ignores a press during a slide transition, as
   it does for keys. Notes are the presenter's notes: the Markdown source, a built HTML deck's
   notes, or the edits kept on this Mac. Every deck the app presents works this way, including
@@ -526,11 +531,6 @@ scripts/check.sh                                    # WebKit and core checks, sc
 - StageKeysCheck: arrow keys in the main window step through the deck on the stage.
 - AuthCheck (`scripts/auth-check.sh`): the platform sign-in core check and the publish browser,
   including topic folders, against a synthetic API.
-- KeychainCheck (`scripts/keychain-check.sh`) is not part of `check.sh`; the release workflow's
-  build job runs it. It checks the silent Keychain reads, writes and deletes against a temporary
-  keychain with synthetic tokens: from the build that created the item, from another build, and
-  with the keychain locked. It changes the runner's keychain list for the run, so outside CI it
-  only prints SKIP.
 - RemoteCheck: checking a deck URL before presenting it, against a site served on 127.0.0.1.
 - NotesEditCheck: editing speaker notes in the notes pane and the presenter window, saved into
   the source or kept on this Mac.
@@ -584,14 +584,9 @@ update-test job uploads that folder as the `remarp-check-evidence` artifact.
 
 ## Platform sign-in
 
-The remarp menu has `플랫폼에 로그인…` and `로그아웃`. Signing in opens the platform's hosted sign-in page in a system browser sheet; the signed-in name then shows at the right of the status bar. The refresh token is kept in the macOS Keychain and the app signs back in on launch. Signed out, nothing else changes: decks open, edit and present as before, and deck pages never receive a token.
+Use 파일 ▸ 내 발표자료… to search your published decks and open a verified copy of the current revision. Customer decks use the signed-in editor API. The toolbar also offers 게시.
 
-Launch, menus and token refreshes never show a Keychain dialog. They read the saved sign-in at most once per run, silently. Only the account menu items can ask, each at most once per use:
-
-- macOS asks before a build it has not approved reads the item, for example after the app's signature changes. In that case, or while the keychain is locked, the app starts signed out and leaves the item as it is. `플랫폼에 로그인…` then asks once. Allow restores the saved sign-in. Always Allow lets later launches restore it silently, if macOS keeps that approval for the build.
-- When access is refused, the item is never read silently, written, removed or used to revoke. The browser sign-in still works, but its session stays in memory: an alert says it was not saved, and the next launch starts signed out instead of returning to the old account. A later `플랫폼에 로그인…` asks again.
-- `로그아웃` always signs out on this Mac. It asks only when the token is not in memory, so it can revoke it, and it does not ask again after a refusal. The item is removed without asking. If it cannot be removed, it is kept but never restored. When the platform could not end the session, an alert says so instead of reporting success.
-- A sign-in that cannot be saved for another reason, such as a locked keychain, also stays in memory with the same alert. The older saved item is then never restored in place of the current account.
+The remarp menu has `플랫폼에 로그인…` and `로그아웃`. Signing in opens the platform's hosted sign-in page in a system browser sheet; the signed-in name then shows at the right of the status bar. The app uses a device-bound encrypted file under Application Support, scoped to the platform URL. Previous Keychain entries are left alone. Sign in once after upgrading. The app restores the session for up to 30 days from sign-in, including across updates. If Secure Enclave or local storage is unavailable the session lasts only until quit. Signing out removes the saved session and requests revocation.
 
 The platform address defaults to the production domain. Until the cutover, point the app at the temporary domain:
 
@@ -679,9 +674,7 @@ Where it installs and what it refuses:
   from the copy it would replace, and it never quits the app.
 - When no personal release is published yet, it stops after reading the release list, before
   downloading remarp: "Nothing was downloaded or changed; keep using the remarp you have."
-- Settings in `~/Library` and the Keychain item are not touched. After an ad hoc build the app's
-  signature differs, so the first launch may start signed out. Choose `플랫폼에 로그인…` to allow
-  access to the saved sign-in once ([Platform sign-in](#platform-sign-in)).
+- The installer preserves app data. See [Platform sign-in](#platform-sign-in) for session storage.
 
 Afterwards Sparkle updates the app from the personal feed only.
 

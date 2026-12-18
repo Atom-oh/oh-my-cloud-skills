@@ -216,6 +216,29 @@ func holdsDisplayAwake() -> Bool {
     phone.send("pause")
     _ = await phone.state { $0["paused"] as? Bool == false }
 
+    // A hidden keyword card replaces the notes on the phone: a step's own card first, then the
+    // slide card's ↓ phrase, never a layout .card. Without a card the phone gets the notes again.
+    let addCards = "(function () { var s = deck.slides[0]; " +
+        "s.insertAdjacentHTML('beforeend', '<template class=\"card\" data-check-card>도입 ↓ 첫째 요점</template>" +
+        "<template class=\"card\" data-step=\"2\" data-check-card>둘째 전용</template>" +
+        "<div class=\"card\" data-check-card>레이아웃</div>'); return true; })()"
+    _ = try? await s.player.evaluateJavaScript(addCards)
+    let opening = await phone.state { $0["hasCard"] as? Bool == true }
+    check(opening?["notes"] as? String == "도입" && opening?["index"] as? Int == 0,
+          "the phone gets the slide card's first phrase, not the layout card (\(phone.last ?? [:]))")
+    phone.send("next")
+    let firstCue = await phone.state { $0["step"] as? Int == 1 && $0["hasCard"] as? Bool == true }
+    check(firstCue?["notes"] as? String == "첫째 요점", "↓ on the phone moves the card to the next phrase (\(phone.last ?? [:]))")
+    phone.send("next")
+    let stepCard = await phone.state { $0["step"] as? Int == 2 && $0["hasCard"] as? Bool == true }
+    check(stepCard?["notes"] as? String == "둘째 전용", "a step's own card wins over the slide card (\(phone.last ?? [:]))")
+    _ = try? await s.player.evaluateJavaScript(
+        "deck.slides[0].querySelectorAll('[data-check-card]').forEach(function (e) { e.remove(); }); true")
+    let plain = await phone.state { $0["hasCard"] as? Bool == false }
+    check(plain?["notes"] as? String == "새 노트입니다.↓둘째", "without a card the phone gets the notes again (\(phone.last ?? [:]))")
+    phone.send("first")
+    _ = await phone.state { $0["index"] as? Int == 0 && $0["step"] as? Int == 0 }
+
     // The page itself in WebKit at phone size.
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 390, height: 844), styleMask: .borderless, backing: .buffered, defer: false)
     window.alphaValue = 0.01; window.ignoresMouseEvents = true; window.isReleasedWhenClosed = false

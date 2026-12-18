@@ -1,46 +1,45 @@
-// Run by scripts/keychain-check.sh against a temporary keychain with synthetic items (CI only).
-// Usage: keychain-check load|save|delete <host> [token] [--interactive] [--start-disallowed]
-// Prints the outcome and whether the process-wide interaction setting is what it was before.
+import CryptoKit
 import Foundation
-import Security
 
-func interactionAllowed() -> Bool {
-    var allowed: DarwinBoolean = false
-    _ = SecKeychainGetUserInteractionAllowed(&allowed)
-    return allowed.boolValue
-}
-
-func describe(_ read: KeychainRead) -> String {
-    switch read {
-    case .found(let token): return "found:\(token)"
-    case .missing: return "missing"
-    case .unavailable(let status): return "unavailable:\(status)"
+func verifyStore() throws {
+    let root = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+    let store = LocalSessionStore(root: root)
+    let host = "https://example.test"
+    let session = SavedSession(token: UUID().uuidString, deadline: Date(timeIntervalSince1970: 2_000_000_000))
+    precondition(store.load(host: host) == .missing)
+    precondition(store.delete(host: host))
+    guard SecureEnclave.isAvailable else {
+        do {
+            try store.save(session, host: host)
+            fatalError("Session persisted without an enclave")
+        } catch {
+            precondition(store.load(host: host) == .missing)
+            print("SessionStore PASS (no enclave, checked memory-only fallback)")
+        }
+        return
     }
+
+    try store.save(session, host: host)
+    let reopened = LocalSessionStore(root: root)
+    precondition(reopened.load(host: host) == .found(session))
+    let directory = root.appendingPathComponent("studio.reactive.presenter.sessions")
+    let file = directory.appendingPathComponent(sha256Hex(host))
+    let data = try Data(contentsOf: file)
+    precondition(data.range(of: Data(session.token.utf8)) == nil)
+    let other = "https://other.example.test"
+    try data.write(to: directory.appendingPathComponent(sha256Hex(other)))
+    precondition(reopened.load(host: other) == .unavailable)
+    var record = try JSONDecoder().decode([String: Data].self, from: data)
+    var ciphertext = record["ciphertext"]!
+    ciphertext[0] ^= 1
+    record["ciphertext"] = ciphertext
+    try JSONEncoder().encode(record).write(to: file)
+    precondition(reopened.load(host: host) == .unavailable)
+    try reopened.save(session, host: host)
+    precondition(store.load(host: host) == .found(session))
+    precondition(store.delete(host: host))
+    precondition(reopened.load(host: host) == .missing)
+    print("SessionStore PASS (enclave round trip, host binding, tamper detection, deletion)")
 }
 
-let args = CommandLine.arguments
-guard args.count >= 3 else { exit(2) }
-let host = args[2]
-let interactive = args.contains("--interactive")
-if args.contains("--start-disallowed") { _ = SecKeychainSetUserInteractionAllowed(false) }
-let before = interactionAllowed()
-let outcome: String
-switch args[1] {
-case "load":
-    outcome = describe(KeychainStore.load(host: host, interactive: interactive))
-case "save":
-    guard args.count >= 4 else { exit(2) }
-    do {
-        try KeychainStore.save(args[3], host: host, interactive: interactive)
-        outcome = "saved"
-    } catch let error as KeychainError {
-        outcome = "refused:\(error.status)"
-    } catch {
-        outcome = "error"
-    }
-case "delete":
-    outcome = KeychainStore.delete(host: host, interactive: interactive) ? "deleted" : "kept"
-default:
-    exit(2)
-}
-print("\(outcome) interaction:\(interactionAllowed() == before ? "restored" : "changed")")
+try verifyStore()

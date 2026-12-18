@@ -28,7 +28,7 @@ import UniformTypeIdentifiers
     private var noteSave: Task<Void, Never>?
     /// A reload rebuilding the current deck. Note saves wait for it and use the reloaded deck.
     var reloading: Task<Void, Never>?
-    private var startingPresentation = false
+    private(set) var startingPresentation = false
     /// A long core call in progress, shown in the status bar.
     private var activity: String?
     var position = 0
@@ -56,6 +56,7 @@ import UniformTypeIdentifiers
     var onSaved: ((Deck) -> Void)?
     var onAgentSettings: (() -> Void)?
     var onRebuild: (() -> Void)?
+    var onMyDecks: (() -> Void)?
     var onPublish: (() -> Void)?
     var onSignIn: (() -> Void)?
     var hasStoredSession: (() -> Bool)?
@@ -943,6 +944,7 @@ import UniformTypeIdentifiers
     }
 
     func rebuildDraft(_ sender: Any?) { onRebuild?() }
+    func myDecks(_ sender: Any?) { onMyDecks?() }
     func publishDraft(_ sender: Any?) { onPublish?() }
     func signIn(_ sender: Any?) { onSignIn?() }
     func signOut(_ sender: Any?) { onSignOut?() }
@@ -958,6 +960,8 @@ import UniformTypeIdentifiers
     /// Toolbar autovalidation asks here; without it AppKit re-enables Edit for read-only decks.
     func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
         switch item.itemIdentifier {
+        case .myDecks: return session == nil && !startingPresentation
+        case .publishDeck: return deck != nil && deck?.remote == nil && session == nil && !startingPresentation
         case .editor: return deck?.editable == true
         case .present: return deck != nil && session == nil && !startingPresentation
         case .reload: return deck != nil && session == nil
@@ -969,8 +973,9 @@ import UniformTypeIdentifiers
         switch item.action {
         // A Remarp page is refused with the reason (ImportController.rebuild), not hidden.
         case #selector(rebuildDraft(_:)): return (deck?.editable == false || deck?.isPage == true) && stage.isReady && session == nil
+        case #selector(myDecks(_:)): return session == nil && !startingPresentation
         case #selector(publishDraft(_:)):
-            return deck != nil && deck?.remote == nil && session == nil && AccountMenu.signedInName(accountState) != nil
+            return deck != nil && deck?.remote == nil && session == nil && !startingPresentation
         case #selector(signIn(_:)), #selector(signOut(_:)): return AccountMenu.isEnabled(item.action!, state: accountState, hasStoredSession: hasStoredSession?() ?? false)
         case #selector(accountInfo(_:)):
             item.isHidden = AccountMenu.signedInName(accountState) == nil

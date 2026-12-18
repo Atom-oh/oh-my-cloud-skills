@@ -1,0 +1,444 @@
+"""The phone remote in a real browser: the keyword card the presenter sends and the phone page.
+
+Deck side: tests/fixtures/cards.remarp.md is built with the plugin's compiler and opened with
+app/compat.js and app/presenter.js injected at document end, as DeckView does. The presenter's own
+probe (PresentationController.tick) and ↓ path (navigate("down")) run as the app runs them.
+Phone side: the page in RemotePage.swift, served from 127.0.0.1 with a scripted WebSocket. Swipes
+are real touch input through the Chrome DevTools Protocol in a phone-sized touch context.
+
+Needs Python Playwright with Chromium (`python3 -m playwright install chromium`); without it every
+test is skipped. WKWebView itself is checked by tests/swift/PhoneRemoteCheck on a Mac.
+"""
+import http.server
+import json
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+APP = ROOT / "app"
+COMPILER = ROOT.parents[1] / "plugins/aws-content-plugin/skills/reactive-presentation/scripts/remarp_to_slides.py"
+FIXTURE = Path(__file__).resolve().parent / "fixtures" / "cards.remarp.md"
+
+try:
+    from playwright.sync_api import sync_playwright
+except ImportError:  # pragma: no cover - depends on the machine
+    sync_playwright = None
+
+
+def _chromium():
+    if sync_playwright is None:
+        return None, "Python Playwright is not installed"
+    try:
+        pw = sync_playwright().start()
+    except Exception as error:  # pragma: no cover
+        return None, f"Playwright does not start: {error}"
+    try:
+        return (pw, pw.chromium.launch()), ""
+    except Exception as error:  # pragma: no cover
+        pw.stop()
+        return None, f"Chromium does not launch: {str(error).splitlines()[0]}"
+
+
+def swift_block(path, start, end):
+    text = path.read_text(encoding="utf-8")
+    i = text.index(start) + len(start)
+    return text[i:text.index(end, i)]
+
+
+def deck_api():
+    match = re.search(r'static let api = "((?:[^"\\]|\\.)*)"', (APP / "Sources/Web/DeckJS.swift").read_text(encoding="utf-8"))
+    return match.group(1).replace('\\"', '"')
+
+
+def deck_ready():
+    source = (APP / "Sources/Web/DeckJS.swift").read_text(encoding="utf-8")
+    match = re.search(r'static let ready = ((?:"(?:[^"\\]|\\.)*"\s*\+?\s*)+)', source)
+    return "".join(re.findall(r'"((?:[^"\\]|\\.)*)"', match.group(1))).replace('\\"', '"')
+
+
+# The presenter's probe, with the Swift interpolations it fills in.
+PROBE = swift_block(APP / "Sources/Presenter/PresentationController.swift", 'let probe = """', '"""')
+
+
+def probe(slide_index, presses):
+    return (PROBE.replace(r"\(DeckJS.api)", deck_api()).replace(r"\(slideIndex)", str(slide_index))
+            .replace(r"\(presses)", str(presses)))
+
+
+def at_document_end(*files):
+    """An init script that runs each file as a page script once the document is parsed."""
+    sources = json.dumps([f.read_text(encoding="utf-8") for f in files])
+    return ("document.addEventListener('DOMContentLoaded', function () { " + sources +
+            ".forEach(function (src) { var s = document.createElement('script'); s.textContent = src; "
+            "document.documentElement.appendChild(s); }); });")
+
+
+class Presenter:
+    """The app's presentation state around the deck: slide index and ↓ presses, as in tick()."""
+
+    def __init__(self, page):
+        self.page, self.slide, self.presses = page, -1, 0
+
+    def tick(self):
+        info = self.page.evaluate(probe(self.slide, self.presses))
+        if info[0] != self.slide:
+            self.slide, self.presses = info[0], 0
+        return {"index": info[0], "cue": info[3], "card": info[4]}
+
+    def down(self):
+        self.presses += 1
+        self.page.evaluate(f"{deck_ready()} && {deck_api()}.handleNavigationAction('down')")
+        self.page.wait_for_timeout(50)
+        return self.tick()
+
+    def settle(self):
+        # A slide transition ignores moves, as for keys.
+        self.page.wait_for_function("!deck.transitioning")
+        self.page.wait_for_timeout(700)
+
+
+class DeckCardTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.handle, reason = _chromium()
+        if cls.handle is None:
+            raise unittest.SkipTest(reason)
+        cls.work = Path(tempfile.mkdtemp(prefix="remarp-cards-"))
+        built = subprocess.run([sys.executable, "-B", str(COMPILER), "build", str(FIXTURE), "-o", str(cls.work / "deck")],
+                               capture_output=True, text=True, timeout=120)
+        if built.returncode != 0:
+            cls.tearDownClass()
+            raise AssertionError(built.stdout + built.stderr[-1500:])
+        cls.deck = next((cls.work / "deck").glob("*.html"))
+
+    @classmethod
+    def tearDownClass(cls):
+        if getattr(cls, "handle", None):
+            pw, browser = cls.handle
+            browser.close()
+            pw.stop()
+        if getattr(cls, "work", None):
+            shutil.rmtree(cls.work, ignore_errors=True)
+
+    def setUp(self):
+        self.context = self.handle[1].new_context(viewport={"width": 1280, "height": 720})
+        self.context.add_init_script(at_document_end(APP / "compat.js", APP / "presenter.js"))
+        self.page = self.context.new_page()
+        self.errors = []
+        self.page.on("pageerror", lambda error: self.errors.append(str(error)))
+        self.page.goto(self.deck.as_uri())
+        self.page.wait_for_function("typeof deck !== 'undefined' && deck.totalSlides === 5 && !!window.__remarpPresenter")
+        self.app = Presenter(self.page)
+
+    def tearDown(self):
+        self.context.close()
+        self.assertEqual(self.errors, [])
+
+    def go(self, index):
+        self.page.evaluate(f"deck.showSlide({index}, false)")
+        self.app.settle()
+        return self.app.tick()
+
+    def test_step_card_wins_then_slide_card_phrase(self):
+        first = self.app.tick()
+        self.assertEqual((first["index"], first["card"]), (0, "도입"))
+        self.assertEqual(first["cue"]["step"], 0)
+        one = self.app.down()
+        self.assertEqual((one["index"], one["cue"]["step"], one["card"]), (0, 1, "첫째 요점"))
+        two = self.app.down()
+        self.assertEqual((two["index"], two["cue"]["step"], two["card"]), (0, 2, "둘째 전용 키워드"))
+        self.assertEqual(self.page.evaluate("document.querySelectorAll('.slide.active .fragment.visible').length"), 2,
+                         "↓ is the deck's own step: both fragments are revealed")
+
+    def test_down_at_the_last_step_moves_on_and_up_comes_back(self):
+        self.app.down()
+        self.app.down()
+        moved = self.app.down()
+        self.app.settle()
+        moved = self.app.tick()
+        self.assertEqual((moved["index"], moved["card"]), (1, None), "a slide with layout cards only sends the notes")
+        self.page.evaluate(f"{deck_api()}.handleNavigationAction('up')")
+        self.app.settle()
+        back = self.app.tick()
+        self.assertEqual(back["index"], 0)
+
+    def test_layout_cards_never_reach_the_phone(self):
+        self.assertIsNone(self.go(1)["card"])
+        shown = self.page.evaluate("Array.from(deck.slides[1].querySelectorAll('.card')).map(function (e) { return e.textContent.trim(); })")
+        self.assertEqual(len(shown), 4, f"the fixture keeps its four layout cards ({shown})")
+
+    def test_step_cards_carry_forward_and_fall_back_to_notes(self):
+        self.assertIsNone(self.go(2)["card"], "no card for step 0: the phone gets the notes")
+        self.assertEqual(self.app.down()["card"], "하나 키워드")
+        self.assertEqual(self.app.down()["card"], "하나 키워드", "step 2 has no card of its own: the latest earlier one stays")
+        self.assertEqual(self.app.down()["card"], "셋 키워드")
+
+    def test_marked_card_and_no_card(self):
+        self.assertEqual(self.go(3)["card"], "명시 카드\n둘째 줄")
+        self.assertIsNone(self.go(4)["card"])
+
+    def test_indexes_follow_the_runtime_slide_list(self):
+        same = self.page.evaluate("deck.slides.every(function (s, i) { return __remarpSlideAt(i) === s; })")
+        self.assertTrue(same)
+        # A copy of slide 0's markup earlier in the page (a sidebar or overview) changes nothing.
+        self.page.evaluate("document.body.insertAdjacentHTML('afterbegin', '<div class=\"slide\" data-remarp-id=\"copy\">"
+                           "<template class=\"card\">복제</template></div>')")
+        self.assertEqual(self.app.tick()["card"], "도입")
+
+    def test_bad_input_and_a_failing_card_keep_the_probe(self):
+        values = self.page.evaluate("[undefined, null, -1, NaN, 1.5, '2'].map(function (s) { return __remarpPresenter.phoneCard(0, s); })")
+        self.assertEqual(values, ["도입"] * 6)
+        self.assertIsNone(self.page.evaluate("__remarpPresenter.phoneCard(99, 0)"))
+        self.page.evaluate("() => { __remarpPresenter.phoneCard = function () { throw new Error('broken'); }; }")
+        info = self.page.evaluate(probe(0, 0))
+        self.assertEqual(len(info), 5)
+        self.assertEqual((info[0], info[2], info[4]), (0, 5, None), "slide, total and cue still arrive")
+
+
+FOREIGN = """<!doctype html><html lang="ko"><head><meta charset="utf-8"><style>
+.slide { display: none; position: absolute; inset: 0; } .slide.on { display: block; }</style></head><body>
+<section class="slide on"><h1>하나</h1><template class="card">외부 카드 ↓ 둘째 구절</template><div class="card">보이는 카드</div></section>
+<section class="slide"><h1>둘</h1><aside class="notes">둘째 노트</aside><div class="card">레이아웃</div></section>
+<section class="slide"><h1>셋</h1><template class="card" data-step="0">셋 키워드</template></section>
+<script>
+var i = 0, s = document.querySelectorAll('.slide');
+document.addEventListener('keydown', function (e) {
+  if (e.key === 'ArrowRight') i = Math.min(s.length - 1, i + 1);
+  else if (e.key === 'ArrowLeft') i = Math.max(0, i - 1);
+  else return;
+  s.forEach(function (el, j) { el.classList.toggle('on', j === i); });
+});
+</script></body></html>"""
+
+
+class ForeignDeckCardTest(unittest.TestCase):
+    """Imported HTML: the adapter's slide group gives the card, ↓ presses the page's own →."""
+
+    def test_foreign_deck(self):
+        handle, reason = _chromium()
+        if handle is None:
+            self.skipTest(reason)
+        pw, browser = handle
+        work = Path(tempfile.mkdtemp(prefix="remarp-foreign-"))
+        try:
+            (work / "deck.html").write_text(FOREIGN, encoding="utf-8")
+            context = browser.new_context(viewport={"width": 1280, "height": 720})
+            context.add_init_script(at_document_end(APP / "compat.js", APP / "presenter.js"))
+            page = context.new_page()
+            page.goto((work / "deck.html").as_uri())
+            page.wait_for_function("typeof __remarpApi === 'function' && __remarpApi() && __remarpApi().totalSlides === 3")
+            app = Presenter(page)
+            first = app.tick()
+            self.assertEqual((first["index"], first["cue"], first["card"]), (0, None, "외부 카드"))
+            # The adapter has no steps: ↓ is the page's →, so the next slide.
+            moved = app.down()
+            self.assertEqual((moved["index"], moved["card"]), (1, None))
+            self.assertEqual(app.down()["card"], "셋 키워드")
+            context.close()
+        finally:
+            browser.close()
+            pw.stop()
+            shutil.rmtree(work, ignore_errors=True)
+
+
+class PhonePageThemeTest(unittest.TestCase):
+    """The page carries the Astryx Butter light tokens inline and colours itself only through them."""
+
+    def test_tokens_only(self):
+        html = swift_block(APP / "Sources/Remote/RemotePage.swift", 'static let html = #"""', '"""#')
+        style = html[html.index("<style>"):html.index("</style>")]
+        self.assertIn("/* Astryx Butter · generated by platform/scripts/butter-css.mjs */", style)
+        for token in ("color-scheme: light;", "--color-background-body: #fdfbe4;", "--color-background-surface: #ffffff;",
+                      "--color-accent: #225bff;", "--color-text-primary: #1d1c11;", "--radius-container: 0.75rem;"):
+            self.assertIn(token, style)
+        self.assertIn('<meta name="color-scheme" content="light">', html)
+        rules = style[style.index("--radius-full"):]
+        self.assertEqual(re.findall(r"#[0-9a-fA-F]{3,8}\b|rgba?\(", rules), [], "no colour outside the tokens")
+        self.assertEqual(re.findall(r"var\(--(?:bg|card|line|text|dim|accent|go|warn)\)", rules), [])
+
+
+# A WebSocket the test drives: what the page sends is kept, what the Mac sends is pushed in.
+FAKE_SOCKET = """
+window.__sent = [];
+window.WebSocket = function (url) {
+  var ws = this; ws.url = url; ws.readyState = 0; window.__ws = ws;
+  ws.send = function (text) { window.__sent.push(JSON.parse(text)); };
+  ws.close = function () { ws.readyState = 3; };
+  setTimeout(function () { ws.readyState = 1; ws.onopen && ws.onopen(); }, 0);
+};
+window.__push = function (m) { window.__ws.onmessage({ data: JSON.stringify(m) }); };
+"""
+
+LONG = "\n".join(f"{n}번째 줄의 긴 발표자 노트입니다." for n in range(60))
+
+
+class PhonePageTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.handle, reason = _chromium()
+        if cls.handle is None:
+            raise unittest.SkipTest(reason)
+        html = swift_block(APP / "Sources/Remote/RemotePage.swift", 'static let html = #"""', '"""#').lstrip("\n")
+
+        class Page(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = html.encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page)
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        cls.url = f"http://127.0.0.1:{cls.server.server_address[1]}/r/" + "a" * 43
+
+    @classmethod
+    def tearDownClass(cls):
+        if getattr(cls, "server", None):
+            cls.server.shutdown()
+        if getattr(cls, "handle", None):
+            pw, browser = cls.handle
+            browser.close()
+            pw.stop()
+
+    def setUp(self):
+        self.context = self.handle[1].new_context(viewport={"width": 390, "height": 844}, device_scale_factor=3,
+                                                  is_mobile=True, has_touch=True)
+        self.context.add_init_script(FAKE_SOCKET)
+        self.page = self.context.new_page()
+        self.errors = []
+        self.page.on("pageerror", lambda error: self.errors.append(str(error)))
+        self.page.goto(self.url)
+        self.page.wait_for_function("window.__ws && window.__ws.readyState === 1 && !document.getElementById('go').disabled")
+        self.cdp = self.context.new_cdp_session(self.page)
+
+    def tearDown(self):
+        self.context.close()
+        self.assertEqual(self.errors, [])
+
+    def state(self, **fields):
+        m = {"type": "state", "deck": "덱", "index": 0, "total": 3, "title": "첫 장", "notes": "", "cue": "",
+             "nextIndex": 1, "nextTitle": "둘째 장", "elapsed": 5, "paused": False, "blackout": False}
+        m.update(fields)
+        self.page.evaluate("m => window.__push(m)", m)
+
+    def commands(self):
+        return [m["command"] for m in self.page.evaluate("window.__sent") if m.get("type") == "command"]
+
+    def notes(self):
+        return self.page.evaluate("""() => { var n = document.getElementById('notes');
+            return { cls: n.className, text: n.textContent, label: n.getAttribute('aria-label'), top: n.scrollTop,
+                     overflow: n.scrollHeight > n.clientHeight, now: Array.from(n.querySelectorAll('.now')).map(e => e.textContent),
+                     marks: n.querySelectorAll('.mark').length }; }""")
+
+    def swipe(self, selector, dx, dy):
+        box = self.page.locator(selector).bounding_box()
+        x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+        before = len(self.commands())
+        self.cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": x, "y": y}]})
+        for n in range(1, 11):
+            self.cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": x + dx * n / 10, "y": y + dy * n / 10}]})
+            self.page.wait_for_timeout(16)
+        self.cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+        self.page.wait_for_timeout(200)
+        return self.commands()[before:]
+
+    def test_buttons_say_down_and_send_the_same_commands(self):
+        self.assertEqual(self.page.inner_text("#go"), "↓ 다음 단계")
+        self.assertEqual(self.page.inner_text("#prev"), "↑ 이전")
+        self.page.tap("#go")
+        self.page.tap("#prev")
+        self.assertEqual(self.commands(), ["next", "prev"], "the wire commands stay next and prev")
+
+    def test_notes_then_keyword_card_then_notes(self):
+        self.state(notes="도입입니다.↓첫째입니다.↓둘째입니다.", step=1, more=True)
+        shown = self.notes()
+        self.assertEqual((shown["cls"], shown["label"], shown["marks"], shown["now"]), ("", "발표자 노트", 2, ["첫째입니다."]))
+        self.state(notes="첫째 요점", hasCard=True, step=1, more=True)
+        shown = self.notes()
+        self.assertEqual((shown["cls"], shown["label"], shown["text"], shown["marks"]), ("keywords", "핵심 키워드", "첫째 요점", 0))
+        self.state(notes="도입입니다.↓첫째입니다.", hasCard=False, step=0, more=True)
+        shown = self.notes()
+        self.assertEqual((shown["cls"], shown["label"], shown["now"]), ("", "발표자 노트", ["도입입니다."]))
+        self.state(notes="", hasCard=True)
+        self.assertEqual(self.notes()["cls"], "empty", "an empty card shows the empty notes box")
+
+    def test_scroll_stays_when_the_same_notes_or_card_return(self):
+        self.state(notes=LONG)
+        self.assertTrue(self.notes()["overflow"])
+        self.page.evaluate("document.getElementById('notes').scrollTop = 300")
+        for change in ({"paused": True}, {"blackout": True}, {"elapsed": 99}, {"cue": "↓ 다음 단계 있음"}):
+            self.state(notes=LONG, **change)
+            self.assertEqual(self.notes()["top"], 300, f"notes scroll kept after {change}")
+        card = LONG.replace("발표자 노트", "키워드")
+        self.state(notes=card, hasCard=True)
+        self.assertEqual(self.notes()["top"], 0, "a new card starts at its top")
+        self.page.evaluate("document.getElementById('notes').scrollTop = 250")
+        self.state(notes=card, hasCard=True, paused=True)
+        self.assertEqual(self.notes()["top"], 250, "the same card again keeps its scroll")
+        self.state(notes="다른 카드", hasCard=True)
+        self.assertEqual(self.notes()["top"], 0)
+
+    def test_real_swipes(self):
+        self.state(notes="짧은 노트")
+        self.assertEqual(self.swipe("#title", 0, 160), ["next"], "swipe down is ↓")
+        self.assertEqual(self.swipe("#title", 0, -160), ["prev"], "swipe up is ↑")
+        self.assertEqual(self.swipe("#title", -160, 0), ["next"], "swipe left still goes on")
+        self.assertEqual(self.swipe("#title", 160, 0), ["prev"], "swipe right still goes back")
+        self.assertEqual(self.swipe("#notes", 0, 160), ["next"], "short notes take the swipe too")
+        self.assertEqual(self.page.evaluate("scrollY"), 0)
+
+    def test_swipe_in_long_notes_scrolls_and_sends_nothing(self):
+        self.state(notes=LONG)
+        self.page.evaluate("document.getElementById('notes').scrollTop = 600")
+        self.assertEqual(self.swipe("#notes", 0, 200), [], "a drag in long notes is a scroll")
+        self.assertLess(self.notes()["top"], 600, "the notes scrolled")
+        self.assertEqual(self.swipe("#notes", -160, 0), ["next"], "a sideways swipe on the notes still goes on")
+        self.state(notes=LONG, hasCard=True)
+        self.assertEqual(self.swipe("#notes", 0, -200), [], "a long keyword card scrolls as well")
+        self.assertGreater(self.notes()["top"], 0)
+        self.assertEqual(self.swipe("#title", 0, 160), ["next"], "outside the notes a swipe is still a command")
+
+    def test_swipes_where_the_page_itself_scrolls(self):
+        # A phone on its side: the card is taller than the screen and scrolls.
+        self.page.set_viewport_size({"width": 844, "height": 390})
+        self.state(notes=LONG)
+        card = "(() => { var m = document.getElementById('card'); return [m.scrollTop, m.scrollHeight > m.clientHeight]; })()"
+        self.assertEqual(self.page.evaluate(card), [0, True])
+        self.assertEqual(self.swipe("#title", 0, 160), ["next"], "nothing above to scroll to: swipe down is ↓")
+        self.assertEqual(self.swipe("#title", 0, -160), [], "the first swipe up scrolls the card")
+        self.assertGreater(self.page.evaluate(card)[0], 0)
+        self.assertEqual(self.swipe("#title", 0, -160), ["prev"], "at its end the next swipe up is ↑")
+        self.page.evaluate("document.getElementById('notes').scrollTop = 0")
+        self.assertEqual(self.swipe("#notes", 0, 160), ["next"], "at the top of long notes swipe down is ↓")
+
+    def test_light_theme_in_the_browser(self):
+        colors = self.page.evaluate("""() => ['body', '#notes', '#go', '#prev', '#cue'].map(s => {
+            var c = getComputedStyle(document.querySelector(s)); return [c.backgroundColor, c.color]; })""")
+        self.assertEqual(colors[0][0], "rgb(253, 251, 228)", "cream page")
+        self.assertEqual(colors[1][0], "rgb(255, 255, 255)", "white notes surface")
+        self.assertEqual(colors[2], ["rgb(34, 91, 255)", "rgb(255, 255, 255)"], "blue next button")
+        self.assertEqual(colors[3][0], "rgb(255, 255, 255)")
+        self.state(notes="a", cue="↓ 다음 단계 있음", more=True, blackout=True)
+        self.assertEqual(self.page.evaluate("getComputedStyle(document.getElementById('cue')).color"), "rgb(34, 91, 255)")
+        self.assertEqual(self.page.evaluate("getComputedStyle(document.getElementById('black')).backgroundColor"), "rgb(29, 28, 17)")
+
+    def test_touch_rules(self):
+        styles = self.page.evaluate("""() => ['card', 'notes'].map(id => {
+            var s = getComputedStyle(document.getElementById(id)); return [s.touchAction, s.overscrollBehaviorY]; })
+            .concat([[getComputedStyle(document.documentElement).overscrollBehaviorY]])""")
+        self.assertEqual(styles, [["pan-y pinch-zoom", "contain"], ["pan-y pinch-zoom", "contain"], ["none"]])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,8 +1,4 @@
-import CryptoKit
 import Foundation
-
-func sha256Hex(_ text: String) -> String { sha256Hex(Data(text.utf8)) }
-func sha256Hex(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
 
 /// A text node of a built Remarp page, edited in place (see core/src/htmledit.rs). `editable` is
 /// false when the node holds a character reference the app could not write back unchanged.

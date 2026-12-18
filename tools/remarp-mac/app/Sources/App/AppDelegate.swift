@@ -50,13 +50,13 @@ import AppKit
     /// One session for the app; restoring never blocks launch or alerts.
     private func startAccount(_ controller: MainWindowController) {
         let session = AccountSession(baseURL: Settings.platformBaseURL, transport: PlatformNetwork.session(),
-                                     web: SystemWebAuthenticator(), keychain: SystemKeychain())
+                                     web: SystemWebAuthenticator(), store: LocalSessionStore())
         account = session
         session.onChange = { [weak controller] state in controller?.setAccount(state) }
         controller.onSignIn = {
             Task {
                 do {
-                    if try await session.signIn() == .unsaved {
+                    if try await session.signIn(interactive: true) == .unsaved {
                         Dialogs.alert(AccountMenu.unsavedTitle, AccountMenu.unsavedMessage)
                     }
                 } catch {
@@ -66,13 +66,8 @@ import AppKit
         }
         controller.hasStoredSession = { session.hasStoredSession }
         let network = PlatformNetwork.session()
-        controller.onPublish = { [weak self, weak controller] in
-            guard let self, let controller, self.publishing == nil else { return }
-            self.publishing = Task {
-                defer { self.publishing = nil }
-                await controller.publish(session, transport: network)
-            }
-        }
+        controller.onMyDecks = { [weak self] in self?.usePlatform(session, network, openLibrary: true) }
+        controller.onPublish = { [weak self] in self?.usePlatform(session, network, openLibrary: false) }
         controller.onSignOut = { [weak self] in
             self?.publishing?.cancel()
             Task {
@@ -82,6 +77,33 @@ import AppKit
             }
         }
         Task { await session.restore() }
+    }
+
+    private func usePlatform(_ session: AccountSession, _ network: HTTPTransport, openLibrary: Bool) {
+        guard let main, let opener, publishing == nil, main.session == nil else { return }
+        let original = main.deck
+        publishing = Task {
+            defer { self.publishing = nil }
+            do {
+                session.expireIfNeeded()
+                if case .signedOut = session.state {
+                    if try await session.signIn() == .unsaved {
+                        Dialogs.alert(AccountMenu.unsavedTitle, AccountMenu.unsavedMessage)
+                    }
+                }
+                guard case .signedIn = session.state, main.session == nil, !main.startingPresentation, main.deck == original,
+                      !Task.isCancelled else { return }
+                if openLibrary {
+                    try await opener.myDecks(account: session, transport: network)
+                } else {
+                    await main.publish(session, transport: network)
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                let reason = (error as? CoreError)?.localizedDescription ?? AccountMenu.failureMessage(error)
+                Dialogs.alert("플랫폼 요청을 완료하지 못했습니다", reason, style: .warning)
+            }
+        }
     }
 
     /// 재생 ▸ 휴대폰 리모컨…: only while presenting; the session owns the remote.

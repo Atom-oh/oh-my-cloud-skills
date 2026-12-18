@@ -96,6 +96,10 @@ func pure() {
     let decoded = (try? JSONSerialization.jsonObject(with: Data(message.utf8))) as? [String: Any]
     check(decoded?["type"] as? String == "state" && decoded?["index"] as? Int == 2 && decoded?["notes"] as? String == "<b>x</b>\n↓",
           "the state message carries the card as JSON text")
+    check(decoded?["hasCard"] == nil, "a state without a keyword card says nothing about one, as older Macs sent it")
+    state.hasCard = true; state.notes = "핵심"
+    let keyed = (try? JSONSerialization.jsonObject(with: Data(state.message().utf8))) as? [String: Any]
+    check(keyed?["hasCard"] as? Bool == true && keyed?["notes"] as? String == "핵심", "a keyword card is flagged so the phone shows it in place of the notes")
     let policy = P.pagePolicy(host: "192.168.0.5:5000")
     check(policy.contains("connect-src 'self' ws://192.168.0.5:5000;") && !policy.contains("ws:;"), "the page may open a socket only to its own server")
     check(P.response(401, "Unauthorized").starts(with: Array("HTTP/1.1 401 Unauthorized\r\n".utf8)) &&

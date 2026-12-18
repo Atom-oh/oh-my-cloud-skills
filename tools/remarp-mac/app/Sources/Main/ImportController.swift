@@ -14,7 +14,7 @@ import AppKit
     /// nothing typed during the core call is lost when the new deck replaces the old one.
     private(set) var isOpening = false
     /// No URL check, reload or open is running, so another deck may open now.
-    private var isIdle: Bool { !isChecking && !isReloading && !isOpening }
+    var isIdle: Bool { !isChecking && !isReloading && !isOpening }
 
     /// Hold the open reservation and lock the inspector and the notes pane while `work` runs.
     private func reserving(_ work: () async -> Void) async {
@@ -79,8 +79,10 @@ import AppKit
         await open(url)
     }
 
-    func open(_ url: URL) async {
-        guard isIdle else { return }
+    @discardableResult
+    func open(_ url: URL, canDisplay: () -> Bool = { true }) async -> Bool {
+        guard isIdle else { return false }
+        var opened = false
         var notice: String?
         var openedEditable = false
         await reserving {
@@ -91,7 +93,9 @@ import AppKit
                 } else {
                     deck = try await main.store.importDeck(at: url)
                 }
+                guard canDisplay() else { return }
                 await display(deck)
+                opened = true
                 notice = deck.notice
                 openedEditable = deck.editable
             } catch {
@@ -99,6 +103,7 @@ import AppKit
             }
         }
         if let notice = notice { Dialogs.alert(openedEditable ? "가져오기 안내" : "발표 전용으로 열었습니다", notice) }
+        return opened
     }
 
     /// Read the deck again from where it came from and reopen it at the current slide: the
