@@ -47,18 +47,28 @@ struct HomeRecents: Equatable {
 
     /// "오늘 14:05", "어제 09:30" or "3월 2일 14:05" (with the year when it is not this year).
     static func when(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
-        let time = DateFormatter()
-        time.locale = Locale(identifier: "ko_KR")
-        time.calendar = calendar
-        time.timeZone = calendar.timeZone
-        time.dateFormat = "HH:mm"
+        let time = formatter("HH:mm", calendar)
         if calendar.isDate(date, inSameDayAs: now) { return "오늘 " + time.string(from: date) }
         if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
             return "어제 " + time.string(from: date)
         }
         let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
-        time.dateFormat = sameYear ? "M월 d일 HH:mm" : "yyyy년 M월 d일"
-        return time.string(from: date)
+        return formatter(sameYear ? "M월 d일 HH:mm" : "yyyy년 M월 d일", calendar).string(from: date)
+    }
+
+    /// One formatter per format, calendar and time zone, reused for every row (main thread only).
+    private static var formatters: [String: DateFormatter] = [:]
+
+    private static func formatter(_ format: String, _ calendar: Calendar) -> DateFormatter {
+        let key = "\(format)|\(calendar.identifier)|\(calendar.timeZone.identifier)"
+        if let cached = formatters[key] { return cached }
+        let made = DateFormatter()
+        made.locale = Locale(identifier: "ko_KR")
+        made.calendar = calendar
+        made.timeZone = calendar.timeZone
+        made.dateFormat = format
+        formatters[key] = made
+        return made
     }
 }
 

@@ -130,7 +130,7 @@ controls (it stays light when macOS uses dark appearance):
 
 - 파일·HTML 가져오기…, 폴더 가져오기… and URL 열기… open the import panel (files and folders, or
   folders only) and the URL check. Files, folders and links can also be dropped on the window.
-- 최근 항목 lists the recent working copies and addresses, the same list as File ▸ Recent, with a
+- 최근 항목 lists the recent working copies and addresses, the same list as 파일 ▸ 최근 작업본, with a
   모두 / 작업본 / URL filter. Double-click, Return or 열기 reopens one. 게시… opens the chosen working
   copy and then runs 초안 게시: the same destination browser and final confirmation, so nothing is
   published without that confirmation. Addresses cannot be published.

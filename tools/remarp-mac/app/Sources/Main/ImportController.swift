@@ -345,9 +345,13 @@ import AppKit
             if let deck = found.deck, found.errors.isEmpty, !userOpened { await display(deck) }
             return
         }
-        // Nothing opened: the list read above is current.
-        if let id = Settings.lastDeckID, let deck = try? await main.store.open(id: id), !userOpened {
-            await display(deck)
+        guard let id = Settings.lastDeckID else { return }
+        do {
+            let deck = try await main.store.open(id: id)
+            if !userOpened { await display(deck) }
+        } catch {
+            // The last deck could not be opened: read the list again, in case it changed meanwhile.
+            await refreshRecent()
         }
     }
 

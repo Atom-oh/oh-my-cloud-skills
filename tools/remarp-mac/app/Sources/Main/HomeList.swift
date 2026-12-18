@@ -262,7 +262,8 @@ final class HomeRowCell: NSTableCellView {
         messageButton.isHidden = button == nil
         messageButton.title = button?.title ?? ""
         messageAction = button?.action
-        if changed, let text, window != nil {
+        // A message for a home hidden behind a deck is not announced: nobody can see it yet.
+        if changed, let text, window != nil, !isHiddenOrHasHiddenAncestor {
             NSAccessibility.post(element: self, notification: .announcementRequested,
                                  userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
         }

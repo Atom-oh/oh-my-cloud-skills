@@ -103,7 +103,7 @@ import AppKit
     /// After each layout pass, see whether the side-by-side layout overflowed (`checkOverflow`).
     override func layout() {
         super.layout()
-        if !isNarrow && !overflowCheckQueued {
+        if !isNarrow && !overflowCheckQueued && !isHiddenOrHasHiddenAncestor {
             overflowCheckQueued = true
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
@@ -122,6 +122,8 @@ import AppKit
     /// seen to need (text size, labels) may have changed meanwhile.
     override func viewDidUnhide() {
         super.viewDidUnhide()
+        // Layout passes while hidden skipped the overflow check: the next pass runs it.
+        needsLayout = true
         guard wideNeeds > 0 else { return }
         wideNeeds = 0
         applyWidth(bounds.width)
