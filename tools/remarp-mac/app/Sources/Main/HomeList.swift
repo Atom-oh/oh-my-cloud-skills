@@ -13,6 +13,19 @@ struct HomeRow: Equatable {
     var spoken: String { [title, badge, detail].filter { !$0.isEmpty }.joined(separator: ", ") }
 }
 
+/// One command of a home row: its context menu item and its VoiceOver action.
+struct HomeCommand {
+    let title: String
+    var enabled = true
+    let run: () -> Void
+}
+
+/// Carries a command's closure in a menu item.
+private final class HomeCommandBox: NSObject {
+    let run: () -> Void
+    init(_ run: @escaping () -> Void) { self.run = run }
+}
+
 /// A home table: Return or Enter opens the selected row, as a double click does.
 final class HomeTable: NSTableView {
     var onActivate: ((Int) -> Void)?
@@ -98,7 +111,7 @@ final class HomeRowCell: NSTableCellView {
 
 /// A list on the home: a table, or a message (empty, loading, signed out, failed) with an
 /// optional button in its place.
-@MainActor final class HomeList: NSView, NSTableViewDataSource, NSTableViewDelegate {
+@MainActor final class HomeList: NSView, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
     let table = HomeTable()
     let scroll = NSScrollView()
     let message = HomeWrappingLabel(wrappingLabelWithString: "")
@@ -113,6 +126,11 @@ final class HomeRowCell: NSTableCellView {
 
     var onSelect: ((HomeRow?) -> Void)?
     var onActivate: ((HomeRow) -> Void)?
+    /// The commands of a row, for its context menu (a secondary click selects the row first, as
+    /// in the Finder) and its VoiceOver actions (VO-Command-Space).
+    var commands: ((HomeRow) -> [HomeCommand])?
+    /// The menu a secondary click on a row shows; filled when it opens.
+    let rowMenu = NSMenu(title: "항목")
 
     init(label: String) {
         super.init(frame: .zero)
@@ -133,6 +151,9 @@ final class HomeRowCell: NSTableCellView {
         table.doubleAction = #selector(doubleClicked)
         table.onActivate = { [weak self] index in self?.activate(index) }
         table.setAccessibilityLabel(label)
+        rowMenu.delegate = self
+        rowMenu.autoenablesItems = false
+        table.menu = rowMenu
         scroll.documentView = table
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
@@ -256,11 +277,54 @@ final class HomeRowCell: NSTableCellView {
 
     @objc private func doubleClicked() { activate(table.clickedRow) }
 
+    /// The row a context menu is for: the clicked row, which becomes the selection, else the
+    /// selected row (the menu opened from the keyboard).
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        var index = table.clickedRow
+        if rows.indices.contains(index) {
+            if table.selectedRow != index { table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false) }
+        } else {
+            index = table.selectedRow
+        }
+        guard rows.indices.contains(index), let commands else { return }
+        for command in commands(rows[index]) {
+            let item = NSMenuItem(title: command.title, action: #selector(runCommand(_:)), keyEquivalent: "")
+            item.target = self
+            item.isEnabled = command.enabled
+            item.representedObject = HomeCommandBox(command.run)
+            menu.addItem(item)
+        }
+    }
+
+    /// The titles the context menu of `row` lists, enabled or not (for the checks).
+    func menuTitles(for row: HomeRow) -> [(title: String, enabled: Bool)] {
+        (commands?(row) ?? []).map { ($0.title, $0.enabled) }
+    }
+
+    @objc private func runCommand(_ item: NSMenuItem) { (item.representedObject as? HomeCommandBox)?.run() }
+
+    /// Refresh the rows' VoiceOver actions after the commands' state changed (busy, signed in).
+    func refreshCommands() {
+        table.enumerateAvailableRowViews { _, row in
+            if let cell = self.table.view(atColumn: 0, row: row, makeIfNecessary: false) as? HomeRowCell { self.describe(cell, row) }
+        }
+    }
+
+    private func describe(_ cell: HomeRowCell, _ row: Int) {
+        guard rows.indices.contains(row) else { return }
+        let actions = (commands?(rows[row]) ?? []).filter(\.enabled).map { command in
+            NSAccessibilityCustomAction(name: command.title) { command.run(); return true }
+        }
+        cell.setAccessibilityCustomActions(actions)
+    }
+
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let cell = tableView.makeView(withIdentifier: .init("homeRow"), owner: self) as? HomeRowCell ?? HomeRowCell()
         if rows.indices.contains(row) { cell.show(rows[row]) }
+        describe(cell, row)
         return cell
     }
 

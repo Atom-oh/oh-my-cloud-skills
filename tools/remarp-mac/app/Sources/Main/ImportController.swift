@@ -43,6 +43,7 @@ import AppKit
             return true
         }
         main.onSaved = { [weak self] deck in Task { await self?.saved(deck) } }
+        main.onRenameCopy = { [weak self] id in Task { await self?.rename(copy: id) } }
         main.onNoteSize = { [weak main] size in
             Settings.noteSize = size
             main?.notesPane.resize()

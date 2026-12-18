@@ -27,6 +27,8 @@ pub const ORIGIN_CHANGED: &str = "원본 HTML이 가져온 뒤 다른 곳에서 
 /// replaced; the app offers to save the page under another name instead.
 pub const ORIGIN_METADATA: &str = "원본 HTML의 파일 속성을 그대로 보존할 수 없어 원본에 쓰지 않았습니다.";
 pub const NO_ORIGIN: &str = "원본 위치가 기록되지 않은 작업본입니다. 원본 파일을 다시 가져오세요.";
+/// The longest working-copy name the app accepts, in characters.
+pub const NAME_LIMIT: usize = 120;
 
 pub struct Library {
     pub root: PathBuf,
@@ -45,6 +47,27 @@ fn write_json(path: &Path, value: &Value) -> Result<(), String> {
     let tmp = path.with_extension("tmp");
     fs::write(&tmp, value.to_string()).map_err(io)?;
     fs::rename(&tmp, path).map_err(io)
+}
+
+/// The name a working copy shows: the one the user gave it (`name`), else the title its import
+/// or its source gave it (`title`). Imports, reloads and saves rewrite `title` only.
+fn shown_title(meta: &Value) -> Value {
+    meta["name"].as_str().filter(|n| !n.is_empty()).map_or_else(|| meta["title"].clone(), |n| json!(n))
+}
+
+/// A working-copy name as typed: trimmed, one line, at most `NAME_LIMIT` characters.
+fn clean_name(raw: &str) -> Result<String, String> {
+    let name = raw.trim();
+    if name.is_empty() {
+        return Err("작업본 이름을 입력하세요.".into());
+    }
+    if name.chars().any(char::is_control) {
+        return Err("작업본 이름에는 줄바꿈이나 제어 문자를 넣을 수 없습니다.".into());
+    }
+    if name.chars().count() > NAME_LIMIT {
+        return Err(format!("작업본 이름은 {NAME_LIMIT}자 이내로 입력하세요."));
+    }
+    Ok(name.to_string())
 }
 
 fn is_generation(name: &str) -> bool {
@@ -501,7 +524,12 @@ impl Library {
         let _lock = Lock::exclusive(&folder.join("lock"))?;
         let stage = folder.join(generation);
         let mut meta = read_json(&stage.join("pending.json"))?;
-        let previous = read_json(&folder.join("head.json")).ok().and_then(|m| m["gen"].as_str().map(String::from));
+        let head = read_json(&folder.join("head.json")).ok();
+        let previous = head.as_ref().and_then(|m| m["gen"].as_str().map(String::from));
+        // A name given while the page was probed (the staged metadata predates it) stays.
+        if let (Some(name), Some(fields)) = (head.as_ref().and_then(|m| m["name"].as_str()), meta.as_object_mut()) {
+            fields.insert("name".into(), json!(name));
+        }
         let mut rows: Vec<Value> = slides.as_array().cloned().unwrap_or_default().into_iter().map(|s| json!({
             "title": s["title"].as_str().unwrap_or(""), "body": "", "notes": s["notes"].as_str().unwrap_or(""),
             "file": "", "span": null, "eol": "\n"})).collect();
@@ -653,7 +681,8 @@ impl Library {
         let private = &data["private"];
         let mut deck = json!({
             "id": folder.file_name().unwrap_or_default().to_string_lossy(),
-            "title": meta["title"], "version": meta["version"].as_i64().unwrap_or(0), "generation": generation,
+            "title": shown_title(&meta), "source_title": meta["title"], "named": meta["name"].as_str().is_some_and(|n| !n.is_empty()),
+            "version": meta["version"].as_i64().unwrap_or(0), "generation": generation,
             "entry": folder.join(generation).join("public/index.html").to_string_lossy(),
             "slides": data["slides"], "sizes": private["sizes"].clone(), "editable": !private.is_null(),
             "origin": meta["origin"].as_str().unwrap_or(""), "edited": meta["edited"].as_bool() == Some(true),
@@ -735,10 +764,33 @@ impl Library {
             let touched = fs::metadata(&head).and_then(|m| m.modified()).ok()
                 .and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0.0, |d| d.as_secs_f64());
             let meta = read_json(&head).unwrap_or(Value::Null);
-            items.push(json!({"id": name, "title": meta["title"], "touched": touched}));
+            items.push(json!({"id": name, "title": shown_title(&meta), "source_title": meta["title"],
+                              "origin": meta["origin"].as_str().unwrap_or(""), "touched": touched}));
         }
         items.sort_by(|a, b| b["touched"].as_f64().partial_cmp(&a["touched"].as_f64()).unwrap_or(std::cmp::Ordering::Equal));
         Ok(Value::Array(items))
+    }
+
+    /// Give a working copy its own name. Only `head.json` changes, under the copy's lock and
+    /// replaced atomically: the generation, the sources, the edited mark, the published state
+    /// and the original file (its name, place and bytes) stay as they were. The name is kept
+    /// apart from the title an import or a save derives, so reloads and saves keep it.
+    pub fn rename(&self, id: &str, name: &str) -> Result<Value, String> {
+        let name = clean_name(name)?;
+        let folder = self.folder(id)?;
+        if !folder.join("head.json").is_file() {
+            return Err("작업본을 찾을 수 없습니다.".into());
+        }
+        let _lock = Lock::exclusive(&folder.join("lock"))?;
+        let mut meta = read_json(&folder.join("head.json"))?;
+        if meta["gen"].as_str().is_none() {
+            return Err("작업본을 찾을 수 없습니다.".into());
+        }
+        if meta["name"].as_str() != Some(name.as_str()) {
+            meta["name"] = json!(name);
+            write_json(&folder.join("head.json"), &meta)?;
+        }
+        self.view(&folder)
     }
 
     pub fn delete(&self, id: &str) -> Result<Value, String> {

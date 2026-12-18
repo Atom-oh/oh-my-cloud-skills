@@ -8,6 +8,13 @@ struct AnimationRequest {
     let handoff: Bool
 }
 
+/// Calls `changed` as the user types in a field (the rename dialog's live check).
+private final class FieldWatcher: NSObject, NSTextFieldDelegate {
+    let changed: () -> Void
+    init(_ changed: @escaping () -> Void) { self.changed = changed }
+    func controlTextDidChange(_ obj: Notification) { changed() }
+}
+
 /// Small modal dialogs shared by the main window.
 @MainActor enum Dialogs {
     /// When set, dialogs are answered by this closure (given the title) instead of shown.
@@ -17,6 +24,68 @@ struct AnimationRequest {
     static var savePath: ((String) -> URL?)?
     /// What `animation(...)` returns while `answer` is set and answers its title with true.
     static var animationAnswer: AnimationRequest?
+    /// What `rename(...)` returns while `answer` is set and answers its title with true; nil
+    /// returns the prefilled name unchanged. Checks only.
+    static var renameAnswer: String?
+    /// The last rename dialog's prefilled name and explanation, for the checks.
+    static private(set) var lastRename: (current: String, message: String)?
+
+    /// The rename dialog: a field prefilled with `current` (all selected), the explanation, and
+    /// 이름 변경 / 취소. Return confirms, Escape cancels. While `problem` rejects the typed name,
+    /// 이름 변경 is disabled and the reason shows under the field. Nil when cancelled or unchanged.
+    static func rename(_ title: String, _ message: String, current: String, ok: String = "이름 변경",
+                       problem: @escaping (String) -> String?, normalize: @escaping (String) -> String) -> String? {
+        lastRename = (current, message)
+        if let answer = answer {
+            guard answer(title) else { return nil }
+            let typed = normalize(renameAnswer ?? current)
+            return problem(typed) == nil && typed != normalize(current) ? typed : nil
+        }
+        let a = NSAlert()
+        a.messageText = title
+        a.informativeText = message
+        let field = NSTextField(string: current)
+        field.widthAnchor.constraint(equalToConstant: 380).isActive = true
+        field.setAccessibilityLabel("새 이름")
+        field.lineBreakMode = .byTruncatingTail
+        field.usesSingleLineMode = true
+        let reason = NSTextField(wrappingLabelWithString: "")
+        reason.textColor = .systemRed
+        reason.font = .systemFont(ofSize: 11)
+        reason.isHidden = true
+        reason.preferredMaxLayoutWidth = 380
+        let column = NSStackView(views: [field, reason])
+        column.orientation = .vertical
+        column.alignment = .leading
+        column.spacing = 6
+        column.frame.size = NSSize(width: 380, height: column.fittingSize.height + 32)
+        a.accessoryView = column
+        a.addButton(withTitle: ok)
+        a.addButton(withTitle: "취소")
+        a.buttons[1].keyEquivalent = "\u{1b}"
+        a.window.initialFirstResponder = field
+        // 이름 변경 waits for a name it can use; the reason shows under the field as it is typed.
+        let confirm = a.buttons[0]
+        let check = {
+            let typed = normalize(field.stringValue)
+            let why = typed.isEmpty ? nil : problem(typed)
+            reason.stringValue = why ?? ""
+            reason.isHidden = why == nil
+            confirm.isEnabled = problem(typed) == nil
+        }
+        check()
+        let watcher = FieldWatcher(check)
+        field.delegate = watcher
+        defer { field.delegate = nil }
+        // A field that becomes the first responder selects its whole text, so typing replaces the
+        // prefilled name, as in the Finder and Keynote.
+        // The field holds its delegate weakly: keep the watcher for as long as the dialog runs.
+        let response = withExtendedLifetime(watcher) { a.runModal() }
+        guard response == .alertFirstButtonReturn else { return nil }
+        let typed = normalize(field.stringValue)
+        guard problem(typed) == nil, typed != normalize(current) else { return nil }
+        return typed
+    }
 
     /// An informational alert, or a question with `ok` and `cancel` buttons. True when OK.
     @discardableResult

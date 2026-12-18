@@ -34,6 +34,14 @@ struct HomeRecents: Equatable {
 
     static func kind(_ item: RecentItem) -> String { isLink(item.id) ? "URL" : "작업본" }
 
+    /// A working copy's second line: when it was last changed, and, once it has a name of its
+    /// own, the original it came from, so the two are not confused.
+    static func copyDetail(_ item: RecentItem, when: String) -> String {
+        let original = item.origin.isEmpty ? item.sourceTitle : (item.origin as NSString).lastPathComponent
+        guard !original.isEmpty, original != item.title else { return when }
+        return "원본 " + original + " · " + when
+    }
+
     /// "오늘 14:05", "어제 09:30" or "3월 2일 14:05" (with the year when it is not this year).
     static func when(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
         let time = DateFormatter()
@@ -100,7 +108,60 @@ enum HomeAudience: Int, CaseIterable {
 
     /// The owned decks of the signed-in account (Publisher.ownedDecks); set by the app delegate.
     var fetch: (@MainActor () async throws -> [PublishDirectory.Deck])?
+    /// Change one deck's listed title for the account named (Publisher.rename); set by the app
+    /// delegate. Its requests stop once `isCurrent(owner)` turns false.
+    var patchTitle: (@MainActor (_ deck: PublishDirectory.Deck, _ title: String, _ owner: String) async throws -> Publisher.RenameResult)?
     var onChange: (() -> Void)?
+
+    /// Why a title change stopped: the account changed or signed out while it ran.
+    static let renameStale = "로그인한 계정이 바뀌어 제목 변경을 멈췄습니다. 홈의 내 서버 발표자료에서 다시 선택하세요."
+
+    /// True while `owner` still owns the rows.
+    func isCurrent(_ owner: String) -> Bool { account == owner }
+
+    /// Change the listed title of `deck`, one of this account's rows. The reply is used only
+    /// while the same account still owns the list; the row takes the new title at once and the
+    /// list is then read again from the server. Its address, audience, folder and version stay.
+    /// A failed request also reads the list again (the server may have saved the title before it
+    /// failed), so a row never keeps a title the server no longer has.
+    func rename(_ deck: PublishDirectory.Deck, to title: String) async throws -> Publisher.RenameResult {
+        guard let owner = account, let patchTitle else { throw AccountError.notSignedIn }
+        if let problem = ServerDeckTitle.problem(title) { throw CoreError.failed(problem) }
+        guard decks.contains(where: { $0.slug == deck.slug && $0.customer == deck.customer }) else {
+            throw CoreError.failed("목록에서 이 자료를 찾을 수 없습니다. 새로고침한 다음 다시 선택하세요.")
+        }
+        let result: Publisher.RenameResult
+        do {
+            result = try await patchTitle(deck, title, owner)
+        } catch {
+            if account == owner, !(error is CancellationError) { load() }
+            throw error
+        }
+        // An answer for an account that is no longer signed in never changes this list.
+        guard account == owner else { throw CoreError.failed(Self.renameStale) }
+        if let index = decks.firstIndex(where: { $0.slug == deck.slug && $0.customer == deck.customer }) {
+            let row = decks[index]
+            decks[index] = PublishDirectory.Deck(slug: row.slug, customer: row.customer, title: result.deck.title, headRev: row.headRev,
+                                                 owned: row.owned, editable: row.editable, takenDown: row.takenDown,
+                                                 folderId: row.folderId, folderRevision: row.folderRevision)
+            decks.sort { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+            onChange?()
+        }
+        load()
+        return result
+    }
+
+    /// Send title changes through `session`: each one belongs to the account that owns the list,
+    /// and its requests stop when another account signs in or the user signs out.
+    func renameThrough(_ session: AccountSession, transport: HTTPTransport) {
+        patchTitle = { [weak self] deck, title, owner in
+            guard case .signedIn(let claims) = session.state, claims.sub == owner else { throw AccountError.notSignedIn }
+            let publisher = try Publisher(session, transport: transport, stale: HomeServerList.renameStale) {
+                self?.isCurrent(owner) == true
+            }
+            return try await publisher.rename(deck, to: title)
+        }
+    }
 
     /// Follow the account. True when the list belongs to a new account and should be loaded.
     /// A token refresh reports the same account again and keeps the rows.

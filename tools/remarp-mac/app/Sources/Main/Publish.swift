@@ -216,6 +216,72 @@ struct Publication: Codable {
             .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
     }
 
+    /// What a title change of a published deck did.
+    enum RenameResult: Equatable {
+        /// The server saved the title and answered with the deck.
+        case renamed(PublishDirectory.Deck)
+        /// The server saved the title, read back after a failed listing update (503
+        /// catalog_pending, or another server error after the save); the public list may be late.
+        case listingDelayed(PublishDirectory.Deck)
+
+        var deck: PublishDirectory.Deck {
+            switch self { case .renamed(let deck), .listingDelayed(let deck): return deck }
+        }
+    }
+
+    static let renameUnconfirmed = "제목 변경 결과를 확인하지 못했습니다. 다시 바꾸기 전에 새로고침해 현재 제목을 확인하세요."
+
+    /// Change only the listed title of one of the user's decks: PATCH /api/v1/decks/{slug} with
+    /// the one field `title`. Its address (slug), audience (customer), folder and versions are not
+    /// sent and must come back unchanged. A server error is never retried: the deck is read again
+    /// to see whether the title was saved.
+    func rename(_ deck: PublishDirectory.Deck, to raw: String) async throws -> RenameResult {
+        let title = ServerDeckTitle.normalized(raw)
+        if let problem = ServerDeckTitle.problem(title) { throw CoreError.failed(problem) }
+        let path = "decks/" + deck.slug
+        let result: [String: Any]
+        do {
+            result = try await api(path, ["title": title], method: "PATCH")
+        } catch AccountError.server(let code) where code >= 500 {
+            let latest: [String: Any]
+            do {
+                latest = try await api(path)
+            } catch AccountError.notSignedIn {
+                throw AccountError.notSignedIn
+            } catch {
+                throw CoreError.failed(Self.renameUnconfirmed)
+            }
+            guard let saved = try? Self.renamed(deck, latest), saved.title == title else {
+                throw CoreError.failed(Self.renameUnconfirmed)
+            }
+            return .listingDelayed(saved)
+        } catch AccountError.server(403) {
+            throw CoreError.failed("이 자료의 제목을 바꿀 권한이 없습니다. 자료 소유자에게 요청하세요.")
+        } catch AccountError.server(404) {
+            throw CoreError.failed("자료를 찾을 수 없습니다. 목록을 새로고침한 다음 다시 선택하세요.")
+        } catch AccountError.server(400) {
+            throw CoreError.failed("서버가 이 제목을 받지 않았습니다. 빈 제목이 아닌지 확인하세요.")
+        }
+        let saved = try Self.renamed(deck, result)
+        guard saved.title == title else { throw AuthError.malformed }
+        return .renamed(saved)
+    }
+
+    /// The deck a rename reply describes: the same address and audience, else malformed.
+    private static func renamed(_ deck: PublishDirectory.Deck, _ reply: [String: Any]) throws -> PublishDirectory.Deck {
+        let customer = reply["customer"]
+        guard reply["slug"] as? String == deck.slug,
+              customer == nil || customer is NSNull || customer is String,
+              customer as? String == deck.customer,
+              let title = reply["title"] as? String else { throw AuthError.malformed }
+        var updated = PublishDirectory.Deck(slug: deck.slug, customer: deck.customer, title: title,
+                                            headRev: reply["headRev"] as? Int ?? deck.headRev, owned: deck.owned,
+                                            editable: deck.editable, takenDown: reply["takenDown"] as? Bool ?? deck.takenDown)
+        updated.folderId = deck.folderId
+        updated.folderRevision = deck.folderRevision
+        return updated
+    }
+
     struct Download {
         let root: URL
         let entry: URL
