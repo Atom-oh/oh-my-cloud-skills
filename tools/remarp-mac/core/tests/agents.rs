@@ -1,14 +1,17 @@
 //! AI CLI adapters with a fake executable (ported from the baseline test_agents.py).
 mod common;
+use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{symlink, PermissionsExt};
 use std::process::Command;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use common::temp_dir;
-use remarp_core::agents::{animate, handoff, strip_outer_fence, suggest, timeout_for, AnimateRequest};
+use remarp_core::agents::{animate, child_path, handoff, node_version, nvm_bins, path_from, strip_outer_fence, suggest, timeout_for,
+                          AnimateRequest, CLAUDE_LOGIN, NO_EXECUTABLE};
+use remarp_core::python::{run_process, run_process_env};
 use remarp_core::library::NO_ORIGIN;
 
 /// Tests that write an executable or start a process run one at a time. A fork in another test
@@ -50,8 +53,158 @@ fn every_provider_returns_its_suggestion() {
 fn a_relative_or_missing_executable_is_refused() {
     for path in ["claude", "/no/such/cli"] {
         let err = suggest("Claude", path, "", "x", "y", "body").unwrap_err();
-        assert!(err.contains("절대 경로"), "{err}");
+        assert_eq!(err, NO_EXECUTABLE, "{path}");
+        assert!(err.contains("실행 파일을 선택"), "{err}");
     }
+}
+
+/// A `node` that says it ran and which PATH it was found on.
+const FAKE_NODE: &str = "#!/bin/sh\n/bin/cat >/dev/null\nprintf 'fake-node %s\\n' \"$PATH\"\n";
+
+fn executable(path: &Path, text: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+/// An npm install as Finder leaves it: `bin/claude` links to a `#!/usr/bin/env node` script and
+/// `node` sits beside the link, in a folder this test process's PATH does not name. The host's
+/// own `node`, if any, comes later in the child's PATH than the fake one.
+#[test]
+fn an_npm_cli_finds_node_beside_its_link() {
+    let _serial = serial();
+    let root = temp_dir("agents-node");
+    let bin = root.join("nvm/bin");
+    executable(&root.join("nvm/lib/node_modules/cli/cli.js"), "#!/usr/bin/env node\n");
+    executable(&bin.join("node"), FAKE_NODE);
+    symlink("../lib/node_modules/cli/cli.js", bin.join("claude")).unwrap();
+    // A link the user keeps in another folder, pointing at the npm link.
+    fs::create_dir_all(root.join("home-bin")).unwrap();
+    symlink(bin.join("claude"), root.join("home-bin/claude")).unwrap();
+    let before = std::env::var_os("PATH");
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    for (chosen, first) in [(bin.join("claude"), vec![bin.clone()]), (root.join("home-bin/claude"), vec![root.join("home-bin"), bin.clone()])] {
+        let reply = suggest("Claude", &chosen.to_string_lossy(), "", "x", "y", "notes").unwrap();
+        let path = reply.strip_prefix("fake-node ").unwrap_or_else(|| panic!("{}: {reply}", chosen.display()));
+        assert_eq!(OsStr::new(path), child_path(&chosen, before.as_deref(), home.as_deref()), "{}", chosen.display());
+        let dirs: Vec<PathBuf> = std::env::split_paths(path).collect();
+        assert_eq!(dirs[..first.len()], first[..], "{path}");
+        for dir in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"] {
+            assert!(dirs.contains(&PathBuf::from(dir)), "{dir} missing from {path}");
+        }
+    }
+    assert_eq!(std::env::var_os("PATH"), before, "the app's own PATH changed");
+}
+
+#[test]
+fn a_finder_path_gains_the_cli_folder_and_homebrew() {
+    let cli = Path::new("/Users/u/.npm-global/bin/claude");
+    assert_eq!(child_path(cli, Some(OsStr::new("/usr/bin:/bin:/usr/sbin:/sbin")), None),
+               OsStr::new("/Users/u/.npm-global/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin"));
+    assert_eq!(child_path(cli, None, None),
+               OsStr::new("/Users/u/.npm-global/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"));
+    // A relative HOME is not used.
+    assert_eq!(child_path(cli, None, Some(Path::new("home"))), child_path(cli, None, None));
+}
+
+#[test]
+fn relative_repeated_and_colon_entries_are_left_out() {
+    let inherited = OsStr::new("bin::.:/opt/x:/usr/local/bin:/opt/x:/Users/u/.npm-global/bin");
+    assert_eq!(child_path(Path::new("/Users/u/.npm-global/bin/codex"), Some(inherited), None),
+               OsStr::new("/Users/u/.npm-global/bin:/opt/x:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"));
+    assert_eq!(child_path(Path::new("/Volumes/a:b/claude"), Some(OsStr::new("/usr/bin")), None),
+               OsStr::new("/usr/bin:/opt/homebrew/bin:/usr/local/bin:/bin:/usr/sbin:/sbin"));
+}
+
+/// An nvm folder for each name, with a fake `node` that prints its version unless `node` is false.
+fn nvm_home(label: &str, versions: &[(&str, bool)]) -> PathBuf {
+    let home = temp_dir(label);
+    for (name, node) in versions {
+        let bin = home.join(".nvm/versions/node").join(name).join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        if *node {
+            executable(&bin.join("node"), &format!("#!/bin/sh\n/bin/cat >/dev/null\nprintf 'nvm-node {name}\\n'\n"));
+        }
+    }
+    home
+}
+
+#[test]
+fn node_versions_compare_as_numbers() {
+    assert_eq!(node_version("v20.11.1"), Some((20, 11, 1)));
+    assert_eq!(node_version("18.2.0"), Some((18, 2, 0)));
+    for name in ["system", "v20", "v20.1", "v1.2.3.4", "v1.2.3-rc.1", "v1..3", "vv1.2.3", "v99999999999999999999.0.0", "v-1.2.3", ""] {
+        assert_eq!(node_version(name), None, "{name}");
+    }
+}
+
+#[test]
+fn nvm_folders_are_newest_first_and_need_a_node() {
+    let _serial = serial();
+    let home = nvm_home("agents-nvm-order", &[
+        ("v9.11.2", true), ("v20.9.0", true), ("v18.2.0", true), ("v20.11.1", true),
+        ("v22.1.0", false), ("system", true), ("v20", true),
+    ]);
+    let names: Vec<String> = nvm_bins(&home).iter()
+        .map(|bin| bin.parent().unwrap().file_name().unwrap().to_string_lossy().into_owned()).collect();
+    assert_eq!(names, ["v20.11.1", "v20.9.0", "v18.2.0", "v9.11.2"]);
+    assert!(nvm_bins(&home.join("no-such-home")).is_empty());
+    // Finder's PATH, then Homebrew, then nvm (newest first), then the system folders it lacks.
+    let cli = Path::new("/Users/u/.npm-global/bin/claude");
+    let nvm = |v: &str| home.join(".nvm/versions/node").join(v).join("bin").to_string_lossy().into_owned();
+    assert_eq!(child_path(cli, Some(OsStr::new("/usr/bin:/bin")), Some(&home)).to_string_lossy(),
+               format!("/Users/u/.npm-global/bin:/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin:{}:{}:{}:{}:/usr/sbin:/sbin",
+                       nvm("v20.11.1"), nvm("v20.9.0"), nvm("v18.2.0"), nvm("v9.11.2")));
+}
+
+/// Finder with a split install: `~/.npm-global/bin/claude` is a `#!/usr/bin/env node` script
+/// (no link to follow) and `node` exists only under `~/.nvm`. The child PATH names no host folder,
+/// so a `node` installed on this machine cannot stand in for the fake one.
+#[test]
+fn an_npm_global_cli_runs_with_node_only_under_nvm() {
+    let _serial = serial();
+    let home = nvm_home("agents-split", &[("v18.2.0", true), ("v20.11.1", true), ("v22.1.0", false)]);
+    let cli = home.join(".npm-global/bin/claude");
+    executable(&cli, "#!/usr/bin/env node\n");
+    let before = std::env::var_os("PATH");
+    let run = |path: OsString| run_process_env(&cli.to_string_lossy(), &[], Some("x"), Duration::from_secs(10), None, &[("PATH", path)]).unwrap();
+    let found = run(path_from(&cli, None, Some(&home), &[], &[]));
+    assert!(found.success, "{}", found.stderr);
+    assert_eq!(found.stdout.trim(), "nvm-node v20.11.1");
+    let missing = run(path_from(&cli, None, None, &[], &[]));
+    assert!(!missing.success && !missing.stdout.contains("node"), "node was found without nvm: {}", missing.stdout);
+    assert_eq!(std::env::var_os("PATH"), before, "the app's own PATH changed");
+}
+
+/// A Claude CLI that is not signed in prints why, with text that must not reach the app.
+const SIGNED_OUT: &str = "#!/bin/sh\n/bin/cat >/dev/null\necho 'Invalid API key · Please run /login'\necho 'token sk-ant-secret-0000' >&2\nexit 1\n";
+
+#[test]
+fn a_signed_out_claude_says_to_log_in_without_its_output() {
+    let _serial = serial();
+    let dir = temp_dir("agents-login");
+    let cli = dir.join("claude");
+    executable(&cli, SIGNED_OUT);
+    let err = suggest("Claude", &cli.to_string_lossy(), "", "x", "y", "body").unwrap_err();
+    assert_eq!(err, CLAUDE_LOGIN);
+    for raw in ["sk-ant", "Invalid API key", "/login"] {
+        assert!(!err.contains(raw), "{err}");
+    }
+    // Other providers, and a Claude failure that is not about signing in, keep the plain message.
+    let err = suggest("Codex", &cli.to_string_lossy(), "", "x", "y", "body").unwrap_err();
+    assert!(err.starts_with("Codex CLI 실패") && !err.contains("sk-ant"), "{err}");
+    let plain = dir.join("plain");
+    executable(&plain, "#!/bin/sh\n/bin/cat >/dev/null\necho 'rate limited sk-ant-secret-0000' >&2\nexit 2\n");
+    let err = suggest("Claude", &plain.to_string_lossy(), "", "x", "y", "body").unwrap_err();
+    assert!(err.starts_with("Claude CLI 실패") && !err.contains("sk-ant"), "{err}");
+}
+
+/// Python helpers and every other child keep the app's PATH as it is.
+#[test]
+fn other_children_inherit_the_app_path_unchanged() {
+    let _serial = serial();
+    let done = run_process("/bin/sh", &["-c".into(), "printf %s \"$PATH\"".into()], None, Duration::from_secs(10), None).unwrap();
+    assert_eq!(OsStr::new(&done.stdout), std::env::var_os("PATH").unwrap_or_default());
 }
 
 #[test]

@@ -66,7 +66,10 @@ enum Settings {
 
     static let providers = ["Claude", "Codex", "Kiro"]
 
-    static func agentPath(_ provider: String) -> String { defaults.string(forKey: provider + "Path") ?? "" }
+    static func agentPathOverride(_ provider: String) -> String { defaults.string(forKey: provider + "Path") ?? "" }
+    static func agentPath(_ provider: String) -> String {
+        AgentCLI().resolve(provider, override: agentPathOverride(provider)) ?? ""
+    }
     static func setAgentPath(_ path: String, for provider: String) { defaults.set(path, forKey: provider + "Path") }
     static func agentModel(_ provider: String) -> String { defaults.string(forKey: provider + "Model") ?? "" }
     static func setAgentModel(_ model: String, for provider: String) { defaults.set(model, forKey: provider + "Model") }

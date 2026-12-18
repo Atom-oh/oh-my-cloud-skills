@@ -1,4 +1,5 @@
 //! Short-lived Python runs (only `app/compile.py` in production). No Python stays resident.
+use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
@@ -42,7 +43,14 @@ fn timed_out(timeout: Duration) -> String {
 /// Run `program` with `args` in `cwd`, feed `stdin`, and kill it when `timeout` passes. The
 /// deadline also covers reading its output, which a process it started may keep open.
 pub fn run_process(program: &str, args: &[String], stdin: Option<&str>, timeout: Duration, cwd: Option<&Path>) -> Result<Finished, String> {
+    run_process_env(program, args, stdin, timeout, cwd, &[])
+}
+
+/// `run_process` with `env` set for the child only; this process's environment stays as it is.
+pub fn run_process_env(program: &str, args: &[String], stdin: Option<&str>, timeout: Duration, cwd: Option<&Path>,
+                       env: &[(&str, OsString)]) -> Result<Finished, String> {
     let mut command = Command::new(program);
+    command.envs(env.iter().map(|(key, value)| (key, value)));
     command.args(args)
         .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())

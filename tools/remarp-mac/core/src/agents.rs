@@ -1,18 +1,110 @@
 //! Suggestions from a provider CLI. Tools are off (Claude), read-only (Codex) or untrusted
 //! (Kiro); each run happens in an empty temporary folder and is stopped after 180 s, or after
-//! the technique's timeout for an animation request.
-use std::path::Path;
+//! the technique's timeout for an animation request. The CLI's own PATH also names the
+//! folders an npm install keeps `node` in, which an app opened from Finder does not inherit.
+use std::ffi::{OsStr, OsString};
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::{json, Value};
 
 use crate::build::Scratch;
-use crate::python::run_process;
+use crate::python::run_process_env;
 
 pub const TIMEOUT: Duration = Duration::from_secs(180);
 /// Scenes, sketches and SMIL diagrams take a longer reply than a reveal order.
 pub const LONG_TIMEOUT: Duration = Duration::from_secs(360);
 const HELPER_TIMEOUT: Duration = Duration::from_secs(60);
+/// Where Homebrew links `node` (Apple silicon, then Intel and other installers).
+const HOMEBREW_DIRS: [&str; 2] = ["/opt/homebrew/bin", "/usr/local/bin"];
+/// The folders a Finder launch starts with.
+const SYSTEM_DIRS: [&str; 4] = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
+/// How many links of the chosen executable are followed for folders to add.
+const MAX_LINKS: usize = 8;
+/// How many entries of `~/.nvm/versions/node` are looked at.
+const MAX_NVM_VERSIONS: usize = 200;
+pub const NO_EXECUTABLE: &str = "설정에서 에이전트 CLI 실행 파일을 선택하세요.";
+pub const CLAUDE_LOGIN: &str = "Claude CLI에 로그인되어 있지 않습니다. 터미널에서 claude를 실행해 로그인한 뒤 다시 시도하세요.";
+/// Phrases Claude Code prints when it has no valid sign-in (lower case). Only the fact that one
+/// appears is used; the CLI's output itself is never shown.
+const CLAUDE_LOGIN_MARKERS: [&str; 7] = [
+    "please run /login", "not logged in", "invalid api key", "run claude auth login",
+    "oauth token has expired", "oauth token revoked", "login expired",
+];
+
+/// `MAJOR.MINOR.PATCH` of an nvm folder name such as `v20.11.1`; anything else is not a version.
+pub fn node_version(name: &str) -> Option<(u64, u64, u64)> {
+    let mut parts = name.strip_prefix('v').unwrap_or(name).split('.');
+    let mut next = || parts.next().filter(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))?.parse::<u64>().ok();
+    let version = (next()?, next()?, next()?);
+    parts.next().is_none().then_some(version)
+}
+
+/// `bin` folders of the node versions nvm installed under `home`, newest first, that hold an
+/// executable `node`. Only the folder is read; nvm's scripts are not run.
+pub fn nvm_bins(home: &Path) -> Vec<PathBuf> {
+    let root = home.join(".nvm/versions/node");
+    let mut versions: Vec<((u64, u64, u64), PathBuf)> = std::fs::read_dir(&root)
+        .map(|entries| {
+            entries.filter_map(|e| e.ok()?.file_name().into_string().ok()).take(MAX_NVM_VERSIONS)
+                .filter_map(|name| Some((node_version(&name)?, root.join(name).join("bin"))))
+                .collect()
+        })
+        .unwrap_or_default();
+    versions.sort_by(|a, b| b.0.cmp(&a.0));
+    versions.into_iter().map(|(_, bin)| bin).filter(|bin| is_runnable(&bin.join("node"))).collect()
+}
+
+fn is_runnable(path: &Path) -> bool {
+    path.is_absolute()
+        && std::fs::metadata(path).map_or(false, |m| m.is_file())
+        // SAFETY: access(2) on a NUL-terminated copy of the path.
+        && std::ffi::CString::new(path.as_os_str().as_bytes()).map_or(false, |c| unsafe { libc::access(c.as_ptr(), libc::X_OK) } == 0)
+}
+
+/// The PATH a provider CLI runs with: the folder of the executable as chosen, the folder of each
+/// further link it goes through, the absolute entries of `inherited`, Homebrew, the nvm node
+/// folders under `home` (newest first), then the system folders. An npm-installed CLI starts with
+/// `#!/usr/bin/env node`, and an app opened from Finder inherits only the system folders, where
+/// `node` is not. No shell profile is read.
+pub fn child_path(executable: &Path, inherited: Option<&OsStr>, home: Option<&Path>) -> OsString {
+    path_from(executable, inherited, home, &HOMEBREW_DIRS, &SYSTEM_DIRS)
+}
+
+/// `child_path` with its fixed folders given: `before_nvm` come before the nvm folders and
+/// `after_nvm` after them.
+pub fn path_from(executable: &Path, inherited: Option<&OsStr>, home: Option<&Path>,
+                 before_nvm: &[&str], after_nvm: &[&str]) -> OsString {
+    let mut dirs: Vec<PathBuf> = executable.parent().into_iter().map(Path::to_path_buf).collect();
+    let mut link = executable.to_path_buf();
+    for _ in 0..MAX_LINKS {
+        let Ok(target) = std::fs::read_link(&link) else { break };
+        link = match link.parent() { Some(parent) => parent.join(target), None => target };
+        if !std::fs::symlink_metadata(&link).map_or(false, |m| m.file_type().is_symlink()) {
+            break;
+        }
+        dirs.extend(link.parent().map(Path::to_path_buf));
+    }
+    dirs.extend(inherited.map(|path| std::env::split_paths(path).collect::<Vec<_>>()).unwrap_or_default());
+    dirs.extend(before_nvm.iter().map(PathBuf::from));
+    dirs.extend(home.filter(|home| home.is_absolute()).map(nvm_bins).unwrap_or_default());
+    dirs.extend(after_nvm.iter().map(PathBuf::from));
+    let mut kept: Vec<PathBuf> = Vec::new();
+    for dir in dirs {
+        // A relative entry would depend on the scratch folder; a colon cannot be written in PATH.
+        if dir.is_absolute() && !dir.as_os_str().as_bytes().contains(&b':') && !kept.contains(&dir) {
+            kept.push(dir);
+        }
+    }
+    std::env::join_paths(kept).unwrap_or_else(|_| SYSTEM_DIRS.join(":").into())
+}
+
+/// Whether a failed Claude run printed that it is not signed in.
+fn needs_claude_login(done: &crate::python::Finished) -> bool {
+    let text = format!("{}\n{}", done.stdout, done.stderr).to_lowercase();
+    CLAUDE_LOGIN_MARKERS.iter().any(|marker| text.contains(marker))
+}
 
 pub fn suggest(provider: &str, executable: &str, model: &str, instruction: &str, text: &str, target: &str) -> Result<String, String> {
     let task = if target == "notes" {
@@ -27,12 +119,8 @@ pub fn suggest(provider: &str, executable: &str, model: &str, instruction: &str,
 /// Run one provider CLI on `prompt` in an empty temporary folder and return its trimmed reply.
 fn run_cli(provider: &str, executable: &str, model: &str, prompt: &str, timeout: Duration) -> Result<String, String> {
     let path = Path::new(executable);
-    let runnable = path.is_absolute()
-        && std::fs::metadata(path).map_or(false, |m| m.is_file())
-        // SAFETY: access(2) on a NUL-terminated copy of the path.
-        && std::ffi::CString::new(executable).map_or(false, |c| unsafe { libc::access(c.as_ptr(), libc::X_OK) } == 0);
-    if !runnable {
-        return Err("설치한 CLI의 절대 경로를 입력하세요.".into());
+    if !is_runnable(path) {
+        return Err(NO_EXECUTABLE.into());
     }
     let folder = Scratch(std::env::temp_dir().join(format!("remarp-agent-{}", uuid::Uuid::new_v4().simple())));
     std::fs::create_dir_all(&folder.0).map_err(|e| e.to_string())?;
@@ -57,8 +145,13 @@ fn run_cli(provider: &str, executable: &str, model: &str, prompt: &str, timeout:
         }
         _ => Some(prompt),
     };
-    let done = run_process(executable, &args, stdin, timeout, Some(&folder.0))?;
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let env = [("PATH", child_path(path, std::env::var_os("PATH").as_deref(), home.as_deref()))];
+    let done = run_process_env(executable, &args, stdin, timeout, Some(&folder.0), &env)?;
     if !done.success {
+        if provider == "Claude" && needs_claude_login(&done) {
+            return Err(CLAUDE_LOGIN.into());
+        }
         return Err(format!("{provider} CLI 실패 ({}). 로그인, 실행 경로, 모델을 확인하세요.", done.status));
     }
     let reply = if provider == "Codex" { std::fs::read_to_string(&reply_file).unwrap_or_default() } else { done.stdout };

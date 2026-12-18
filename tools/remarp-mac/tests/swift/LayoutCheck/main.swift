@@ -19,6 +19,44 @@ MainActor.assumeIsolated {
         UserDefaults.standard.removeObject(forKey: key)
     }
 
+    // Use a known executable as a fixture. These checks never launch it.
+    do {
+        let defaults = UserDefaults.standard
+        let keys = ["CodexPath", "CodexModel", "KiroPath", "KiroModel"]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        defer {
+            for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) }
+        }
+        let missing = "/missing-\(UUID().uuidString)/codex"
+        Settings.setAgentPath(missing, for: "Codex")
+        Settings.setAgentModel("original", for: "Codex")
+        Settings.setAgentPath("/bin/sh", for: "Kiro")
+        Settings.setAgentModel("kiro", for: "Kiro")
+        let dialog = AgentSettingsDialog(provider: "Codex") { $0 == "Codex" ? "/bin/ls" : nil }
+        check(dialog.location.stringValue == "/bin/ls" && dialog.status.stringValue.contains("기존"),
+              "a missing override visibly falls back to discovery")
+        dialog.resetPath()
+        dialog.model.stringValue = "edited"
+        dialog.selectProvider("Kiro")
+        check(dialog.location.stringValue == "/bin/sh" && dialog.model.stringValue == "kiro",
+              "switching providers shows the matching manual path and model")
+        dialog.selectProvider("Codex")
+        check(dialog.model.stringValue == "edited" && Settings.agentModel("Codex") == "original"
+              && Settings.agentPathOverride("Codex") == missing, "edits stay local until Save")
+        dialog.save()
+        check(Settings.agentPathOverride("Codex").isEmpty && Settings.agentModel("Codex") == "edited"
+              && Settings.agentPathOverride("Kiro") == "/bin/sh", "Save keeps automatic discovery automatic")
+
+        var prompts: [String] = []
+        let found = Dialogs.agentExecutable(for: "Codex", resolved: "/bin/ls") { prompts.append($0); return nil }
+        check(found == "/bin/ls" && prompts.isEmpty, "discovery skips the file picker")
+        let cancelled = Dialogs.agentExecutable(for: "Codex", resolved: "") { prompts.append($0); return nil }
+        check(cancelled == nil && Settings.agentPathOverride("Codex").isEmpty, "cancelling stops the request")
+        let chosen = Dialogs.agentExecutable(for: "Codex", resolved: "") { prompts.append($0); return "/bin/ls" }
+        check(chosen == "/bin/ls" && Settings.agentPathOverride("Codex") == chosen && prompts == ["Codex", "Codex"],
+              "first-use selection supplies the same request and saves the correct provider")
+    }
+
     // First launch: 85 % of the visible frame, centred.
     let visible = NSRect(x: 0, y: 25, width: 2560, height: 1415)
     let first = initialFrame(visible: visible)
