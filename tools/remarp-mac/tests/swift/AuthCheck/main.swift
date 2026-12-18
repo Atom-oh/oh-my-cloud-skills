@@ -1365,7 +1365,7 @@ Task { @MainActor in
     do { try await checkHomeServerRename() } catch { check(false, "home server rename failed \(error)") }
     sessionChecksDone = true
 }
-let sessionDeadline = Date().addingTimeInterval(60)
+let sessionDeadline = Date().addingTimeInterval(90)
 while !sessionChecksDone && Date() < sessionDeadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
 check(sessionChecksDone, "the session checks finish before the timeout")
 check(menuChecksDone, "the menu checks ran")

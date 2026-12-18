@@ -37,6 +37,10 @@ func checkHomeRecents() {
     check(HomeRecents.copyDetail(named, when: "오늘 14:05") == "원본 deck.md · 오늘 14:05"
           && HomeRecents.copyDetail(items[0], when: "오늘 14:05") == "오늘 14:05",
           "a renamed copy's row names its original file; an unnamed one shows only the time")
+    let page = RecentItem(id: String(repeating: "d", count: 32), title: "분기 보고", touched: now, sourceTitle: "분기 보고",
+                          origin: "/Users/me/Site/index.html")
+    check(HomeRecents.copyDetail(page, when: "오늘 14:05") == "오늘 14:05",
+          "an unnamed page whose title is its <title> shows only the time, not its file")
     let today = HomeRecents.when(now, now: now, calendar: calendar)
     let yesterday = HomeRecents.when(items[1].touched, now: now, calendar: calendar)
     let earlier = HomeRecents.when(items[2].touched, now: now, calendar: calendar)

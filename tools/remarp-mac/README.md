@@ -9,16 +9,18 @@ need it. It uses system fonts and colours and follows light and dark appearance.
 
 ## 0.3.7 (9) release notes
 
-With no deck open, the window shows a home. Import a file, HTML page or folder, open a URL, or
-reopen a recent working copy or address. Signed in, the home also lists your own published decks
-to open, and publishes a working copy through the usual confirmation. 파일 ▸ 홈으로 (⇧⌘H) returns to
-it after saving your edits. See [Home](#home).
-
 Rename from the home or 파일 ▸ 이름 변경…: a working copy's name changes on this Mac only, and
 its original file keeps its name and place; a published deck's title changes on the platform,
 with its address, audience, folder and versions kept. 파일 ▸ 내 발표자료 now brings the home's
 own server list forward to open a deck from, instead of a separate chooser. See
 [Renaming](#renaming).
+
+## 0.3.6 (8) release notes
+
+With no deck open, the window shows a home. Import a file, HTML page or folder, open a URL, or
+reopen a recent working copy or address. Signed in, the home also lists your own published decks
+to open, and publishes a working copy through the usual confirmation. 파일 ▸ 홈으로 (⇧⌘H) returns to
+it after saving your edits. See [Home](#home).
 
 ## 0.3.5 (7) release notes
 

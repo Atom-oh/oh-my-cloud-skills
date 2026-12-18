@@ -249,6 +249,11 @@ struct Publication: Codable {
                 latest = try await api(path)
             } catch AccountError.notSignedIn {
                 throw AccountError.notSignedIn
+            } catch let error as CancellationError {
+                throw error
+            } catch let error as CoreError {
+                // The account changed or the request went stale (checkSession): say that instead.
+                throw error
             } catch {
                 throw CoreError.failed(Self.renameUnconfirmed)
             }

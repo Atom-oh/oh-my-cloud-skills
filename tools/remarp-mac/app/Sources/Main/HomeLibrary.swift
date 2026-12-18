@@ -36,7 +36,10 @@ struct HomeRecents: Equatable {
 
     /// A working copy's second line: when it was last changed, and, once it has a name of its
     /// own, the original it came from, so the two are not confused.
+    /// Named means the shown title is not the one the import or source gave (`sourceTitle`):
+    /// an unnamed page whose title is its `<title>` shows only the time.
     static func copyDetail(_ item: RecentItem, when: String) -> String {
+        guard !item.sourceTitle.isEmpty, item.title != item.sourceTitle else { return when }
         let original = item.origin.isEmpty ? item.sourceTitle : (item.origin as NSString).lastPathComponent
         guard !original.isEmpty, original != item.title else { return when }
         return "원본 " + original + " · " + when
