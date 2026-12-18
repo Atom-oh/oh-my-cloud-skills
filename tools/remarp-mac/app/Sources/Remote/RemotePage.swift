@@ -348,7 +348,7 @@ enum RemotePage {
 
   // Down advances a step, up reverses it. Keep the horizontal gestures too.
   // A vertical drag that scrolls something (long notes, a page taller than the screen) is a scroll
-  // and sends nothing. Where nothing moves (a short card, the top of the notes) it is a command.
+  // and sends nothing. Scrollable notes keep vertical gestures even at either boundary.
   function scrollers(el) {
     var doc = document.scrollingElement || document.documentElement, list = [doc];
     for (var n = el; n && n.nodeType === 1 && n !== doc; n = n.parentElement) {
@@ -368,7 +368,8 @@ enum RemotePage {
     sx = null;
     var vertical = Math.abs(dy) > 60 && Math.abs(dy) > Math.abs(dx) * 1.5;
     var moved = tops.some(function (s) { return s.el.scrollTop !== s.top; });
-    if (vertical && !moved) send(dy > 0 ? 'next' : 'prev');
+    var scrollableNotes = tops.some(function (s) { return s.el === $('notes'); });
+    if (vertical && !moved && !scrollableNotes) send(dy > 0 ? 'next' : 'prev');
     else if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) send(dx < 0 ? 'next' : 'prev');
   }, { passive: true });
 

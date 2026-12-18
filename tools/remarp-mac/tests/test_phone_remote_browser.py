@@ -11,6 +11,7 @@ test is skipped. WKWebView itself is checked by tests/swift/PhoneRemoteCheck on 
 """
 import http.server
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -32,6 +33,13 @@ except ImportError:  # pragma: no cover - depends on the machine
 
 
 def _chromium():
+    handle, reason = _launch_chromium()
+    if handle is None and os.environ.get("REMARP_REQUIRE_CHROMIUM") == "1":
+        raise RuntimeError(reason)
+    return handle, reason
+
+
+def _launch_chromium():
     if sync_playwright is None:
         return None, "Python Playwright is not installed"
     try:
@@ -420,7 +428,19 @@ class PhonePageTest(unittest.TestCase):
         self.assertGreater(self.page.evaluate(card)[0], 0)
         self.assertEqual(self.swipe("#title", 0, -160), ["prev"], "at its end the next swipe up is ↑")
         self.page.evaluate("document.getElementById('notes').scrollTop = 0")
-        self.assertEqual(self.swipe("#notes", 0, 160), ["next"], "at the top of long notes swipe down is ↓")
+        self.assertEqual(self.swipe("#notes", 0, 160), [], "long notes keep the swipe at the top")
+
+    def test_scrollable_notes_and_keywords_keep_both_edges(self):
+        for card in [False, True]:
+            self.state(notes=LONG, hasCard=card)
+            self.assertTrue(self.notes()["overflow"])
+            self.page.locator("#notes").evaluate("el => el.scrollTop = 0")
+            self.assertEqual(self.swipe("#notes", 0, 160), [])
+            self.page.locator("#notes").evaluate("el => el.scrollTop = el.scrollHeight")
+            self.assertEqual(self.swipe("#notes", 0, -160), [])
+            self.assertEqual(self.swipe("#notes", -160, 0), ["next"])
+        self.state(notes="키워드", hasCard=True)
+        self.assertEqual(self.swipe("#notes", 0, 160), ["next"])
 
     def test_landscape_keyword_line_fits_and_long_cards_scroll(self):
         for width, height in [(844, 390), (667, 375)]:

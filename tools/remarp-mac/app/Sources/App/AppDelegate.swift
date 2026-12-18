@@ -58,7 +58,7 @@ import AppKit
         controller.onSignIn = {
             Task {
                 do {
-                    if try await session.signIn(interactive: true) == .unsaved {
+                    if session.shouldNotifyMemoryOnly(try await session.signIn(interactive: true)) {
                         Dialogs.alert(AccountMenu.unsavedTitle, AccountMenu.unsavedMessage)
                     }
                 } catch {
@@ -106,7 +106,7 @@ import AppKit
             do {
                 session.expireIfNeeded()
                 if case .signedOut = session.state {
-                    if try await session.signIn() == .unsaved {
+                    if session.shouldNotifyMemoryOnly(try await session.signIn()) {
                         Dialogs.alert(AccountMenu.unsavedTitle, AccountMenu.unsavedMessage)
                     }
                 }

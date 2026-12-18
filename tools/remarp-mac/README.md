@@ -7,6 +7,14 @@ The window has a sidebar of slide thumbnails, the slide on a stage at its own as
 speaker notes under it, and an editing inspector on the right that stays collapsed until you
 need it. It uses system fonts and colours and follows light and dark appearance.
 
+## 0.3.5 (7) release notes
+
+Sign in once after upgrading. This version uses a Secure Enclave key on this Mac to restore a
+session for up to 30 days without a login Keychain or biometric prompt. The owner-only directory
+restricts access by other macOS accounts. A process running as the same user may read the file
+and use the device key to recover the session. This is the tradeoff for unattended restoration
+across app updates. See [Platform sign-in](#platform-sign-in) for legacy item cleanup.
+
 ## What it opens
 
 - A Remarp Markdown file (`.md`, `.remarp.md`) or a block project folder.
@@ -560,9 +568,6 @@ scripts/check.sh                                    # WebKit and core checks, sc
 - AuthCheck (`scripts/auth-check.sh`): the platform sign-in core check, the publish browser
   (including topic folders) and the home's recent rows and server list (sign-out and account
   switch clear it, late replies are dropped), against a synthetic API.
-- SessionStore (`scripts/keychain-check.sh`) verifies a round trip, host binding, tamper detection
-  and deletion in a temporary directory. On a Mac without Secure Enclave the log reports the
-  memory-only fallback check instead.
 - RemoteCheck: checking a deck URL before presenting it, against a site served on 127.0.0.1.
 - NotesEditCheck: editing speaker notes in the notes pane and the presenter window, saved into
   the source or kept on this Mac.
@@ -618,13 +623,21 @@ crash) and reports it as FAIL, rather than going on to the next check. Set `REMA
 GeneralHTMLCheck, PenCheck, EditSelectCheck and HomeCheck snapshots and measurements; the release workflow's
 update-test job uploads that folder as the `remarp-check-evidence` artifact.
 
+The release workflow runs RemoteProtocolCheck and PhoneRemoteCheck in the macOS `update-test`
+job through `scripts/check.sh --update-guards`. The `build` job installs Playwright and Chromium
+and requires the phone browser tests to run. It also runs `scripts/session-store-check.sh`
+separately. SessionStoreCheck reports which branch ran in the log and job summary. Macs with
+Secure Enclave check a round trip, directory permissions, host binding, tamper detection and
+deletion. Other Macs check memory-only fallback. The previous `scripts/keychain-check.sh`
+command forwards to the same check.
+
 ## Platform sign-in
 
-Use 파일 ▸ 내 발표자료… to search your published decks and open a verified copy of the current revision. The app keeps each imported revision’s source files under `~/Library/Application Support/studio.reactive.presenter/Downloads` for reload. Customer decks use the signed-in editor API. The toolbar also offers 게시.
+Use 파일 ▸ 내 발표자료… to search your published decks and open a verified copy of the current revision. The app keeps each imported revision’s source files under `~/Library/Application Support/studio.reactive.presenter/Downloads` for reload. Reopening a revision reuses its source only after the app checks ownership, the server and account, and every file against the current manifest. A locally edited original stays available to its existing working copies. Customer decks use the signed-in editor API. The toolbar also offers 게시.
 
-The remarp menu has `플랫폼에 로그인…` and `로그아웃`. The explicit sign-in command always opens the platform's hosted sign-in page in a system browser sheet. Opening the library or publishing first tries to restore a saved session. The signed-in name appears at the right of the status bar. Sign in once after upgrading. Previous Keychain entries are left alone.
+The remarp menu has `플랫폼에 로그인…` and `로그아웃`. The explicit sign-in command always opens the platform's hosted sign-in page in a system browser sheet. Opening the library or publishing first tries to restore a saved session. The signed-in name appears at the right of the status bar. Sign in once after upgrading. Previous Keychain entries are left alone. To remove an old login manually, open Keychain Access, select the login keychain, search for `studio.reactive.presenter.platform`, confirm the account matches your platform URL and delete that item. Signing out of this version clears the new session only.
 
-The app encrypts the refresh token and its fixed deadline in a file under Application Support, scoped to the platform URL. Secure Enclave binds the key to this Mac. The session directory uses owner-only permissions. Other processes running as the same macOS user may also access the file. The app restores the session for up to 30 days from sign-in, including across updates. If Secure Enclave or local storage is unavailable the session lasts only until quit. Signing out removes the saved session and requests revocation.
+The app encrypts the refresh token and its fixed deadline in a file under Application Support, scoped to the platform URL. Secure Enclave binds the key to this Mac. The session directory uses owner-only permissions. Other processes running as the same macOS user may also access the file. The app restores the session for up to 30 days from sign-in, including across updates. If Secure Enclave or local storage is unavailable the session lasts only until quit and the app shows a notice once per launch. Signing out removes the saved session and requests revocation.
 
 The platform address defaults to the production domain. Until the cutover, point the app at the temporary domain:
 

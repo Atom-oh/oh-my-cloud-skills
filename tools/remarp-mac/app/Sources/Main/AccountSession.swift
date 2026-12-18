@@ -72,6 +72,14 @@ final class AccountSession {
 
     /// `unsaved`: signed in for this run only; the session store did not store the session.
     enum SignInResult { case done, unsaved }
+
+    // The menu, library and publishing share one AccountSession for the app's lifetime.
+    private var showedMemoryOnlyNotice = false
+    func shouldNotifyMemoryOnly(_ result: SignInResult) -> Bool {
+        guard result == .unsaved, !showedMemoryOnlyNotice else { return false }
+        showedMemoryOnlyNotice = true
+        return true
+    }
     /// `notRevoked`: signed out on this Mac, but the platform was not told to end the session.
     enum SignOutResult { case revoked, notRevoked, nothingToRevoke }
 
