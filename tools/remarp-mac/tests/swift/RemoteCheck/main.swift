@@ -1,6 +1,7 @@
 // Checking a deck URL before presenting it. scripts/check.sh serves a site on 127.0.0.1 with
 // serve.py: /deck/ (a compiled deck), /broken/ (the same deck missing one file), /plain.html,
-// /missing.html (404), /file.pdf, and /redirect (to /deck/default.html?theme=dark).
+// /missing.html (404), /file.pdf, /redirect (to /deck/default.html?theme=dark) and /slow?hold=…
+// (the deck, answered only on /release; /started counts the requests that arrived).
 import AppKit
 
 var failures = 0
@@ -113,6 +114,42 @@ MainActor.assumeIsolated {
         check(racing.deck == nil && racing.isShowingEmptyState,
               "내 발표자료 during the launch restore keeps the home (\(racing.deck?.title ?? "home"))")
 
+        // The same with the deck's own request held by the server (/slow?hold=…): the check waits
+        // until the server has the request, not for a time, then the server answers on release.
+        func served(_ path: String) async -> String {
+            guard let (data, _) = try? await URLSession.shared.data(from: url(path)) else { return "" }
+            return String(decoding: data, as: UTF8.self)
+        }
+        func arrived(_ name: String) async -> Bool {
+            for _ in 0..<500 {
+                if let count = Int(await served("/started?name=\(name)")), count > 0 { return true }
+                try? await Task.sleep(nanoseconds: 20_000_000)
+            }
+            return false
+        }
+        let previous = Settings.lastDeckID
+        // Control: nothing is chosen while the request waits, so the late answer is restored.
+        Settings.lastDeckID = "url:" + url("/slow?hold=control").absoluteString
+        let waited = MainWindowController()
+        let control = Task { await ImportController(main: waited).restoreLast() }
+        check(await arrived("control"), "the server has the restore's request for the slow deck")
+        check(waited.restoring && waited.deck == nil && waited.isShowingEmptyState,
+              "while the slow deck's answer waits, the home shows")
+        _ = await served("/release?name=control")
+        await control.value
+        check(waited.deck?.remote?.path == "/slow", "with nothing chosen meanwhile, the slow deck is restored (\(waited.deck?.remote?.absoluteString ?? "home"))")
+        // 내 발표자료 while the server holds the request: its late answer does not replace the home.
+        Settings.lastDeckID = "url:" + url("/slow?hold=race").absoluteString
+        let chosen = MainWindowController()
+        let late = Task { await ImportController(main: chosen).restoreLast() }
+        check(await arrived("race"), "the server has the restore's request while 내 발표자료 is chosen")
+        chosen.myDecks(nil)
+        _ = await served("/release?name=race")
+        await late.value
+        check(chosen.deck == nil && chosen.isShowingEmptyState,
+              "the late answer leaves the home 내 발표자료 turned to (\(chosen.deck?.remote?.absoluteString ?? "home"))")
+        Settings.lastDeckID = previous
+
         // (2) A deck at the root of its host loads, and the guard still keeps other folders out.
         check(DeckView.isInside(url("/default.html"), root: url("/")) && DeckView.isInside(url("/a/b.js"), root: url("/")),
               "a root deck's own pages are inside its folder")
@@ -153,6 +190,6 @@ MainActor.assumeIsolated {
         print(failures == 0 ? "PASS" : "FAILED \(failures)")
         exit(failures == 0 ? 0 : 1)
     }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 60) { print("FAIL timeout"); exit(1) }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 90) { print("FAIL timeout"); exit(1) }
     NSApplication.shared.run()
 }
