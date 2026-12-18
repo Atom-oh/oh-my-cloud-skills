@@ -1241,6 +1241,8 @@ func runSessionChecks() async {
         let result = try? await session.signIn()
         check(result == .unsaved && session.hasStoredSession && store.calls == ["load", "save"],
               "unavailable storage keeps a browser login in memory")
+        check(!session.shouldNotifyMemoryOnly(.done) && session.shouldNotifyMemoryOnly(.unsaved)
+              && !session.shouldNotifyMemoryOnly(.unsaved), "memory-only notice appears once per app session")
     }
     do {
         // The store locks during a session; signing out and in as another account.

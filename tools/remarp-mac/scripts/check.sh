@@ -65,7 +65,7 @@ swift_check() { # name output sources... -- args...
 phone_remote_check() {
     local app="$work/PhoneRemoteCheck.app" log="$work/PhoneRemoteCheck.log"
     local id="studio.reactive.presenter.test.remote.$(uuidgen | tr '[:upper:]' '[:lower:]')"
-    mkdir -p "$app/Contents/MacOS" "$work/home"
+    mkdir -p "$app/Contents/MacOS" "$work/home" "$PWD/build/screenshots"
     printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
         '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
         '<plist version="1.0"><dict>' \
@@ -78,6 +78,7 @@ phone_remote_check() {
             -framework AuthenticationServices -framework Security "${core[@]}" "${app_sources[@]}" \
             tests/swift/PhoneRemoteCheck/main.swift -o "$app/Contents/MacOS/phone-remote-check" >"$work/PhoneRemoteCheck.build.log" 2>&1; then
         result PhoneRemoteCheck FAIL "compile (see $work/PhoneRemoteCheck.build.log)"
+        grep -E "error:" "$work/PhoneRemoteCheck.build.log" | head -20
         return
     fi
     local bin="$app/Contents/MacOS/phone-remote-check" rc=0
@@ -136,6 +137,9 @@ cp tests/swift/EditSelectCheck/Info.plist "$work/EditSelectCheck.app/Contents/In
 REMARP_LIBRARY="$work/edit-select-library" swift_check EditSelectCheck EditSelectCheck.app/Contents/MacOS/edit-select-check \
     "${app_sources[@]}" tests/swift/EditSelectCheck/main.swift -- "$work/edit-select" ${REMARP_EVIDENCE:+"$REMARP_EVIDENCE/edit-select"}
 
+swift_check RemoteProtocolCheck remote-protocol-check app/Sources/Remote/*.swift tests/swift/RemoteProtocolCheck/main.swift -- loopback
+phone_remote_check
+
 if [[ "${1:-}" == --update-guards ]]; then
     echo "logs: $work"
     exit "$failed"
@@ -149,9 +153,7 @@ swift_check ThumbCheck thumb-check "${web[@]}" app/Sources/Main/ThumbnailRendere
 swift_check ScreenshotCheck screenshot-check "${app_sources[@]}" tests/swift/ScreenshotCheck/main.swift -- \
     "$PWD/tests/fixtures/steps.remarp.md" "$PWD/build/screenshots"
 swift_check StageKeysCheck stage-keys-check "${app_sources[@]}" tests/swift/StageKeysCheck/main.swift -- "$PWD/tests/fixtures/steps.remarp.md"
-swift_check RemoteProtocolCheck remote-protocol-check app/Sources/Remote/*.swift tests/swift/RemoteProtocolCheck/main.swift -- loopback
 swift_check RelayCheck relay-check app/Sources/Remote/*.swift tests/swift/RelayCheck/main.swift -- "$PWD/build/screenshots"
-phone_remote_check
 if scripts/auth-check.sh >"$work/auth-check.log" 2>&1; then result AuthCheck PASS
 else result AuthCheck FAIL "$(tail -5 "$work/auth-check.log" | tr '\n' ' ')"; fi
 # A deck site on 127.0.0.1 for the URL checks.

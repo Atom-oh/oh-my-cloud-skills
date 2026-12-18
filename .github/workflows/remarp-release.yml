@@ -56,7 +56,13 @@ jobs:
       - run: |
           python3 -m pip install pyyaml==6.0.3
           echo "REACTIVE_PYTHON=$(command -v python3)" >> "$GITHUB_ENV"
+      - name: Install phone browser test dependencies
+        run: |
+          python3 -m pip install playwright==1.60.0
+          python3 -m playwright install chromium
       - run: python3 -B -m unittest discover -s tests -v
+        env:
+          REMARP_REQUIRE_CHROMIUM: "1"
         working-directory: tools/remarp-mac
       - run: cargo test --manifest-path core/Cargo.toml
         working-directory: tools/remarp-mac
@@ -84,7 +90,7 @@ jobs:
       - if: ${{ !cancelled() }}
         run: tools/remarp-mac/scripts/auth-check.sh
       - if: ${{ !cancelled() }}
-        run: tools/remarp-mac/scripts/keychain-check.sh
+        run: tools/remarp-mac/scripts/session-store-check.sh
       - uses: actions/upload-artifact@v4
         with:
           name: remarp-release

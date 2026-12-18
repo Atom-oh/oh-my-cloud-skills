@@ -70,12 +70,10 @@ extension ImportController {
         guard let selected else { return }
         main.setActivity("발표자료 내려받는 중…")
         let download = try await publisher.download(selected)
-        var opened = false
-        defer { if !opened { try? FileManager.default.removeItem(at: download.root) } }
         guard await main.saveBeforeLeaving(), isIdle, main.deck?.id == original?.id,
               main.session == nil, !main.startingPresentation else { return }
         try Task.checkCancellation()
-        opened = await open(download.entry) {
+        await open(download.entry) {
             !Task.isCancelled && main.session == nil && !main.startingPresentation
         }
     }

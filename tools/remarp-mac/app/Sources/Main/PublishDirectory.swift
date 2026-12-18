@@ -294,9 +294,13 @@ struct PublishSelection {
         selectionNotice = reason + " 폴더와 덱을 다시 선택하세요."
     }
 
-    /// Same mapping as the dashboard. Only the generated routing key enters an API path.
+    /// reactive_presentation@94305b2d platform/lib/dashboard/deck-name.js and platform/api/src/workspace.ts.
+    /// ECMAScript trim includes BOM and excludes NEXT LINE (U+0085).
     static func deckSlug(_ raw: String) throws -> String {
-        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCanonicalMapping
+        var trim = CharacterSet.whitespacesAndNewlines
+        trim.insert(charactersIn: "\u{FEFF}")
+        trim.remove(charactersIn: "\u{0085}\u{200B}")
+        let name = raw.trimmingCharacters(in: trim).precomposedStringWithCanonicalMapping
         guard !name.isEmpty, name.utf16.count <= 256, name != ".", name != "..",
               name.range(of: #"[\/\\\p{Cc}]"#, options: .regularExpression) == nil else {
             throw CoreError.failed("덱 이름을 입력하세요. /는 공개 폴더 구분에만 사용할 수 있습니다.")
