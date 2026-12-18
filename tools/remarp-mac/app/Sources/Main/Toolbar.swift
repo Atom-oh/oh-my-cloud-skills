@@ -3,6 +3,8 @@ import AppKit
 extension NSToolbarItem.Identifier {
     static let importDeck = Self("remarp.import")
     static let recent = Self("remarp.recent")
+    static let myDecks = Self("remarp.myDecks")
+    static let publishDeck = Self("remarp.publishDeck")
     static let openURL = Self("remarp.openURL")
     static let reload = Self("remarp.reload")
     static let editor = Self("remarp.editor")
@@ -12,6 +14,7 @@ extension NSToolbarItem.Identifier {
 
 /// The unified toolbar. Its items send `DeckActions` down the responder chain.
 @MainActor final class MainToolbar: NSObject, NSToolbarDelegate {
+    static let deckActions: Set<NSToolbarItem.Identifier> = [.present, .publishDeck, .myDecks, .reload, .editor]
     let toolbar = NSToolbar(identifier: "remarp.main")
     let recentMenu = NSMenu(title: "최근 작업본")
     let presenterMode = NSPopUpButton()
@@ -33,7 +36,7 @@ extension NSToolbarItem.Identifier {
     @objc private func modeChanged() { UserDefaults.standard.set(!presenterEnabled, forKey: "presenterOff") }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.toggleSidebar, .importDeck, .openURL, .recent, .reload, .flexibleSpace, .editor, .presenterMode, .present]
+        [.toggleSidebar, .importDeck, .myDecks, .publishDeck, .openURL, .recent, .reload, .flexibleSpace, .editor, .presenterMode, .present]
     }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         toolbarDefaultItemIdentifiers(toolbar) + [.space]
@@ -44,6 +47,10 @@ extension NSToolbarItem.Identifier {
         switch id {
         case .importDeck:
             return button(id, "가져오기", "plus", #selector(DeckActions.importDeck(_:)), "원본, 빌드한 HTML 또는 프로젝트 폴더 가져오기 (⌘O)")
+        case .myDecks:
+            return button(id, "내 발표자료", "rectangle.stack", #selector(DeckActions.myDecks(_:)), "내가 게시한 발표자료 열기")
+        case .publishDeck:
+            return button(id, "게시", "square.and.arrow.up", #selector(DeckActions.publishDraft(_:)), "현재 발표자료 게시")
         case .openURL:
             return button(id, "URL 열기", "link", #selector(DeckActions.openURL(_:)), "웹에 올린 덱의 주소로 발표 (⇧⌘O)")
         case .reload:
@@ -66,6 +73,7 @@ extension NSToolbarItem.Identifier {
             return item
         case .present:
             let item = button(id, "발표 시작", "play.fill", #selector(DeckActions.present(_:)), "현재 슬라이드부터 발표 (⌥⌘P). 처음부터는 ⇧⌥⌘P")
+            item.visibilityPriority = .high
             return item
         default:
             return nil

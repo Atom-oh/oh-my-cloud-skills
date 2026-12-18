@@ -332,6 +332,7 @@ struct RemoteState: Codable, Equatable {
     var total = 0
     var title = ""
     var notes = ""
+    var hasCard: Bool?
     /// ↓ presses so far on this slide and whether ↓ still has a step (nil when the deck does not say).
     var step: Int?
     var more: Bool?

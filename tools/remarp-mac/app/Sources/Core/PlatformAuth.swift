@@ -101,7 +101,7 @@ struct AuthRequest {
 
     func authorizeURL(_ config: PlatformConfig) throws -> URL {
         let query: [(String, String)] = [
-            ("response_type", "code"), ("client_id", config.clientId), ("redirect_uri", PlatformAuthURLs.callback),
+            ("response_type", "code"), ("prompt", "login"), ("client_id", config.clientId), ("redirect_uri", PlatformAuthURLs.callback),
             ("scope", PlatformAuthURLs.scopes), ("state", state),
             ("code_challenge", PKCE.challenge(for: verifier)), ("code_challenge_method", "S256"),
         ]

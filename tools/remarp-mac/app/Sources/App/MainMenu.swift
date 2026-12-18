@@ -3,6 +3,7 @@ import AppKit
 /// Actions the menu sends down the responder chain. The main window controller implements them.
 @MainActor @objc protocol DeckActions {
     func rebuildDraft(_ sender: Any?)
+    func myDecks(_ sender: Any?)
     func publishDraft(_ sender: Any?)
     func importDeck(_ sender: Any?)
     func openRecentDeck(_ sender: Any?)
@@ -43,6 +44,7 @@ import AppKit
         bar.addItem(submenu(NSMenu(title: "파일"), [
             item("가져오기…", #selector(DeckActions.importDeck(_:)), "o"),
             item("URL 열기…", #selector(DeckActions.openURL(_:)), "O"),
+            item("내 발표자료…", #selector(DeckActions.myDecks(_:))),
             recentItem,
             item("편집 가능한 초안으로 변환…", #selector(DeckActions.rebuildDraft(_:))),
             item("초안 게시…", #selector(DeckActions.publishDraft(_:))),

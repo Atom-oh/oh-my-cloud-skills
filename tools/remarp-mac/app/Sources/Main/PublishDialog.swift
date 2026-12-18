@@ -130,7 +130,8 @@ import SwiftUI
     /// What a public publication does to the folder classification. Nothing is claimed when the
     /// server did not report its folders, because the deck's classification is then unknown.
     static func classification(_ choice: PublishChoice, baseURL: URL?) -> String {
-        guard choice.target.customer == nil, let label = choice.folderLabel else { return "" }
+        let mapping = choice.typedDeck.map { "덱 경로 · \($0) → \(choice.target.slug)\n\n" } ?? ""
+        guard choice.target.customer == nil, let label = choice.folderLabel else { return mapping }
         var effect: String
         if choice.existing != nil {
             effect = "폴더 분류는 바꾸지 않습니다 (현재 \(label))."
@@ -146,13 +147,10 @@ import SwiftUI
             let kind = choice.newFolder == nil ? "기존 폴더" : "새 폴더"
             details += "\n분류 경로 · 전체 공개 / \(label) / \(choice.target.slug) (\(kind))"
         }
-        if let typed = choice.typedDeck {
-            details += "\n덱 경로 · \(typed) → \(choice.target.slug)"
-        }
         if let listing = baseURL.flatMap({ choice.target.folderListing($0) }) {
             details += "\n폴더 목록 · \(listing.absoluteString)"
         }
-        return "\(effect) 폴더는 목록 분류이며 주소와 공개 범위는 폴더와 관계없이 같습니다.\(details)\n\n"
+        return "\(mapping)\(effect) 폴더는 목록 분류이며 주소와 공개 범위는 폴더와 관계없이 같습니다.\(details)\n\n"
     }
 
     static func confirmation(_ choice: PublishChoice, address: URL, draft: Deck, count: Int, retry: Bool,

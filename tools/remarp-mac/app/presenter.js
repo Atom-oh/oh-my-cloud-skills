@@ -102,6 +102,51 @@
     return { more: false, step: done, text: ko ? '✓ 단계 없음, 누르면 다음 슬라이드' : '✓ no steps, the next press moves on' };
   }
 
+  /* The phone's keyword card. Only presenter markup counts: <template class="card"> (never
+   * rendered) or an element marked data-remarp-card. A layout .card belongs to the audience, shown
+   * or hidden by tabs, fragments, [hidden] or CSS, and never reaches the phone.
+   * A card with data-step="n" is the cue for step n (↓ presses on this slide). A card without it is
+   * the slide's: its ↓-separated phrases go one per step and the last one stays.
+   * Returns the step's own card, else the slide card's phrase, else the latest earlier step card;
+   * null when no card applies, so the phone shows the notes. Never throws. */
+  function deckSlide(index) {
+    var fw = framework();
+    if (fw) return fw.slides ? fw.slides[index] || null : null; // the array currentSlide indexes
+    return window.__remarpSlideAt ? window.__remarpSlideAt(index) || null : null;
+  }
+  function cardText(value) {
+    return String(value || '').split('\n').map(function (line) { return line.replace(/\s+/g, ' ').trim(); })
+      .filter(Boolean).join('\n');
+  }
+  function phoneCard(index, step) {
+    try {
+      var slide = deckSlide(index);
+      if (!slide || !slide.querySelectorAll) return null;
+      var at = Number.isInteger(step) && step > 0 ? step : 0;
+      var exact = '', own = null, prior = '', priorStep = -1;
+      Array.prototype.forEach.call(slide.querySelectorAll('template.card, [data-remarp-card]'), function (el) {
+        var raw = (el.content || el).textContent;
+        if (!el.hasAttribute('data-step')) {
+          if (own === null && cardText(raw)) own = raw;
+          return;
+        }
+        var n = Number(el.getAttribute('data-step'));
+        var value = cardText(raw);
+        if (!value || !Number.isInteger(n) || n < 0) return;
+        if (n === at && !exact) exact = value;
+        if (n < at && n > priorStep) { prior = value; priorStep = n; }
+      });
+      if (exact) return exact;
+      if (own !== null) {
+        var pieces = own.split('↓').map(cardText);
+        for (var i = Math.min(at, pieces.length - 1); i >= 0; i--) if (pieces[i]) return pieces[i];
+      }
+      return prior || null;
+    } catch (e) {
+      return null;
+    }
+  }
+
   // The deck's renderer escapes the note text first, then adds its own markup.
   function notes(text) {
     var PV = window.PresenterView || (typeof PresenterView !== 'undefined' ? PresenterView : null); // eslint-disable-line no-undef
@@ -162,5 +207,5 @@
     return penState(c);
   }
 
-  window.__remarpPresenter = { stage: stage, cue: cue, notes: notes, pen: pen };
+  window.__remarpPresenter = { stage: stage, cue: cue, notes: notes, pen: pen, phoneCard: phoneCard };
 })();

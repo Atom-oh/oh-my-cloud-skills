@@ -6,6 +6,7 @@ struct PublishDirectory: Decodable {
         let customer: String?
         let title: String
         let headRev: Int
+        var owned: Bool? = nil
         let editable: Bool?
         let takenDown: Bool?
         /// Topic folder of a public deck. Missing means unfiled on a server with folders.
@@ -293,6 +294,26 @@ struct PublishSelection {
         selectionNotice = reason + " 폴더와 덱을 다시 선택하세요."
     }
 
+    /// reactive_presentation@94305b2d platform/lib/dashboard/deck-name.js and platform/api/src/workspace.ts.
+    /// ECMAScript trim includes BOM and excludes NEXT LINE (U+0085).
+    static func deckSlug(_ raw: String) throws -> String {
+        var trim = CharacterSet.whitespacesAndNewlines
+        trim.insert(charactersIn: "\u{FEFF}")
+        trim.remove(charactersIn: "\u{0085}\u{200B}")
+        let name = raw.trimmingCharacters(in: trim).precomposedStringWithCanonicalMapping
+        guard !name.isEmpty, name.utf16.count <= 256, name != ".", name != "..",
+              name.range(of: #"[\/\\\p{Cc}]"#, options: .regularExpression) == nil else {
+            throw CoreError.failed("덱 이름을 입력하세요. /는 공개 폴더 구분에만 사용할 수 있습니다.")
+        }
+        let legacy = name.replacingOccurrences(of: "_", with: "-")
+        if legacy.range(of: #"\A[a-z0-9][a-z0-9-]{1,62}\z"#, options: .regularExpression) != nil {
+            return legacy
+        }
+        let ascii = name.replacingOccurrences(of: "[^A-Za-z0-9]+", with: "-", options: .regularExpression)
+        let stem = String(ascii.lowercased().prefix(38)).trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        return (stem.isEmpty ? "deck" : stem) + "-" + String(sha256Hex(name).prefix(24))
+    }
+
     func choice() throws -> PublishChoice {
         guard let directory, directory.canPublish else { throw CoreError.failed("게시 권한이 없습니다.") }
         let customer: String?
@@ -325,7 +346,9 @@ struct PublishSelection {
             return PublishChoice(target: try PublishTarget(slug: update.slug, customer: customer, folder: topic),
                                  existing: update, folderLabel: label)
         }
-        if slug.contains("/") { return try pathChoice(directory) }
+        if self.slug.contains("/") { return try pathChoice(directory) }
+        let typed = self.slug
+        let slug = try Self.deckSlug(typed)
         let target = try PublishTarget(slug: slug, customer: customer, folder: topic)
         if decks.contains(where: { $0.slug == slug && $0.available }) {
             throw CoreError.failed("이 폴더의 기존 덱을 선택하거나 다른 경로를 입력하세요.")
@@ -336,7 +359,7 @@ struct PublishSelection {
         guard !directory.customers.contains(slug), !decks.contains(where: { $0.slug == slug }) else {
             throw CoreError.failed("이미 사용 중인 경로입니다. 다른 경로를 입력하세요.")
         }
-        return PublishChoice(target: target, existing: nil, folderLabel: label)
+        return PublishChoice(target: target, existing: nil, folderLabel: label, typedDeck: typed == slug ? nil : typed)
     }
 
     /// `folder/deck` under 전체 공개: reuse a folder that matches by name or id, or create one
@@ -357,7 +380,7 @@ struct PublishSelection {
         guard !name.isEmpty, !typed.isEmpty else {
             throw CoreError.failed("폴더 이름과 덱 경로를 모두 입력하세요 (예: claude-code/ch2-bedrock).")
         }
-        let deck = typed.replacingOccurrences(of: "_", with: "-")
+        let deck = try Self.deckSlug(typed)
         let key = PublishPath.key(name)
         let matches = directory.folders.filter { PublishPath.key($0.name) == key || $0.id == key }
         guard matches.count <= 1 else {

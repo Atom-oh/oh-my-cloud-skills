@@ -37,6 +37,7 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
     let blank = NSView()
     private let remoteLabel = label("")
     var deckTitle = ""
+    private var phoneCard: String?
     private var total = 0, cueInfo: [String: Any]?
     var noteSize: Int { Settings.noteSize }
     let pause = NSButton()
@@ -428,14 +429,24 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
         time.stringValue = String(format: "%02d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
         guard presenter.isVisible || remote != nil, !busy, !ended else { return }
         busy = true
-        let probe = "(function (d) { return [d.currentSlide, d.nextVisibleIndex(d.currentSlide,1), d.totalSlides, " +
-                    "window.__remarpPresenter ? __remarpPresenter.cue() : null]; })(\(DeckJS.api))"
+        let probe = """
+        (function (d, presenter) {
+            const cue = presenter ? presenter.cue() : null;
+            const step = cue && Number.isInteger(cue.step) ? cue.step : (d.currentSlide === \(slideIndex) ? \(presses) : 0);
+            // The phone's keyword card; a failure here must not stop the slide, cue and notes.
+            let card = null;
+            try { card = presenter && presenter.phoneCard ? presenter.phoneCard(d.currentSlide, step) : null; } catch (e) {}
+            return [d.currentSlide, d.nextVisibleIndex(d.currentSlide, 1), d.totalSlides, cue,
+                    typeof card === 'string' && card ? card : null];
+        })(\(DeckJS.api), window.__remarpPresenter)
+        """
         player.evaluateJavaScript(probe) { [weak self] value, _ in
             guard let self = self else { return }
             self.busy = false
-            guard !self.ended, let info = value as? [Any], info.count == 4,
+            guard !self.ended, let info = value as? [Any], info.count == 5,
                   let i = info[0] as? Int, let n = info[1] as? Int, let total = info[2] as? Int else { return }
             self.total = total
+            self.phoneCard = info[4] as? String
             self.cueInfo = info[3] as? [String: Any]
             if self.slideIndex != i {
                 self.slideIndex = i
@@ -490,8 +501,8 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
     func handle(_ command: RemoteProtocol.Command) {
         guard !ended else { return }
         switch command {
-        case .next: advance()
-        case .prev: previous()
+        case .next: navigate("down")
+        case .prev: navigate("up")
         case .first: first()
         case .blackout: toggleBlackout()
         case .pause: toggle()
@@ -529,7 +540,8 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
         state.total = total
         if slides.indices.contains(slideIndex) {
             state.title = slides[slideIndex].title
-            state.notes = slides[slideIndex].notes
+            state.notes = phoneCard ?? slides[slideIndex].notes
+            state.hasCard = phoneCard != nil
         }
         state.step = cueInfo?["step"] as? Int ?? (cueInfo == nil ? presses : nil)
         state.more = cueInfo?["more"] as? Bool

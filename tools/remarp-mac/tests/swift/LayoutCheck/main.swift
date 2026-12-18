@@ -153,6 +153,18 @@ MainActor.assumeIsolated {
     idle.window?.toolbar?.validateVisibleItems()
     let presentItem = idle.window?.toolbar?.items.first { $0.itemIdentifier == .present }
     check(presentItem?.isEnabled == false, "Present is off with no deck")
+    for width in [CGFloat(760), 1600, 760] {
+        idle.window?.setContentSize(NSSize(width: width, height: 740))
+        idle.window?.contentView?.layoutSubtreeIfNeeded()
+        for deck in [sample, nil] {
+            idle.show(deck)
+            idle.window?.toolbar?.validateVisibleItems()
+            for id in [NSToolbarItem.Identifier.present, .publishDeck] {
+                let item = idle.window?.toolbar?.items.first { $0.itemIdentifier == id }
+                check(item?.isEnabled == (deck != nil), "\(id.rawValue) follows deck availability at width \(width)")
+            }
+        }
+    }
 
     // (2) A suggestion applies only to the slide it was asked for.
     writer.showSlide(1)

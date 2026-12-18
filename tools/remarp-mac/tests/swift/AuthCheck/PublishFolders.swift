@@ -6,7 +6,7 @@ import Foundation
 @MainActor
 func checkPublishFolders() async throws {
     let network = FakeTransport(), web = FakeWeb()
-    let session = makeSession(network, web, FakeKeychain())
+    let session = makeSession(network, web, FakeStore())
     let work = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let root = work.appendingPathComponent("public")
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -19,11 +19,14 @@ func checkPublishFolders() async throws {
     var folderStatus = 200
     var folders: [[String: Any]] = [["id": "common", "name": "Common"], ["id": "claude", "name": "Claude"]]
     var decks: [String: [String: Any]] = [
-        "intro": ["slug": "intro", "title": "Intro", "headRev": 2, "editable": true],
+        "intro": ["owned": true, "ownerSub": "u-1", "entry": "index.html", "slug": "intro", "title": "Intro", "headRev": 2, "editable": true],
         "agent": ["slug": "agent", "title": "Agent", "headRev": 3, "editable": true, "folderId": "claude", "folderRevision": 1],
         "vip": ["slug": "vip", "title": "VIP", "headRev": 1, "editable": true, "customer": "claude", "folderId": "claude"],
-        "plain": ["slug": "plain", "title": "Plain", "headRev": 1, "editable": true, "customer": "claude"]
+        "plain": ["owned": true, "ownerSub": "u-1", "entry": "index.html", "slug": "plain", "title": "Plain", "headRev": 1, "editable": true, "customer": "claude"]
     ]
+    var objectPath = "index.html"
+    var objectURL = "https://test.s3.amazonaws.com/example.html"
+    var objectBytes = Data("Example".utf8)
     var moveStatus = 200
     var legacyRows = false
     var moveApplies = true
@@ -41,6 +44,13 @@ func checkPublishFolders() async throws {
             // A server without folders never sends folder fields.
             let rows = decks.values.map { legacyRows ? $0.filter { $0.key != "folderId" && $0.key != "folderRevision" } : $0 }
             return try json(200, ["canPublish": true, "decks": rows.sorted { "\($0["slug"]!)" < "\($1["slug"]!)" }])
+        case ("GET", "/api/v1/decks/plain/files"), ("GET", "/api/v1/decks/intro/files"):
+            let file: [String: Any] = ["path": objectPath, "size": 7, "sha256": sha256Hex("Example"),
+                                       "url": objectURL]
+            return try json(200, ["rev": path.contains("/intro/") ? 2 : 1, "files": [file]])
+        case ("GET", "/example.html"):
+            check(request.value(forHTTPHeaderField: "X-Remarp-Token") == nil, "object downloads omit account headers")
+            return (200, objectBytes)
         case ("GET", "/api/v1/customers"):
             return try json(200, ["customers": [["name": "claude"]]])
         case ("GET", "/api/v1/folders"):
@@ -89,6 +99,81 @@ func checkPublishFolders() async throws {
     approve(web)
     try await session.signIn()
     let publisher = try Publisher(session, transport: network, current: { true })
+    let mine = try await publisher.ownedDecks()
+    check(mine.map(\.slug) == ["intro", "plain"], "only published and owned decks are listed")
+    check(mine.filter { $0.matchesLibrarySearch(" CLAUDE ") }.map(\.slug) == ["plain"]
+          && mine.filter { $0.matchesLibrarySearch("공개") }.map(\.slug) == ["intro"]
+          && mine.filter { $0.matchesLibrarySearch("intro") }.map(\.slug) == ["intro"],
+          "library search includes audience, customer, title and address")
+    for deck in mine {
+        let download = try await publisher.download(deck, support: work)
+        let requests = network.requests(to: "/example.html").count
+        let again = try await publisher.download(deck, support: work)
+        check(again.root == download.root && network.requests(to: "/example.html").count == requests,
+              "an unchanged revision reuses verified bytes without another object GET")
+        let edited = Data("Changed".utf8)
+        try edited.write(to: download.entry)
+        let fresh = try await publisher.download(deck, support: work)
+        check(try fresh.root != download.root && Data(contentsOf: download.entry) == edited,
+              "same-size local edits survive reopening a published revision")
+        let manager = FileManager.default
+        try manager.removeItem(at: fresh.entry)
+        try manager.createSymbolicLink(at: fresh.entry, withDestinationURL: root.appendingPathComponent("index.html"))
+        let safe = try await publisher.download(deck, support: work)
+        check(try safe.root != fresh.root && Data(contentsOf: safe.entry) == Data("Example".utf8),
+              "a linked file with matching bytes is never reused")
+        let reused = try await publisher.download(deck, support: work)
+        check(reused.root == safe.root, "the verified copy after an edit is reused")
+        try manager.removeItem(at: safe.root)
+        check(try Data(contentsOf: download.entry) == edited, "the original remains available for reload")
+    }
+    let linkedSupport = work.appendingPathComponent("linked-support")
+    try FileManager.default.createDirectory(at: linkedSupport, withIntermediateDirectories: true)
+    try FileManager.default.createSymbolicLink(at: linkedSupport.appendingPathComponent("studio.reactive.presenter"),
+                                               withDestinationURL: root)
+    if let first = mine.first {
+        let linked = try? await publisher.download(first, support: linkedSupport)
+        check(linked == nil && !FileManager.default.fileExists(atPath: root.appendingPathComponent("Downloads").path),
+              "a linked storage parent refuses downloads before any outside write")
+    }
+    let publicTarget = try PublishTarget(slug: "intro", customer: nil)
+    let scopes = try [
+        Publisher.downloadScope(server: sessionBase, subject: "u-1", target: publicTarget, revision: 2),
+        Publisher.downloadScope(server: sessionBase, subject: "u-2", target: publicTarget, revision: 2),
+        Publisher.downloadScope(server: sessionBase, subject: "u-1", target: publicTarget, revision: 3),
+        Publisher.downloadScope(server: URL(string: "https://other.example.com")!, subject: "u-1", target: publicTarget, revision: 2),
+        Publisher.downloadScope(server: sessionBase, subject: "u-1", target: PublishTarget(slug: "plain", customer: nil), revision: 2)
+    ]
+    check(Set(scopes).count == scopes.count, "downloads isolate account, platform, deck and revision")
+    if let selected = mine.first(where: { $0.slug == "plain" }) {
+        func refused(_ reason: String) async {
+            if let unexpected = try? await publisher.download(selected, support: work) {
+                try? FileManager.default.removeItem(at: unexpected.root)
+                check(false, reason)
+            }
+        }
+        let count = network.requests(to: "/example.html").count
+        decks["plain"]?["ownerSub"] = "different"
+        await refused("ownership change stops the download")
+        decks["plain"]?["ownerSub"] = "u-1"
+        decks["plain"]?["headRev"] = 2
+        await refused("revision change stops the download")
+        decks["plain"]?["headRev"] = 1
+        for path in ["../index.html", "/index.html", "a//index.html", "a\\index.html", "a/./index.html"] {
+            objectPath = path
+            decks["plain"]?["entry"] = path
+            await refused("invalid path \(path)")
+        }
+        objectPath = "index.html"
+        decks["plain"]?["entry"] = objectPath
+        objectURL = "https://unrelated.example.com/example.html"
+        await refused("non-storage URL refused")
+        check(network.requests(to: "/example.html").count == count, "invalid metadata sends no object request")
+        objectURL = "https://test.s3.amazonaws.com/example.html"
+        objectBytes = Data("Changed".utf8)
+        await refused("same-length data with the wrong digest is rejected")
+        check(network.requests(to: "/example.html").count == count + 1, "digest checked after object GET")
+    }
     func bodies(_ path: String) -> [[String: Any]] {
         network.requests(to: path).compactMap { request in
             request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
@@ -224,8 +309,26 @@ func checkPublishFolders() async throws {
         check(reused.newFolder == nil && reused.target.folder == id && reused.typedDeck == nil,
               "\(typed) reuses the folder that matches by name or id")
     }
+    path.slug = "claude-code/한글 ABC #1!"
+    let mixed = try path.choice()
+    check(mixed.target.slug == "abc-1-6c582d49f14a7d29c4f953b6" && mixed.typedDeck == "한글 ABC #1!",
+          "Unicode and punctuation use the same routing key as the web dashboard")
+    // Outputs from reactive_presentation@94305b2d platform/lib/dashboard/deck-name.js.
+    for (name, expected) in [("가나다", "deck-29205b39ec5e51163b59abe5"),
+                             ("#", "deck-334359b90efed75da5f0ada1"),
+                             ("\u{FEFF}abc\u{FEFF}", "abc"),
+                             (" A _Test+?! ", "a-test-39dec0f5d2effa39860000a3"),
+                             ("한국어", "deck-ea3252281bc3bcec5672d33e"),
+                             ("Case", "case-15f86e24ed25aed154934fb1"), ("case", "case"),
+                             ("?!", "deck-545f940d19fadff4ad456f91"), ("foo_bar", "foo-bar")] {
+        path.slug = name.decomposedStringWithCanonicalMapping
+        check(try path.choice().target.slug == expected, "dashboard-compatible standalone name: " + name)
+    }
+    for invalid in [".", "..", "a\\b", "a\nb", String(repeating: "가", count: 257)] {
+        check((try? PublishSelection.deckSlug(invalid)) == nil, "invalid deck name refused")
+    }
     let blocked = ["a/b/c", "/talk", "claude-code/", "claude-code/intro", "claude-code/vip", "claude-code/claude",
-                   "전체/talk", "미분류/talk", "-bad/talk", "claude-code/Upper", "claude-code/login"]
+                   "전체/talk", "미분류/talk", "-bad/talk", "claude-code/login"]
     for typed in blocked {
         path.slug = typed
         check((try? path.choice()) == nil, "\(typed) is refused without falling back to another target")

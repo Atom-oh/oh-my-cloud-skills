@@ -273,12 +273,12 @@
   function notesOf(slide) {
     var aside = slide.querySelector('aside.notes');
     if (aside) return tidy(aside.textContent);
-    var tpl = slide.querySelector('template.notes-src, template.notes');
+    var tpl = slide.querySelector('template.notes-src, template.notes, template.note');
     if (tpl) return tidy(text(tpl));
     var data = slide.getAttribute('data-notes') || (slide.querySelector('[data-notes]') || {}).dataset;
     if (typeof data === 'string') return tidy(data);
     if (data && data.notes) return tidy(data.notes);
-    var other = slide.querySelector('.notes');
+    var other = slide.querySelector('.notes, .note[hidden], .note[data-remarp-note]');
     return other ? tidy(other.textContent) : '';
   }
   function titleOf(slide, i) {
@@ -314,6 +314,14 @@
       });
       return { lines: tidy(text(copy)).split('\n'), images: images, skipped: images.length !== pictures.length };
     });
+  };
+
+  // The slide element at index i of currentSlide's numbering, for the phone's keyword card:
+  // the Remarp runtime's own list, or the slide group detected in imported HTML.
+  window.__remarpSlideAt = function (i) {
+    var own = remarp();
+    var group = own ? own.slides : slides();
+    return (group && group[i]) || null;
   };
 
   function makeAdapter() {
