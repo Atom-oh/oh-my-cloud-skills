@@ -56,6 +56,7 @@ fn dispatch(request: &Value) -> Result<Value, String> {
         "write_origin" => library::Library::from_env().write_origin(request),
         "write_copy" => library::Library::from_env().write_copy(request),
         "delete" => library::Library::from_env().delete(&text("id")),
+        "rename" => library::Library::from_env().rename(&text("id"), &text("name")),
         "read_html" => htmldeck::read_html(&text("text")),
         "commit_probe" => library::Library::from_env().commit_probe(&text("id"), &text("generation"), &request["slides"], &request["texts"]),
         "discard_probe" => library::Library::from_env().discard_probe(&text("id"), &text("generation")),

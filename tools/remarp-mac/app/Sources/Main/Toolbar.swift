@@ -51,7 +51,7 @@ extension NSToolbarItem.Identifier {
         case .importDeck:
             return button(id, "가져오기", "plus", #selector(DeckActions.importDeck(_:)), "원본, 빌드한 HTML 또는 프로젝트 폴더 가져오기 (⌘O)")
         case .myDecks:
-            return button(id, "내 발표자료", "rectangle.stack", #selector(DeckActions.myDecks(_:)), "내가 게시한 발표자료 열기")
+            return button(id, "내 발표자료", "rectangle.stack", #selector(DeckActions.myDecks(_:)), "홈의 내 서버 발표자료 목록에서 게시한 자료를 바로 가져와 엽니다")
         case .publishDeck:
             return button(id, "게시", "square.and.arrow.up", #selector(DeckActions.publishDraft(_:)), "현재 발표자료 게시")
         case .openURL:

@@ -7,6 +7,14 @@ The window has a sidebar of slide thumbnails, the slide on a stage at its own as
 speaker notes under it, and an editing inspector on the right that stays collapsed until you
 need it. It uses system fonts and colours and follows light and dark appearance.
 
+## 0.3.7 (9) release notes
+
+Rename from the home or 파일 ▸ 이름 변경…: a working copy's name changes on this Mac only, and
+its original file keeps its name and place; a published deck's title changes on the platform,
+with its address, audience, folder and versions kept. 파일 ▸ 내 발표자료 now brings the home's
+own server list forward to open a deck from, instead of a separate chooser. See
+[Renaming](#renaming).
+
 ## 0.3.6 (8) release notes
 
 With no deck open, the window shows a home. Import a file, HTML page or folder, open a URL, or
@@ -122,24 +130,54 @@ controls (it stays light when macOS uses dark appearance):
 
 - 파일·HTML 가져오기…, 폴더 가져오기… and URL 열기… open the import panel (files and folders, or
   folders only) and the URL check. Files, folders and links can also be dropped on the window.
-- 최근 항목 lists the recent working copies and addresses, the same list as File ▸ Recent, with a
+- 최근 항목 lists the recent working copies and addresses, the same list as 파일 ▸ 최근 작업본, with a
   모두 / 작업본 / URL filter. Double-click, Return or 열기 reopens one. 게시… opens the chosen working
   copy and then runs 초안 게시: the same destination browser and final confirmation, so nothing is
   published without that confirmation. Addresses cannot be published.
 - 로그인… signs in to the platform, as the remarp menu does. Signed in, 내 서버 발표자료 lists your
   own published decks (전체 공개 and 고객 전용) with a search field and an audience filter.
-  가져와서 열기 downloads the latest revision and opens it as a working copy, as 내 발표자료 does.
+  가져와서 열기 downloads the latest revision and opens it as a working copy.
+  파일 ▸ 내 발표자료 and the toolbar's 내 발표자료 bring you to this list (saving and closing the
+  open deck first, as 홈으로 does, and signing in if needed) instead of opening a separate chooser.
   The list loads when you sign in while the home shows, and again on 새로고침 and every return to
   the home. It shows its own empty, loading, offline and error states; a failed reload keeps the
   rows it had.
 - Signing out, signing in again or switching accounts empties the list at once, and a reply to a
   request made before that is ignored. The home never signs in by itself.
 
+### Renaming
+
+A working copy and a published deck each have a name, and they are renamed separately. The
+original file or folder is never renamed or moved.
+
+- A working copy: 이름 변경… under 최근 항목, the row's context menu (secondary click, or VoiceOver
+  actions), or 파일 ▸ 이름 변경… for the open deck. The dialog starts with the current name selected;
+  이름 변경 applies it and 취소 or Escape leaves it. Only the copy's name changes: the core writes
+  it into the copy's `head.json` (field `name`) under the copy's lock and replaces that file
+  atomically. The generation, saved edits, the edited mark, publish state and the original file
+  (its name, place and bytes) stay. The title an import or a source gives the copy (`title`, for
+  example the original file name) is kept apart, so a reload from the original, a save or
+  reopening keeps the name. The name is what the recent lists, the window title and a new
+  publication use. Unsaved edits and a note being typed stay when the open deck is renamed; it is
+  not available while presenting, saving, reloading, writing back, during an AI request or a
+  platform request. Names are one line of at most 120 characters. Renaming moves the copy to
+  the top of the recent list, as any change does. Addresses (URL rows) cannot be renamed.
+- A published deck: 이름 변경… under 내 서버 발표자료 or the row's context menu. It sends
+  `PATCH /api/v1/decks/{slug}` with only `{"title": …}` and changes the title the platform lists.
+  The address, audience (customer), topic folder, versions and the published files stay, and so
+  does the working copy on this Mac. A reply must name the same deck and audience. If the server
+  fails after saving (for example 503 `catalog_pending` while it rewrites the public lists), the
+  app reads the deck back instead of sending the change again. The change belongs to the account
+  that owns the list: signing out or another account signing in while the dialog is open or the
+  request runs stops it, and its reply never reaches the other account's list. The list then
+  loads again.
+
 File ▸ 홈으로 (⇧⌘H) and the toolbar's 홈 close the open deck and show the home. Unsaved edits and a
 note being typed are saved first; if a save fails and you cancel, the deck stays. It is not
 available while presenting, while a deck opens, reloads, saves or writes back, during an AI request
 or a platform request. Going home keeps the last-deck setting, so the next launch still reopens
-that deck. Below a content width of 760 points, or when the two lists do not fit side by side,
+that deck, unless you open, publish or rename something on the home, or choose 내 발표자료, while
+that reopening is still checking the deck: the home then stays. Below a content width of 760 points, or when the two lists do not fit side by side,
 the home stacks its actions and lists and scrolls; it never widens the window. While a platform
 request (a download or a publish) or an open runs, the home's import, open and publish buttons
 wait.
@@ -634,7 +672,9 @@ GeneralHTMLCheck, PenCheck, EditSelectCheck and HomeCheck snapshots and measurem
 update-test job uploads that folder as the `remarp-check-evidence` artifact.
 
 The release workflow's macOS `update-test` job runs `scripts/check.sh --update-guards`: the
-checks from EditFlowCheck through HomeCheck, then RemoteProtocolCheck and PhoneRemoteCheck. The `build` job installs Playwright and Chromium
+checks from EditFlowCheck through HomeCheck, then RemoteProtocolCheck, PhoneRemoteCheck and
+RemoteCheck on the loopback deck site. There a site that cannot be prepared, or a skipped RemoteCheck,
+fails the job. The `build` job installs Playwright and Chromium
 and requires the phone browser tests to run. It also runs `scripts/session-store-check.sh`
 separately. SessionStoreCheck reports which branch ran in the log and job summary. Macs with
 Secure Enclave check a round trip, directory permissions, host binding, tamper detection and
@@ -643,7 +683,7 @@ command forwards to the same check.
 
 ## Platform sign-in
 
-Use 파일 ▸ 내 발표자료… to search your published decks and open a verified copy of the current revision. The app keeps each imported revision’s source files under `~/Library/Application Support/studio.reactive.presenter/Downloads` for reload. Reopening a revision reuses its source only after the app checks ownership, the server and account, and every file against the current manifest. A locally edited original stays available to its existing working copies. Customer decks use the signed-in editor API. The toolbar also offers 게시.
+Use 파일 ▸ 내 발표자료 (the home's 내 서버 발표자료 list) to search your published decks and open a verified copy of the current revision. The app keeps each imported revision’s source files under `~/Library/Application Support/studio.reactive.presenter/Downloads` for reload. Reopening a revision reuses its source only after the app checks ownership, the server and account, and every file against the current manifest. A locally edited original stays available to its existing working copies. Customer decks use the signed-in editor API. The toolbar also offers 게시.
 
 The remarp menu has `플랫폼에 로그인…` and `로그아웃`. The explicit sign-in command always opens the platform's hosted sign-in page in a system browser sheet. Opening the library or publishing first tries to restore a saved session. The signed-in name appears at the right of the status bar. Sign in once after upgrading. Previous Keychain entries are left alone. To remove an old login manually, open Keychain Access, select the login keychain, search for `studio.reactive.presenter.platform`, confirm the account matches your platform URL and delete that item. Signing out of this version clears the new session only.
 

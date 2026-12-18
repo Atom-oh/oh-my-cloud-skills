@@ -43,6 +43,7 @@ import AppKit
             return true
         }
         main.onSaved = { [weak self] deck in Task { await self?.saved(deck) } }
+        main.onRenameCopy = { [weak self] id in Task { await self?.rename(copy: id) } }
         main.onNoteSize = { [weak main] size in
             Settings.noteSize = size
             main?.notesPane.resize()
@@ -327,6 +328,8 @@ import AppKit
     /// At launch: reopen the last working copy if it still exists. A deck the user opened while
     /// this ran (a URL check can take a while) wins: the restore then shows nothing.
     func restoreLast() async {
+        // What the user does on the home from here on (also while the recent list is read) wins.
+        let actions = main.homeActions
         main.restoring = true
         defer {
             main.restoring = false
@@ -335,7 +338,6 @@ import AppKit
         }
         // The home lists recent items at once, also while a URL deck is checked (up to 20 s).
         await refreshRecent()
-        let actions = main.homeActions
         var userOpened: Bool { main.deck != nil || !isIdle || main.homeActions != actions }
         if let id = Settings.lastDeckID, id.hasPrefix("url:"), let url = URL(string: String(id.dropFirst(4))) {
             // Reopen a URL deck only if it still passes its checks; say nothing otherwise.
@@ -343,9 +345,13 @@ import AppKit
             if let deck = found.deck, found.errors.isEmpty, !userOpened { await display(deck) }
             return
         }
-        // Nothing opened: the list read above is current.
-        if let id = Settings.lastDeckID, let deck = try? await main.store.open(id: id), !userOpened {
-            await display(deck)
+        guard let id = Settings.lastDeckID else { return }
+        do {
+            let deck = try await main.store.open(id: id)
+            if !userOpened { await display(deck) }
+        } catch {
+            // The last deck could not be opened: read the list again, in case it changed meanwhile.
+            await refreshRecent()
         }
     }
 

@@ -53,7 +53,8 @@ MainActor.assumeIsolated {
         }
         try? png.write(to: evidence.appendingPathComponent(name + ".png"))
         let inside: [NSView] = [home.importButton, home.folderButton, home.urlButton, home.recentList, home.serverList,
-                                home.openRecentButton, home.publishButton, home.openServerButton]
+                                home.openRecentButton, home.publishButton, home.openServerButton,
+                                home.renameRecentButton, home.renameServerButton]
         let clipped = inside.filter { view in
             let frame = home.convert(view.bounds, from: view)
             return view.window == nil || frame.minX < home.bounds.minX - 0.5 || frame.maxX > home.bounds.maxX + 0.5
@@ -141,6 +142,23 @@ MainActor.assumeIsolated {
     ])
     home.recentList.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
     check(home.publishButton.isEnabled && home.openRecentButton.isEnabled, "a chosen working copy can be opened or published")
+    check(home.renameRecentButton.isEnabled && home.renameTarget == .copy(String(repeating: "a", count: 32)),
+          "a chosen working copy can be renamed")
+    check(home.recentList.menuTitles(for: home.recentList.rows[0]).map(\.title) == ["열기", "이름 변경…", "게시…"],
+          "a working copy's context menu offers 열기, 이름 변경… and 게시…")
+    // The context menu opened from the keyboard (no clicked row) is for the selected row, and its
+    // 이름 변경… asks to rename that copy.
+    var renamedCopy: String?
+    controller.onRenameCopy = { renamedCopy = $0 }
+    home.recentList.menuNeedsUpdate(home.recentList.rowMenu)
+    let renameItem = home.recentList.rowMenu.items.firstIndex { $0.title == "이름 변경…" }
+    if let renameItem { home.recentList.rowMenu.performActionForItem(at: renameItem) }
+    check(renamedCopy == String(repeating: "a", count: 32), "the context menu's 이름 변경… renames the selected copy")
+    home.recentList.table.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+    check(!home.renameRecentButton.isEnabled && home.renameTarget == nil
+          && home.recentList.menuTitles(for: home.recentList.rows[1]).map(\.title) == ["열기"],
+          "an address cannot be renamed or published")
+    home.recentList.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
     capture("home-signed-out")
 
     // Signed in: the user's own public and customer-only decks.
@@ -157,6 +175,18 @@ MainActor.assumeIsolated {
     check(home.serverList.rows.count == 4 && home.serverList.shownMessage == nil, "signed in, the home lists the user's decks")
     home.serverList.table.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
     check(home.openServerButton.isEnabled, "a chosen server deck can be downloaded and opened")
+    check(home.renameServerButton.isEnabled
+          && home.serverList.menuTitles(for: home.serverList.rows[1]).map(\.title) == ["가져와서 열기", "이름 변경…"],
+          "a chosen server deck can be renamed, also from its context menu")
+    var renamedServer: PublishDirectory.Deck?
+    controller.onRenameServerDeck = { renamedServer = $0 }
+    controller.window?.makeFirstResponder(home.serverList.table)
+    check(home.renameTarget == .server(home.selectedServerDeck!), "파일 ▸ 이름 변경… follows the focused list")
+    controller.renameDeck(nil)
+    check(renamedServer?.slug == home.selectedServerDeck?.slug && renamedServer?.customer == home.selectedServerDeck?.customer,
+          "파일 ▸ 이름 변경… on the home renames the focused server deck")
+    controller.onRenameServerDeck = nil
+    controller.onRenameCopy = nil
     capture("home-signed-in")
 
     // The smallest window the user can make: the lists stack and the window keeps its size.
@@ -211,9 +241,19 @@ MainActor.assumeIsolated {
     check(homeInToolbar(), "at the minimum width, 홈 stays in the toolbar")
     captureWindow("deck-toolbar-minimum")
     size(1280, 820)
-    let first = MainMenu.build().items.first { $0.title == "파일" }?.submenu?.items.first
+    // One menu bar: the File ▸ Recent submenu is shared and can sit in one menu only.
+    let fileMenu = MainMenu.build().items.first { $0.title == "파일" }?.submenu
+    let first = fileMenu?.items.first
     check(first?.title == "홈으로" && first?.keyEquivalent == "H" && first?.action == #selector(DeckActions.goHome(_:)),
           "파일 ▸ 홈으로 (⇧⌘H) comes first")
+    if let rename = fileMenu?.items.first(where: { $0.action == #selector(DeckActions.renameDeck(_:)) }),
+       let library = fileMenu?.items.first(where: { $0.action == #selector(DeckActions.myDecks(_:)) }) {
+        check(rename.title == "이름 변경…" && controller.validateMenuItem(rename) && controller.canRenameDeck,
+              "파일 ▸ 이름 변경… is enabled for the open working copy")
+        check(library.title == "내 발표자료" && controller.validateMenuItem(library), "파일 ▸ 내 발표자료 is enabled with a deck open")
+    } else {
+        check(false, "파일 has 이름 변경… and 내 발표자료")
+    }
     controller.closeDeck()
     waitFor { home.serverList.rows.count == 4 && !controller.serverList.refreshing }
     check(controller.isShowingEmptyState && home.serverList.rows.count == 4 && NSApp.modalWindow == nil

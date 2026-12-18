@@ -16,6 +16,10 @@ import AppKit
     var onPublishCopy: ((String) -> Void)?
     var onOpenServerDeck: ((PublishDirectory.Deck) -> Void)?
     var onRefreshServer: (() -> Void)?
+    /// Rename a recent working copy (by id); never sent for an address row.
+    var onRenameRecent: ((String) -> Void)?
+    /// Change the listed title of one of the signed-in user's published decks.
+    var onRenameServer: ((PublishDirectory.Deck) -> Void)?
 
     let titleLabel = HomeTheme.label("remarp", font: HomeTheme.titleFont)
     let subtitle = HomeTheme.label("발표자료를 가져오거나 최근 항목을 다시 여세요.", color: HomeTheme.textSecondary)
@@ -37,6 +41,7 @@ import AppKit
     let recentList = HomeList(label: "최근 항목 목록")
     let openRecentButton = NSButton(title: "열기", target: nil, action: nil)
     let publishButton = NSButton(title: "게시…", target: nil, action: nil)
+    let renameRecentButton = NSButton(title: "이름 변경…", target: nil, action: nil)
 
     let searchField = NSSearchField()
     let audienceFilter = NSSegmentedControl(labels: HomeAudience.allCases.map(\.title), trackingMode: .selectOne,
@@ -45,6 +50,7 @@ import AppKit
     let serverStatus = HomeTheme.label("", font: HomeTheme.captionFont, color: HomeTheme.textSecondary, wraps: true)
     let serverList = HomeList(label: "내 서버 발표자료 목록")
     let openServerButton = NSButton(title: "가져와서 열기", target: nil, action: nil)
+    let renameServerButton = NSButton(title: "이름 변경…", target: nil, action: nil)
 
     private let scroll = NSScrollView()
     private let column = NSStackView()
@@ -55,7 +61,7 @@ import AppKit
     /// The import and open card: as tall as its rows, never stretched.
     let actionsCard = HomeCard(label: "가져오기와 열기")
     private let recentCard = HomeCard(label: "최근 항목")
-    private let serverCard = HomeCard(label: "내 서버 발표자료")
+    let serverCard = HomeCard(label: "내 서버 발표자료")
     /// Side by side, both list cards fill the height the home leaves them.
     private var wideRules: [NSLayoutConstraint] = []
     /// Stacked, each list card takes the column's width and a fixed height, and the home scrolls.
@@ -97,7 +103,7 @@ import AppKit
     /// After each layout pass, see whether the side-by-side layout overflowed (`checkOverflow`).
     override func layout() {
         super.layout()
-        if !isNarrow && !overflowCheckQueued {
+        if !isNarrow && !overflowCheckQueued && !isHiddenOrHasHiddenAncestor {
             overflowCheckQueued = true
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
@@ -116,6 +122,8 @@ import AppKit
     /// seen to need (text size, labels) may have changed meanwhile.
     override func viewDidUnhide() {
         super.viewDidUnhide()
+        // Layout passes while hidden skipped the overflow check: the next pass runs it.
+        needsLayout = true
         guard wideNeeds > 0 else { return }
         wideNeeds = 0
         applyWidth(bounds.width)
@@ -166,6 +174,12 @@ import AppKit
                tip: "선택한 작업본을 열고 게시 대상을 고릅니다. 게시하기 전에 주소와 공개 범위를 다시 확인합니다.")
         button(openServerButton, symbol: "arrow.down.doc", #selector(openServerDeck), primary: true,
                tip: "최신 게시본을 내려받아 이 Mac의 작업본으로 엽니다.")
+        button(renameRecentButton, symbol: "pencil", #selector(renameRecent),
+               tip: "선택한 작업본의 이름만 바꿉니다. 원본 파일의 이름과 위치, 편집·게시 기록은 그대로입니다. 항목을 보조 클릭해도 됩니다.")
+        button(renameServerButton, symbol: "pencil", #selector(renameServer),
+               tip: "선택한 게시 자료가 목록에 보이는 제목만 바꿉니다. 주소, 공개 범위, 폴더, 버전은 그대로입니다. 항목을 보조 클릭해도 됩니다.")
+        renameRecentButton.setAccessibilityLabel("선택한 작업본 이름 변경")
+        renameServerButton.setAccessibilityLabel("선택한 게시 자료 제목 변경")
         button(refreshButton, symbol: "arrow.clockwise", #selector(refreshServer), tip: "내 서버 발표자료 목록을 다시 불러옵니다.")
         refreshButton.controlSize = .regular
         refreshButton.setAccessibilityLabel("서버 목록 새로고침")
@@ -212,9 +226,10 @@ import AppKit
         recentFilter.setAccessibilityLabel("최근 항목 종류")
         recentCard.add(row([heading("최근 항목"), spacer(), recentFilter]))
         recentCard.add(recentList)
-        recentCard.add(row([spacer(), publishButton, openRecentButton]))
+        recentCard.add(row([spacer(), renameRecentButton, publishButton, openRecentButton]))
         recentList.onSelect = { [weak self] _ in self?.updateButtons() }
         recentList.onActivate = { [weak self] row in self?.open(recent: row) }
+        recentList.commands = { [weak self] row in self?.recentCommands(row) ?? [] }
 
         // The signed-in user's server decks.
         searchField.placeholderString = "제목, 주소 또는 고객 검색"
@@ -233,9 +248,10 @@ import AppKit
         serverCard.add(row([audienceFilter, spacer()]))
         serverCard.add(serverStatus)
         serverCard.add(serverList)
-        serverCard.add(row([spacer(), openServerButton]))
+        serverCard.add(row([spacer(), renameServerButton, openServerButton]))
         serverList.onSelect = { [weak self] _ in self?.updateButtons() }
         serverList.onActivate = { [weak self] row in self?.open(server: row) }
+        serverList.commands = { [weak self] row in self?.serverCommands(row) ?? [] }
 
         lists.setViews([recentCard, serverCard], in: .leading)
         lists.distribution = .fillEqually
@@ -358,7 +374,7 @@ import AppKit
                 let host = URL(string: address)?.host ?? address
                 return HomeRow(id: item.id, title: HomeRecents.title(item), detail: host + " · " + when, badge: "URL", tone: .gray)
             }
-            return HomeRow(id: item.id, title: item.title, detail: when, badge: "작업본", tone: .blue)
+            return HomeRow(id: item.id, title: item.title, detail: HomeRecents.copyDetail(item, when: when), badge: "작업본", tone: .blue)
         }
         recentList.set(shown)
         if !shown.isEmpty {
@@ -499,9 +515,70 @@ import AppKit
         // Only a working copy can be published; an address is a deck already on the web.
         publishButton.isEnabled = !busy && recent.map { !HomeRecents.isLink($0.id) } == true
         openServerButton.isEnabled = !busy && selectedServerDeck != nil
+        // An address has no name of its own here: only a working copy can be renamed.
+        renameRecentButton.isEnabled = !busy && recent.map { !HomeRecents.isLink($0.id) } == true
         var signedIn = false
         if case .signedIn = account { signedIn = true }
+        renameServerButton.isEnabled = !busy && signedIn && selectedServerDeck != nil
         refreshButton.isEnabled = signedIn && server?.refreshing != true
+        recentList.refreshCommands()
+        serverList.refreshCommands()
+    }
+
+    // MARK: Commands
+
+    /// A recent row's context menu: 열기, and for a working copy 이름 변경… and 게시….
+    func recentCommands(_ row: HomeRow) -> [HomeCommand] {
+        var commands = [HomeCommand(title: "열기", enabled: !busy) { [weak self] in self?.open(recent: row) }]
+        if !HomeRecents.isLink(row.id) {
+            commands.append(HomeCommand(title: "이름 변경…", enabled: !busy) { [weak self] in self?.rename(recent: row) })
+            commands.append(HomeCommand(title: "게시…", enabled: !busy) { [weak self] in self?.publish(recent: row) })
+        }
+        return commands
+    }
+
+    /// A server row's context menu: 가져와서 열기 and 이름 변경….
+    func serverCommands(_ row: HomeRow) -> [HomeCommand] {
+        [HomeCommand(title: "가져와서 열기", enabled: !busy) { [weak self] in self?.open(server: row) },
+         HomeCommand(title: "이름 변경…", enabled: !busy) { [weak self] in self?.rename(server: row) }]
+    }
+
+    /// What 파일 ▸ 이름 변경… renames on the home: the selection of the list with the keyboard
+    /// focus, else the selected working copy, else the selected server deck.
+    enum RenameTarget: Equatable {
+        case copy(String)
+        case server(PublishDirectory.Deck)
+    }
+
+    var renameTarget: RenameTarget? {
+        guard !busy else { return nil }
+        let copy = recentList.selected.flatMap { HomeRecents.isLink($0.id) ? nil : RenameTarget.copy($0.id) }
+        var signedIn = false
+        if case .signedIn = account { signedIn = true }
+        let deck = signedIn ? selectedServerDeck.map(RenameTarget.server) : nil
+        let focus = window?.firstResponder
+        if focus === serverList.table { return deck }
+        if focus === recentList.table { return copy }
+        return copy ?? deck
+    }
+
+    func renameSelection() {
+        switch renameTarget {
+        case .copy(let id)?: onRenameRecent?(id)
+        case .server(let deck)?: onRenameServer?(deck)
+        case nil: NSSound.beep()
+        }
+    }
+
+    /// 내 발표자료: bring the server card into view and give its list (or its search field
+    /// while there are no rows) the keyboard focus.
+    func focusServerList() {
+        serverCard.scrollToVisible(serverCard.bounds)
+        let target: NSView = serverList.rows.isEmpty || serverList.shownMessage != nil ? searchField : serverList.table
+        if serverList.table.selectedRow < 0, !serverList.rows.isEmpty {
+            serverList.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        }
+        window?.makeFirstResponder(target)
     }
 
     var selectedServerDeck: PublishDirectory.Deck? {
@@ -532,6 +609,31 @@ import AppKit
     @objc private func publishCopy() {
         guard !busy, let row = recentList.selected, !HomeRecents.isLink(row.id) else { NSSound.beep(); return }
         onPublishCopy?(row.id)
+    }
+
+    @objc private func renameRecent() {
+        if let row = recentList.selected { rename(recent: row) }
+    }
+
+    private func rename(recent row: HomeRow) {
+        guard !busy, !HomeRecents.isLink(row.id) else { NSSound.beep(); return }
+        onRenameRecent?(row.id)
+    }
+
+    private func publish(recent row: HomeRow) {
+        guard !busy, !HomeRecents.isLink(row.id) else { NSSound.beep(); return }
+        onPublishCopy?(row.id)
+    }
+
+    @objc private func renameServer() {
+        if let row = serverList.selected { rename(server: row) }
+    }
+
+    private func rename(server row: HomeRow) {
+        guard !busy, let index = serverList.rows.firstIndex(of: row), shownDecks.indices.contains(index) else {
+            NSSound.beep(); return
+        }
+        onRenameServer?(shownDecks[index])
     }
 
     @objc private func openServerDeck() {

@@ -44,7 +44,8 @@ final class LocalDeckStore: DeckStore {
         return items.compactMap {
             guard let id = $0["id"] as? String else { return nil }
             return RecentItem(id: id, title: $0["title"] as? String ?? id,
-                              touched: Date(timeIntervalSince1970: $0["touched"] as? Double ?? 0))
+                              touched: Date(timeIntervalSince1970: $0["touched"] as? Double ?? 0),
+                              sourceTitle: $0["source_title"] as? String ?? "", origin: $0["origin"] as? String ?? "")
         }
     }
 
@@ -134,6 +135,14 @@ extension DeckStore {
         return OriginWrite(written: reply["written"] as? Bool == true, backup: reply["backup"] as? String,
                            systemAttributes: reply["system_attributes"] as? [String] ?? [],
                            warning: reply["warning"] as? String, deck: try Deck(deck))
+    }
+
+    /// Give the working copy `id` its own name. Only the copy's name changes (core
+    /// `Library::rename`, under the copy's lock): its generation, edits, published state and the
+    /// original file stay as they are. Never called for an address (`url:`).
+    func rename(id: String, to name: String) async throws -> Deck {
+        guard !id.hasPrefix("url:") else { throw CoreError.failed("웹 주소로 연 자료는 이름을 바꿀 수 없습니다.") }
+        return try Deck(await CoreBridge.call("rename", ["id": id, "name": WorkingCopyName.normalized(name)]))
     }
 
     /// Save the page under another name; the original HTML is not touched.

@@ -4,6 +4,7 @@ import AppKit
 @MainActor @objc protocol DeckActions {
     func rebuildDraft(_ sender: Any?)
     func myDecks(_ sender: Any?)
+    func renameDeck(_ sender: Any?)
     func publishDraft(_ sender: Any?)
     func importDeck(_ sender: Any?)
     func goHome(_ sender: Any?)
@@ -47,8 +48,9 @@ import AppKit
             .separator(),
             item("가져오기…", #selector(DeckActions.importDeck(_:)), "o"),
             item("URL 열기…", #selector(DeckActions.openURL(_:)), "O"),
-            item("내 발표자료…", #selector(DeckActions.myDecks(_:))),
+            item("내 발표자료", #selector(DeckActions.myDecks(_:))),
             recentItem,
+            item("이름 변경…", #selector(DeckActions.renameDeck(_:))),
             item("편집 가능한 초안으로 변환…", #selector(DeckActions.rebuildDraft(_:))),
             item("초안 게시…", #selector(DeckActions.publishDraft(_:))),
             item("원본에서 새로고침", #selector(DeckActions.reloadDeck(_:)), "r"),

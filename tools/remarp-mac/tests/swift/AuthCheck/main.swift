@@ -1302,7 +1302,11 @@ Task { @MainActor in
     let identifiers = toolbar.toolbarDefaultItemIdentifiers(toolbar.toolbar)
     check(identifiers.contains(.myDecks) && identifiers.contains(.publishDeck),
           "the toolbar exposes the library and publishing")
-    let remarpMenu = MainMenu.build().items.first?.submenu
+    let bar = MainMenu.build()
+    let fileTitles = bar.items.first { $0.title == "파일" }?.submenu?.items.map(\.title) ?? []
+    check(fileTitles.contains("내 발표자료") && !fileTitles.contains("내 발표자료…") && fileTitles.contains("이름 변경…"),
+          "파일 has 내 발표자료 (no chooser, so no ellipsis) and 이름 변경… (\(fileTitles))")
+    let remarpMenu = bar.items.first?.submenu
     let titles = remarpMenu?.items.map(\.title) ?? []
     let afterSettings = titles.drop { $0 != "AI 설정…" }.prefix(4).map { $0 }
     check(afterSettings.count == 4 && afterSettings[1] == "플랫폼에 로그인…" && afterSettings[2] == "로그아웃",
@@ -1358,9 +1362,10 @@ Task { @MainActor in
     do { try await checkPublishFolders() } catch { check(false, "topic folders failed \(error)") }
     checkHomeRecents()
     do { try await checkHomeServerList() } catch { check(false, "home server list failed \(error)") }
+    do { try await checkHomeServerRename() } catch { check(false, "home server rename failed \(error)") }
     sessionChecksDone = true
 }
-let sessionDeadline = Date().addingTimeInterval(60)
+let sessionDeadline = Date().addingTimeInterval(90)
 while !sessionChecksDone && Date() < sessionDeadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
 check(sessionChecksDone, "the session checks finish before the timeout")
 check(menuChecksDone, "the menu checks ran")

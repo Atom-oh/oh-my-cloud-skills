@@ -46,6 +46,14 @@ struct Deck: Equatable {
     var kind = ""
     /// Why a built Remarp HTML is presented as built instead of edited in place.
     var reason = ""
+    /// The title the import or the source gave the copy (the original file's name, or a v1 page's
+    /// title). `title` is the working copy's own name when the user renamed it; the original file
+    /// keeps its name either way.
+    var sourceTitle = ""
+    /// The user gave this working copy its own name (파일 ▸ 이름 변경…).
+    var named = false
+    /// A working copy kept on this Mac, which can be renamed; a deck presented from a URL cannot.
+    var canRename: Bool { remote == nil && !id.hasPrefix("url:") }
 
     /// The HTML page is the original: its text nodes are edited and written back.
     var isPage: Bool { kind == "page" || kind == "html" }
@@ -94,6 +102,8 @@ struct Deck: Equatable {
         self.edited = d["edited"] as? Bool == true
         self.kind = d["kind"] as? String ?? ""
         self.reason = d["reason"] as? String ?? ""
+        self.sourceTitle = d["source_title"] as? String ?? ""
+        self.named = d["named"] as? Bool == true
     }
 }
 
@@ -101,4 +111,7 @@ struct RecentItem: Equatable {
     var id: String
     var title: String
     var touched: Date
+    /// For a working copy: the title its import gave it, and the file or folder it came from.
+    var sourceTitle = ""
+    var origin = ""
 }

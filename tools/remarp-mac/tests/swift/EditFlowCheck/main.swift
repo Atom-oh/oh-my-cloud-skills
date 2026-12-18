@@ -124,9 +124,90 @@ MainActor.assumeIsolated {
         check(pingWait < 1, "ping answers during an animation request (\(String(format: "%.2f", pingWait)) s)")
         check(((await slowAnimate.value) as? [String: Any])?["body"] as? String == "changed", "the animation request still finishes")
 
+        // (8) Renaming the open working copy (파일 ▸ 이름 변경…): only its name changes. Unsaved
+        // edits, the generation and the original file stay; a save, a reopen and the recent list
+        // keep the name.
+        guard let open = main.deck else { check(false, "a deck is open for the rename"); exit(1) }
+        let originPath = open.origin
+        let originBytes = FileManager.default.contents(atPath: originPath)
+        let originFolder = (originPath as NSString).deletingLastPathComponent
+        let folderBefore = (try? FileManager.default.contentsOfDirectory(atPath: originFolder))?.sorted()
+        main.inspector.notes.string = "이름 변경 전 편집"
+        main.inspector.textDidChange(Notification(name: NSText.didChangeNotification, object: main.inspector.notes))
+        check(main.hasUnsavedEdits && main.canRenameDeck, "an open working copy with unsaved edits can be renamed")
+        let menuRename = MainMenu.build().items.first { $0.title == "파일" }?.submenu?.items.first { $0.title == "이름 변경…" }
+        check(menuRename?.action == #selector(DeckActions.renameDeck(_:)) && main.validateMenuItem(menuRename!),
+              "파일 ▸ 이름 변경… is there and enabled for the open copy")
+        Dialogs.renameAnswer = "  리허설 덱  "
+        Dialogs.answer = { title in asked.append(title); return title == "작업본 이름 변경" }
+        let renamedOpen = await opener.rename(copy: nil)
+        check(renamedOpen && main.deck?.title == "리허설 덱" && main.window?.title == "리허설 덱" && main.deck?.named == true,
+              "the open copy takes the trimmed name (\(main.deck?.title ?? "-"))")
+        check(Dialogs.lastRename?.current == open.title
+              && Dialogs.lastRename?.message.contains((originPath as NSString).lastPathComponent) == true
+              && Dialogs.lastRename?.message.contains("바뀌지 않습니다") == true,
+              "the dialog starts with the current name and says the original file keeps its name")
+        check(main.deck?.generation == open.generation && main.hasUnsavedEdits && main.inspector.notes.string == "이름 변경 전 편집",
+              "renaming keeps the generation and the unsaved edit")
+        check(FileManager.default.contents(atPath: originPath) == originBytes
+              && (try? FileManager.default.contentsOfDirectory(atPath: originFolder))?.sorted() == folderBefore,
+              "the original file and its folder are untouched")
+        check(await main.saveIfNeeded() && main.deck?.title == "리허설 덱" && !main.hasUnsavedEdits,
+              "saving after the rename keeps the name")
+        let reopenedCopy = try? await main.store.open(id: open.id)
+        check(reopenedCopy?.title == "리허설 덱" && reopenedCopy?.sourceTitle == (originPath as NSString).lastPathComponent
+              && reopenedCopy?.slides.contains { $0.notes == "이름 변경 전 편집" } == true,
+              "reopening shows the name, the source title and the saved edit")
+        await opener.refreshRecent()
+        check(main.home.recents.items.first { $0.id == open.id }?.title == "리허설 덱", "the recent list shows the name")
+        Dialogs.answer = { _ in false }
+        check(!(await opener.rename(copy: nil)) && main.deck?.title == "리허설 덱", "취소 keeps the name")
+        Dialogs.answer = { _ in true }
+        Dialogs.renameAnswer = "\n"
+        check(!(await opener.rename(copy: nil)) && main.deck?.title == "리허설 덱", "an empty name is not applied")
+
+        // (9) 내 발표자료 goes to the home's server card: unsaved edits are saved and the deck closes
+        // first, and no chooser appears.
+        main.inspector.notes.string = "내 발표자료 전 편집"
+        main.inspector.textDidChange(Notification(name: NSText.didChangeNotification, object: main.inspector.notes))
+        asked = []
+        Dialogs.answer = { title in asked.append(title); return false }
+        check(await opener.showMyDecks() && main.deck == nil && main.isShowingEmptyState && asked.isEmpty,
+              "내 발표자료 saves, closes the deck and shows the home without a chooser (\(asked))")
+        let saved = try? await main.store.open(id: open.id)
+        check(saved?.slides.contains { $0.notes == "내 발표자료 전 편집" } == true, "the edit typed before 내 발표자료 was saved")
+
+        // (10) Renaming a recent working copy from the home.
+        await opener.refreshRecent()
+        main.home.recentList.table.selectRowIndexes(
+            IndexSet(integer: main.home.recentList.rows.firstIndex { $0.id == open.id } ?? 0), byExtendingSelection: false)
+        check(main.home.renameRecentButton.isEnabled && main.home.renameTarget == .copy(open.id),
+              "the selected working copy can be renamed from the home")
+        let titles = main.home.recentList.menuTitles(for: main.home.recentList.selected!).map(\.title)
+        check(titles == ["열기", "이름 변경…", "게시…"], "a working copy's context menu offers 이름 변경… (\(titles))")
+        Dialogs.renameAnswer = "홈에서 바꾼 이름"
+        Dialogs.answer = { title in title == "작업본 이름 변경" }
+        main.home.renameSelection()
+        for _ in 0..<200 where main.home.recents.items.first(where: { $0.id == open.id })?.title != "홈에서 바꾼 이름" {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        check(main.home.recents.items.first { $0.id == open.id }?.title == "홈에서 바꾼 이름" && main.deck == nil,
+              "the home renames the recent copy without opening it")
+        // An address listed on the home, with no deck open: refused for being an address, before
+        // any dialog.
+        let link = "url:https://example.com/deck/"
+        main.setRecent(main.home.recents.items + [RecentItem(id: link, title: "🌐 웹 덱", touched: Date())])
+        asked = []
+        Dialogs.renameAnswer = "주소에 붙인 이름"
+        Dialogs.answer = { title in asked.append(title); return true }
+        check(main.deck == nil && main.home.recents.items.contains { $0.id == link }, "the home lists an address")
+        check(!(await opener.rename(copy: link)) && asked.isEmpty, "an address on the home is never renamed (\(asked))")
+        Dialogs.renameAnswer = nil
+        Dialogs.answer = { title in asked.append(title); return false }
+
         print(failures == 0 ? "PASS" : "FAILED \(failures)")
         exit(failures == 0 ? 0 : 1)
     }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 60) { print("FAIL timeout"); exit(1) }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 90) { print("FAIL timeout"); exit(1) }
     NSApplication.shared.run()
 }

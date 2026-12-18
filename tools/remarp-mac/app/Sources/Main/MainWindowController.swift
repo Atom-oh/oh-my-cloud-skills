@@ -74,10 +74,14 @@ import UniformTypeIdentifiers
     var onOpenServerDeck: ((PublishDirectory.Deck) -> Void)?
     /// Publish a recent working copy from the home: it opens first, then the usual publish flow runs.
     var onPublishCopy: ((String) -> Void)?
+    /// Rename a working copy: the open deck (nil) or a recent one by id (ImportController.rename).
+    var onRenameCopy: ((String?) -> Void)?
+    /// Change the listed title of one of the user's published decks (AppDelegate).
+    var onRenameServerDeck: ((PublishDirectory.Deck) -> Void)?
     /// A platform request (library, download, publish) is running in the app delegate.
     var platformBusy: (() -> Bool)?
-    /// Bumped by every open or publish the user starts from the home, so the launch restore of
-    /// the last deck never replaces what the user chose meanwhile.
+    /// Bumped by every open, publish or rename the user starts from the home, and by 내 발표자료,
+    /// so the launch restore of the last deck never replaces what the user chose meanwhile.
     private(set) var homeActions = 0
     private var accountState: AccountSession.State = .signedOut
     /// Picks text on the stage for the inspector and shows typed text there (see StagePicker).
@@ -210,7 +214,8 @@ import UniformTypeIdentifiers
 
     var isShowingEmptyState: Bool { !home.isHidden }
 
-    /// The home's buttons send the window's own actions; an open or publish counts as the user's choice.
+    /// The home's buttons send the window's own actions; an open, publish or rename counts as the
+    /// user's choice.
     private func wireHome() {
         home.bind(serverList)
         home.onImport = { [weak self] in self?.homeActions += 1; self?.onImport?() }
@@ -222,6 +227,30 @@ import UniformTypeIdentifiers
         home.onSignIn = { [weak self] in self?.onSignIn?() }
         home.onSignOut = { [weak self] in self?.onSignOut?() }
         home.onRefreshServer = { [weak self] in self?.serverList.load() }
+        home.onRenameRecent = { [weak self] id in self?.homeActions += 1; self?.onRenameCopy?(id) }
+        home.onRenameServer = { [weak self] deck in self?.homeActions += 1; self?.onRenameServerDeck?(deck) }
+    }
+
+    /// The open working copy can be renamed now: kept on this Mac (not a URL deck), and nothing
+    /// that replaces or reads the deck is running (a show, a save, a reload, an AI request, a write
+    /// to the original or a platform request). Unsaved edits may stay: a rename changes only the
+    /// name, never the generation the inspector and the notes are editing.
+    var canRenameDeck: Bool {
+        guard let deck, deck.canRename else { return false }
+        return session == nil && !startingPresentation && !hasPendingSave && !inspector.busy && !suggesting &&
+            reloading == nil && !writingOrigin && platformBusy?() != true
+    }
+
+    /// The open deck was renamed: take the new name (and only that) from `renamed`. The slides,
+    /// the generation, the inspector's buffer and the notes being typed stay as they are.
+    func retitle(_ renamed: Deck) {
+        guard var current = deck, current.id == renamed.id, current.remote == nil else { return }
+        current.title = renamed.title
+        current.sourceTitle = renamed.sourceTitle
+        current.named = renamed.named
+        deck = current
+        window?.title = current.title
+        refreshStatus()
     }
 
     /// The home can be shown: a deck is open and nothing would be cut off by closing it (a show,
@@ -1006,7 +1035,20 @@ import UniformTypeIdentifiers
     }
 
     func rebuildDraft(_ sender: Any?) { onRebuild?() }
-    func myDecks(_ sender: Any?) { onMyDecks?() }
+    /// 내 발표자료 brings the home's server list forward: the user's choice, as a home action is.
+    func myDecks(_ sender: Any?) {
+        homeActions += 1
+        onMyDecks?()
+    }
+    /// 파일 ▸ 이름 변경…: the open working copy, or on the home the selected row.
+    func renameDeck(_ sender: Any?) {
+        if deck != nil {
+            guard canRenameDeck else { NSSound.beep(); return }
+            onRenameCopy?(nil)
+        } else {
+            home.renameSelection()
+        }
+    }
     func publishDraft(_ sender: Any?) { onPublish?() }
     func signIn(_ sender: Any?) { onSignIn?() }
     func signOut(_ sender: Any?) { onSignOut?() }
@@ -1042,7 +1084,7 @@ import UniformTypeIdentifiers
     /// Toolbar autovalidation asks here; without it AppKit re-enables Edit for read-only decks.
     func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
         switch item.itemIdentifier {
-        case .myDecks: return session == nil && !startingPresentation
+        case .myDecks: return session == nil && !startingPresentation && (deck == nil || canGoHome)
         case .home: return canGoHome
         case .publishDeck: return deck != nil && deck?.remote == nil && session == nil && !startingPresentation
         case .editor: return deck?.editable == true
@@ -1056,7 +1098,10 @@ import UniformTypeIdentifiers
         switch item.action {
         // A Remarp page is refused with the reason (ImportController.rebuild), not hidden.
         case #selector(rebuildDraft(_:)): return (deck?.editable == false || deck?.isPage == true) && stage.isReady && session == nil
-        case #selector(myDecks(_:)): return session == nil && !startingPresentation
+        case #selector(myDecks(_:)): return session == nil && !startingPresentation && (deck == nil || canGoHome)
+        case #selector(renameDeck(_:)):
+            if deck != nil { return canRenameDeck }
+            return isShowingEmptyState && home.renameTarget != nil
         case #selector(goHome(_:)): return canGoHome
         case #selector(publishDraft(_:)):
             return deck != nil && deck?.remote == nil && session == nil && !startingPresentation

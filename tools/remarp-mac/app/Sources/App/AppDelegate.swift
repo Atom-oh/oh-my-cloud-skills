@@ -71,7 +71,15 @@ import AppKit
         }
         controller.hasStoredSession = { session.hasStoredSession }
         let network = PlatformNetwork.session()
-        controller.onMyDecks = { [weak self] in self?.usePlatform(session, network, .library) }
+        // 내 발표자료 is the home's server card: go home first (outside any platform request, which
+        // would refuse 홈으로), then sign in if needed.
+        controller.onMyDecks = { [weak self] in
+            Task {
+                guard let opener = self?.opener, await opener.showMyDecks() else { return }
+                self?.usePlatform(session, network, .library)
+            }
+        }
+        controller.onRenameServerDeck = { [weak self] deck in self?.renameServer(deck, session) }
         controller.onPublish = { [weak self] in self?.usePlatform(session, network, .publish) }
         controller.onOpenServerDeck = { [weak self] deck in self?.usePlatform(session, network, .openServer(deck)) }
         controller.onPublishCopy = { [weak self] id in self?.usePlatform(session, network, .publishCopy(id)) }
@@ -81,6 +89,7 @@ import AppKit
         controller.serverList.fetch = {
             try await Publisher(session, transport: network, current: { true }).ownedDecks()
         }
+        controller.serverList.renameThrough(session, transport: network)
         controller.onSignOut = { [weak self] in
             self?.publishing?.cancel()
             Task {
@@ -92,9 +101,10 @@ import AppKit
         Task { await session.restore() }
     }
 
-    /// What a platform request does once signed in. The home's two run the same flows as the
-    /// menus: a server deck downloads and opens like 내 발표자료, and a working copy opens and then
-    /// goes through the destination browser and the final confirmation like 초안 게시.
+    /// What a platform request does once signed in. `library` (내 발표자료) only signs in and
+    /// focuses the home's server card, which ImportController.showMyDecks has shown. A server deck
+    /// downloads and opens as a working copy, and a working copy opens and then goes through the
+    /// destination browser and the final confirmation like 초안 게시.
     private enum PlatformAction {
         case library, publish
         case openServer(PublishDirectory.Deck)
@@ -117,7 +127,9 @@ import AppKit
                       !Task.isCancelled else { return }
                 switch action {
                 case .library:
-                    try await opener.myDecks(account: session, transport: network)
+                    guard main.deck == nil, main.isShowingEmptyState else { return }
+                    if main.serverList.phase == .idle { main.serverList.load() }
+                    main.home.focusServerList()
                 case .publish:
                     await main.publish(session, transport: network)
                 case .openServer(let deck):
@@ -131,6 +143,39 @@ import AppKit
                 guard !Task.isCancelled else { return }
                 let reason = (error as? CoreError)?.localizedDescription ?? AccountMenu.failureMessage(error)
                 Dialogs.alert("플랫폼 요청을 완료하지 못했습니다", reason, style: .warning)
+            }
+        }
+    }
+
+    /// 이름 변경… of a published deck on the home: ask for the title, then change only the listed
+    /// title (Publisher.rename). It runs as a platform request, so the home's other platform actions
+    /// wait, and it is dropped if the account changes while the dialog is open or the request runs.
+    private func renameServer(_ deck: PublishDirectory.Deck, _ session: AccountSession) {
+        guard let main, publishing == nil, main.session == nil, main.deck == nil, !main.home.busy,
+              case .signedIn = session.state, let owner = main.serverList.account else { NSSound.beep(); return }
+        let path = (deck.customer.map { $0 + "/" } ?? "") + deck.slug
+        guard let title = Dialogs.rename("게시한 자료 제목 변경",
+                                         ServerDeckTitle.explanation(path: path, audience: HomeAudience.label(deck), revision: deck.headRev),
+                                         current: deck.title, problem: ServerDeckTitle.problem,
+                                         normalize: ServerDeckTitle.normalized) else { return }
+        guard main.serverList.isCurrent(owner) else {
+            Dialogs.alert("제목을 바꾸지 못했습니다", HomeServerList.renameStale, style: .warning)
+            return
+        }
+        guard publishing == nil, main.session == nil, main.deck == nil else { NSSound.beep(); return }
+        publishing = Task {
+            defer { self.publishing = nil }
+            main.setActivity("게시한 자료의 제목을 바꾸는 중…")
+            defer { main.setActivity(nil) }
+            do {
+                let result = try await main.serverList.rename(deck, to: title)
+                if case .listingDelayed = result {
+                    Dialogs.alert("제목을 바꿨습니다", "서버에 새 제목을 저장했습니다. 공개 목록에는 조금 늦게 반영될 수 있습니다.")
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                let reason = (error as? CoreError)?.localizedDescription ?? AccountMenu.failureMessage(error)
+                Dialogs.alert("제목을 바꾸지 못했습니다", reason, style: .warning)
             }
         }
     }
