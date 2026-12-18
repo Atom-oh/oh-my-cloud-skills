@@ -422,6 +422,38 @@ class PhonePageTest(unittest.TestCase):
         self.page.evaluate("document.getElementById('notes').scrollTop = 0")
         self.assertEqual(self.swipe("#notes", 0, 160), ["next"], "at the top of long notes swipe down is ↓")
 
+    def test_landscape_keyword_line_fits_and_long_cards_scroll(self):
+        for width, height in [(844, 390), (667, 375)]:
+            with self.subTest(width=width, height=height):
+                self.page.set_viewport_size({"width": width, "height": height})
+                self.state(hasCard=True, notes="핵심 키워드")
+                self.assertFalse(self.notes()["overflow"])
+                self.state(hasCard=True, notes=LONG)
+                self.assertTrue(self.notes()["overflow"])
+                self.page.locator("#notes").evaluate("el => el.scrollTop = 60")
+                self.assertEqual(self.notes()["top"], 60)
+
+    def test_landscape_controls_with_and_without_reconnecting_banner(self):
+        self.state(hasCard=True, notes=LONG)
+        for width, height in [(844, 390), (667, 375)]:
+            self.page.set_viewport_size({"width": width, "height": height})
+            for visible in [True, False]:
+                with self.subTest(width=width, height=height, banner=visible):
+                    self.page.locator("#banner").evaluate("""(el, visible) => {
+                        el.textContent = 'Mac과 연결이 끊겼습니다. 다시 연결하는 중…';
+                        el.hidden = !visible;
+                    }""", visible)
+                    for selector in ["#prev", "#go"]:
+                        box = self.page.locator(selector).bounding_box()
+                        self.assertGreaterEqual(box["y"], 0)
+                        self.assertLessEqual(box["y"] + box["height"], height)
+                    self.assertTrue(self.page.locator("#notes").evaluate("""el => {
+                        const style = getComputedStyle(el);
+                        const firstLine = el.getBoundingClientRect().top + el.clientTop +
+                            parseFloat(style.paddingTop) + parseFloat(style.lineHeight);
+                        return firstLine <= el.parentElement.getBoundingClientRect().bottom;
+                    }"""))
+
     def test_light_theme_in_the_browser(self):
         colors = self.page.evaluate("""() => ['body', '#notes', '#go', '#prev', '#cue'].map(s => {
             var c = getComputedStyle(document.querySelector(s)); return [c.backgroundColor, c.color]; })""")

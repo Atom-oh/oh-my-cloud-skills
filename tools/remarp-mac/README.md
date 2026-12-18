@@ -586,7 +586,9 @@ update-test job uploads that folder as the `remarp-check-evidence` artifact.
 
 Use 파일 ▸ 내 발표자료… to search your published decks and open a verified copy of the current revision. Customer decks use the signed-in editor API. The toolbar also offers 게시.
 
-The remarp menu has `플랫폼에 로그인…` and `로그아웃`. Signing in opens the platform's hosted sign-in page in a system browser sheet; the signed-in name then shows at the right of the status bar. The app uses a device-bound encrypted file under Application Support, scoped to the platform URL. Previous Keychain entries are left alone. Sign in once after upgrading. The app restores the session for up to 30 days from sign-in, including across updates. If Secure Enclave or local storage is unavailable the session lasts only until quit. Signing out removes the saved session and requests revocation.
+The remarp menu has `플랫폼에 로그인…` and `로그아웃`. Signing in opens the platform's hosted sign-in page in a system browser sheet. The signed-in name appears at the right of the status bar. Sign in once after upgrading. Previous Keychain entries are left alone.
+
+The app encrypts the refresh token and its fixed deadline in a file under Application Support, scoped to the platform URL. Secure Enclave binds the key to this Mac. The session directory uses owner-only permissions. Other processes running as the same macOS user may also access the file. The app restores the session for up to 30 days from sign-in, including across updates. If Secure Enclave or local storage is unavailable the session lasts only until quit. Signing out removes the saved session and requests revocation.
 
 The platform address defaults to the production domain. Until the cutover, point the app at the temporary domain:
 

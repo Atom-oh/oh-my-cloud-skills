@@ -133,9 +133,13 @@ enum RemotePage {
   button:disabled { opacity: .4; }
   /* The black screen is on: the button turns dark like the audience screen. */
   #black.on { background: var(--color-background-inverted); border-color: var(--color-background-inverted); color: var(--color-background-surface); }
+  #notes.keywords { font-size: clamp(var(--font-size-xl), 5vw, var(--font-size-3xl)); font-weight: 650; line-height: 1.5; white-space: pre-line; }
   /* Short screens (landscape, large text): the card scrolls and the buttons shrink instead of overlapping. */
   @media (max-height: 560px) {
+    #banner { padding-block: 4px; margin-bottom: 4px; }
+    footer { flex: none; padding-bottom: 6px; gap: 6px; }
     #notes { min-height: 48px; }
+    #notes.keywords { font-size: var(--font-size-xl); padding-block: 8px; min-height: calc(1.5em + 18px); }
     .nav button { height: 64px; font-size: 20px; }
     .aux button { height: 40px; }
   }
@@ -146,7 +150,6 @@ enum RemotePage {
   #card, #notes { touch-action: pan-y pinch-zoom; overscroll-behavior: contain; }
   /* A tablet or desktop browser: a phone-width column on the cream page. */
   @media (min-width: 64rem) { body { max-width: 40rem; margin: 0 auto; border-inline: 1px solid var(--color-border); } }
-  #notes.keywords { font-size: clamp(var(--font-size-xl), 5vw, var(--font-size-3xl)); font-weight: 650; line-height: 1.5; white-space: pre-line; }
 </style>
 </head>
 <body>
