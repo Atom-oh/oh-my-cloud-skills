@@ -19,6 +19,63 @@ MainActor.assumeIsolated {
         UserDefaults.standard.removeObject(forKey: key)
     }
 
+    // Use a known executable as a fixture. These checks never launch it.
+    do {
+        let defaults = UserDefaults.standard
+        let keys = ["CodexPath", "CodexModel", "KiroPath", "KiroModel"]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        defer {
+            for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) }
+        }
+        let missing = "/missing-\(UUID().uuidString)/codex"
+        Settings.setAgentPath(missing, for: "Codex")
+        Settings.setAgentModel("original", for: "Codex")
+        Settings.setAgentPath("/bin/sh", for: "Kiro")
+        Settings.setAgentModel("kiro", for: "Kiro")
+        let dialog = AgentSettingsDialog(provider: "Codex") { $0 == "Codex" ? "/bin/ls" : nil }
+        check(dialog.location.stringValue == "/bin/ls" && dialog.status.stringValue.contains("기존"),
+              "a missing override visibly falls back to discovery")
+        let buttons = dialog.makeAlert().buttons
+        check(buttons.map(\.title) == ["저장", "취소"] && buttons[0].keyEquivalent == "\r"
+              && buttons[1].keyEquivalent == "\u{1b}", "AI 설정 saves with Return and cancels with Escape")
+        dialog.resetPath()
+        dialog.model.stringValue = "edited"
+        dialog.selectProvider("Kiro")
+        check(dialog.location.stringValue == "/bin/sh" && dialog.model.stringValue == "kiro",
+              "switching providers shows the matching manual path and model")
+        dialog.selectProvider("Codex")
+        check(dialog.model.stringValue == "edited" && Settings.agentModel("Codex") == "original"
+              && Settings.agentPathOverride("Codex") == missing, "edits stay local until Save")
+        dialog.save()
+        check(Settings.agentPathOverride("Codex").isEmpty && Settings.agentModel("Codex") == "edited"
+              && Settings.agentPathOverride("Kiro") == "/bin/sh", "Save keeps automatic discovery automatic")
+
+        var prompts: [String] = []
+        let found = Dialogs.agentExecutable(for: "Codex", resolved: "/bin/ls") { prompts.append($0); return nil }
+        check(found == "/bin/ls" && prompts.isEmpty, "discovery skips the file picker")
+        let cancelled = Dialogs.agentExecutable(for: "Codex", resolved: "") { prompts.append($0); return nil }
+        check(cancelled == nil && Settings.agentPathOverride("Codex").isEmpty, "cancelling stops the request")
+        let chosen = Dialogs.agentExecutable(for: "Codex", resolved: "") { prompts.append($0); return "/bin/ls" }
+        check(chosen == "/bin/ls" && Settings.agentPathOverride("Codex") == chosen && prompts == ["Codex", "Codex"],
+              "first-use selection supplies the same request and saves the correct provider")
+
+        // With the window checks' answer set, the file picker is answered, never shown.
+        var asked: [String] = []
+        let earlier = Dialogs.answer
+        defer { Dialogs.answer = earlier; Dialogs.executableAnswer = nil }
+        Dialogs.answer = { title in asked.append(title); return false }
+        Dialogs.executableAnswer = "/bin/ls"
+        check(Dialogs.chooseExecutable(for: "Kiro", missing: true) == nil && asked == ["Kiro 실행 파일 선택"],
+              "a cancelled picker answer stops without a panel")
+        Dialogs.answer = { title in asked.append(title); return true }
+        check(Dialogs.chooseExecutable(for: "Kiro") == "/bin/ls", "an answered picker returns its executable")
+        Dialogs.executableAnswer = "/missing-\(UUID().uuidString)/kiro-cli"
+        check(Dialogs.chooseExecutable(for: "Kiro") == nil, "an answered picker still refuses a file it cannot run")
+        let picked = Dialogs.agentExecutable(for: "Kiro", resolved: "") { Dialogs.chooseExecutable(for: $0, missing: true) }
+        check(picked == nil && Settings.agentPathOverride("Kiro") == "/bin/sh",
+              "a refused first-use pick keeps the saved setting")
+    }
+
     // First launch: 85 % of the visible frame, centred.
     let visible = NSRect(x: 0, y: 25, width: 2560, height: 1415)
     let first = initialFrame(visible: visible)

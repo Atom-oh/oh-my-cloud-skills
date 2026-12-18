@@ -22,6 +22,9 @@ private final class FieldWatcher: NSObject, NSTextFieldDelegate {
     static var answer: ((String) -> Bool)?
     /// When set, a save panel is answered by this closure (given the suggested name). Checks only.
     static var savePath: ((String) -> URL?)?
+    /// What `chooseExecutable(...)` returns while `answer` is set and answers its title with
+    /// true, if it can be run. Checks only; no open panel is shown while `answer` is set.
+    static var executableAnswer: String?
     /// What `animation(...)` returns while `answer` is set and answers its title with true.
     static var animationAnswer: AnimationRequest?
     /// What `rename(...)` returns while `answer` is set and answers its title with true; nil

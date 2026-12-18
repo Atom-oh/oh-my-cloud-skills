@@ -7,6 +7,16 @@ The window has a sidebar of slide thumbnails, the slide on a stage at its own as
 speaker notes under it, and an editing inspector on the right that stays collapsed until you
 need it. It uses system fonts and colours and follows light and dark appearance.
 
+## 0.3.8 (10) release notes
+
+The AI suggestion and animation requests find the Claude, Codex or Kiro CLI on their own, also
+when the app is opened from Finder: `~/.local/bin`, Homebrew, the earlier `~/.claude/local/claude`,
+npm's global folder and nvm's node versions (newest first). A missing CLI asks for its file and
+continues the same request; AI 설정 now shows each provider's executable, can return to automatic
+discovery and keeps edits until 저장 (Escape cancels). An npm-installed CLI finds `node` beside it,
+in Homebrew or in the newest nvm version that has it. A Claude CLI that is not signed in gets a Korean sign-in message instead of a generic
+failure. See [Editing](#editing).
+
 ## 0.3.7 (9) release notes
 
 Rename from the home or 파일 ▸ 이름 변경…: a working copy's name changes on this Mac only, and
@@ -206,8 +216,30 @@ URL so it can be reopened, which runs the checks again.
 Select a slide and open the inspector (Edit, ⌥⌘I) to change its source, its speaker notes
 and the body text size for the slide or the whole deck. ⌘S saves; changing slides, importing
 or quitting saves first. The inspector also asks a Claude, Codex or Kiro CLI for a revision of
-the body or the notes and shows it for review before applying it. Set each CLI's absolute path
-and model under remarp ▸ AI 설정. 애니메이션… picks a technique (reveal order, canvas steps, a
+the body or the notes and shows it for review before applying it. The app looks for `claude`,
+`codex` or `kiro-cli` again on every request, without starting a shell or reading shell
+profiles, so it works when opened from Finder. A saved file that can still be run comes first;
+otherwise it tries, in order, `~/.local/bin`, (Codex) `~/.codex/packages/standalone/current/bin`,
+`/opt/homebrew/bin`, `/usr/local/bin`, (Claude) the earlier installer's `~/.claude/local/claude`,
+`~/.npm-global/bin`, each `~/.nvm/versions/node/vX.Y.Z/bin` from the newest version down (all
+entries are read and compared as numbers; other names are skipped), then the absolute folders of
+the app's own PATH. A link such as `~/.local/bin/claude` is kept as the
+link, so an update that replaces its target is picked up. If it cannot find the selected CLI,
+choose its executable to continue the current request (the picker opens in the usual install
+folder), or cancel to stop. In remarp ▸ AI 설정… or the inspector's 설정…, select a provider to
+see its executable, choose a file (직접 선택…), return to automatic discovery (자동으로 되돌리기) or
+set an optional model. Save with 저장 (Return); 취소 (Escape) discards the edits. If a saved file becomes unavailable, the app falls back to
+automatic discovery and shows this in AI 설정.
+
+The CLI runs with its own PATH: the folder of the executable and of each link it goes through,
+the app's PATH, Homebrew, the newest nvm `bin` folder that holds `node` (an older version when a
+newer one has none), then the system folders. An npm install (`#!/usr/bin/env node`) therefore finds `node` beside it, in Homebrew or
+under nvm; a native CLI needs none. Python helpers keep the app's PATH. When Claude fails because
+it is not signed in, the app says so in Korean and asks you to run `claude` in Terminal to sign
+in; the CLI's own output is not shown. Node installed only through volta, asdf or a custom
+`NVM_DIR` is not found.
+
+애니메이션… picks a technique (reveal order, canvas steps, a
 line-art scene, a sketch diagram, a SMIL flow, or the CLI's choice) and sends the CLI that
 technique's authoring rules from the plugin references; it shows the new body and any revised
 notes, with their `↓` marks, for review one after the other. Claude Code로 넘기기 in the same
@@ -615,7 +647,9 @@ scripts/check.sh                                    # WebKit and core checks, sc
 - StageKeysCheck: arrow keys in the main window step through the deck on the stage.
 - AuthCheck (`scripts/auth-check.sh`): the platform sign-in core check, the publish browser
   (including topic folders) and the home's recent rows and server list (sign-out and account
-  switch clear it, late replies are dropped), against a synthetic API.
+  switch clear it, late replies are dropped), against a synthetic API. It also checks AI CLI
+  discovery against fake installs in a temporary home (order, nvm version sort over hundreds of
+  entries, stale and updated links, the picker's folder); nothing it finds is run.
 - RemoteCheck: checking a deck URL before presenting it, against a site served on 127.0.0.1.
 - NotesEditCheck: editing speaker notes in the notes pane and the presenter window, saved into
   the source or kept on this Mac.

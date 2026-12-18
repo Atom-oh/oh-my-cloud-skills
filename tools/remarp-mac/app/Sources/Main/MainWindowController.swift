@@ -859,8 +859,7 @@ import UniformTypeIdentifiers
     /// Ask a provider CLI for a revision of the slide body or notes, then review it before applying.
     func suggest(with provider: String) {
         guard let buffer = inspector.buffer, !suggesting else { return }
-        let path = Settings.agentPath(provider)
-        if path.isEmpty { showAgentSettings(nil); return }
+        guard let path = Dialogs.agentExecutable(for: provider) else { return }
         let pick = NSAlert()
         pick.messageText = "\(provider)에게 수정 제안 받기"
         pick.informativeText = "무엇을 고칠까요?"
@@ -912,8 +911,7 @@ import UniformTypeIdentifiers
         if request.handoff {
             return Task { await handOff(request, deck: deck, index: index, slide: slide) }
         }
-        let path = Settings.agentPath(provider)
-        if path.isEmpty { showAgentSettings(nil); return nil }
+        guard let path = Dialogs.agentExecutable(for: provider) else { return nil }
         let target = suggestionTarget(toNotes: false)
         let previous = index > 0 && deck.slides.indices.contains(index - 1) ? deck.slides[index - 1].title : ""
         let next = deck.slides.indices.contains(index + 1) ? deck.slides[index + 1].title : ""
@@ -1027,11 +1025,9 @@ import UniformTypeIdentifiers
     func smallerNotes(_ sender: Any?) { onNoteSize?(Settings.steppedNoteSize(Settings.noteSize, by: -1)) }
     func showAgentSettings(_ sender: Any?) {
         let name = inspector.provider.titleOfSelectedItem ?? "Claude"
-        guard let input = Dialogs.fields("\(name) 설정", "수정 제안에 쓸 \(name) CLI를 지정합니다.",
-                                         [("CLI 절대 경로", Settings.agentPath(name), false),
-                                          ("모델 (선택)", Settings.agentModel(name), false)], ok: "저장") else { return }
-        Settings.setAgentPath(input[0], for: name)
-        Settings.setAgentModel(input[1], for: name)
+        guard let selected = AgentSettingsDialog(provider: name).run() else { return }
+        inspector.provider.selectItem(withTitle: selected)
+        UserDefaults.standard.set(selected, forKey: "provider")
     }
 
     func rebuildDraft(_ sender: Any?) { onRebuild?() }

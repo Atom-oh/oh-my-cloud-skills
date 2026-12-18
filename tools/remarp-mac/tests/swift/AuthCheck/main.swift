@@ -13,6 +13,7 @@ func check(_ ok: Bool, _ what: String) {
     print(ok ? "ok  " : "FAIL", what)
     if !ok { failures += 1 }
 }
+do { try checkAgentCLI() } catch { check(false, "CLI discovery failed: \(error)") }
 func throwsError(_ expected: AuthError, _ body: () throws -> Any) -> Bool {
     do { _ = try body(); return false } catch let error as AuthError { return error == expected } catch { return false }
 }
