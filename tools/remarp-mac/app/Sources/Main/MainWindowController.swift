@@ -248,10 +248,11 @@ import UniformTypeIdentifiers
     func show(_ deck: Deck?) {
         // A note being typed belongs to the deck shown; another deck discards it.
         if deck?.id != self.deck?.id { notesPane.box.cancel(); pendingNotes = [:] }
+        let returning = self.deck != nil && deck == nil
         self.deck = deck
         home.isHidden = deck != nil
-        // An account signed in while a deck was shown: its list loads once the home shows.
-        if deck == nil, serverList.phase == .idle { serverList.load() }
+        // Back on the home, or an account signed in while a deck was shown: the list loads once.
+        if deck == nil, returning || serverList.phase == .idle { serverList.load() }
         deckArea.isHidden = deck == nil
         if let deck = deck { sidebar.load(deck) }
         if deck != nil {

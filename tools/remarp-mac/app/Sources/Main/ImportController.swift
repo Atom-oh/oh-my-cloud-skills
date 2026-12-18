@@ -286,8 +286,10 @@ import AppKit
     @discardableResult
     func openRecent(id: String) async -> Bool {
         if id.hasPrefix("url:"), let url = URL(string: String(id.dropFirst(4))) {
+            // The shown deck's address can be the checked, normalised form of `url`.
+            let before = main.deck
             await openURL(url)
-            return main.deck?.remote == url
+            return main.deck?.remote != nil && main.deck != before
         }
         guard isIdle, await main.saveBeforeLeaving(), isIdle else { return false }
         var opened = false
@@ -316,9 +318,9 @@ import AppKit
               !main.notesPane.box.isEditing else { return false }
         thumbnails?.cancel()
         thumbnails = nil
+        // Showing the home loads the server list once (MainWindowController.show).
         main.closeDeck()
         await refreshRecent()
-        main.serverList.load()
         return true
     }
 
