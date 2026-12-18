@@ -105,6 +105,8 @@ final class HomeRowCell: NSTableCellView {
     let messageButton = NSButton(title: "", target: nil, action: nil)
     let spinner = NSProgressIndicator()
     private let messageBox = NSStackView()
+    /// The shown message's width: the list's, less its insets, at most 360 points.
+    private lazy var messageWidth = message.widthAnchor.constraint(equalToConstant: 0)
     private(set) var rows: [HomeRow] = []
     private var messageAction: (() -> Void)?
     private var quiet = false
@@ -160,14 +162,14 @@ final class HomeRowCell: NSTableCellView {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
-        // A wrapping label has no width of its own: it prefers 360 points, never more than the list
-        // leaves, or it narrows to a column of single characters. The preference is weaker than
-        // the window's size (500), so the message follows the list and never sizes it.
-        let prefer = message.widthAnchor.constraint(equalToConstant: 360)
-        prefer.priority = .init(300)
-        message.setContentCompressionResistancePriority(.init(250), for: .horizontal)
+        // A wrapping label has no width of its own (it would narrow to a column of single
+        // characters): while shown, it takes the width the list has, up to 360 points (`layout`).
+        // That width comes from the list and is weaker than the window's size (500), and a hidden
+        // message has none, so the message never sizes the list, the home or the window.
+        // Its own single-line width is no demand at all: below the fitting-size priority (50).
+        messageWidth.priority = .init(300)
+        message.setContentCompressionResistancePriority(.init(49), for: .horizontal)
         NSLayoutConstraint.activate([
-            prefer,
             message.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -2 * HomeTheme.space(4)),
             scroll.topAnchor.constraint(equalTo: topAnchor),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -184,8 +186,24 @@ final class HomeRowCell: NSTableCellView {
     }
     required init?(coder: NSCoder) { fatalError("HomeList is built in code") }
 
+    // Hidden with the home (a deck is open): the message asks for no width.
+    override func viewDidHide() {
+        super.viewDidHide()
+        messageWidth.isActive = false
+    }
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        needsLayout = true
+    }
+
     override func layout() {
         super.layout()
+        let width = max(0, min(360, bounds.width - 2 * HomeTheme.space(4)))
+        var again = false
+        if messageWidth.constant != width { messageWidth.constant = width; again = true }
+        let shown = !messageBox.isHidden && !isHiddenOrHasHiddenAncestor
+        if messageWidth.isActive != shown { messageWidth.isActive = shown; again = true }
+        if again { super.layout() }
         if message.frame.width > 0, message.preferredMaxLayoutWidth != message.frame.width {
             message.preferredMaxLayoutWidth = message.frame.width
             super.layout()
@@ -217,6 +235,7 @@ final class HomeRowCell: NSTableCellView {
         let changed = text != shownMessage
         messageBox.isHidden = text == nil
         table.isHidden = text != nil
+        needsLayout = true
         message.stringValue = text ?? ""
         if spinning { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
         messageButton.isHidden = button == nil
