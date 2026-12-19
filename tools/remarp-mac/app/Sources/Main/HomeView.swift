@@ -20,6 +20,8 @@ import AppKit
     var onRenameRecent: ((String) -> Void)?
     /// Change the listed title of one of the signed-in user's published decks.
     var onRenameServer: ((PublishDirectory.Deck) -> Void)?
+    /// Delete one of the signed-in user's own published decks (after its confirmation).
+    var onDeleteServer: ((PublishDirectory.Deck) -> Void)?
 
     let titleLabel = HomeTheme.label("remarp", font: HomeTheme.titleFont)
     let subtitle = HomeTheme.label("발표자료를 가져오거나 최근 항목을 다시 여세요.", color: HomeTheme.textSecondary)
@@ -51,6 +53,7 @@ import AppKit
     let serverList = HomeList(label: "내 서버 발표자료 목록")
     let openServerButton = NSButton(title: "가져와서 열기", target: nil, action: nil)
     let renameServerButton = NSButton(title: "이름 변경…", target: nil, action: nil)
+    let deleteServerButton = NSButton(title: "삭제…", target: nil, action: nil)
 
     private let scroll = NSScrollView()
     private let column = NSStackView()
@@ -180,6 +183,9 @@ import AppKit
                tip: "선택한 게시 자료가 목록에 보이는 제목만 바꿉니다. 주소, 공개 범위, 폴더, 버전은 그대로입니다. 항목을 보조 클릭해도 됩니다.")
         renameRecentButton.setAccessibilityLabel("선택한 작업본 이름 변경")
         renameServerButton.setAccessibilityLabel("선택한 게시 자료 제목 변경")
+        button(deleteServerButton, symbol: "trash", #selector(deleteServer),
+               tip: "선택한 내 게시본을 서버에서 삭제합니다. 삭제하기 전에 제목, 주소, 공개 범위를 다시 확인합니다. 이 Mac의 원본과 작업본은 그대로입니다. 항목을 보조 클릭해도 됩니다.")
+        deleteServerButton.setAccessibilityLabel("선택한 게시 자료 삭제")
         button(refreshButton, symbol: "arrow.clockwise", #selector(refreshServer), tip: "내 서버 발표자료 목록을 다시 불러옵니다.")
         refreshButton.controlSize = .regular
         refreshButton.setAccessibilityLabel("서버 목록 새로고침")
@@ -248,7 +254,7 @@ import AppKit
         serverCard.add(row([audienceFilter, spacer()]))
         serverCard.add(serverStatus)
         serverCard.add(serverList)
-        serverCard.add(row([spacer(), renameServerButton, openServerButton]))
+        serverCard.add(row([spacer(), deleteServerButton, renameServerButton, openServerButton]))
         serverList.onSelect = { [weak self] _ in self?.updateButtons() }
         serverList.onActivate = { [weak self] row in self?.open(server: row) }
         serverList.commands = { [weak self] row in self?.serverCommands(row) ?? [] }
@@ -520,6 +526,8 @@ import AppKit
         var signedIn = false
         if case .signedIn = account { signedIn = true }
         renameServerButton.isEnabled = !busy && signedIn && selectedServerDeck != nil
+        // Only the owner's own deck is offered for deletion.
+        deleteServerButton.isEnabled = !busy && signedIn && selectedServerDeck?.owned == true
         refreshButton.isEnabled = signedIn && server?.refreshing != true
         recentList.refreshCommands()
         serverList.refreshCommands()
@@ -537,10 +545,20 @@ import AppKit
         return commands
     }
 
-    /// A server row's context menu: 가져와서 열기 and 이름 변경….
+    /// A server row's context menu: 가져와서 열기, 이름 변경… and, for the user's own deck, 삭제….
     func serverCommands(_ row: HomeRow) -> [HomeCommand] {
-        [HomeCommand(title: "가져와서 열기", enabled: !busy) { [weak self] in self?.open(server: row) },
-         HomeCommand(title: "이름 변경…", enabled: !busy) { [weak self] in self?.rename(server: row) }]
+        var commands = [HomeCommand(title: "가져와서 열기", enabled: !busy) { [weak self] in self?.open(server: row) },
+                        HomeCommand(title: "이름 변경…", enabled: !busy) { [weak self] in self?.rename(server: row) }]
+        if serverDeck(row)?.owned == true {
+            commands.append(HomeCommand(title: "삭제…", enabled: !busy) { [weak self] in self?.delete(server: row) })
+        }
+        return commands
+    }
+
+    /// The deck a server row shows, by its place in the list.
+    private func serverDeck(_ row: HomeRow) -> PublishDirectory.Deck? {
+        guard let index = serverList.rows.firstIndex(of: row), shownDecks.indices.contains(index) else { return nil }
+        return shownDecks[index]
     }
 
     /// What 파일 ▸ 이름 변경… renames on the home: the selection of the list with the keyboard
@@ -634,6 +652,17 @@ import AppKit
             NSSound.beep(); return
         }
         onRenameServer?(shownDecks[index])
+    }
+
+    @objc private func deleteServer() {
+        if let row = serverList.selected { delete(server: row) }
+    }
+
+    private func delete(server row: HomeRow) {
+        var signedIn = false
+        if case .signedIn = account { signedIn = true }
+        guard !busy, signedIn, let deck = serverDeck(row), deck.owned == true else { NSSound.beep(); return }
+        onDeleteServer?(deck)
     }
 
     @objc private func openServerDeck() {

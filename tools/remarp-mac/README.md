@@ -7,6 +7,17 @@ The window has a sidebar of slide thumbnails, the slide on a stage at its own as
 speaker notes under it, and an editing inspector on the right that stays collapsed until you
 need it. It uses system fonts and colours and follows light and dark appearance.
 
+## 0.3.10 (12) release notes
+
+Delete one of your own published decks from the home: 삭제… under 내 서버 발표자료, or the row's
+context menu. The confirmation names its title, full address, audience and version and says that
+the deletion cannot be undone and the address cannot be published again; the original file and
+working copies on this Mac stay. 취소 is the default, also for Return and Escape. The app deletes
+only the version it showed (`baseRev`): a version published meanwhile stops the deletion and asks
+again. Every request is sent once (a 401 refreshes the sign-in and stops). Only a server error or
+a connection lost or timed out after sending is checked again, and a deck then found deleted gets
+one cleanup-only request. Publishing again at a deleted address asks for a new path. See [Deleting a published deck](#deleting-a-published-deck).
+
 ## 0.3.9 (11) release notes
 
 PPTX and PDF imports now become an HTML v1 working copy directly instead of a Markdown draft,
@@ -204,6 +215,59 @@ original file or folder is never renamed or moved.
   that owns the list: signing out or another account signing in while the dialog is open or the
   request runs stops it, and its reply never reaches the other account's list. The list then
   loads again.
+
+### Deleting a published deck
+
+삭제… under 내 서버 발표자료 (or the row's context menu and VoiceOver actions) deletes one of your
+own published decks from the platform. It is offered only for a deck the signed-in account owns;
+a deck you only edit has no 삭제…. Nothing on this Mac is removed: the original file or folder and
+every working copy stay, and so do the recent rows.
+
+The confirmation names the deck's title, full address, audience (전체 공개 or 고객 전용 · customer)
+and version. It says that the deletion cannot be undone, that everyone who opens the address loses
+it, and that the address cannot be published again (the platform keeps the deleted record, so a
+new publication needs a new address). 취소 is the default: Return and Escape both cancel, and 삭제
+has no key.
+
+After 삭제 the app reads the deck (`GET /api/v1/decks/{slug}`) and stops unless it is still the
+signed-in account's own deck with the audience, title and version the confirmation showed. Then it
+sends `DELETE /api/v1/decks/{slug}?baseRev=N` with no body, where `N` is the confirmed version;
+only 204 is success. The request never falls back to a delete without `baseRev`.
+
+- A newer version published meanwhile (409 `stale_base`, or a different version or title in the
+  read before) deletes nothing. The list loads again; only when that new read by the same account
+  succeeds and still lists the deck does the confirmation open again, with that new row. A failed
+  or replaced read, or a list without the deck, stops with an explanation instead.
+- Each request, the DELETE and the cleanup, is sent exactly once. A 401 refreshes the sign-in for
+  the next request but sends nothing again: the app says the deck was not deleted and asks the user
+  to confirm anew.
+- 403, 404, 400 and any other answer in 400–499 are refusals that deleted nothing; they are
+  explained in Korean and not retried. A failure before the DELETE went out (such as a token that
+  cannot be refreshed) also deleted nothing and says so.
+- An unexpected answer (another 2xx or a 3xx) or another transport failure after sending is
+  reported as unknown, without a read back or a cleanup.
+- Only after the DELETE was sent and answered 5xx, or its connection was lost or timed out, does
+  the app read the deck again; a change of account or a cancellation stops instead. If it is gone (404), it sends
+  `DELETE /api/v1/decks/{slug}/cleanup?baseRev=N` once, with no body, so the platform finishes
+  removing the public address and lists; only its 204 counts as success, and the plain DELETE is
+  never sent again. The cleanup has its own path so that a server ignoring the query can never take
+  it for a delete. Nothing is resent or replaced by a plain DELETE. Any other answer (401
+  included) says the cleanup is unconfirmed, except 409 `not_deleted` (the deck is still live) and
+  404, which report the outcome as unknown. A deck still there
+  may be one the server is still deleting, so that, like a read that fails, is reported as
+  unconfirmed and nothing is sent again.
+- The failure alert's title says which it was: 게시본을 삭제하지 않았습니다 (nothing deleted,
+  including an account change before the request), 삭제 결과를 확인하지 못했습니다 (unknown), or
+  게시본은 삭제했지만 정리를 확인하지 못했습니다.
+- One deletion runs at a time, as a platform request: the home's platform actions wait. Signing
+  out or another account signing in while the confirmation is open stops before any request; once
+  the DELETE was sent, the app says its outcome is unknown and never changes the other account's
+  list.
+
+On success the row leaves the list at once, VoiceOver announces it, and the list loads again.
+Publishing a working copy again at a deleted address stops before any upload and asks for a new
+path, whether it would be a new deck there (409 `slug_taken`) or an update of the remembered one
+(404).
 
 File ▸ 홈으로 (⇧⌘H) and the toolbar's 홈 close the open deck and show the home. Unsaved edits and a
 note being typed are saved first; if a save fails and you cancel, the deck stays. It is not
@@ -698,7 +762,11 @@ scripts/check.sh                                    # WebKit and core checks, sc
 - StageKeysCheck: arrow keys in the main window step through the deck on the stage.
 - AuthCheck (`scripts/auth-check.sh`): the platform sign-in core check, the publish browser
   (including topic folders) and the home's recent rows and server list (sign-out and account
-  switch clear it, late replies are dropped), against a synthetic API. It also checks AI CLI
+  switch clear it, late replies are dropped), renaming and deleting a published deck (the read
+  before the DELETE, `baseRev`, 409 `stale_base`, refusals, one send per request with no 401
+  resend, the read back and single cleanup-only request only after a 5xx or a lost or timed-out
+  answer, no read back after an error before sending or an unexpected 200, one deletion at a time, account switch and sign-out races), against
+  a synthetic API. It also checks AI CLI
   discovery against fake installs in a temporary home (order, nvm version sort over hundreds of
   entries, stale and updated links, the picker's folder); nothing it finds is run.
 - RemoteCheck: checking a deck URL before presenting it, against a site served on 127.0.0.1.
@@ -749,7 +817,12 @@ scripts/check.sh                                    # WebKit and core checks, sc
 - HomeCheck draws the home with no deck open into PNGs and `home.json` under `home/`: first run,
   recent items signed out, the user's server decks signed in, the window at its minimum size,
   system dark mode, offline and an empty server list. It checks that every action and list
-  stays inside the home in each state.
+  stays inside the home in each state, and that 삭제… is offered (button and context menu) only for
+  the user's own deck, waits while a platform request runs, and that its confirmation makes 취소
+  the default: real Return and Escape key events in the running confirmation cancel it and request
+  no deletion. In the narrowest window it scrolls to 삭제… and checks that it and its neighbours are
+  whole and receive a click (`home-narrow-delete-button.png`); `home-delete-confirm.png` is the
+  confirmation as AppKit draws it.
 
 `check.sh` stops at the first Swift harness run through `swift_check` that ends on a signal (a
 crash) and reports it as FAIL, rather than going on to the next check. Set `REMARP_EVIDENCE` to a folder to keep the

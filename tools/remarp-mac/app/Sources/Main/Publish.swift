@@ -292,6 +292,249 @@ struct Publication: Codable {
         return updated
     }
 
+    /// A deletion stopped because the deck on the server is not the one the user confirmed: a
+    /// newer version (409 `stale_base`, or a different version or title read just before), or
+    /// another audience. Nothing was deleted; the caller reads the list again and asks again.
+    struct DeleteStale: LocalizedError, Equatable {
+        /// The server's current version, when it could be read.
+        let revision: Int?
+        /// The deck's row from a list read again after the conflict by the same account, when
+        /// that read succeeded and still lists it (HomeServerList.delete); only this row may be
+        /// confirmed again. Nil asks for nothing again.
+        var current: PublishDirectory.Deck? = nil
+        /// That read succeeded (whether or not it still lists the deck).
+        var reloaded = false
+        var errorDescription: String? {
+            let now = revision.map { " (현재 v\($0))" } ?? ""
+            let next: String
+            if current != nil {
+                next = "목록을 새로 불러왔으니 지금 내용을 다시 확인한 다음 삭제하세요."
+            } else if reloaded {
+                next = "새로 불러온 목록에 이 자료가 없습니다. 목록에서 다시 확인하세요."
+            } else {
+                next = "목록을 새로 불러오지 못했습니다. 새로고침한 다음 다시 선택하세요."
+            }
+            return "확인한 뒤에 서버의 자료가 바뀌어\(now) 삭제하지 않았습니다. " + next
+        }
+    }
+
+    /// Publishing to an address the server no longer has a live deck at (deleted, or never there).
+    static let publishMissing = "이 주소의 덱이 서버에서 삭제되었거나 찾을 수 없습니다. 삭제한 게시본의 주소에는 다시 게시할 수 없으니 " +
+        "파일 ▸ 초안 게시에서 새 경로를 입력하세요."
+    /// A new deck at an address already taken, including one whose deck was deleted (409 `slug_taken`).
+    static let publishTaken = "이미 사용 중이거나 삭제한 게시본의 경로입니다. 삭제한 주소는 다시 쓸 수 없습니다. " +
+        "파일 ▸ 초안 게시에서 새 경로를 입력하거나 원래 폴더에서 편집 가능한 덱을 선택하세요."
+
+    static let deleteForbidden = "이 자료를 삭제할 권한이 없습니다. 자료 소유자 본인만 삭제할 수 있습니다."
+    static let deleteNotOwner = "로그인한 계정이 소유한 자료가 아니어서 삭제하지 않았습니다. 자료 소유자 본인만 삭제할 수 있습니다."
+    static let deleteMissing = "서버에서 이 자료를 찾을 수 없습니다. 이미 삭제되었을 수 있으니 목록을 새로고침해 확인하세요."
+    static let deleteRefused = "서버가 이 삭제 요청을 받지 않았습니다. 자료는 삭제되지 않았습니다. 앱을 최신 버전으로 업데이트한 다음 다시 시도하세요."
+    /// A definite refusal other than 400, 403, 404 and 409 stale_base.
+    static func deleteRejected(_ status: Int) -> String {
+        "서버가 삭제 요청을 거절했습니다 (HTTP \(status)). 자료는 삭제되지 않았습니다. 목록을 새로고침한 다음 다시 시도하세요."
+    }
+    static let deleteUnconfirmed = "삭제 결과를 확인하지 못했습니다. 목록을 새로고침해 자료가 남아 있는지 확인한 다음, 남아 있으면 다시 삭제하세요."
+    static let deleteCleanupUnconfirmed = "서버에서 자료는 삭제되었지만 공개 주소와 목록 정리가 끝났는지 확인하지 못했습니다. " +
+        "잠시 후 주소를 열어 확인하고, 계속 열리면 관리자에게 문의하세요."
+    static let deleteUnauthorized = "로그인이 만료되어 서버가 삭제 요청을 받지 않았습니다. 자료는 삭제되지 않았습니다. " +
+        "로그인 상태를 확인하고 목록을 새로고침한 다음 다시 삭제하세요."
+    static let deleteNotSent = "삭제 요청을 보내지 못했습니다. 자료는 삭제되지 않았습니다. 네트워크와 로그인 상태를 확인한 다음 다시 시도하세요."
+    static let deleteInterrupted = "삭제 요청을 보낸 뒤 로그인 상태가 바뀌어 결과를 확인하지 못했습니다. " +
+        "요청이 서버에 닿았을 수 있으니 같은 계정으로 다시 로그인한 다음 홈의 내 서버 발표자료에서 확인하세요."
+
+    /// True once a DELETE request has gone to the transport: from then on the outcome is unknown
+    /// until the server answers.
+    private(set) var deleteSent = false
+
+    /// Delete one of the user's published decks: DELETE /api/v1/decks/{slug}?baseRev=N with no
+    /// body, where N is the version the user confirmed; only 204 is success. Before it, the deck
+    /// is read (GET /api/v1/decks/{slug}) and must still be this account's own, with the same
+    /// audience, title and version that the confirmation showed; otherwise nothing is sent.
+    /// A newer version (409 `stale_base`) deletes nothing and throws `DeleteStale`; the request
+    /// never falls back to a delete without `baseRev`. Each request is sent once: a 401 refreshes
+    /// the session and stops. Only after the DELETE was sent and answered 5xx, or its connection
+    /// was lost or timed out, is the deck read again, and only when that read says it is gone (404)
+    /// is the cleanup-only request sent once (`confirmGone`) to finish removing the public address
+    /// and lists; its failure is not reported as success, and the plain DELETE is never sent again.
+    /// An error before sending, a change of account, a cancellation, any other 4xx and an
+    /// unexpected answer (another 2xx, a 3xx) never lead to a read back or a cleanup.
+    /// Platform contract this relies on (its api/src decks.ts `deleteDeck`, outside this
+    /// repository): only the owner (or an admin, which the app never acts as) may delete; the
+    /// deck record stays marked deleted, so its address is never published again; GET answers
+    /// 404 for a deleted deck.
+    func delete(_ deck: PublishDirectory.Deck) async throws {
+        deleteSent = false
+        // The slug goes into the request path only once it is a valid deck address (as download).
+        let path = "decks/" + (try PublishTarget(slug: deck.slug, customer: deck.customer)).slug
+        guard deck.owned == true else { throw CoreError.failed(Self.deleteNotOwner) }
+        let latest: [String: Any]
+        do {
+            latest = try await api(path)
+        } catch AccountError.server(403) {
+            throw CoreError.failed(Self.deleteForbidden)
+        } catch AccountError.server(404) {
+            throw CoreError.failed(Self.deleteMissing)
+        } catch AccountError.notSignedIn {
+            // Signed out or another account before anything was sent: the same reason as checkSession's.
+            throw CoreError.failed(stale)
+        }
+        let customer = latest["customer"]
+        guard latest["slug"] as? String == deck.slug, customer == nil || customer is NSNull || customer is String else {
+            throw AuthError.malformed
+        }
+        guard let owner = latest["ownerSub"] as? String, owner == subject else { throw CoreError.failed(Self.deleteNotOwner) }
+        let revision = latest["headRev"] as? Int
+        guard customer as? String == deck.customer, revision == deck.headRev, latest["title"] as? String == deck.title else {
+            throw DeleteStale(revision: revision)
+        }
+        do {
+            try await remove(path, baseRev: deck.headRev)
+        } catch RemoveFailure.unknown {
+            // Sent, then a server error or a lost or timed-out connection: see what the server has.
+            try await confirmGone(path, baseRev: deck.headRev)
+        } catch RemoveFailure.unexpected {
+            // An answer that is neither 204 nor an error: not read back, not cleaned up, not resent.
+            throw CoreError.failed(Self.deleteUnconfirmed)
+        } catch RemoveFailure.notSent {
+            throw CoreError.failed(Self.deleteNotSent)
+        } catch AccountError.server(401) {
+            // The session was refreshed, but the request is not sent again: the user confirms anew.
+            throw CoreError.failed(Self.deleteUnauthorized)
+        } catch AccountError.server(403) {
+            throw CoreError.failed(Self.deleteForbidden)
+        } catch AccountError.server(404) {
+            throw CoreError.failed(Self.deleteMissing)
+        } catch AccountError.server(400) {
+            throw CoreError.failed(Self.deleteRefused)
+        } catch AccountError.server(409) where lastErrorCode == "stale_base" {
+            let now = try? await api(path)
+            throw DeleteStale(revision: now?["headRev"] as? Int)
+        } catch let error where Self.interrupted(error) {
+            // Signed out, another account, or the request was cancelled: once sent, say so.
+            if deleteSent { throw CoreError.failed(Self.deleteInterrupted) }
+            if case AccountError.notSignedIn? = error as? AccountError { throw CoreError.failed(stale) }
+            throw error
+        } catch AccountError.server(let status) {
+            // Any other 4xx the server gave on purpose: nothing was deleted, nothing is resent.
+            throw CoreError.failed(Self.deleteRejected(status))
+        }
+    }
+
+    /// After an unknown outcome: 404 (read by the same account) means deleted, and
+    /// DELETE /api/v1/decks/{slug}/cleanup?baseRev=N, with no body, finishes removing its public
+    /// address and lists (only its 204 is success). The cleanup has its own path so that a server
+    /// that ignores the query can never take it for a plain delete; it answers 204 only for a deck
+    /// marked deleted at that version, 409 `not_deleted` for a live deck and 409 `stale_base` for
+    /// another version. The deck still listed is not proof of a failure (the server
+    /// may still be applying the request), so that is reported as unconfirmed and nothing is resent.
+    private func confirmGone(_ path: String, baseRev: Int) async throws {
+        do {
+            _ = try await api(path)
+        } catch AccountError.server(404) {
+            // Gone for this account: finish only the cleanup, never another plain DELETE.
+            do {
+                try await remove(path + "/cleanup", baseRev: baseRev)
+                return
+            } catch AccountError.server(409) where lastErrorCode == "not_deleted" {
+                // The server still has the deck live: the first request's outcome is not known.
+                throw CoreError.failed(Self.deleteUnconfirmed)
+            } catch AccountError.server(404) {
+                // The cleanup does not find it either, which does not show that it was deleted.
+                throw CoreError.failed(Self.deleteUnconfirmed)
+            } catch {
+                throw CoreError.failed(Self.deleteCleanupUnconfirmed)
+            }
+        } catch let error where Self.interrupted(error) {
+            throw CoreError.failed(Self.deleteInterrupted)
+        } catch {
+            throw CoreError.failed(Self.deleteUnconfirmed)
+        }
+        throw CoreError.failed(Self.deleteUnconfirmed)
+    }
+
+    /// The session or the task stopped the request (checkSession, a cancelled task or transfer).
+    private static func interrupted(_ error: Error) -> Bool {
+        if error is CancellationError || (error as? URLError)?.code == .cancelled { return true }
+        if case AccountError.notSignedIn? = error as? AccountError { return true }
+        // checkSession's `stale` reason: the account no longer owns the list.
+        return error is CoreError
+    }
+
+    /// How a DELETE that did not succeed ended, when that is not an `AccountError.server` 4xx
+    /// answer or an interruption (`interrupted`), which are thrown as they are.
+    private enum RemoveFailure: Error {
+        /// It failed before the request went out (the token, the address): nothing was sent.
+        case notSent
+        /// It was sent, then the server answered 5xx or the connection was lost or timed out.
+        case unknown
+        /// It was sent and answered something that is neither 204 nor an error status.
+        case unexpected
+    }
+
+    /// A transport failure after the request went out that leaves its outcome unknown.
+    private static func lostAfterSending(_ error: Error) -> Bool {
+        guard let code = (error as? URLError)?.code else { return false }
+        return code == .networkConnectionLost || code == .timedOut
+    }
+
+    /// One DELETE with `baseRev` in the query and no body, sent exactly once; succeeds only on 204.
+    /// A 401 refreshes the session for the next request and throws `AccountError.server(401)`:
+    /// the request is never sent again, the user confirms it anew.
+    private func remove(_ suffix: String, baseRev: Int) async throws {
+        lastErrorCode = nil
+        let request: URLRequest
+        do {
+            try checkSession()
+            let token = try await session.idToken()
+            guard var parts = URLComponents(url: session.baseURL.appendingPathComponent("api/v1/" + suffix),
+                                            resolvingAgainstBaseURL: false) else { throw AuthError.malformed }
+            parts.queryItems = [URLQueryItem(name: "baseRev", value: String(baseRev))]
+            guard let url = parts.url else { throw AuthError.malformed }
+            try checkSession()
+            var built = URLRequest(url: url)
+            built.httpMethod = "DELETE"
+            built.setValue(token, forHTTPHeaderField: "X-Remarp-Token")
+            built.setValue(sha256Hex(Data()), forHTTPHeaderField: "x-amz-content-sha256")
+            request = built
+        } catch let error where Self.interrupted(error) {
+            throw error
+        } catch {
+            throw RemoveFailure.notSent
+        }
+        deleteSent = true
+        let answer: (Data, HTTPURLResponse)
+        do {
+            answer = try await transport.send(request)
+        } catch let error where Self.interrupted(error) {
+            throw error
+        } catch let error where Self.lostAfterSending(error) {
+            try checkSession()
+            throw RemoveFailure.unknown
+        } catch {
+            // Any other transport failure: its outcome is not known, but it is not read back either.
+            try checkSession()
+            throw RemoveFailure.unexpected
+        }
+        let (data, response) = answer
+        try checkSession()
+        switch response.statusCode {
+        case 204:
+            return
+        case 401:
+            // Refused unauthenticated: nothing was deleted. Refresh for the next request, never resend.
+            _ = try? await session.refresh()
+            throw AccountError.server(401)
+        case 400...499:
+            let error = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            lastErrorCode = (error?["code"] as? String).flatMap { $0.count <= 64 ? $0 : nil }
+            throw AccountError.server(response.statusCode)
+        case 500...599:
+            throw RemoveFailure.unknown
+        default:
+            throw RemoveFailure.unexpected
+        }
+    }
+
     struct Download {
         let root: URL
         let entry: URL
@@ -648,7 +891,12 @@ struct Publication: Codable {
         var state = try Publication.load(stateFile, revision: revision)
         let detail: [String: Any]
         if revision != nil {
-            detail = try await api(path)
+            do {
+                detail = try await api(path)
+            } catch AccountError.server(404) {
+                // A deleted deck's address is never published again: say so instead of a bare 404.
+                throw CoreError.failed(Self.publishMissing)
+            }
         } else {
             // POST is create-only. A conflict must never turn into an update or discard pending state.
             var create = ["slug": target.slug, "title": title]
@@ -669,7 +917,7 @@ struct Publication: Codable {
             do {
                 detail = try await api("decks", create)
             } catch AccountError.server(409) {
-                throw CoreError.failed("이미 사용 중인 경로입니다. 파일 ▸ 초안 게시에서 새 경로를 입력하거나 원래 폴더에서 편집 가능한 덱을 선택하세요.")
+                throw CoreError.failed(Self.publishTaken)
             } catch AccountError.server(404) {
                 let missing = target.customer != nil ? "고객 폴더 또는 새 게시 대상을 찾을 수 없습니다."
                     : target.folder != nil ? "주제 폴더 또는 새 게시 대상을 찾을 수 없습니다." : "새 게시 대상을 찾을 수 없습니다."

@@ -642,7 +642,9 @@ func checkPublishing() async throws {
     do {
         try await publisher.publish(files, title: "Demo", target: customer, revision: 0, stateFile: state)
         check(false, "missing update refused")
-    } catch AccountError.server(404) {}
+    } catch let error as CoreError {
+        check(error.localizedDescription == Publisher.publishMissing, "a missing or deleted update asks for a new path")
+    }
     check(!publisher.outcomeUnknown, "missing target is a definite failure")
     check(network.requests(to: "/api/v1/decks").isEmpty, "missing update never falls back to create")
     let preference = folder.appendingPathComponent("target.json")
@@ -1401,6 +1403,7 @@ Task { @MainActor in
     checkHomeRecents()
     do { try await checkHomeServerList() } catch { check(false, "home server list failed \(error)") }
     do { try await checkHomeServerRename() } catch { check(false, "home server rename failed \(error)") }
+    do { try await checkHomeServerDelete() } catch { check(false, "home server delete failed \(error)") }
     sessionChecksDone = true
 }
 let sessionDeadline = Date().addingTimeInterval(90)
