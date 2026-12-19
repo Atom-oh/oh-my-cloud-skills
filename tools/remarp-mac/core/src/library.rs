@@ -274,7 +274,15 @@ impl Library {
 
     /// Converted documents have no editable source on disk. Start a separate working copy
     /// with a private source and embedded assets so closing the original is always safe.
+    /// `format` picks the copy: "html" renders the PPTX or PDF straight into a v1 page
+    /// ([`Library::rebuild_document`]); absent or "markdown" makes the Markdown draft used by
+    /// the explicit draft conversion and by copies made before HTML imports.
     pub fn rebuild(&self, request: &Value) -> Result<Value, String> {
+        match request.get("format").map(|f| f.as_str()) {
+            None | Some(Some("markdown")) => {}
+            Some(Some("html")) => return self.rebuild_document(request),
+            _ => return Err("지원하지 않는 변환 형식입니다.".into()),
+        }
         let mut private = self.python(&["rebuild"], Some(&request.to_string()))?;
         let folder = self.create_folder()?;
         let meta = json!({"version": 0, "title": request["title"], "origin": "", "edited": false});
@@ -285,7 +293,47 @@ impl Library {
         result
     }
 
-    fn commit_v1(&self, folder: &Path, mut meta: Value, source: &Path, parsed: Value, sizes: Value) -> Result<Value, String> {
+    /// A PPTX or PDF as a working copy that is itself a v1 page (kind "document-html"): the
+    /// renderer's page and images are checked, staged inside the new folder and committed like
+    /// an imported v1 deck, so later saves take the v1 path. The original document is only read,
+    /// and a failure at any step leaves no folder behind.
+    fn rebuild_document(&self, request: &Value) -> Result<Value, String> {
+        let parsed = self.python(&["document"], Some(&request.to_string()))?;
+        let assets = parsed["assets"].as_object().ok_or("문서 이미지 목록을 확인하세요.")?;
+        let asset_name = Regex::new(r"^images/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.(?:png|jpe?g|gif)$").unwrap();
+        let mut total = parsed["html"].as_str().ok_or("HTML 원본이 없습니다.")?.len();
+        if total > DOCUMENT_LIMIT {
+            return Err("변환한 HTML이 너무 큽니다.".into());
+        }
+        total = 0;
+        for (name, data) in assets {
+            if !asset_name.is_match(name) || build::safe(name).is_err() || !data.is_string() {
+                return Err(format!("허용되지 않는 문서 리소스: {name}"));
+            }
+            total += data.as_str().unwrap_or("").len() / 4 * 3;
+        }
+        if assets.len() > DOCUMENT_ASSETS || total > DOCUMENT_LIMIT {
+            return Err("문서 이미지가 너무 큽니다.".into());
+        }
+        let folder = self.create_folder()?;
+        let result = (|| -> Result<Value, String> {
+            let staging = Scratch(folder.join(format!(".import-{}", uuid::Uuid::new_v4().simple())));
+            fs::create_dir(&staging.0).map_err(io)?;
+            build::unpack(assets, &staging.0)?;
+            let meta = json!({"version": 0, "title": request["title"], "origin": "", "edited": false, "kind": DOCUMENT_HTML});
+            let mut deck = self.commit_v1(&folder, meta, &staging.0, parsed.clone(), json!({}))?;
+            if let Some(notice) = parsed["notice"].as_str().filter(|n| !n.trim().is_empty()) {
+                deck["notice"] = json!(notice);
+            }
+            Ok(deck)
+        })();
+        if result.is_err() {
+            let _ = fs::remove_dir_all(&folder);
+        }
+        result
+    }
+
+    fn commit_v1(&self, folder: &Path, mut meta: Value, source: &Path, mut parsed: Value, sizes: Value) -> Result<Value, String> {
         if let Some(title) = parsed["title"].as_str().filter(|t| !t.is_empty()) {
             meta["title"] = json!(title);
         }
@@ -307,7 +355,10 @@ impl Library {
                 return Err(format!("프레임워크 파일을 확인하세요: {required}"));
             }
         }
-        let private = json!({"html": html, "sizes": sizes});
+        let mut private = json!({"html": html, "sizes": sizes});
+        if let Some(texts) = document_texts(&mut parsed) {
+            private["document_text"] = texts;
+        }
         self.commit_generation(folder, meta, &files, Some(private), parsed["slides"].clone())
     }
 
@@ -856,7 +907,11 @@ impl Library {
             let mut notes: Vec<Value> = data["slides"].as_array().unwrap().iter().map(|s| s["notes"].clone()).collect();
             notes[index] = json!(new_notes);
             let input = json!({"html": private["html"], "index": index, "body": new_body, "notes": notes});
-            let parsed = self.python(&["v1"], Some(&input.to_string()))?;
+            let mut parsed = self.python(&["v1"], Some(&input.to_string()))?;
+            // A document's private page text follows the copy from save to save.
+            if private["document_text"].is_object() {
+                parsed["document_text"] = private["document_text"].clone();
+            }
             let sizes = update_sizes(&mut private, request, index)?;
             return self.commit_v1(&folder, meta, &folder.join(generation).join("public"), parsed, sizes);
         }
@@ -893,6 +948,33 @@ impl Library {
         update_sizes(&mut private, request, index)?;
         self.compile_generation(&folder, meta, &mut private, None)
     }
+}
+
+/// The kind of a working copy rendered from a PPTX or PDF into a v1 page.
+pub const DOCUMENT_HTML: &str = "document-html";
+/// The most HTML, and separately the most decoded image bytes, a document import writes.
+pub const DOCUMENT_LIMIT: usize = 96 << 20;
+/// The most images a document import writes.
+pub const DOCUMENT_ASSETS: usize = 10_000;
+
+/// Give each slide row of `parsed` (a v1 reply) the document text kept for it, and return the
+/// texts to keep: `{slide id: {"text", "image"}}`, from the document import or the previous
+/// generation. A text stays only while its slide still shows the page image it describes, so a
+/// text whose image the user removed (or whose slide is gone) is dropped for good.
+fn document_texts(parsed: &mut Value) -> Option<Value> {
+    let texts = parsed.get("document_text")?.as_object()?.clone();
+    let mut kept = Map::new();
+    for row in parsed["slides"].as_array_mut()? {
+        let id = row["id"].as_str().unwrap_or("").to_string();
+        let Some(entry) = texts.get(&id) else { continue };
+        let (Some(text), Some(image)) = (entry["text"].as_str(), entry["image"].as_str()) else { continue };
+        let shown = row["body"].as_str().unwrap_or("").contains(&format!(r#"src="{image}""#));
+        if shown && !text.is_empty() {
+            row["document_text"] = json!(text);
+            kept.insert(id, entry.clone());
+        }
+    }
+    Some(Value::Object(kept))
 }
 
 /// How many backups of the original a working copy keeps; older ones go after each write.

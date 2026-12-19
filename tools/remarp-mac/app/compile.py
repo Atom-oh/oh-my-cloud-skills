@@ -15,6 +15,11 @@
     compile.py split-notes         (stdin: {"source": str})
         Split one slide's source into {"body": str, "notes": str, "stray": bool} by the compiler's
         notes rules. "stray" is true when notes markup is left outside one final, closed block.
+    compile.py document            (stdin: {"title": str, "pptx": path} or {"title": str, "pages": [...]})
+        Render a PPTX or PDF straight into a Remarp v1 page (app/document_html.py, no Markdown)
+        and print the v1 reply ({"html", "slides", "title"}, notes moved out of the page) with
+        "assets" ({"images/<name>": base64}), "notice" and "document_text" ({slide id: {"text",
+        "image"}}): a PDF page's extracted text, kept private for the editor (see pdf_texts).
 
 Everything the compiler prints goes to stderr; stdout carries only the JSON reply. A failure
 prints {"error": str} and exits 1.
@@ -162,6 +167,66 @@ def splice_notes(source, notes):
     return source.rstrip() + "\n\n" + block if notes else source
 
 
+DOCUMENT_ASSET = re.compile(r"images/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.(?:png|jpe?g|gif)")
+DOCUMENT_TEXT_LIMIT = 8 << 20
+
+
+def document(request):
+    """A PPTX or PDF rendered as a v1 page, checked before the core writes any of it."""
+    import base64
+    import binascii
+    import document_html
+    from rebuild import LIMIT, v1
+    if not isinstance(request, dict) or not ("pptx" in request or isinstance(request.get("pages"), list)):
+        raise ValueError("가져올 PPTX 또는 PDF 페이지가 없습니다.")
+    rendered = document_html.render(request)
+    html, assets, notice = rendered.get("html"), rendered.get("assets"), rendered.get("notice", "")
+    if not isinstance(html, str) or not isinstance(assets, dict) or not isinstance(notice, str):
+        raise ValueError("문서 변환 결과를 읽지 못했습니다.")
+    if len(html.encode("utf-8")) > LIMIT:
+        raise ValueError("변환한 HTML이 너무 큽니다.")
+    if len(assets) > 10000:
+        raise ValueError("문서 이미지가 너무 많습니다.")
+    total = 0
+    for name, encoded in assets.items():
+        if not isinstance(name, str) or not DOCUMENT_ASSET.fullmatch(name) or not isinstance(encoded, str):
+            raise ValueError(f"허용되지 않는 문서 리소스: {name}")
+        safe(name)
+        try:
+            total += len(base64.b64decode(encoded, validate=True))
+        except (binascii.Error, ValueError) as exc:
+            raise ValueError(f"문서 리소스를 읽지 못했습니다: {name}") from exc
+        if total > LIMIT:
+            raise ValueError("문서 이미지가 너무 큽니다.")
+    reply = v1({"html": html})
+    return dict(reply, assets=assets, notice=notice.strip(), document_text=pdf_texts(request, reply["slides"]))
+
+
+def pdf_texts(request, slides):
+    """{slide id: {"text", "image"}} for a PDF whose slides are each one page image.
+
+    PDFKit draws every glyph into that image, so the page's extracted lines (`pages[].lines`) are
+    the only text the editor can read for it. A PPTX gets none: its slides show their own text.
+    "image" is the page image the text describes; the core drops the text once a slide no longer
+    shows that image, so text the user removed is never offered again.
+    """
+    pages = request.get("pages")
+    if "pptx" in request or not isinstance(pages, list) or len(pages) != len(slides):
+        return {}
+    texts, budget = {}, DOCUMENT_TEXT_LIMIT
+    for row, page in zip(slides, pages):
+        image = re.fullmatch(r'\s*<img\b[^<>]*\bsrc="(images/[^"<>]+)"[^<>]*>\s*', row["body"])
+        lines = page.get("lines", []) if isinstance(page, dict) else []
+        text = "\n".join(line.strip() for item in lines if isinstance(item, str)
+                         for line in item.splitlines() if line.strip())
+        budget -= len(text.encode("utf-8"))
+        if budget < 0:
+            break
+        if image and text:
+            texts[row["id"]] = {"text": text, "image": image[1]}
+    return texts
+
+
 def main(argv):
     with contextlib.redirect_stdout(sys.stderr):
         if argv[:1] == ["build"] and len(argv) in (3, 4):
@@ -174,6 +239,8 @@ def main(argv):
         elif argv == ["v1"]:
             from rebuild import v1
             reply = v1(json.load(sys.stdin))
+        elif argv == ["document"]:
+            reply = document(json.load(sys.stdin))
         elif argv == ["rebuild"]:
             from rebuild import rebuild
             reply = rebuild(json.load(sys.stdin))
@@ -187,7 +254,7 @@ def main(argv):
             reply = {"body": body, "notes": notes, "stray": stray_notes(compiler, source)}
         else:
             raise ValueError("사용법: compile.py build <source> <output> [<entry.md>] | discover <folder> | "
-                             "references <folder> <name.md>... | splice-notes | split-notes")
+                             "references <folder> <name.md>... | splice-notes | split-notes | v1 | rebuild | document")
     print(json.dumps(reply, ensure_ascii=False))
 
 

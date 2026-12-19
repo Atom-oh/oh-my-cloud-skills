@@ -9,6 +9,7 @@ use std::sync::Once;
 use serde_json::{json, Value};
 
 pub mod agents;
+pub mod assist;
 pub mod build;
 pub mod filemeta;
 pub mod htmldeck;
@@ -69,6 +70,10 @@ fn dispatch(request: &Value) -> Result<Value, String> {
         "animate" => {
             let app_dir = library::Library::from_env().compile_py.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
             agents::animate(&agents::AnimateRequest::from_value(request), &app_dir)
+        }
+        "presentationAssist" => {
+            let app_dir = library::Library::from_env().compile_py.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+            assist::presentation_assist(request, &app_dir)
         }
         "handoff" => agents::handoff(
             &text("origin"), &text("file"), request["index"].as_u64().unwrap_or(0) as usize,

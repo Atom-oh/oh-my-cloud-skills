@@ -2,6 +2,7 @@ import AppKit
 
 /// Actions the menu sends down the responder chain. The main window controller implements them.
 @MainActor @objc protocol DeckActions {
+    func assistPresentation(_ sender: Any?)
     func rebuildDraft(_ sender: Any?)
     func myDecks(_ sender: Any?)
     func renameDeck(_ sender: Any?)
@@ -75,6 +76,8 @@ import AppKit
             item("노트 글자 작게", #selector(DeckActions.smallerNotes(_:)), "-"),
         ]))
         bar.addItem(submenu(NSMenu(title: "재생"), [
+            item("Claude로 발표 보완…", #selector(DeckActions.assistPresentation(_:))),
+            .separator(),
             item("현재 슬라이드부터 발표", #selector(DeckActions.present(_:)), "p", [.command, .option]),
             item("처음부터 발표", #selector(DeckActions.presentFromStart(_:)), "p", [.command, .option, .shift]),
             item("발표자 화면 사용", #selector(DeckActions.togglePresenterView(_:))),

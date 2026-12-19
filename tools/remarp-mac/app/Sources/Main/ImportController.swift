@@ -133,7 +133,9 @@ import AppKit
         guard let deck = main.deck else { return }
         let slide = main.position
         guard !deck.origin.isEmpty else {
-            Dialogs.alert("새로고침할 수 없습니다", "이 초안에는 연결된 원본이 없습니다. 새 작업본을 만들려면 원본 파일이나 URL을 다시 가져오세요.", style: .warning)
+            // A converted document keeps no link to the PPTX or PDF, which it never writes to.
+            let why = deck.isDocumentHTML ? "PPTX·PDF에서 가져온 작업본은 원본 문서를 다시 읽지 않습니다." : "이 초안에는 연결된 원본이 없습니다."
+            Dialogs.alert("새로고침할 수 없습니다", why + " 새 작업본을 만들려면 원본 파일이나 URL을 다시 가져오세요.", style: .warning)
             return
         }
         if deck.edited || main.hasUnsavedEdits {
@@ -246,7 +248,7 @@ import AppKit
                           images.allSatisfy({ $0.hasPrefix("iVBORw0KGgo") }) else {
                         throw CoreError.failed("슬라이드 데이터가 올바르지 않습니다.")
                     }
-                    let notes = NoteOverrides.text(for: deck, at: index)
+                    let notes = NoteOverrides.unassistedText(for: deck, at: index)
                     textBudget -= lines.reduce(notes.utf8.count) { $0 + $1.utf8.count + 1 }
                     imageBudget -= images.reduce(0) { $0 + $1.utf8.count }
                     guard textBudget >= 0, imageBudget >= 0 else { throw CoreError.failed("슬라이드가 너무 큽니다.") }

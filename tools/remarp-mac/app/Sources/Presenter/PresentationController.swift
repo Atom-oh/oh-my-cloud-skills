@@ -15,6 +15,7 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
     let previews = NSSplitView(), split = NSSplitView()
     let entry: URL, address: URL
     var slides: [Slide]
+    var assistance: [Int: NoteOverrides.Assistance] = [:]
     /// A note edited here: the main window saves it (source or an edit on this Mac).
     var onEditNote: ((Int, String?) -> Void)?
     var clock = SessionClock()
@@ -246,7 +247,15 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
         // The audience screen starts without deck chrome, as the HTML deck does in fullscreen.
         let stage = "\(DeckJS.api).hideSidebar(); window.__remarpPresenter && __remarpPresenter.stage(true)"
         let opening = startSlide > 0 ? "; \(DeckJS.api).showSlide(\(startSlide), false)" : ""
+        let counts = slides.indices.map { index -> Int in
+            guard let local = assistance[index], local.advance else { return 0 }
+            return local.cards.count
+        }
         player.onReady = { [weak self] in
+            if counts.contains(where: { $0 > 1 }) {
+                self?.player.callAsyncJavaScript("window.__remarpPresenter?.setCueCounts(counts)",
+                    arguments: ["counts": counts], in: nil, in: .page, completionHandler: nil)
+            }
             self?.player.evaluateJavaScript(stage + opening)
             self?.player.evaluateJavaScript("document.title") { value, _ in
                 guard let self = self, self.deckTitle.isEmpty, let title = value as? String else { return }
@@ -385,7 +394,13 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
     }
     func navigate(_ action: String) {
         presses = max(0, presses + (action == "down" || action == "next" ? 1 : -1))
-        player.evaluateJavaScript("\(DeckJS.ready) && \(DeckJS.api).handleNavigationAction('\(action)')") { [weak self] _, _ in
+        player.callAsyncJavaScript("""
+            if (\(DeckJS.ready)) {
+                const api = \(DeckJS.api);
+                if (window.__remarpPresenter?.navigate) __remarpPresenter.navigate(api, action);
+                else api.handleNavigationAction(action);
+            }
+            """, arguments: ["action": action], in: nil, in: .page) { [weak self] _ in
             self?.tick() // show the new step cue without waiting for the timer
         }
     }
@@ -410,6 +425,7 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
         let text = slides.indices.contains(index) ? slides[index].notes : ""
         box.index = index; box.text = text
         guard !text.isEmpty else { notes.show("<p class=\"empty\">이 슬라이드에는 노트가 없습니다.</p>", size: noteSize); return }
+        if assistance[index] != nil { notes.showPrivate(text, size: noteSize); return }
         player.callAsyncJavaScript("return window.__remarpPresenter ? __remarpPresenter.notes(text) : null",
                                    arguments: ["text": text], in: nil, in: .page) { [weak self] result in
             guard let self = self, !self.ended, self.slideIndex == index else { return }
@@ -454,6 +470,8 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
                 self.presses = 0
                 self.showNotes(i)
             }
+            let step = self.cueInfo?["step"] as? Int ?? self.presses
+            if let card = self.assistance[i]?.card(at: step) { self.phoneCard = card }
             self.showCue(info[3])
             // The notes follow ↓: highlight and scroll to what to say at this step.
             let cueInfo = info[3] as? [String: Any]
@@ -514,7 +532,7 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
     /// A deck ignores moves while a slide transition runs, so this tries again for a moment.
     func first(attempt: Int = 0) {
         presses = 0
-        let script = "\(DeckJS.ready) && (function (d) { if (d.transitioning) return 'busy'; " +
+        let script = "window.__remarpPresenter?.resetCue(); \(DeckJS.ready) && (function (d) { if (d.transitioning) return 'busy'; " +
             "if (d.currentSlide === 0 && d.totalSlides > 1) d.showSlide(1, false); d.showSlide(0, false); return 'done'; })(\(DeckJS.api))"
         player.evaluateJavaScript(script) { [weak self] value, _ in
             guard let self = self, !self.ended else { return }

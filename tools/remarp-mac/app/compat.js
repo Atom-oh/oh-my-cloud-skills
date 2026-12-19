@@ -261,6 +261,7 @@
   function text(node) {
     var box = document.createElement('div');
     box.appendChild(node.content ? node.content.cloneNode(true) : node.cloneNode(true));
+    box.querySelectorAll('script,style,noscript').forEach(function (el) { el.remove(); });
     [].slice.call(box.querySelectorAll('br')).forEach(function (br) { br.replaceWith('\n'); });
     [].slice.call(box.querySelectorAll('p,li,div,h1,h2,h3,h4,h5,h6,tr,blockquote,pre'))
       .forEach(function (el) { el.append('\n'); });
@@ -270,16 +271,50 @@
     return String(value || '').split('\n').map(function (l) { return l.replace(/\s+/g, ' ').trim(); })
       .join('\n').replace(/\n{3,}/g, '\n\n').trim();
   }
+  // Read text nodes only. Never copy a slide's markup, image data, URLs or
+  // script/style contents into an assistance request.
+  function plainText(root, skip) {
+    var lines = [];
+    var walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (var node = walk.nextNode(); node; node = walk.nextNode()) {
+      var parent = node.parentElement;
+      if (parent && parent.closest(skip)) continue;
+      if (node.data.trim()) lines.push(node.data.trim());
+    }
+    return tidy(lines.join('\n'));
+  }
+  var nonText = 'script,style,template,noscript,textarea,iframe,object,embed,canvas,svg,math';
+  window.__remarpAssistText = function () {
+    var api = window.__remarpApi();
+    if (!api) return null;
+    var rows = [];
+    var skip = nonText + ',.notes,.note[hidden],[data-remarp-note],[data-remarp-card],button';
+    for (var i = 0; i < api.totalSlides; i++) {
+      var slide = window.__remarpSlideAt(i);
+      if (!slide) return null;
+      var heading = slide.querySelector('h1,h2,h3');
+      rows.push({ title: heading ? plainText(heading, skip) : '', text: plainText(slide, skip) });
+    }
+    return rows;
+  };
+
+  function noteText(el) {
+    // Keep the original inline spacing of notes imported before assistance existed.
+    if (!el.querySelector(nonText)) return tidy(el.textContent);
+    var copy = el.cloneNode(true);
+    copy.querySelectorAll(nonText).forEach(function (child) { child.remove(); });
+    return tidy(copy.textContent);
+  }
   function notesOf(slide) {
     var aside = slide.querySelector('aside.notes');
-    if (aside) return tidy(aside.textContent);
+    if (aside) return noteText(aside);
     var tpl = slide.querySelector('template.notes-src, template.notes, template.note');
     if (tpl) return tidy(text(tpl));
     var data = slide.getAttribute('data-notes') || (slide.querySelector('[data-notes]') || {}).dataset;
     if (typeof data === 'string') return tidy(data);
     if (data && data.notes) return tidy(data.notes);
     var other = slide.querySelector('.notes, .note[hidden], .note[data-remarp-note]');
-    return other ? tidy(other.textContent) : '';
+    return other ? noteText(other) : '';
   }
   function titleOf(slide, i) {
     var t = slide.getAttribute('data-title');
@@ -326,6 +361,8 @@
 
   function makeAdapter() {
     var api = {
+      // A scripted foreign deck owns its key presses, even when it exposes no step counter.
+      hasNoSteps: function () { return staticGroup || scrollMode; },
       showSlide: function (i) { showSlide(i); },
       handleNavigationAction: function (a) {
         if (a === 'next' || a === 'down' || a === 'right') press('ArrowRight');

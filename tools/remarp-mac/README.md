@@ -7,6 +7,20 @@ The window has a sidebar of slide thumbnails, the slide on a stage at its own as
 speaker notes under it, and an editing inspector on the right that stays collapsed until you
 need it. It uses system fonts and colours and follows light and dark appearance.
 
+## 0.3.9 (11) release notes
+
+PPTX and PDF imports now become an HTML v1 working copy directly instead of a Markdown draft,
+with the original document only read. PPTX keeps text, shapes, tables and embedded pictures at
+their slide coordinates and its speaker notes in the working copy; a PDF page is one image at its
+shown size, and its extracted text stays private in the working copy. 재생 ▸ Claude로 발표 보완…
+(also in the status bar) asks Claude, through the Claude Code CLI or the official Anthropic Python
+client with an explicit `ANTHROPIC_API_KEY`, for Korean speaker notes and phone keyword cards for
+the current slide or the whole deck of an HTML working copy. You review each slide before applying
+it; applied notes and cards stay on this Mac for that working copy, show in the notes pane, the
+presenter window and as step-by-step phone cards, and can be reverted with 원래 노트로. The AI
+suggestion and animation buttons of the inspector now apply to Markdown decks only. See
+[Claude presentation assistance](#claude-presentation-assistance).
+
 ## 0.3.8 (10) release notes
 
 The AI suggestion and animation requests find the Claude, Codex or Kiro CLI on their own, also
@@ -43,10 +57,15 @@ across app updates. See [Platform sign-in](#platform-sign-in) for legacy item cl
 ## What it opens
 
 - A Remarp Markdown file (`.md`, `.remarp.md`) or a block project folder.
-- PDF or PPTX files, including URLs ending in those extensions. Each page becomes an
-  editable local slide. PDFKit extracts text and a page image, including for scanned pages.
-  PPTX uses presentation order, text, speaker notes and embedded PNG, JPEG and GIF pictures.
-  Layout, transitions, master graphics and charts may need manual adjustment.
+- PDF or PPTX files, including URLs ending in those extensions. Import creates a separate
+  HTML v1 working copy directly, with the original document left in place. Open the preview
+  and check the import notice before presenting or publishing.
+  - PPTX places text, shapes, tables and embedded pictures at their slide coordinates.
+    Fonts, effects and complex shapes can look different. Charts, SmartArt and linked images
+    may be missing. Speaker notes stay in the working copy.
+  - PDFKit draws each page as one image, preserving its proportions. Individual letters and
+    shapes in the image cannot be edited. Extracted text, when available, stays in the private
+    working copy for optional presentation assistance. Scanned pages may have no text.
 - HTML v1 files or their folders. The editor shows each slide's inner HTML and keeps notes
   in the local working copy. During editing, resource paths refer to the saved bundle.
   Add new images to the original folder and reference them before importing. The app resolves the shared Framework 4.0 assets at build time.
@@ -215,8 +234,8 @@ URL so it can be reopened, which runs the checks again.
 
 Select a slide and open the inspector (Edit, ⌥⌘I) to change its source, its speaker notes
 and the body text size for the slide or the whole deck. ⌘S saves; changing slides, importing
-or quitting saves first. The inspector also asks a Claude, Codex or Kiro CLI for a revision of
-the body or the notes and shows it for review before applying it. The app looks for `claude`,
+or quitting saves first. For a Markdown deck the inspector also asks a Claude, Codex or Kiro CLI
+for a revision of the body or the notes and shows it for review before applying it. The app looks for `claude`,
 `codex` or `kiro-cli` again on every request, without starting a shell or reading shell
 profiles, so it works when opened from Finder. A saved file that can still be run comes first;
 otherwise it tries, in order, `~/.local/bin`, (Codex) `~/.codex/packages/standalone/current/bin`,
@@ -404,6 +423,30 @@ edit on this Mac, as the browser presenter keeps it in localStorage: the authore
 changed, the pane marks the note as edited and **원래 노트로** brings the original back. An edit
 applies only while the deck still carries the note it replaced, so a rebuilt deck never shows
 notes meant for other slides. Edits made in a browser stay in that browser.
+
+### Claude presentation assistance
+
+Open a local HTML, PPTX or PDF working copy. Choose 재생 ▸ Claude로 발표 보완… and select
+the current slide or the whole deck. Importing the file alone makes no AI request.
+
+- Claude Code uses the CLI and model selected in AI 설정.
+- Claude API uses the official Anthropic Python client directly and incurs separate API charges.
+  Install `anthropic` in the Python environment used by Remarp, supply `ANTHROPIC_API_KEY`
+  to the app process and enter a Claude API model ID. Finder launches may lack variables set in
+  a terminal. The two modes do not switch automatically.
+
+Before sending, check the request count. Each eligible slide sends its title, body text
+(including extracted PDF text when indicated), current notes and your instructions.
+Slides without text or notes are skipped. Each request sends at most the first 300
+characters of the title, 12,000 of the body text and 8,000 of the notes; instructions are limited
+to 2,000 characters. The dialog lists the slides that will be shortened before sending.
+Cancelling stops subsequent requests. An in-flight
+request may still finish and incur charges.
+
+Review the notes and phone keywords slide by slide. Slides with existing notes start unchecked.
+Choose 이 장에 적용 for the slides you want and confirm with 선택 적용. The suggestions stay on
+this Mac. The optional 단계가 없는 장에서 ↓로 발표 큐 진행 advances cues on slides without
+their own steps. Slides with existing navigation retain it.
 
 ## Presenting
 
@@ -631,6 +674,9 @@ scripts/check.sh                                    # WebKit and core checks, sc
 
 `scripts/check.sh` prints PASS, FAIL or SKIP for each check:
 
+- PresentationAssistCheck: Claude presentation assistance against a fake core call and an
+  in-memory note store (no CLI, network or user defaults): input limits, PDF text, sequential
+  requests, cancellation, stale replies and the per-working-copy notes and cards.
 - EditFlowCheck: edits against the real core, including overlapping saves, typing during a
   save, opening a deck, and a slow AI call that must not hold up other core calls.
 - PageEditCheck: a built Remarp HTML deck edited in place through the main window, saved into

@@ -7,6 +7,7 @@ import AppKit
     /// Over the deck while the inspector edits it: clicks pick text instead of reaching the page.
     let pickOverlay = PickOverlay()
     private(set) var isReady = false
+    private(set) var generation: String?
     /// Why the deck did not load, shown over the stage.
     private(set) var failure: String?
     private let failureLabel = NSTextField(wrappingLabelWithString: "")
@@ -54,6 +55,7 @@ import AppKit
         _ = view
         isReady = false
         slide = 0
+        generation = deck.generation
         failure = nil
         failureLabel.isHidden = true
         frameView.isHidden = false
@@ -82,6 +84,7 @@ import AppKit
         _ = view
         isReady = false
         pending = []
+        generation = nil
         slide = 0
         failure = nil
         failureLabel.isHidden = true

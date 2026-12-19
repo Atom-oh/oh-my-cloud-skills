@@ -60,12 +60,13 @@ import AppKit
     }
 
     /// Render `text` with the deck's presenter renderer in `deck`, or as plain text before it loads.
-    func show(notes text: String, renderWith deck: DeckView) {
+    func show(notes text: String, renderWith deck: DeckView, privateNote: Bool = false) {
         _ = view
         box.text = text
         guard !text.isEmpty else {
             notes.show("<p class=\"empty\">이 슬라이드에는 노트가 없습니다.</p>", size: Settings.noteSize); return
         }
+        if privateNote { notes.showPrivate(text, size: Settings.noteSize); return }
         let index = box.index
         deck.callAsyncJavaScript("return window.__remarpPresenter ? __remarpPresenter.notes(text) : null",
                                  arguments: ["text": text], in: nil, in: .page) { [weak self] result in

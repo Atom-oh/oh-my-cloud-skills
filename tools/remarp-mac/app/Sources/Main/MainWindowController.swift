@@ -1,5 +1,6 @@
 import AppKit
 import UniformTypeIdentifiers
+import WebKit
 
 /// The main window: slide sidebar | stage and notes | editing inspector (collapsed by default).
 @MainActor final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolbarItemValidation, DeckActions {
@@ -26,6 +27,7 @@ import UniformTypeIdentifiers
     private(set) var session: PresentationController? {
         didSet { updateDeckActions() }
     }
+    private var assistEpoch = 0
     private var saving: Task<Bool, Never>?
     /// A running `saveIfNeeded` pass: the inspector, then every pending note.
     private var savePass: Task<Bool, Never>?
@@ -162,6 +164,8 @@ import UniformTypeIdentifiers
         notesPane.onSize = { [weak self] size in self?.onNoteSize?(size) }
         notesPane.box.onSave = { [weak self] index, text in self?.editNote(index, text) }
         notesPane.box.onRevert = { [weak self] index in self?.revertNote(index) }
+        status.assist.target = self
+        status.assist.action = #selector(assistPresentation(_:))
         sidebar.onSelect = { [weak self] index in self?.selectSlide(index) }
         inspector.onChange = { [weak self] in self?.refreshStatus() }
         inspector.onSave = { [weak self] in Task { _ = await self?.saveIfNeeded() } }
@@ -276,7 +280,12 @@ import UniformTypeIdentifiers
     /// Switch between the empty state and a deck.
     func show(_ deck: Deck?) {
         // A note being typed belongs to the deck shown; another deck discards it.
-        if deck?.id != self.deck?.id { notesPane.box.cancel(); pendingNotes = [:] }
+        if deck?.id != self.deck?.id {
+            assistEpoch += 1
+            notesPane.box.cancel()
+            pendingNotes = [:]
+        }
+        status.assist.isHidden = deck?.supportsPresentationAssist != true
         let returning = self.deck != nil && deck == nil
         self.deck = deck
         home.isHidden = deck != nil
@@ -312,7 +321,7 @@ import UniformTypeIdentifiers
         sidebar.select(index)
         stage.show(slide: index)
         picker.invalidate()
-        inspector.load(EditBuffer(deck: deck, index: index), editable: deck.editable)
+        loadInspector(deck, index)
         inspector.select(row: kept, focus: false)
         picker.update()
         // The same slide shown again (after a save or reload) keeps a note being typed.
@@ -505,7 +514,7 @@ import UniformTypeIdentifiers
         stageConfirmed = true
         sidebar.select(index)
         picker.invalidate()
-        inspector.load(EditBuffer(deck: deck, index: index), editable: deck.editable)
+        loadInspector(deck, index)
         picker.update()
         notesPane.box.cancel()
         showNotes(index)
@@ -514,19 +523,31 @@ import UniformTypeIdentifiers
 
     // MARK: Editing
 
+    private func loadInspector(_ deck: Deck, _ index: Int) {
+        inspector.load(EditBuffer(deck: deck, index: index), editable: deck.editable)
+        if let local = NoteOverrides.assistance(for: deck, at: index) {
+            inspector.displayLocalNote(local.notes)
+        }
+    }
+
     /// The note of slide `index` as shown and presented, with whether it is an edit on this Mac.
     private func showNotes(_ index: Int) {
         guard let deck = deck, deck.slides.indices.contains(index) else { return }
         notesPane.box.index = index
         notesPane.box.setEdited(NoteOverrides.isEdited(deck, at: index))
-        notesPane.show(notes: NoteOverrides.text(for: deck, at: index), renderWith: stage.deckView)
+        let local = NoteOverrides.assistance(for: deck, at: index)
+        let text = NoteOverrides.text(for: deck, at: index)
+        if inspector.buffer?.index == index, local != nil || deck.isPage {
+            inspector.displayLocalNote(text)
+        }
+        notesPane.show(notes: text, renderWith: stage.deckView, privateNote: local != nil)
     }
 
     /// A note edited in the notes pane or the presenter window. A Markdown deck saves it into its
     /// source; a deck the app cannot write (built HTML, URL) keeps it as an edit on this Mac.
     func editNote(_ index: Int, _ text: String) {
         guard let deck = deck, deck.slides.indices.contains(index) else { return }
-        if !deck.writesNotes {
+        if !deck.writesNotes || NoteOverrides.assistance(for: deck, at: index) != nil {
             NoteOverrides.set(text, for: deck, at: index)
             if index == position { showNotes(index) }
             return
@@ -561,7 +582,9 @@ import UniformTypeIdentifiers
 
     func revertNote(_ index: Int) {
         guard let deck = deck else { return }
+        let local = NoteOverrides.assistance(for: deck, at: index)
         NoteOverrides.set(nil, for: deck, at: index)
+        if local != nil, inspector.buffer?.index == index { inspector.displayLocalNote(nil) }
         if index == position { showNotes(index) }
     }
 
@@ -577,7 +600,7 @@ import UniformTypeIdentifiers
     func revertEdits() {
         guard let deck = deck else { return }
         let kept = inspector.selectedRow
-        inspector.load(EditBuffer(deck: deck, index: position), editable: deck.editable)
+        loadInspector(deck, position)
         // The new buffer saves a typed break in the span the stage shows, as before the revert.
         picker.syncBreaks()
         inspector.select(row: kept, focus: false)
@@ -684,7 +707,7 @@ import UniformTypeIdentifiers
         guard let deck = deck else { return true }
         if let problem = buffer.validationError() {
             let discard = Dialogs.alert(problem, "편집한 내용을 버리고 계속할까요?", ok: "편집 버리기", cancel: "고치기", style: .warning)
-            if discard { revertEdits() }
+            if discard { assistEpoch += 1; revertEdits() }
             return discard
         }
         let task = Task { @MainActor in await self.performSave(deck, buffer) }
@@ -712,7 +735,7 @@ import UniformTypeIdentifiers
         } catch {
             let goOn = Dialogs.alert("저장하지 못했습니다", error.localizedDescription + "\n\n저장하지 않고 계속할까요?",
                                      ok: "저장하지 않고 계속", cancel: "취소", style: .warning)
-            if goOn { revertEdits() }
+            if goOn { assistEpoch += 1; revertEdits() }
             return goOn
         }
         let index = position
@@ -853,12 +876,64 @@ import UniformTypeIdentifiers
 
     var suggesting: Bool {
         get { inspector.suggesting }
-        set { inspector.suggesting = newValue }
+        set { inspector.suggesting = newValue; status.assist.isEnabled = !newValue }
+    }
+
+    private var canAssist: Bool {
+        deck?.supportsPresentationAssist == true && !suggesting && session == nil && !startingPresentation
+            && !inspector.busy && reloading == nil && window?.attachedSheet == nil
+    }
+
+    func assistPresentation(_ sender: Any?) {
+        guard canAssist, let window = window else { NSSound.beep(); return }
+        let epoch = assistEpoch
+        let index = position
+        suggesting = true
+        Task { [self] in
+            defer { suggesting = false }
+            guard await saveBeforeLeaving(), assistEpoch == epoch, let deck = self.deck,
+                  deck.slides.indices.contains(index) else { return }
+            let current = { [weak self] in
+                guard let self = self else { return false }
+                return self.assistEpoch == epoch && self.deck?.id == deck.id && self.deck?.generation == deck.generation
+                    && self.session == nil && !self.startingPresentation && !self.hasUnsavedEdits
+                    && !self.notesPane.box.isEditing && self.reloading == nil && !self.inspector.busy
+            }
+            // Saving a page reloads WebKit. Read only the newly loaded document.
+            for _ in 0..<150 {
+                if stage.isReady || stage.failure != nil || !current() { break }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+            guard current() else { return }
+            guard stage.isReady, stage.generation == deck.generation, let rows = try? await stage.deckView.callAsyncJavaScript(
+                "return window.__remarpAssistText()", arguments: [:], in: nil, contentWorld: .page
+            ) as? [[String: String]], rows.count == deck.slides.count else {
+                Dialogs.alert("슬라이드 텍스트를 읽지 못했습니다", "미리보기가 열린 뒤 다시 시도하세요.", style: .warning)
+                return
+            }
+            guard current() else { return }
+            let inputs = rows.enumerated().map { i, row in
+                PresentationAssist.Input(deck: deck, index: i, title: row["title"] ?? "", text: row["text"] ?? "")
+            }
+            guard inputs.contains(where: { $0.hasContent }) else {
+                Dialogs.alert("보낼 텍스트가 없습니다", "이미지는 전송하지 않습니다. 발표자 노트를 작성한 뒤 다시 시도하세요.")
+                return
+            }
+            let dialog = PresentationAssistDialog(inputs: inputs, index: index)
+            guard let (requested, options) = dialog.configure(), current() else { return }
+            let results = await dialog.generate(in: window, inputs: requested, options: options, current: current)
+            guard !results.isEmpty, current(), let choice = dialog.choose(results), current(),
+                  choice.slides.allSatisfy({ NoteOverrides.text(for: deck, at: $0.input.index) == $0.input.notes }) else { return }
+            for proposal in choice.slides {
+                NoteOverrides.apply(proposal, for: deck, advance: choice.advance)
+            }
+            showNotes(position)
+        }
     }
 
     /// Ask a provider CLI for a revision of the slide body or notes, then review it before applying.
     func suggest(with provider: String) {
-        guard let buffer = inspector.buffer, !suggesting else { return }
+        guard let buffer = inspector.buffer, !buffer.isHTML, !buffer.isPage, !suggesting else { return }
         guard let path = Dialogs.agentExecutable(for: provider) else { return }
         let pick = NSAlert()
         pick.messageText = "\(provider)에게 수정 제안 받기"
@@ -904,7 +979,7 @@ import UniformTypeIdentifiers
     /// revised notes before applying them, or copy a request for Claude Code's /slide-fix.
     @discardableResult
     func animate(with provider: String) -> Task<Void, Never>? {
-        guard let buffer = inspector.buffer, let deck = deck, !suggesting,
+        guard let buffer = inspector.buffer, !buffer.isHTML, !buffer.isPage, let deck = deck, !suggesting,
               let request = Dialogs.animation("애니메이션으로 표현", techniques: Self.techniques) else { return nil }
         let index = buffer.index
         let slide = deck.slides.indices.contains(index) ? deck.slides[index] : Slide(title: "", body: "", notes: "")
@@ -1001,6 +1076,9 @@ import UniformTypeIdentifiers
                     self.showWindow(nil)
                     self.notesPane.resize()
                 }
+                for index in deck.slides.indices {
+                    session.assistance[index] = NoteOverrides.assistance(for: deck, at: index)
+                }
                 session.presenterEnabled = toolbar.presenterEnabled
                 session.startSlide = deck.slides.indices.contains(slide) ? slide : 0
                 session.onEditNote = { [weak self] index, text in self?.editNote(index, text ?? "") }
@@ -1054,6 +1132,7 @@ import UniformTypeIdentifiers
     var restoring = false
 
     func setAccount(_ state: AccountSession.State) {
+        assistEpoch += 1
         accountState = state
         // Another account, signing in or signing out clears the server list first; a new account's
         // list loads at once while the home shows, otherwise when the home is next shown.
@@ -1092,6 +1171,7 @@ import UniformTypeIdentifiers
 
     @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
+        case #selector(assistPresentation(_:)): return canAssist
         // A Remarp page is refused with the reason (ImportController.rebuild), not hidden.
         case #selector(rebuildDraft(_:)): return (deck?.editable == false || deck?.isPage == true) && stage.isReady && session == nil
         case #selector(myDecks(_:)): return session == nil && !startingPresentation && (deck == nil || canGoHome)
