@@ -238,6 +238,14 @@ class DocumentHTML(unittest.TestCase):
             self.assertNotIn("SECRET", page.content())
             browser.close()
 
+    def test_a_malformed_number_is_refused_in_korean(self):
+        for extra in ('<p:sp><p:spPr><a:xfrm><a:off x="1e3" y="0"/></a:xfrm></p:spPr></p:sp>',
+                      '<p:sp><p:txBody><a:bodyPr lIns="wide"/><a:p><a:r><a:t>x</a:t></a:r></a:p></p:txBody></p:sp>',
+                      '<p:sp><p:txBody><a:p><a:r><a:rPr sz="big"/><a:t>x</a:t></a:r></a:p></p:txBody></p:sp>'):
+            presentation(self.path, extra)
+            with self.assertRaisesRegex(ValueError, "^PPTX의 숫자 값을 읽을 수 없습니다.$", msg=extra):
+                self.render()
+
     def test_rejects_unsafe_xml_and_invalid_image(self):
         with ZipFile(self.path, "w") as z:
             z.writestr("ppt/presentation.xml", '<!DOCTYPE x [<!ENTITY a "foo">]><x>&a;</x>')

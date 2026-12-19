@@ -29,11 +29,19 @@ def tag(node):
     return node.tag.split("}")[-1]
 
 
-def number(node, key, default=0):
-    value = int(attr([node], key, default))
+def integer(text):
+    """A PPTX integer attribute, refused with the renderer's own message when it is malformed."""
+    try:
+        value = int(text)
+    except (TypeError, ValueError):
+        raise ValueError("PPTX의 숫자 값을 읽을 수 없습니다.") from None
     if abs(value) > 10**13:
         raise ValueError("PPTX 좌표가 너무 큽니다.")
     return value
+
+
+def number(node, key, default=0):
+    return integer(attr([node], key, default))
 
 
 def enabled(value):
@@ -492,7 +500,7 @@ class PowerPoint(Presentation):
         style = f"justify-content:{align};"
         for side, key in zip(("left", "top", "right", "bottom"), "ltrb"):
             margin = attr([cell], "mar" + key.upper(), attr(body_props, key + "Ins", 91440 if key in "lr" else 45720))
-            style += f"padding-{side}:{int(margin)*self.scale:g}px;"
+            style += f"padding-{side}:{integer(margin)*self.scale:g}px;"
         if attr(body_props, "vert", "horz") != "horz":
             self.warn("세로쓰기와 회전된 글자는 가로쓰기로 표시될 수 있습니다.")
         factor = number(first(body_props, "normAutofit"), "fontScale", 100000) / 100000
@@ -516,7 +524,7 @@ class PowerPoint(Presentation):
             if attr(body_props, "wrap") == "none":
                 css += "white-space:pre;"
             for key, prop in (("marL", "margin-left"), ("marR", "margin-right"), ("indent", "text-indent")):
-                css += f"{prop}:{int(attr(levels, key, 0))*self.scale:g}px;"
+                css += f"{prop}:{integer(attr(levels, key, 0))*self.scale:g}px;"
             for key, prop in (("spcBef", "margin-top"), ("spcAft", "margin-bottom"), ("lnSpc", "line-height")):
                 spacing = first(levels, key)
                 points, percent = child(spacing, "spcPts"), child(spacing, "spcPct")
@@ -547,7 +555,7 @@ class PowerPoint(Presentation):
         return f'<div class="doc-text" style="{style}">{"".join(result)}</div>'
 
     def font(self, props, ref, factor, heading):
-        size = int(attr(props, "sz", 3200 if heading else 1800)) * 127 * self.scale * factor
+        size = integer(attr(props, "sz", 3200 if heading else 1800)) * 127 * self.scale * factor
         weight = "bold" if enabled(attr(props, "b")) else "normal"
         italic = "italic" if enabled(attr(props, "i")) else "normal"
         color = "#000"

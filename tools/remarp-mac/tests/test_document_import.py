@@ -56,6 +56,13 @@ class Document(unittest.TestCase):
             reply = document(request, {"html": html, "assets": {IMAGE: PNG}, "notice": ""})
             self.assertEqual(reply["document_text"], {}, request)
 
+    def test_a_page_over_the_text_budget_loses_only_its_own_text(self):
+        html = page(*[f'<img src="{IMAGE}" alt="PDF {n}페이지">' for n in (1, 2, 3)])
+        request = {"title": "x.pdf", "pages": [{"lines": ["short"]}, {"lines": ["x" * 20]}, {"lines": ["tail"]}]}
+        with mock.patch.object(tool, "DOCUMENT_TEXT_LIMIT", 10):
+            reply = document(request, {"html": html, "assets": {IMAGE: PNG}, "notice": ""})
+        self.assertEqual({k: v["text"] for k, v in reply["document_text"].items()}, {"s001": "short", "s003": "tail"})
+
     def test_unsafe_or_oversized_replies_are_refused(self):
         request = {"title": "x.pdf", "pages": [{"lines": []}]}
         html = page(f'<img src="{IMAGE}" alt="">')

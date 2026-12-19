@@ -219,10 +219,10 @@ def pdf_texts(request, slides):
         lines = page.get("lines", []) if isinstance(page, dict) else []
         text = "\n".join(line.strip() for item in lines if isinstance(item, str)
                          for line in item.splitlines() if line.strip())
-        budget -= len(text.encode("utf-8"))
-        if budget < 0:
-            break
-        if image and text:
+        size = len(text.encode("utf-8"))
+        # A page whose text no longer fits is left without it; the pages after it still get theirs.
+        if image and text and size <= budget:
+            budget -= size
             texts[row["id"]] = {"text": text, "image": image[1]}
     return texts
 

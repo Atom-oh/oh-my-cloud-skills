@@ -15,8 +15,9 @@ their slide coordinates and its speaker notes in the working copy; a PDF page is
 shown size, and its extracted text stays private in the working copy. 재생 ▸ Claude로 발표 보완…
 (also in the status bar) asks Claude, through the Claude Code CLI or the official Anthropic Python
 client with an explicit `ANTHROPIC_API_KEY`, for Korean speaker notes and phone keyword cards for
-the current slide or the whole deck of an HTML working copy. You review each slide before applying
-it; applied notes and cards stay on this Mac for that working copy, show in the notes pane, the
+the current slide or the whole deck of an HTML working copy. Each request sends at most 300
+characters of the title, 12,000 of the text and 8,000 of the notes, and the dialog lists the slides
+that will be shortened. You review each slide before applying it; applied notes and cards stay on this Mac for that working copy, show in the notes pane, the
 presenter window and as step-by-step phone cards, and can be reverted with 원래 노트로. The AI
 suggestion and animation buttons of the inspector now apply to Markdown decks only. See
 [Claude presentation assistance](#claude-presentation-assistance).
@@ -447,7 +448,8 @@ Cancelling stops subsequent requests. An in-flight
 request may still finish and incur charges.
 
 Review the notes and phone keywords slide by slide. Slides with existing notes start unchecked.
-Choose 이 장에 적용 for the slides you want and confirm with 선택 적용. The suggestions stay on
+Choose 이 장에 적용 for the slides you want and confirm with 선택 적용. A slide whose note changed after
+its request keeps that note and is listed afterwards; request it again to use the new note. The suggestions stay on
 this Mac. The optional 단계가 없는 장에서 ↓로 발표 큐 진행 advances cues on slides without
 their own steps. Slides with existing navigation retain it.
 

@@ -922,12 +922,20 @@ import WebKit
             let dialog = PresentationAssistDialog(inputs: inputs, index: index)
             guard let (requested, options) = dialog.configure(), current() else { return }
             let results = await dialog.generate(in: window, inputs: requested, options: options, current: current)
-            guard !results.isEmpty, current(), let choice = dialog.choose(results), current(),
-                  choice.slides.allSatisfy({ NoteOverrides.text(for: deck, at: $0.input.index) == $0.input.notes }) else { return }
-            for proposal in choice.slides {
+            guard !results.isEmpty, current(), let choice = dialog.choose(results), current() else { return }
+            // A slide whose note changed after its request keeps that note; the others are applied.
+            let stale = choice.slides.filter { NoteOverrides.text(for: deck, at: $0.input.index) != $0.input.notes }
+            for proposal in choice.slides where !stale.contains(where: { $0.input.index == proposal.input.index }) {
                 NoteOverrides.apply(proposal, for: deck, advance: choice.advance)
             }
             showNotes(position)
+            if !stale.isEmpty {
+                let numbers = stale.prefix(10).map { String($0.input.index + 1) }.joined(separator: ", ")
+                let pages = stale.count > 10 ? numbers + " 외 \(stale.count - 10)장" : numbers
+                Dialogs.alert("일부 장에 적용하지 못했습니다",
+                              "요청 뒤 노트가 바뀐 장은 기존 노트를 유지했습니다.\n대상 슬라이드: \(pages)\n다시 요청하면 바뀐 노트로 보완합니다.",
+                              style: .warning)
+            }
         }
     }
 
