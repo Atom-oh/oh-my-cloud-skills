@@ -104,10 +104,13 @@ private final class FieldWatcher: NSObject, NSTextFieldDelegate {
         lastDeletion = (title, message)
         if let answer = answer { return answer(title) }
         let a = deletionAlert(title, message, ok: ok)
-        // A button holds one key equivalent and 취소 holds Return, so Escape is caught here; it
-        // presses 취소 only in this alert's window.
+        // A button holds one key equivalent and 취소 holds Return, so Escape is caught here. Return
+        // and Enter are caught too, so they press 취소 even when the alert is not the key window.
+        // Only unmodified keys in this alert's window count.
         let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak a] event in
-            guard let a, event.keyCode == 53, event.window === a.window, let cancel = a.buttons.first else { return event }
+            guard let a, [53, 36, 76].contains(event.keyCode), event.window === a.window,
+                  event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+                  let cancel = a.buttons.first else { return event }
             cancel.performClick(nil)
             return nil
         }

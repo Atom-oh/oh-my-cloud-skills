@@ -806,7 +806,10 @@ scripts/check.sh                                    # WebKit and core checks, sc
   system dark mode, offline and an empty server list. It checks that every action and list
   stays inside the home in each state, and that 삭제… is offered (button and context menu) only for
   the user's own deck, waits while a platform request runs, and that its confirmation makes 취소
-  the default.
+  the default: real Return and Escape key events in the running confirmation cancel it and request
+  no deletion. In the narrowest window it scrolls to 삭제… and checks that it and its neighbours are
+  whole and receive a click (`home-narrow-delete-button.png`); `home-delete-confirm.png` is the
+  confirmation as AppKit draws it.
 
 `check.sh` stops at the first Swift harness run through `swift_check` that ends on a signal (a
 crash) and reports it as FAIL, rather than going on to the next check. Set `REMARP_EVIDENCE` to a folder to keep the

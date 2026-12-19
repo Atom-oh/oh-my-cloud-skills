@@ -90,6 +90,18 @@ enum HomeAudience: Int, CaseIterable {
     }
 }
 
+/// The deletion confirmation of one server deck, as the app and the checks show it: true only
+/// when the user chose 삭제.
+@MainActor enum ServerDeckDeletionPrompt {
+    static func confirm(_ deck: PublishDirectory.Deck, baseURL: URL, changed: String? = nil) -> Bool {
+        guard let target = try? PublishTarget(slug: deck.slug, customer: deck.customer) else { return false }
+        var message = ServerDeckDeletion.explanation(title: deck.title, address: target.address(baseURL).absoluteString,
+                                                     audience: HomeAudience.label(deck), revision: deck.headRev)
+        if let changed { message = changed + "\n\n" + message }
+        return Dialogs.confirmDeletion(ServerDeckDeletion.title(deck.title), message)
+    }
+}
+
 /// The signed-in user's own published decks, as the home lists them. The list belongs to one
 /// account (its `sub`): any other sign-in state, or another account, clears it at once, and a
 /// reply to a request made before that is dropped. It never signs in by itself.

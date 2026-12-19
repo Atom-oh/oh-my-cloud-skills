@@ -193,11 +193,8 @@ import AppKit
         guard let main, publishing == nil, main.session == nil, main.deck == nil, !main.home.busy,
               case .signedIn = session.state, let owner = main.serverList.account, deck.owned == true,
               main.serverList.deleting == nil,
-              let target = try? PublishTarget(slug: deck.slug, customer: deck.customer) else { NSSound.beep(); return }
-        var message = ServerDeckDeletion.explanation(title: deck.title, address: target.address(session.baseURL).absoluteString,
-                                                     audience: HomeAudience.label(deck), revision: deck.headRev)
-        if let changed { message = changed + "\n\n" + message }
-        guard Dialogs.confirmDeletion(ServerDeckDeletion.title(deck.title), message) else { return }
+              (try? PublishTarget(slug: deck.slug, customer: deck.customer)) != nil else { NSSound.beep(); return }
+        guard ServerDeckDeletionPrompt.confirm(deck, baseURL: session.baseURL, changed: changed) else { return }
         guard main.serverList.isCurrent(owner), case .signedIn(let claims) = session.state, claims.sub == owner else {
             Dialogs.alert(HomeServerList.deleteFailureTitle(HomeServerList.deleteStale), HomeServerList.deleteStale, style: .warning)
             return
