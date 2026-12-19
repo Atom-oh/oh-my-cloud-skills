@@ -21,7 +21,7 @@ enum CoreBridge {
         let body = try JSONSerialization.data(withJSONObject: request)
         let text = String(decoding: body, as: UTF8.self)
         return try await withCheckedThrowingContinuation { continuation in
-            (op == "agent" || op == "animate" ? agentQueue : queue).async {
+            (op == "agent" || op == "animate" || op == "presentationAssist" ? agentQueue : queue).async {
                 guard let raw = remarp_call(text) else {
                     continuation.resume(throwing: CoreError.failed("코어가 응답하지 않았습니다.")); return
                 }

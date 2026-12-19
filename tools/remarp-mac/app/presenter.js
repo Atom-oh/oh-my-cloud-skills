@@ -67,7 +67,45 @@
   }, true);
   if (document.head) new MutationObserver(scan).observe(document.head, { childList: true });
 
+  // Only counts enter the deck. Private cards and notes stay in the native app.
+  var counts = [], cueIndex = -1, cueStep = 0;
+  function setCueCounts(values) {
+    counts = values;
+    resetCue();
+  }
+  function resetCue() {
+    cueIndex = -1;
+    cueStep = 0;
+  }
+  function extraSteps(api) {
+    var i = api.currentSlide;
+    if (cueIndex !== i) { cueIndex = i; cueStep = 0; }
+    var count = counts[i];
+    if (!(count > 1)) return 0;
+    if (typeof api.getStepInfo === 'function') {
+      var info = api.getStepInfo();
+      return info && info.kind === 'none' ? count - 1 : 0;
+    }
+    return api.hasNoSteps && api.hasNoSteps() ? count - 1 : 0;
+  }
+  function navigate(api, action) {
+    if (!counts.length) return api.handleNavigationAction(action);
+    var limit = extraSteps(api);
+    if (limit && action === 'down' && cueStep < limit) { cueStep++; return; }
+    if (limit && action === 'up' && cueStep > 0) { cueStep--; return; }
+    api.handleNavigationAction(action);
+    if (api.currentSlide !== cueIndex) cueStep = 0;
+  }
   function cue() {
+    if (counts.length) {
+      var api = window.__remarpApi();
+      var limit = api && extraSteps(api);
+      if (limit) {
+        return { step: cueStep, more: cueStep < limit,
+                 text: '발표 큐 ' + (cueStep + 1) + '/' + (limit + 1) +
+                       (cueStep < limit ? ' · ↓ 다음 큐' : ' · ↓ 다음 슬라이드') };
+      }
+    }
     var fw = framework();
     if (!fw) return null;
     var lang = document.documentElement.lang || '';
@@ -207,5 +245,8 @@
     return penState(c);
   }
 
-  window.__remarpPresenter = { stage: stage, cue: cue, notes: notes, pen: pen, phoneCard: phoneCard };
+  window.__remarpPresenter = {
+    stage: stage, cue: cue, notes: notes, pen: pen, phoneCard: phoneCard,
+    resetCue: resetCue, setCueCounts: setCueCounts, navigate: navigate
+  };
 })();

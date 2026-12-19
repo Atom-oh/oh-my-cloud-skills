@@ -9,6 +9,7 @@ struct EditBuffer: Equatable {
     var size: String
     /// A page deck: the slide's text nodes, as loaded and as edited.
     let isPage: Bool
+    let isHTML: Bool
     let textNodes: [PageText]
     var texts: [String]
     /// Rows whose element collapses line breaks (as WebKit reported for the stage): a line break
@@ -31,6 +32,7 @@ struct EditBuffer: Equatable {
         notes = slide.notes
         size = sizes[String(index)].map(String.init) ?? ""
         isPage = deck.isPage
+        isHTML = deck.supportsPresentationAssist
         textNodes = slide.texts
         texts = slide.texts.map(\.text)
     }

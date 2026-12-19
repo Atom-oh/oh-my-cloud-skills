@@ -131,7 +131,7 @@ pub fn suggest(provider: &str, executable: &str, model: &str, instruction: &str,
 }
 
 /// Run one provider CLI on `prompt` in an empty temporary folder and return its trimmed reply.
-fn run_cli(provider: &str, executable: &str, model: &str, prompt: &str, timeout: Duration) -> Result<String, String> {
+pub(crate) fn run_cli(provider: &str, executable: &str, model: &str, prompt: &str, timeout: Duration) -> Result<String, String> {
     let path = Path::new(executable);
     if !is_runnable(path) {
         return Err(NO_EXECUTABLE.into());

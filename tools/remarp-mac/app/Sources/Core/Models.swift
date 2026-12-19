@@ -19,6 +19,15 @@ struct Slide: Codable, Equatable {
     var file: String = ""
     /// For a page deck: the slide's text nodes in document order.
     var texts: [PageText] = []
+    /// For a PDF slide of a document-html copy that still shows its original page image: the text
+    /// PDFKit extracted from that page. The page shows it only inside the image, so this is the
+    /// text the editor (and an AI request) can read. It is kept in the working copy only, never
+    /// written to the page, the notes or a published bundle, and the core drops it for good once
+    /// the slide no longer shows the page image. Empty for a PPTX slide and for every other deck.
+    var documentText: String = ""
+
+    // documentText is left out on purpose: a Slide encoded anywhere never carries the page text.
+    private enum CodingKeys: String, CodingKey { case title, body, notes, file, texts }
 }
 
 /// A working copy as the core describes it.
@@ -41,8 +50,10 @@ struct Deck: Equatable {
     /// What the core imported: "page" (a built Remarp HTML edited in place), "remarp-html" (a
     /// built Remarp HTML presented as it is), "remarp-url" (one presented from its address),
     /// "html" (an HTML page not made with Remarp, its static text edited in place), "foreign" (one
-    /// presented as it is), or empty (a Markdown source, a converted
-    /// document, or a copy made before kinds were recorded). Test the flags below, not the literal.
+    /// presented as it is), "document-html" (a PPTX or PDF rendered into a v1 page and edited as
+    /// that page's HTML), or empty (a Markdown source, a v1 page imported from a file, a Markdown
+    /// draft converted from a document or a page, or a copy made before kinds were recorded).
+    /// Test the flags below, not the literal.
     var kind = ""
     /// Why a built Remarp HTML is presented as built instead of edited in place.
     var reason = ""
@@ -59,6 +70,9 @@ struct Deck: Equatable {
     var isPage: Bool { kind == "page" || kind == "html" }
     /// An HTML page not made with Remarp, edited in place. It can still become a draft.
     var isForeignPage: Bool { kind == "html" }
+    /// A PPTX or PDF imported as a v1 page: its slides are edited as HTML (the v1 path), its notes
+    /// stay in the working copy, and it has no original to read again or write back.
+    var isDocumentHTML: Bool { kind == "document-html" }
     /// Built by Remarp: a draft conversion would replace its markup with plain text.
     var isRemarpHTML: Bool { ["page", "remarp-html", "remarp-url"].contains(kind) }
     /// Note edits go into the deck's source. A page deck keeps its notes in the deck's script,
@@ -92,7 +106,8 @@ struct Deck: Equatable {
                   texts: ($0["texts"] as? [[String: Any]] ?? []).map {
                       PageText(text: $0["text"] as? String ?? "", editable: $0["editable"] as? Bool == true, label: $0["label"] as? String ?? "",
                                reason: $0["reason"] as? String ?? "")
-                  })
+                  },
+                  documentText: $0["document_text"] as? String ?? "")
         }
         self.sizes = d["sizes"] as? [String: Int] ?? [:]
         self.editable = d["editable"] as? Bool == true

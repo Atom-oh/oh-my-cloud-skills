@@ -844,14 +844,51 @@ func checkPublishing() async throws {
     let file = folder.appendingPathComponent("example.pdf")
     check(document.write(to: file), "synthetic PDF written")
     let pdf = try await DocumentImport.convert(file)
-    check(pdf.editable && pdf.slides.count == 1 && pdf.slides[0].body.contains("images/"), "PDF imports as editable with raster fallback")
+    check(pdf.editable && pdf.isDocumentHTML && !pdf.isPage && !pdf.isRemarpHTML && pdf.writesNotes && pdf.origin.isEmpty
+          && pdf.slides.count == 1 && pdf.slides[0].body.contains("images/") && pdf.slides[0].file == "index.html",
+          "PDF imports as an editable v1 page (document-html), not a Markdown draft")
+    check(document.page(at: 0).map(DocumentImport.shownSize) == NSSize(width: 200, height: 120), "PDF page size is sent as shown")
     let store = LocalDeckStore()
-    let edited = try await store.save(pdf, index: 0, body: pdf.slides[0].body + "\n\nEdited", notes: "Private",
+    let edited = try await store.save(pdf, index: 0, body: pdf.slides[0].body + "<p>Edited</p>", notes: "Private",
                                       size: "", allSlides: false)
     let reopened = try await store.open(id: edited.id)
     let audience = try AudienceFile.snapshot(reopened.entry.deletingLastPathComponent())
-    check(reopened.slides[0].body.contains("Edited") && reopened.slides[0].notes == "Private" &&
-          audience.contains(where: { $0.path.hasSuffix(".jpg") }), "offline PDF edit, save, reopen and audience image")
+    let html = try String(contentsOf: reopened.entry, encoding: .utf8)
+    check(reopened.isDocumentHTML && reopened.slides[0].body.contains("Edited") && reopened.slides[0].notes == "Private" &&
+          html.contains("Edited") && !html.contains("Private") && audience.contains(where: { $0.path.hasSuffix(".jpg") }),
+          "offline PDF edit, save, reopen and audience image; notes stay out of the page")
+    // A PDF with text: the extracted text is the slide's private documentText, never in the page.
+    let texts = folder.appendingPathComponent("text.pdf")
+    let drawn = NSMutableData()
+    var box = CGRect(x: 0, y: 0, width: 400, height: 300)
+    if let consumer = CGDataConsumer(data: drawn as CFMutableData), let context = CGContext(consumer: consumer, mediaBox: &box, nil) {
+        context.beginPDFPage(nil)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+        ("Quarterly revenue" as NSString).draw(at: NSPoint(x: 40, y: 150), withAttributes: [.font: NSFont.systemFont(ofSize: 24)])
+        NSGraphicsContext.restoreGraphicsState()
+        context.endPDFPage()
+        context.closePDF()
+    }
+    try (drawn as Data).write(to: texts)
+    let withText = try await DocumentImport.convert(texts)
+    let shown = try String(contentsOf: withText.entry, encoding: .utf8)
+    check(withText.isDocumentHTML && withText.slides[0].documentText.contains("Quarterly revenue") && !shown.contains("Quarterly"),
+          "PDF text is kept privately as documentText and not drawn twice")
+    // After a save and a reopen, what publishing would upload still lacks the text, and the notes keep none of it.
+    let noted = try await store.open(id: try await store.save(withText, index: 0, body: withText.slides[0].body, notes: "Speaker",
+                                                               size: "", allSlides: false).id)
+    let published = try AudienceFile.snapshot(noted.entry.deletingLastPathComponent())
+    check(noted.slides[0].documentText.contains("Quarterly revenue") && noted.slides[0].notes == "Speaker"
+          && !published.contains(where: { String(decoding: $0.data, as: UTF8.self).contains("Quarterly") }),
+          "saved PDF keeps documentText private: not in the published files or the notes")
+    if let turned = PDFDocument(data: drawn as Data)?.page(at: 0) {
+        turned.rotation = 90
+        check(DocumentImport.shownSize(turned) == NSSize(width: 300, height: 400), "a turned PDF page is sent with its shown size")
+    }
+    // The explicit draft conversion still makes a Markdown draft.
+    let draft = try Deck(await CoreBridge.call("rebuild", ["title": "Draft", "pages": [["lines": ["Title", "Body"], "images": [String]()]]]))
+    check(!draft.isDocumentHTML && draft.kind.isEmpty && draft.slides[0].file == "draft.remarp.md", "draft conversion stays Markdown")
 }
 
 @MainActor

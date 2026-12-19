@@ -23,6 +23,12 @@ final class NotesView: WKWebView, WKNavigationDelegate {
         text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\n", with: "<br>")
     }
+    /// Private notes never enter the slide's JavaScript context.
+    func showPrivate(_ text: String, size: Int) {
+        let marked = Self.escape(text).replacingOccurrences(of: "↓", with: "<span class=\"rp-step-mark\">↓</span>")
+        show(marked, size: size)
+    }
+
     func show(_ body: String, size: Int) {
         let page = """
         <!doctype html><html><head><meta charset="utf-8"><style>

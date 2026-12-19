@@ -153,6 +153,29 @@ class DeckCardTest(unittest.TestCase):
         self.app.settle()
         return self.app.tick()
 
+    def test_assist_respects_existing_steps_and_opt_in_cues(self):
+        self.page.evaluate("__remarpPresenter.setCueCounts([9, 3, 0, 0, 0])")
+        navigate = "action => __remarpPresenter.navigate(__remarpApi(), action)"
+        self.page.evaluate(navigate, "down")
+        self.app.settle()
+        self.assertEqual(self.page.evaluate("deck.getStepInfo().cur"), 1)
+        self.assertEqual(self.app.tick()["card"], "첫째 요점")
+        self.go(1)
+        before = self.page.evaluate("deck.slides[1].innerHTML")
+        for action, step in [("down", 1), ("up", 0), ("down", 1), ("down", 2)]:
+            self.page.evaluate(navigate, action)
+            self.assertEqual(self.app.tick()["cue"]["step"], step)
+        self.assertEqual(self.page.evaluate("deck.slides[1].innerHTML"), before)
+        self.page.evaluate(navigate, "down")
+        self.app.settle()
+        self.assertEqual(self.app.tick()["index"], 2)
+        self.go(1)
+        self.assertEqual(self.app.tick()["cue"]["step"], 0)
+        self.page.evaluate("__remarpPresenter.setCueCounts([])")
+        self.page.evaluate(navigate, "down")
+        self.app.settle()
+        self.assertEqual(self.app.tick()["index"], 2)
+
     def test_step_card_wins_then_slide_card_phrase(self):
         first = self.app.tick()
         self.assertEqual((first["index"], first["card"]), (0, "도입"))
@@ -227,6 +250,39 @@ document.addEventListener('keydown', function (e) {
 
 class ForeignDeckCardTest(unittest.TestCase):
     """Imported HTML: the adapter's slide group gives the card, ↓ presses the page's own →."""
+
+    def test_assist_static_text_and_cues(self):
+        handle, reason = _chromium()
+        if handle is None:
+            self.skipTest(reason)
+        pw, browser = handle
+        try:
+            page = browser.new_page()
+            page.set_content("""
+              <section class="slide"><h2>제목<script type="text/plain">private</script></h2>
+              <p>본문</p><aside class="notes">노트<script type="text/plain">private</script></aside>
+              <template class="card">private</template><style>.hidden { display:none }</style>
+              <img src="data:,private" alt="private"></section>
+              <section class="slide"><img src="data:,private"></section>""")
+            for script in ["compat.js", "presenter.js"]:
+                page.add_script_tag(path=str(APP / script))
+            self.assertEqual(page.evaluate("__remarpAssistText()"), [
+                {"title": "제목", "text": "제목\n본문"}, {"title": "", "text": ""}])
+            self.assertEqual(page.evaluate("__remarpApi().describe()[0].notes"), "노트")
+            page.evaluate("__remarpPresenter.setCueCounts([2, 0])")
+            page.evaluate("__remarpPresenter.navigate(__remarpApi(), 'down')")
+            self.assertEqual(page.evaluate("__remarpPresenter.cue().step"), 1)
+            page.evaluate("__remarpPresenter.navigate(__remarpApi(), 'down')")
+            self.assertEqual(page.evaluate("__remarpApi().currentSlide"), 1)
+            page.goto((ROOT / "tests/fixtures/foreign/active-steps.html").as_uri())
+            for script in ["compat.js", "presenter.js"]:
+                page.add_script_tag(path=str(APP / script))
+            page.evaluate("__remarpPresenter.setCueCounts([4, 0, 0])")
+            page.evaluate("__remarpPresenter.navigate(__remarpApi(), 'down')")
+            self.assertEqual(page.evaluate("location.hash"), "#1.1")
+        finally:
+            browser.close()
+            pw.stop()
 
     def test_foreign_deck(self):
         handle, reason = _chromium()

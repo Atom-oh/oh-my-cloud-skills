@@ -2,6 +2,7 @@ import AppKit
 
 /// The strip under the stage: deck state, version and save state, slide position.
 final class StatusBar: NSView {
+    let assist = NSButton(title: "Claude로 발표 보완…", target: nil, action: nil)
     let pill = NSTextField(labelWithString: "")
     let info = NSTextField(labelWithString: "")
     let position = NSTextField(labelWithString: "")
@@ -24,7 +25,12 @@ final class StatusBar: NSView {
         account.lineBreakMode = .byTruncatingTail
         account.setContentCompressionResistancePriority(.init(250), for: .horizontal)
         position.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-        let row = NSStackView(views: [pill, info, NSView(), account, position])
+        assist.controlSize = .small
+        assist.bezelStyle = .rounded
+        assist.isHidden = true
+        info.lineBreakMode = .byTruncatingTail
+        info.setContentCompressionResistancePriority(.init(300), for: .horizontal)
+        let row = NSStackView(views: [pill, info, NSView(), assist, account, position])
         row.orientation = .horizontal
         row.spacing = 10
         for view in [line, row] as [NSView] {

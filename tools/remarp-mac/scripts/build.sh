@@ -72,7 +72,10 @@ if [[ ! -f "$icon" || scripts/make-icon.swift -nt "$icon" ]]; then
     iconutil -c icns "$iconset" -o "$icon"
 fi
 cp "$icon" "$dest/Contents/Resources/AppIcon.icns"
-cp app/rebuild.py app/compile.py app/techniques.py app/presenter.js app/compat.js "$dest/Contents/Resources/app/"
+# document_html.py renders PPTX and PDF imports into v1 pages; assist_api.py is the optional AI SDK
+# bridge (its SDK is installed in the user's Python, never bundled or needed to import a document).
+cp app/rebuild.py app/compile.py app/document_html.py app/assist_api.py app/techniques.py app/presenter.js app/compat.js \
+   "$dest/Contents/Resources/app/"
 vendor="$dest/Contents/Resources/vendor"
 compiler="../../plugins/aws-content-plugin/skills/reactive-presentation"
 mkdir -p "$vendor/yaml"
@@ -113,7 +116,16 @@ python3 -B -c 'import sys; sys.path[:0] = sys.argv[1:]; import archify_icons; as
     "$vendor/remarp/scripts" "$vendor" || { echo "bundle check: archify icon stems do not load" >&2; exit 1; }
 python3 -B "$dest/Contents/Resources/app/techniques.py" check > /dev/null ||
     { echo "bundle check: technique contracts do not resolve" >&2; exit 1; }
-echo "bundle check: scene modules, AWS icons, archify icon stems and technique contracts resolve from the bundle"
+# A PDF page through the bundled document renderer: a v1 page linking the offline framework, its
+# image as an asset, and the page's text kept out of the page.
+printf '%s' '{"title":"smoke.pdf","pages":[{"lines":["Bundle smoke text"],"width":960,"height":540,"images":["iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0RUAAAAASUVORK5CYII="]}]}' |
+    python3 -B "$dest/Contents/Resources/app/compile.py" document > "$smoke/document.json"
+python3 -B -c 'import json, sys
+reply = json.load(open(sys.argv[1]))
+assert "_fw/4.0/remarp.js" in reply["html"] and "Bundle smoke text" not in reply["html"], "document page"
+assert len(reply["assets"]) == 1 and [t["text"] for t in reply["document_text"].values()] == ["Bundle smoke text"], "document assets"' \
+    "$smoke/document.json" || { echo "bundle check: the document renderer does not run from the bundle" >&2; exit 1; }
+echo "bundle check: scene modules, AWS icons, archify icon stems, technique contracts and the document renderer resolve from the bundle"
 rm -rf "$smoke"
 codesign --force --sign - "$dest"
 codesign --verify --strict "$dest"

@@ -35,6 +35,8 @@ import AppKit
     }
     private let sourceCaption = NSTextField(labelWithString: "슬라이드 원본")
     private let notesCaption = NSTextField(labelWithString: "발표자 노트")
+    private var localNote = false
+    private var markdownActions: [NSView] = []
     private var hidesForPage: [NSView] = []
     private(set) var buffer: EditBuffer?
     private var editable = false
@@ -90,7 +92,8 @@ import AppKit
         style(sourceCaption)
         style(notesCaption)
         let sizeCaption = caption("본문 글자 크기"), aiCaption = caption("AI 수정 제안"), aiSeparator = separator()
-        hidesForPage = [sizeCaption, sizeRow, aiSeparator, aiCaption, ai]
+        hidesForPage = [sizeCaption, sizeRow]
+        markdownActions = [aiSeparator, aiCaption, ai]
         column = NSStackView(views: [
             sourceCaption, sourceBox, textsBox,
             notesCaption, notesBox,
@@ -257,6 +260,7 @@ import AppKit
         sourceBox.isHidden = page
         textsBox.isHidden = !page
         writeButton.isHidden = !page
+        markdownActions.forEach { $0.isHidden = page || buffer?.isHTML == true }
         hidesForPage.forEach { $0.isHidden = page }
         // The column attaches a row again as it is shown; constraints need it in the view tree.
         for rule in rules where !rule.view.isHidden && rule.view.superview != nil {
@@ -267,6 +271,7 @@ import AppKit
     func load(_ buffer: EditBuffer, editable: Bool) {
         _ = view
         self.buffer = buffer
+        localNote = false
         source.string = buffer.body
         notes.string = buffer.notes
         let page = buffer.isPage
@@ -296,18 +301,27 @@ import AppKit
         refreshEnabled()
     }
 
+    /// Show a private note without ever copying it into the HTML source buffer.
+    func displayLocalNote(_ value: String?) {
+        localNote = value != nil
+        notes.string = value ?? buffer?.notes ?? ""
+        notesCaption.stringValue = localNote || buffer?.isPage == true
+            ? "발표자 노트 (노트 창에서 고치면 이 Mac에만 저장)" : "발표자 노트"
+        refreshEnabled()
+    }
+
     private func refreshEnabled() {
         let open = editable && !busy
         for control in [saveButton, revertButton, settingsButton, sizeField, scope, provider] as [NSControl] {
             control.isEnabled = open
         }
         let page = buffer?.isPage == true
-        suggestButton.isEnabled = open && !suggesting && !page
-        animateButton.isEnabled = open && !suggesting && !page
+        suggestButton.isEnabled = open && !suggesting && !page && buffer?.isHTML != true
+        animateButton.isEnabled = open && !suggesting && !page && buffer?.isHTML != true
         writeButton.isEnabled = open
         source.isEditable = open
         // A page deck's notes live in its script; they are edited in the notes pane instead.
-        notes.isEditable = open && !page
+        notes.isEditable = open && !page && !localNote
         for (row, node) in zip(rows, buffer?.textNodes ?? []) {
             row.text.isEditable = open && node.editable
             row.text.isSelectable = true
@@ -326,7 +340,7 @@ import AppKit
 
     private func sync() {
         buffer?.body = source.string
-        buffer?.notes = notes.string
+        if !localNote { buffer?.notes = notes.string }
         buffer?.size = sizeField.stringValue
         if let count = buffer?.texts.count, count == rows.count {
             buffer?.texts = rows.map(\.text.string)
