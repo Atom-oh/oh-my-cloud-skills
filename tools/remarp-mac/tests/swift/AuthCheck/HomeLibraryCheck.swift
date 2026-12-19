@@ -436,10 +436,11 @@ func checkHomeServerDelete() async throws {
     func message(_ work: () async throws -> Void) async -> String? {
         do { try await work(); return nil } catch { return (error as? LocalizedError)?.errorDescription ?? "\(error)" }
     }
-    /// Both decks back on the server and in the list, with nothing overridden.
-    func restore() async {
+    /// Both decks back on the server and in the list, with nothing overridden but the ID tokens'
+    /// lifetime (`life`).
+    func restore(tokenLife life: TimeInterval = 900) async {
         deleted = []; revs = ["intro": 2, "plan": 1]; deleteAnswer = nil; cleanupAnswer = nil; detailEdit = nil; detailStatus = nil; workspaceStatus = nil
-        tokenStatus = nil; tokenLife = 900
+        tokenStatus = nil; tokenLife = life
         await list.load()?.value
     }
     guard let intro = row("intro"), let plan = row("plan") else { check(false, "the delete fixture lists both decks"); return }
@@ -539,14 +540,19 @@ func checkHomeServerDelete() async throws {
     await restore()
 
     // The token cannot be refreshed after the read: the DELETE never goes out, nothing is read back.
+    // Short-lived ID tokens (kept by restore) make every request refresh first, the DELETE included.
     tokenLife = 120
     try await session.signIn(interactive: true)
-    await restore()
+    await restore(tokenLife: 120)
     detailEdit = { _ in tokenStatus = 503 }
     count = deletes().count
     cleaned = cleanups().count
     deckReads = deckGets("intro")
+    let notSentFrom = network.requests.count
     text = await message { try await list.delete(row("intro")!) }
+    let afterRead = Array(network.requests[notSentFrom...].drop(while: { !($0.httpMethod == "GET" && $0.url?.path == "/api/v1/decks/intro") }).dropFirst())
+    check(afterRead.first?.url?.path == "/oauth2/token",
+          "the request after the read is the token refresh the DELETE needs (\(afterRead.first?.url?.path ?? "none"))")
     check(text == Publisher.deleteNotSent && HomeServerList.deleteFailureTitle(text ?? "") == "게시본을 삭제하지 않았습니다"
           && deletes().count == count && cleanups().count == cleaned && deckGets("intro") == deckReads + 1,
           "an error before the DELETE is sent sends nothing, reads nothing back and cleans nothing up (\(text ?? "-"))")
