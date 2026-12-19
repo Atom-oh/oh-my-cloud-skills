@@ -409,7 +409,7 @@ struct Publication: Codable {
         } catch AccountError.server(409) where lastErrorCode == "stale_base" {
             let now = try? await api(path)
             throw DeleteStale(revision: now?["headRev"] as? Int)
-        } catch let error where Self.interrupted(error) {
+        } catch let error where interrupted(error) {
             // Signed out, another account, or the request was cancelled: once sent, say so.
             if deleteSent { throw CoreError.failed(Self.deleteInterrupted) }
             if case AccountError.notSignedIn? = error as? AccountError { throw CoreError.failed(stale) }
@@ -444,7 +444,7 @@ struct Publication: Codable {
             } catch {
                 throw CoreError.failed(Self.deleteCleanupUnconfirmed)
             }
-        } catch let error where Self.interrupted(error) {
+        } catch let error where interrupted(error) {
             throw CoreError.failed(Self.deleteInterrupted)
         } catch {
             throw CoreError.failed(Self.deleteUnconfirmed)
@@ -453,11 +453,12 @@ struct Publication: Codable {
     }
 
     /// The session or the task stopped the request (checkSession, a cancelled task or transfer).
-    private static func interrupted(_ error: Error) -> Bool {
+    private func interrupted(_ error: Error) -> Bool {
         if error is CancellationError || (error as? URLError)?.code == .cancelled { return true }
         if case AccountError.notSignedIn? = error as? AccountError { return true }
-        // checkSession's `stale` reason: the account no longer owns the list.
-        return error is CoreError
+        // Only checkSession's `stale` reason: the account no longer owns the list.
+        if case CoreError.failed(let reason)? = error as? CoreError { return reason == stale }
+        return false
     }
 
     /// How a DELETE that did not succeed ended, when that is not an `AccountError.server` 4xx
@@ -496,7 +497,7 @@ struct Publication: Codable {
             built.setValue(token, forHTTPHeaderField: "X-Remarp-Token")
             built.setValue(sha256Hex(Data()), forHTTPHeaderField: "x-amz-content-sha256")
             request = built
-        } catch let error where Self.interrupted(error) {
+        } catch let error where interrupted(error) {
             throw error
         } catch {
             throw RemoveFailure.notSent
@@ -505,7 +506,7 @@ struct Publication: Codable {
         let answer: (Data, HTTPURLResponse)
         do {
             answer = try await transport.send(request)
-        } catch let error where Self.interrupted(error) {
+        } catch let error where interrupted(error) {
             throw error
         } catch let error where Self.lostAfterSending(error) {
             try checkSession()

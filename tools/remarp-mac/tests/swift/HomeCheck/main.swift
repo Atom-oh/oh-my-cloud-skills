@@ -230,7 +230,7 @@ MainActor.assumeIsolated {
     // Real Return and Escape key events in the running confirmation cancel it: 삭제… goes from the
     // button through the app's own confirmation (ServerDeckDeletionPrompt), and no deletion is
     // requested. A timeout ends the modal loop so a regression fails instead of hanging.
-    final class ModalProbe { var shown: [String] = []; var timedOut = false }
+    final class ModalProbe { var shown: [String] = []; var timedOut = false; var posted = false }
     var removals = 0
     let savedRemove = controller.serverList.removeDeck
     controller.serverList.removeDeck = { _, _ in removals += 1 }
@@ -241,9 +241,11 @@ MainActor.assumeIsolated {
     }
     for (name, code, text) in [("Return", 36, "\r"), ("Escape", 53, "\u{1b}")] {
         let probe = ModalProbe()
-        let exercise = Timer(timeInterval: 0.3, repeats: false) { _ in
+        // Polls until the confirmation is up, then posts the key once: only the timeout fails.
+        let exercise = Timer(timeInterval: 0.1, repeats: true) { _ in
             MainActor.assumeIsolated {
-                guard let window = NSApp.modalWindow else { return }
+                guard !probe.posted, let window = NSApp.modalWindow else { return }
+                probe.posted = true
                 probe.shown = window.contentView.map { (root: NSView) -> [String] in
                     var titles: [String] = []
                     func visit(_ view: NSView) {

@@ -14,9 +14,10 @@ context menu. The confirmation names its title, full address, audience and versi
 the deletion cannot be undone and the address cannot be published again; the original file and
 working copies on this Mac stay. 취소 is the default, also for Return and Escape. The app deletes
 only the version it showed (`baseRev`): a version published meanwhile stops the deletion and asks
-again. Every request is sent once (a 401 refreshes the sign-in and stops). Only a server error or
-a connection lost or timed out after sending is checked again, and a deck then found deleted gets
-one cleanup-only request. Publishing again at a deleted address asks for a new path. See [Deleting a published deck](#deleting-a-published-deck).
+again. The DELETE and the cleanup are each sent once (a 401 refreshes the sign-in and stops).
+Only a server error or a connection lost or timed out after sending is checked again, and a deck
+then found deleted gets one cleanup-only request. Publishing again at a deleted address asks for a
+new path. See [Deleting a published deck](#deleting-a-published-deck).
 
 ## 0.3.9 (11) release notes
 
