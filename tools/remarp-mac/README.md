@@ -251,9 +251,9 @@ only 204 is success. The request never falls back to a delete without `baseRev`.
   `DELETE /api/v1/decks/{slug}/cleanup?baseRev=N` once, with no body, so the platform finishes
   removing the public address and lists; only its 204 counts as success, and the plain DELETE is
   never sent again. The cleanup has its own path so that a server ignoring the query can never take
-  it for a delete. Any other answer (401 and 404 included, never resent and never replaced by a
-  plain DELETE) says the cleanup is unconfirmed, except 409 `not_deleted` (the
-  deck is still live), which reports the outcome as unknown. A deck still there
+  it for a delete. Nothing is resent or replaced by a plain DELETE. Any other answer (401
+  included) says the cleanup is unconfirmed, except 409 `not_deleted` (the deck is still live) and
+  404, which report the outcome as unknown. A deck still there
   may be one the server is still deleting, so that, like a read that fails, is reported as
   unconfirmed and nothing is sent again.
 - The failure alert's title says which it was: 게시본을 삭제하지 않았습니다 (nothing deleted,

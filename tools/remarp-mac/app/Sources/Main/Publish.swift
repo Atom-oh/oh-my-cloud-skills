@@ -438,6 +438,9 @@ struct Publication: Codable {
             } catch AccountError.server(409) where lastErrorCode == "not_deleted" {
                 // The server still has the deck live: the first request's outcome is not known.
                 throw CoreError.failed(Self.deleteUnconfirmed)
+            } catch AccountError.server(404) {
+                // The cleanup does not find it either, which does not show that it was deleted.
+                throw CoreError.failed(Self.deleteUnconfirmed)
             } catch {
                 throw CoreError.failed(Self.deleteCleanupUnconfirmed)
             }

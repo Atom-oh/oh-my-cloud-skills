@@ -439,6 +439,7 @@ func checkHomeServerDelete() async throws {
     /// Both decks back on the server and in the list, with nothing overridden.
     func restore() async {
         deleted = []; revs = ["intro": 2, "plan": 1]; deleteAnswer = nil; cleanupAnswer = nil; detailEdit = nil; detailStatus = nil; workspaceStatus = nil
+        tokenStatus = nil; tokenLife = 900
         await list.load()?.value
     }
     guard let intro = row("intro"), let plan = row("plan") else { check(false, "the delete fixture lists both decks"); return }
@@ -549,6 +550,7 @@ func checkHomeServerDelete() async throws {
     check(text == Publisher.deleteNotSent && HomeServerList.deleteFailureTitle(text ?? "") == "게시본을 삭제하지 않았습니다"
           && deletes().count == count && cleanups().count == cleaned && deckGets("intro") == deckReads + 1,
           "an error before the DELETE is sent sends nothing, reads nothing back and cleans nothing up (\(text ?? "-"))")
+    detailEdit = nil
     tokenStatus = nil
     tokenLife = 900
     try await session.signIn(interactive: true)
@@ -649,19 +651,30 @@ func checkHomeServerDelete() async throws {
     await restore()
 
     // The cleanup fails: never reported as success, whatever it answers.
-    for (status, code) in [(500, "x"), (409, "stale_base"), (403, "forbidden"), (401, "unauthorized"), (404, "not_found"), (400, "bad_request")] {
+    for (status, code) in [(500, "x"), (409, "stale_base"), (403, "forbidden"), (401, "unauthorized"), (400, "bad_request")] {
         deleteAnswer = { slug in deleted.insert(slug); return (500, try json(["code": "x"])) }
         cleanupAnswer = { _ in (status, try json(["code": code])) }
         count = deletes().count
         cleaned = cleanups().count
         text = await message { try await list.delete(row("intro")!) }
-        // Sent once whatever it answers, 401 and 404 included, and never followed by a plain DELETE.
+        // Sent once whatever it answers, 401 included, and never followed by a plain DELETE.
         check(text == Publisher.deleteCleanupUnconfirmed
               && HomeServerList.deleteFailureTitle(text ?? "") == "게시본은 삭제했지만 정리를 확인하지 못했습니다"
               && deletes().count == count + 1 && cleanups().count == cleaned + 1,
               "a cleanup answering \(status) \(code) is sent once, is not success and says the cleanup is unconfirmed (\(text ?? "-"))")
         await restore()
     }
+    // The cleanup does not find the deck (404): sent once, never followed by a plain DELETE, and
+    // the outcome is unknown rather than a deletion.
+    deleteAnswer = { slug in deleted.insert(slug); return (500, try json(["code": "x"])) }
+    cleanupAnswer = { _ in (404, try json(["code": "not_found"])) }
+    count = deletes().count
+    cleaned = cleanups().count
+    text = await message { try await list.delete(row("intro")!) }
+    check(text == Publisher.deleteUnconfirmed && HomeServerList.deleteFailureTitle(text ?? "") == "삭제 결과를 확인하지 못했습니다"
+          && deletes().count == count + 1 && cleanups().count == cleaned + 1,
+          "a cleanup answering 404 is sent once, never followed by a plain DELETE, and reports an unknown outcome (\(text ?? "-"))")
+    await restore()
     // The cleanup finds the deck live (409 not_deleted): the first request's outcome is unknown.
     deleteAnswer = { _ in detailStatus = 404; return (500, try json(["code": "x"])) }
     count = deletes().count
