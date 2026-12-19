@@ -62,9 +62,12 @@ across app updates. See [Platform sign-in](#platform-sign-in) for legacy item cl
   and check the import notice before presenting or publishing.
   - PPTX places text, shapes, tables and embedded pictures at their slide coordinates.
     Fonts, effects and complex shapes can look different. Charts, SmartArt and linked images
-    may be missing. Speaker notes stay in the working copy.
+    may be missing. Speaker notes stay in the working copy. A picture keeps its author's
+    alternative text; one marked decorative gets an empty one. A picture used many times is
+    stored and counted against the size limits once.
   - PDFKit draws each page as one image, preserving its proportions. Individual letters and
-    shapes in the image cannot be edited. Extracted text, when available, stays in the private
+    shapes in the image cannot be edited. The image's alternative text is the page number
+    ("PDF 1페이지"), never its text. Extracted text, when available, stays in the private
     working copy for optional presentation assistance. Scanned pages may have no text.
 - HTML v1 files or their folders. The editor shows each slide's inner HTML and keeps notes
   in the local working copy. During editing, resource paths refer to the saved bundle.

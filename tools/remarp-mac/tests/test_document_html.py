@@ -1,17 +1,20 @@
 """Synthetic document imports, including an independent Chromium reference canvas."""
 import base64
 import os
+import re
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[3]
 COMPILER = ROOT / "plugins/aws-content-plugin/skills/reactive-presentation"
-sys.path[:0] = [str(ROOT / "tools/remarp-mac/app"), str(COMPILER / "scripts")]
+APP = ROOT / "tools/remarp-mac/app"
+sys.path[:0] = [str(APP), str(COMPILER / "scripts")]
 
 import document_html
+import compile as tool  # noqa: E402
 import rebuild
 import rp_html
 
@@ -76,6 +79,38 @@ def presentation(path, extra="", media=b"GIF89a"):
           <p><t>Private &lt;/aside&gt;&lt;script&gt;</t></p></sp></notes>""")
 
 
+def media_deck(path, pictures, distinct=False, slides=1, size=2_380_000):
+    """`slides` slides on one layout and master; the first has `pictures` pictures of `size` bytes
+    each, the same media part throughout or a different part per picture. The master's background
+    (the only one, so every slide shows it) uses the first part."""
+    ns = ('xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+          'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+          f'xmlns:r="{rebuild.REL[1:-1]}"')
+    parts = range(pictures if distinct else 1)
+    pics = "".join(f'<p:pic><p:nvPicPr><p:cNvPr id="{i + 2}" name="p{i}"/></p:nvPicPr>'
+                   f'<p:blipFill><a:blip r:embed="m{i if distinct else 0}"/></p:blipFill>'
+                   '<p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/></a:xfrm></p:spPr></p:pic>'
+                   for i in range(pictures))
+    background = ('<p:bg><p:bgPr><a:blipFill><a:blip r:embed="m0"/></a:blipFill></p:bgPr></p:bg>')
+    with ZipFile(path, "w", compression=ZIP_DEFLATED) as z:
+        ids = "".join(f'<p:sldId r:id="s{n}"/>' for n in range(slides))
+        z.writestr("ppt/presentation.xml", f"""<p:presentation {ns}><p:sldIdLst>{ids}
+          </p:sldIdLst><p:sldSz cx="9144000" cy="6858000"/></p:presentation>""")
+        order = "".join(f'<r Id="s{n}" Target="slides/s{n}.xml"/>' for n in range(slides))
+        z.writestr("ppt/_rels/presentation.xml.rels", f"<rels>{order}</rels>")
+        links = "".join(f'<r Id="m{i}" Target="../media/m{i}.png"/>' for i in parts)
+        for n in range(slides):
+            z.writestr(f"ppt/slides/s{n}.xml", f'<p:sld {ns}><p:cSld><p:spTree>{pics if n == 0 else ""}'
+                       '</p:spTree></p:cSld></p:sld>')
+            z.writestr(f"ppt/slides/_rels/s{n}.xml.rels", f'<rels><r Id="l" Target="../slideLayouts/l.xml"/>{links}</rels>')
+        z.writestr("ppt/slideLayouts/l.xml", f'<p:sldLayout {ns}><p:cSld><p:spTree/></p:cSld></p:sldLayout>')
+        z.writestr("ppt/slideLayouts/_rels/l.xml.rels", '<rels><r Id="m" Target="../slideMasters/m.xml"/></rels>')
+        z.writestr("ppt/slideMasters/m.xml", f'<p:sldMaster {ns}><p:cSld>{background}<p:spTree/></p:cSld></p:sldMaster>')
+        z.writestr("ppt/slideMasters/_rels/m.xml.rels", '<rels><r Id="m0" Target="../media/m0.png"/></rels>')
+        for i in parts:
+            z.writestr(f"ppt/media/m{i}.png", b"\x89PNG\r\n\x1a\n" + i.to_bytes(4, "big") + bytes(size))
+
+
 class DocumentHTML(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -136,6 +171,72 @@ class DocumentHTML(unittest.TestCase):
         for pages in ([], [page] * 501, [dict(page, height=0)], [dict(page, images=["AAAA"])]):
             with self.assertRaises(ValueError):
                 document_html.render({"pages": pages})
+
+    def test_a_reused_picture_is_read_and_charged_once(self):
+        # 44 uses of one 2.38 MB picture (about 105 MB if charged per use), plus the master
+        # background with the same part: one asset, every use pointing at it.
+        media_deck(self.path, 44)
+        result = self.render()
+        self.assertEqual(len(result["assets"]), 1)
+        name = next(iter(result["assets"]))
+        self.assertEqual(result["html"].count(f'src="{name}"'), 45)
+        # The master background alone on 44 slides.
+        media_deck(self.path, 0, slides=44)
+        result = self.render()
+        self.assertEqual(len(result["assets"]), 1)
+        self.assertEqual(len(rebuild.v1(result)["slides"]), 44)
+        self.assertEqual(result["html"].count(f'src="{next(iter(result["assets"]))}"'), 44)
+        # As many different pictures of the same size still go over the limits.
+        media_deck(self.path, 44, distinct=True)
+        with self.assertRaisesRegex(ValueError, "한도|너무 큽니다"):
+            self.render()
+
+    def test_picture_alternative_text(self):
+        presentation(self.path, """<p:pic><p:nvPicPr><p:cNvPr id="7" name="a" descr='Q1 "매출" &lt;b&gt; &amp; 성장'/>
+          </p:nvPicPr><p:blipFill><a:blip r:embed="img"/></p:blipFill></p:pic>
+          <p:pic><p:nvPicPr><p:cNvPr id="8" name="b" title="제목만"/></p:nvPicPr>
+          <p:blipFill><a:blip r:embed="img"/></p:blipFill></p:pic>
+          <p:pic><p:nvPicPr><p:cNvPr id="9" name="c" descr="장식 설명"><a:extLst><a:ext uri="{C183D7F6-B498-43B3-948B-1728B52AA6E4}">
+          <adec:decorative xmlns:adec="http://schemas.microsoft.com/office/drawing/2017/decorative" val="1"/>
+          </a:ext></a:extLst></p:cNvPr></p:nvPicPr><p:blipFill><a:blip r:embed="img"/></p:blipFill></p:pic>
+          <p:sp><p:spPr><a:blipFill><a:blip r:embed="img"/></a:blipFill></p:spPr></p:sp>""")
+        html = self.render()["html"]
+        alts = re.findall(r'<img [^>]*alt="([^"]*)"', html)
+        self.assertEqual(alts, ["Q1 &quot;매출&quot; &lt;b&gt; &amp; 성장", "제목만", "", ""])
+        self.assertNotIn("장식 설명", html)
+
+    def test_pdf_pages_are_named_without_their_text(self):
+        jpeg = base64.b64encode(b"\xff\xd8test").decode()
+        pages = [{"images": [jpeg], "lines": ["SECRET first"], "width": 960, "height": 540},
+                 {"images": [jpeg], "lines": ["SECRET second"], "width": 960, "height": 540}]
+        reply = tool.document({"title": "x.pdf", "pages": pages})
+        self.assertEqual(re.findall(r'alt="([^"]*)"', reply["html"]), ["PDF 1페이지", "PDF 2페이지"])
+        self.assertEqual([t["text"] for t in reply["document_text"].values()], ["SECRET first", "SECRET second"])
+        public = reply["html"] + "".join(base64.b64decode(v).decode("latin-1") for v in reply["assets"].values())
+        self.assertNotIn("SECRET", public)
+        if sync_playwright is None:
+            if os.environ.get("REMARP_REQUIRE_CHROMIUM") == "1":
+                self.fail("Chromium check requires Playwright")
+            self.skipTest("Chromium check requires Playwright")
+        # The page text the assistance reads is empty, so the app falls back to the private text.
+        (self.root / "_fw").symlink_to(COMPILER / "framework", target_is_directory=True)
+        index = self.root / "index.html"
+        index.write_text(reply["html"])
+        with sync_playwright() as pw:
+            try:
+                browser = pw.chromium.launch()
+            except Exception as exc:
+                if os.environ.get("REMARP_REQUIRE_CHROMIUM") == "1":
+                    raise
+                self.skipTest(str(exc).splitlines()[0])
+            page = browser.new_page()
+            page.route("https://**/*", lambda route: route.abort())
+            page.goto(index.as_uri())
+            page.wait_for_function("window.Remarp && Remarp.deck && Remarp.deck.initialized")
+            page.add_script_tag(path=str(APP / "compat.js"))
+            self.assertEqual(page.evaluate("__remarpAssistText()"), [{"title": "", "text": ""}] * 2)
+            self.assertNotIn("SECRET", page.content())
+            browser.close()
 
     def test_rejects_unsafe_xml_and_invalid_image(self):
         with ZipFile(self.path, "w") as z:

@@ -40,6 +40,18 @@ def enabled(value):
     return value in ("1", "true", "on")
 
 
+def alt_text(shape):
+    """The author's alternative text of a picture shape, escaped for an attribute; empty when the
+    picture is marked decorative or has none."""
+    props = shape.find("./*/{*}cNvPr")
+    if props is None:
+        return ""
+    if any(tag(node) == "decorative" and enabled(node.get("val", "1")) for node in props.iter()):
+        return ""
+    text = props.get("descr", "").strip() or props.get("title", "").strip()
+    return escape(" ".join(text.split())[:1000], quote=True)
+
+
 def box(x, y, w, h):
     return f"position:absolute;left:{x:g}px;top:{y:g}px;width:{w:g}px;height:{h:g}px;"
 
@@ -96,9 +108,11 @@ class Deck:
             if len(images[0]) > 4 * ((self.remaining + 2) // 3):
                 raise ValueError("PDF 페이지 이미지를 확인하세요.")
             src = self.image(base64.b64decode(images[0], validate=True))
-            # PDFKit already rendered every glyph. Discard extracted text, including hidden OCR.
+            # PDFKit already rendered every glyph. Discard extracted text, including hidden OCR: the
+            # alternative text names the page only, so the page never carries the extracted text.
+            page_number = len(self.sections) + 1
             self.add(float(page.get("width", 16)), float(page.get("height", 9)),
-                     f'<img src="{src}" alt="" style="width:100%;height:100%;object-fit:contain">')
+                     f'<img src="{src}" alt="PDF {page_number}페이지" style="width:100%;height:100%;object-fit:contain">')
         self.warnings.add("PDF는 페이지 이미지로 가져와 개별 글자와 도형을 편집할 수 없습니다.")
 
     def result(self, title):
@@ -141,6 +155,9 @@ class PowerPoint(Presentation):
         self.deck = deck
         self.warn = deck.warnings.add
         self.cache = {}
+        # Each media part becomes one asset, so a picture reused by the master, a background or
+        # many slides is read and charged against the limits once for this document.
+        self.images = {}
 
     def related(self, links, folder):
         path = next((p for p in links.values() if p.startswith(f"ppt/{folder}/") and p.endswith(".xml")), None)
@@ -305,9 +322,11 @@ class PowerPoint(Presentation):
         if not path.startswith("ppt/media/") or not path.lower().endswith((".png", ".jpg", ".jpeg", ".gif")):
             self.warn("외부 연결 또는 지원하지 않는 형식의 이미지는 생략됩니다.")
             return ""
-        return self.deck.image(self.read(path))
+        if path not in self.images:
+            self.images[path] = self.deck.image(self.read(path))
+        return self.images[path]
 
-    def picture(self, fill, links):
+    def picture(self, fill, links, alt=""):
         if fill is None:
             return ""
         blip = child(fill, "blip")
@@ -323,7 +342,7 @@ class PowerPoint(Presentation):
         if child(fill, "tile") is not None:
             self.warn("바둑판식 이미지는 한 장으로 표시됩니다.")
         return ('<div style="position:absolute;inset:0;overflow:hidden;border-radius:inherit">'
-                f'<img src="{src}" alt="" style="position:absolute;left:{-100*left/w:g}%;'
+                f'<img src="{src}" alt="{alt}" style="position:absolute;left:{-100*left/w:g}%;'
                 f'top:{-100*top/h:g}%;width:{100/w:g}%;height:{100/h:g}%;opacity:{alpha:g}"></div>')
 
     def shapes(self, tree, links, foreground, depth=0):
@@ -383,7 +402,7 @@ class PowerPoint(Presentation):
                 geometry, line = self.geometry(chain, props, w, h)
                 style += geometry
                 image_fill = child(shape, "blipFill") if kind == "pic" else first(props, "blipFill")
-                content = line + self.picture(image_fill, links)
+                content = line + self.picture(image_fill, links, alt_text(shape) if kind == "pic" else "")
                 content += self.text([child(n, "txBody") for n in chain], role, first(chain, "style/fontRef"))
             parts.append(f'<div style="{style}">{content}</div>')
         return "".join(parts)
