@@ -94,6 +94,43 @@ private final class FieldWatcher: NSObject, NSTextFieldDelegate {
         return typed
     }
 
+    /// The last deletion confirmation's title and explanation, for the checks.
+    static private(set) var lastDeletion: (title: String, message: String)?
+
+    /// A confirmation of something that cannot be undone: 취소 first, the default for Return and
+    /// also for Escape, and `ok` after it, marked destructive and on no key, so only a deliberate
+    /// click (or Tab and Space) confirms. True only when `ok` was chosen.
+    static func confirmDeletion(_ title: String, _ message: String, ok: String = "삭제") -> Bool {
+        lastDeletion = (title, message)
+        if let answer = answer { return answer(title) }
+        let a = deletionAlert(title, message, ok: ok)
+        // A button holds one key equivalent and 취소 holds Return, so Escape is caught here; it
+        // presses 취소 only in this alert's window.
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak a] event in
+            guard let a, event.keyCode == 53, event.window === a.window, let cancel = a.buttons.first else { return event }
+            cancel.performClick(nil)
+            return nil
+        }
+        defer { if let monitor { NSEvent.removeMonitor(monitor) } }
+        return a.runModal() == .alertSecondButtonReturn
+    }
+
+    /// The deletion alert, built apart from running it so the checks can read its buttons.
+    static func deletionAlert(_ title: String, _ message: String, ok: String) -> NSAlert {
+        let a = NSAlert()
+        a.alertStyle = .critical
+        a.messageText = title
+        a.informativeText = message
+        let cancel = a.addButton(withTitle: "취소")
+        let confirm = a.addButton(withTitle: ok)
+        cancel.keyEquivalent = "\r"
+        confirm.keyEquivalent = ""
+        confirm.hasDestructiveAction = true
+        confirm.setAccessibilityHelp("되돌릴 수 없습니다")
+        a.window.initialFirstResponder = cancel
+        return a
+    }
+
     /// An informational alert, or a question with `ok` and `cancel` buttons. True when OK.
     @discardableResult
     static func alert(_ title: String, _ message: String = "", ok: String = "확인", cancel: String? = nil,

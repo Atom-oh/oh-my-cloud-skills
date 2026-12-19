@@ -124,10 +124,30 @@ enum HomeAudience: Int, CaseIterable {
     /// Change one deck's listed title for the account named (Publisher.rename); set by the app
     /// delegate. Its requests stop once `isCurrent(owner)` turns false.
     var patchTitle: (@MainActor (_ deck: PublishDirectory.Deck, _ title: String, _ owner: String) async throws -> Publisher.RenameResult)?
+    /// Delete one deck of the account named (Publisher.delete); set by the app delegate. Its
+    /// requests stop once `isCurrent(owner)` turns false.
+    var removeDeck: (@MainActor (_ deck: PublishDirectory.Deck, _ owner: String) async throws -> Void)?
     var onChange: (() -> Void)?
+    /// The slug of the deck being deleted, so a second request for any deck waits.
+    private(set) var deleting: String?
 
     /// Why a title change stopped: the account changed or signed out while it ran.
     static let renameStale = "로그인한 계정이 바뀌어 제목 변경을 멈췄습니다. 홈의 내 서버 발표자료에서 다시 선택하세요."
+    /// Why a deletion stopped before its request: the account changed or signed out.
+    static let deleteStale = "로그인 상태나 계정이 바뀌어 삭제를 멈췄습니다. 게시본은 삭제되지 않았습니다. 다시 로그인한 다음 홈의 내 서버 발표자료에서 다시 선택하세요."
+    static let deleteNotListed = "목록에서 이 자료를 찾을 수 없습니다. 새로고침한 다음 다시 선택하세요."
+    static let deleteBusy = "다른 자료를 삭제하는 중입니다. 끝난 다음 다시 시도하세요."
+
+    /// The alert title for a failed deletion: an unknown outcome, a deletion whose cleanup is
+    /// unconfirmed, or a deletion that did not happen (every other reason, including an account
+    /// change before the request was sent).
+    static func deleteFailureTitle(_ reason: String) -> String {
+        switch reason {
+        case Publisher.deleteUnconfirmed, Publisher.deleteInterrupted: return "삭제 결과를 확인하지 못했습니다"
+        case Publisher.deleteCleanupUnconfirmed: return "게시본은 삭제했지만 정리를 확인하지 못했습니다"
+        default: return "게시본을 삭제하지 않았습니다"
+        }
+    }
 
     /// True while `owner` still owns the rows.
     func isCurrent(_ owner: String) -> Bool { account == owner }
@@ -162,6 +182,64 @@ enum HomeAudience: Int, CaseIterable {
         }
         load()
         return result
+    }
+
+    /// Delete `deck`, one of this account's own rows, exactly as the list shows it (the same
+    /// address, audience, title and version the confirmation named): a row that changed since is
+    /// refused as `Publisher.DeleteStale`, and a row not owned is never sent. One deletion runs at
+    /// a time. Success removes the row at once while the same account still owns the list, then
+    /// reads the list again. A failure reads the list again and waits for it, so the caller can ask
+    /// again about the server's current row; a reply for another account never changes the list.
+    func delete(_ deck: PublishDirectory.Deck) async throws {
+        guard let owner = account, let removeDeck else { throw AccountError.notSignedIn }
+        guard deleting == nil else { throw CoreError.failed(Self.deleteBusy) }
+        guard deck.owned == true else { throw CoreError.failed(Publisher.deleteNotOwner) }
+        guard let row = decks.first(where: { $0.slug == deck.slug && $0.customer == deck.customer }) else {
+            throw CoreError.failed(Self.deleteNotListed)
+        }
+        // The list already holds a newer row for this deck (read by this account since the
+        // confirmation): that row is the one to confirm again.
+        guard row == deck else { throw Publisher.DeleteStale(revision: row.headRev, current: row, reloaded: true) }
+        deleting = deck.slug
+        defer { deleting = nil }
+        do {
+            try await removeDeck(deck, owner)
+        } catch let stale as Publisher.DeleteStale {
+            // Confirm again only about a row this account's own new read returned.
+            guard account == owner else { throw stale }
+            let read = await reload(owner)
+            let current = read ? decks.first(where: { $0.slug == deck.slug && $0.customer == deck.customer }) : nil
+            throw Publisher.DeleteStale(revision: stale.revision, current: current, reloaded: read)
+        } catch {
+            if account == owner, !(error is CancellationError) { await load()?.value }
+            throw error
+        }
+        guard account == owner else { return }
+        if let index = decks.firstIndex(where: { $0.slug == deck.slug && $0.customer == deck.customer }) {
+            decks.remove(at: index)
+            onChange?()
+        }
+        load()
+    }
+
+    /// Read the list again and wait for it. True only when this very request succeeded for
+    /// `owner`: not replaced by a newer request, not failed, and no other account in between.
+    private func reload(_ owner: String) async -> Bool {
+        guard let task = load() else { return false }
+        let mine = epoch
+        await task.value
+        return mine == epoch && account == owner && phase == .loaded
+    }
+
+    /// Send deletions through `session`, as `renameThrough` sends title changes.
+    func deleteThrough(_ session: AccountSession, transport: HTTPTransport) {
+        removeDeck = { [weak self] deck, owner in
+            guard case .signedIn(let claims) = session.state, claims.sub == owner else { throw AccountError.notSignedIn }
+            let publisher = try Publisher(session, transport: transport, stale: HomeServerList.deleteStale) {
+                self?.isCurrent(owner) == true
+            }
+            try await publisher.delete(deck)
+        }
     }
 
     /// Send title changes through `session`: each one belongs to the account that owns the list,

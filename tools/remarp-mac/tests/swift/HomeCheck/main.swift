@@ -54,7 +54,7 @@ MainActor.assumeIsolated {
         try? png.write(to: evidence.appendingPathComponent(name + ".png"))
         let inside: [NSView] = [home.importButton, home.folderButton, home.urlButton, home.recentList, home.serverList,
                                 home.openRecentButton, home.publishButton, home.openServerButton,
-                                home.renameRecentButton, home.renameServerButton]
+                                home.renameRecentButton, home.renameServerButton, home.deleteServerButton]
         let clipped = inside.filter { view in
             let frame = home.convert(view.bounds, from: view)
             return view.window == nil || frame.minX < home.bounds.minX - 0.5 || frame.maxX > home.bounds.maxX + 0.5
@@ -176,8 +176,57 @@ MainActor.assumeIsolated {
     home.serverList.table.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
     check(home.openServerButton.isEnabled, "a chosen server deck can be downloaded and opened")
     check(home.renameServerButton.isEnabled
-          && home.serverList.menuTitles(for: home.serverList.rows[1]).map(\.title) == ["가져와서 열기", "이름 변경…"],
-          "a chosen server deck can be renamed, also from its context menu")
+          && home.serverList.menuTitles(for: home.serverList.rows[1]).map(\.title) == ["가져와서 열기", "이름 변경…", "삭제…"],
+          "a chosen server deck can be renamed and deleted, also from its context menu")
+    // 삭제…: the button and the context menu ask to delete the chosen own deck; nothing deletes
+    // without the confirmation, whose 취소 is the default.
+    check(home.deleteServerButton.isEnabled && home.deleteServerButton.accessibilityLabel() == "선택한 게시 자료 삭제"
+          && home.deleteServerButton.toolTip?.contains("원본과 작업본은 그대로") == true,
+          "the chosen own deck can be deleted by a labelled button")
+    var deletedServer: [PublishDirectory.Deck] = []
+    controller.onDeleteServerDeck = { deletedServer.append($0) }
+    home.deleteServerButton.performClick(nil)
+    home.serverList.menuNeedsUpdate(home.serverList.rowMenu)
+    if let deleteItem = home.serverList.rowMenu.items.firstIndex(where: { $0.title == "삭제…" }) {
+        home.serverList.rowMenu.performActionForItem(at: deleteItem)
+    }
+    check(deletedServer.count == 2 && deletedServer.allSatisfy { $0 == home.selectedServerDeck },
+          "삭제… from the button and from the context menu asks about exactly the selected deck (\(deletedServer.map(\.slug)))")
+    home.setPlatformBusy(true)
+    check(!home.deleteServerButton.isEnabled && home.serverList.menuTitles(for: home.serverList.rows[1]).last?.enabled == false,
+          "삭제… waits while a platform request runs, so a second click does nothing")
+    home.setPlatformBusy(false)
+    let notOwned = PublishDirectory.Deck(slug: "shared", customer: nil, title: "공동 편집 자료", headRev: 1, owned: false, editable: true, takenDown: nil)
+    let ownedFetch = controller.serverList.fetch
+    controller.serverList.fetch = { return [notOwned] }
+    controller.serverList.load()
+    waitFor { home.serverList.rows.count == 1 }
+    home.serverList.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+    check(!home.deleteServerButton.isEnabled && !home.serverList.menuTitles(for: home.serverList.rows[0]).map(\.title).contains("삭제…"),
+          "a deck the user does not own offers no 삭제…")
+    controller.serverList.fetch = ownedFetch
+    controller.serverList.load()
+    waitFor { home.serverList.rows.count == 4 }
+    home.serverList.table.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+    controller.onDeleteServerDeck = nil
+    let shown = home.selectedServerDeck!
+    let shownTarget = try! PublishTarget(slug: shown.slug, customer: shown.customer)
+    let confirm = Dialogs.deletionAlert(ServerDeckDeletion.title(shown.title),
+                                        ServerDeckDeletion.explanation(title: shown.title,
+                                                                       address: shownTarget.address(URL(string: "https://platform.example.com")!).absoluteString,
+                                                                       audience: HomeAudience.label(shown), revision: shown.headRev),
+                                        ok: "삭제")
+    // The confirmation as AppKit draws it, kept with the home snapshots.
+    confirm.layout()
+    if let content = confirm.window.contentView, let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) {
+        content.cacheDisplay(in: content.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: evidence.appendingPathComponent("home-delete-confirm.png"))
+        log["home-delete-confirm"] = ["width": content.bounds.width, "height": content.bounds.height,
+                                      "buttons": confirm.buttons.map(\.title)] as [String: Any]
+    }
+    check(confirm.buttons.map(\.title) == ["취소", "삭제"] && confirm.buttons[0].keyEquivalent == "\r"
+          && confirm.buttons[1].keyEquivalent.isEmpty && confirm.buttons[1].hasDestructiveAction && confirm.alertStyle == .critical,
+          "the deletion confirmation makes 취소 the default and 삭제 destructive with no key")
     var renamedServer: PublishDirectory.Deck?
     controller.onRenameServerDeck = { renamedServer = $0 }
     controller.window?.makeFirstResponder(home.serverList.table)

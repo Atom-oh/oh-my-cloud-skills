@@ -80,6 +80,7 @@ import AppKit
             }
         }
         controller.onRenameServerDeck = { [weak self] deck in self?.renameServer(deck, session) }
+        controller.onDeleteServerDeck = { [weak self] deck in self?.deleteServer(deck, session) }
         controller.onPublish = { [weak self] in self?.usePlatform(session, network, .publish) }
         controller.onOpenServerDeck = { [weak self] deck in self?.usePlatform(session, network, .openServer(deck)) }
         controller.onPublishCopy = { [weak self] id in self?.usePlatform(session, network, .publishCopy(id)) }
@@ -90,6 +91,7 @@ import AppKit
             try await Publisher(session, transport: network, current: { true }).ownedDecks()
         }
         controller.serverList.renameThrough(session, transport: network)
+        controller.serverList.deleteThrough(session, transport: network)
         controller.onSignOut = { [weak self] in
             self?.publishing?.cancel()
             Task {
@@ -176,6 +178,57 @@ import AppKit
                 guard !Task.isCancelled else { return }
                 let reason = (error as? CoreError)?.localizedDescription ?? AccountMenu.failureMessage(error)
                 Dialogs.alert("제목을 바꾸지 못했습니다", reason, style: .warning)
+            }
+        }
+    }
+
+    /// 삭제… of one of the user's own published decks on the home. The confirmation names its
+    /// title, full address, audience and version, says it cannot be undone and the address cannot
+    /// be published again, and that nothing on this Mac is removed; 취소 is its default. Then the
+    /// deck is deleted on the server (HomeServerList.delete) as a platform request, so the home's
+    /// other platform actions and a second 삭제… wait. It is dropped if the account changes while
+    /// the confirmation is open. When the server's deck changed since (a newer version), nothing is
+    /// deleted: the list is read again and the user is asked again about the current row.
+    private func deleteServer(_ deck: PublishDirectory.Deck, _ session: AccountSession, changed: String? = nil) {
+        guard let main, publishing == nil, main.session == nil, main.deck == nil, !main.home.busy,
+              case .signedIn = session.state, let owner = main.serverList.account, deck.owned == true,
+              main.serverList.deleting == nil,
+              let target = try? PublishTarget(slug: deck.slug, customer: deck.customer) else { NSSound.beep(); return }
+        var message = ServerDeckDeletion.explanation(title: deck.title, address: target.address(session.baseURL).absoluteString,
+                                                     audience: HomeAudience.label(deck), revision: deck.headRev)
+        if let changed { message = changed + "\n\n" + message }
+        guard Dialogs.confirmDeletion(ServerDeckDeletion.title(deck.title), message) else { return }
+        guard main.serverList.isCurrent(owner), case .signedIn(let claims) = session.state, claims.sub == owner else {
+            Dialogs.alert(HomeServerList.deleteFailureTitle(HomeServerList.deleteStale), HomeServerList.deleteStale, style: .warning)
+            return
+        }
+        guard publishing == nil, main.session == nil, main.deck == nil else { NSSound.beep(); return }
+        publishing = Task {
+            defer { self.publishing = nil }
+            main.setActivity("게시본을 삭제하는 중…")
+            defer { main.setActivity(nil) }
+            do {
+                try await main.serverList.delete(deck)
+                let done = "‘\(deck.title)’ 게시본을 삭제했습니다."
+                if let window = main.window {
+                    NSAccessibility.post(element: window, notification: .announcementRequested,
+                                         userInfo: [.announcement: done, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+                }
+            } catch let stale as Publisher.DeleteStale {
+                guard !Task.isCancelled else { return }
+                let reason = stale.errorDescription ?? ""
+                // Ask again only about the row this account's own successful new read returned,
+                // once this request has ended; otherwise stop and say why.
+                guard let current = stale.current, main.serverList.isCurrent(owner) else {
+                    Dialogs.alert(HomeServerList.deleteFailureTitle(reason), reason, style: .warning)
+                    return
+                }
+                Task { @MainActor [weak self] in self?.deleteServer(current, session, changed: reason) }
+            } catch {
+                let reason = (error as? CoreError)?.localizedDescription ?? AccountMenu.failureMessage(error)
+                // A request already sent when the user signed out still says that its outcome is unknown.
+                guard !Task.isCancelled || reason == Publisher.deleteInterrupted else { return }
+                Dialogs.alert(HomeServerList.deleteFailureTitle(reason), reason, style: .warning)
             }
         }
     }
