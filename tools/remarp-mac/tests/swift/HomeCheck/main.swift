@@ -303,12 +303,15 @@ MainActor.assumeIsolated {
     settle()
     if let content = controller.window?.contentView {
         for button in [home.deleteServerButton, home.renameServerButton, home.openServerButton] {
+            // Since macOS 14 a view does not clip to its own bounds, so visibleRect can be larger than
+            // them: the button is whole when the part its clipping ancestors leave visible holds them.
             let visible = button.visibleRect
-            let whole = abs(visible.width - button.bounds.width) < 0.5 && abs(visible.height - button.bounds.height) < 0.5
+            let whole = visible.insetBy(dx: -0.5, dy: -0.5).contains(button.bounds)
             let center = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
             let hit = content.hitTest(content.superview?.convert(center, from: nil) ?? center)
-            check(whole && (hit === button || hit?.isDescendant(of: button) == true) && button.isEnabled,
-                  "narrow: ‘\(button.title)’ is whole after scrolling and receives a click at its centre (visible \(visible), hit \(hit.map { String(describing: type(of: $0)) } ?? "nil"))")
+            let reached = hit === button || hit?.isDescendant(of: button) == true
+            check(whole && reached && button.isEnabled,
+                  "narrow: ‘\(button.title)’ is whole after scrolling and receives a click at its centre (visible \(visible), bounds \(button.bounds), hit \(reached ? "the button" : hit.map { String(describing: type(of: $0)) } ?? "nil"))")
         }
         log["home-narrow-delete-button"] = ["visible": NSStringFromRect(home.deleteServerButton.visibleRect),
                                             "bounds": NSStringFromRect(home.deleteServerButton.bounds)]

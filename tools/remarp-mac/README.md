@@ -14,9 +14,9 @@ context menu. The confirmation names its title, full address, audience and versi
 the deletion cannot be undone and the address cannot be published again; the original file and
 working copies on this Mac stay. 취소 is the default, also for Return and Escape. The app deletes
 only the version it showed (`baseRev`): a version published meanwhile stops the deletion and asks
-again, and a lost answer is checked before anything is reported (a deck found deleted gets one
-cleanup-only request). Publishing again at a deleted
-address asks for a new path. See [Deleting a published deck](#deleting-a-published-deck).
+again. Every request is sent once (a 401 refreshes the sign-in and stops). Only a server error or
+a connection lost or timed out after sending is checked again, and a deck then found deleted gets
+one cleanup-only request. Publishing again at a deleted address asks for a new path. See [Deleting a published deck](#deleting-a-published-deck).
 
 ## 0.3.9 (11) release notes
 
@@ -238,13 +238,21 @@ only 204 is success. The request never falls back to a delete without `baseRev`.
   read before) deletes nothing. The list loads again; only when that new read by the same account
   succeeds and still lists the deck does the confirmation open again, with that new row. A failed
   or replaced read, or a list without the deck, stops with an explanation instead.
+- Each request, the DELETE and the cleanup, is sent exactly once. A 401 refreshes the sign-in for
+  the next request but sends nothing again: the app says the deck was not deleted and asks the user
+  to confirm anew.
 - 403, 404, 400 and any other answer in 400–499 are refusals that deleted nothing; they are
-  explained in Korean and not retried.
-- After a lost answer or a server error the app reads the deck again. If it is gone (404), it sends
+  explained in Korean and not retried. A failure before the DELETE went out (such as a token that
+  cannot be refreshed) also deleted nothing and says so.
+- An unexpected answer (another 2xx or a 3xx) or another transport failure after sending is
+  reported as unknown, without a read back or a cleanup.
+- Only after the DELETE was sent and answered 5xx, or its connection was lost or timed out, does
+  the app read the deck again; a change of account or a cancellation stops instead. If it is gone (404), it sends
   `DELETE /api/v1/decks/{slug}/cleanup?baseRev=N` once, with no body, so the platform finishes
   removing the public address and lists; only its 204 counts as success, and the plain DELETE is
   never sent again. The cleanup has its own path so that a server ignoring the query can never take
-  it for a delete. Any other answer says the cleanup is unconfirmed, except 409 `not_deleted` (the
+  it for a delete. Any other answer (401 and 404 included, never resent and never replaced by a
+  plain DELETE) says the cleanup is unconfirmed, except 409 `not_deleted` (the
   deck is still live), which reports the outcome as unknown. A deck still there
   may be one the server is still deleting, so that, like a read that fails, is reported as
   unconfirmed and nothing is sent again.
@@ -755,8 +763,9 @@ scripts/check.sh                                    # WebKit and core checks, sc
 - AuthCheck (`scripts/auth-check.sh`): the platform sign-in core check, the publish browser
   (including topic folders) and the home's recent rows and server list (sign-out and account
   switch clear it, late replies are dropped), renaming and deleting a published deck (the read
-  before the DELETE, `baseRev`, 409 `stale_base`, refusals, the read back and single cleanup-only
-  request after a lost answer or server error, one deletion at a time, account switch and sign-out races), against
+  before the DELETE, `baseRev`, 409 `stale_base`, refusals, one send per request with no 401
+  resend, the read back and single cleanup-only request only after a 5xx or a lost or timed-out
+  answer, no read back after an error before sending or an unexpected 200, one deletion at a time, account switch and sign-out races), against
   a synthetic API. It also checks AI CLI
   discovery against fake installs in a temporary home (order, nvm version sort over hundreds of
   entries, stale and updated links, the picker's folder); nothing it finds is run.

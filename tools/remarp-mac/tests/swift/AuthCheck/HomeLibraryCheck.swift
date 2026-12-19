@@ -4,10 +4,10 @@
 import AppKit
 import Foundation
 
-private func homeToken(_ sub: String) -> Data {
+private func homeToken(_ sub: String, life: TimeInterval = 900) -> Data {
     let object: [String: Any] = [
         "id_token": jwt(["sub": sub, "name": sub == "u-1" ? "Owner" : "Other", "email": "owner@example.com",
-                         "exp": Date().timeIntervalSince1970 + 900]),
+                         "exp": Date().timeIntervalSince1970 + life]),
         "access_token": "access", "expires_in": 3600, "token_type": "Bearer", "refresh_token": "refresh-" + sub,
     ]
     return try! JSONSerialization.data(withJSONObject: object)
@@ -364,6 +364,10 @@ func checkHomeServerDelete() async throws {
     var detailEdit: ((inout [String: Any]) -> Void)?
     var detailStatus: Int?
     var workspaceStatus: Int?
+    /// The token endpoint: a status to answer instead, and how long the ID tokens it gives live
+    /// (under 300 seconds every request refreshes first).
+    var tokenStatus: Int?
+    var tokenLife: TimeInterval = 900
     func detail(_ slug: String) -> [String: Any] {
         var row: [String: Any] = ["slug": slug, "title": slug == "intro" ? "소개" : "고객 계획", "headRev": revs[slug] ?? 0,
                                   "editable": true, "ownerSub": "u-1", "entry": "index.html"]
@@ -386,7 +390,9 @@ func checkHomeServerDelete() async throws {
             guard sub == "u-1" else { return (403, try json(["code": "forbidden"])) }
             guard deleted.contains(slug) else { return (409, try json(["code": "not_deleted"])) }
             return base == revs[slug] ? (204, Data()) : (409, try json(["code": "stale_base"]))
-        case (_, "/oauth2/token"): return (200, homeToken(sub))
+        case (_, "/oauth2/token"):
+            if let tokenStatus { return (tokenStatus, try json(["error": "server_error"])) }
+            return (200, homeToken(sub, life: tokenLife))
         case ("GET", "/api/v1/workspace"):
             if let workspaceStatus { return (workspaceStatus, try json(["code": "x"])) }
             let decks = ["intro", "plan"].filter { !deleted.contains($0) }.map { slug -> [String: Any] in
@@ -420,6 +426,7 @@ func checkHomeServerDelete() async throws {
     try await session.signIn()
     await list.load()?.value
     func row(_ slug: String) -> PublishDirectory.Deck? { list.decks.first { $0.slug == slug } }
+    func deckGets(_ slug: String) -> Int { network.requests(to: "/api/v1/decks/" + slug).filter { $0.httpMethod == "GET" }.count }
     func deletes() -> [URLRequest] { network.requests.filter { $0.httpMethod == "DELETE" && !($0.url?.path ?? "").hasSuffix("/cleanup") } }
     func cleanups() -> [URLRequest] { network.requests.filter { $0.httpMethod == "DELETE" && ($0.url?.path ?? "").hasSuffix("/cleanup") } }
     func baseRevs(_ requests: [URLRequest]) -> [String] {
@@ -517,9 +524,58 @@ func checkHomeServerDelete() async throws {
         await restore()
     }
 
+    // 401: the sign-in is refreshed, but the DELETE is not sent again and nothing is read back.
+    deleteAnswer = { _ in (401, try json(["code": "unauthorized"])) }
+    var count = deletes().count
+    var cleaned = cleanups().count
+    var deckReads = deckGets("intro")
+    let refreshes = network.requests(to: "/oauth2/token").count
+    var text = await message { try await list.delete(row("intro")!) }
+    check(text == Publisher.deleteUnauthorized && HomeServerList.deleteFailureTitle(text ?? "") == "게시본을 삭제하지 않았습니다"
+          && deletes().count == count + 1 && cleanups().count == cleaned && deckGets("intro") == deckReads + 1
+          && network.requests(to: "/oauth2/token").count > refreshes && !deleted.contains("intro"),
+          "a 401 refreshes the sign-in, sends the DELETE once only, reads nothing back and says nothing was deleted (\(text ?? "-"))")
+    await restore()
+
+    // The token cannot be refreshed after the read: the DELETE never goes out, nothing is read back.
+    tokenLife = 120
+    try await session.signIn(interactive: true)
+    await restore()
+    detailEdit = { _ in tokenStatus = 503 }
+    count = deletes().count
+    cleaned = cleanups().count
+    deckReads = deckGets("intro")
+    text = await message { try await list.delete(row("intro")!) }
+    check(text == Publisher.deleteNotSent && HomeServerList.deleteFailureTitle(text ?? "") == "게시본을 삭제하지 않았습니다"
+          && deletes().count == count && cleanups().count == cleaned && deckGets("intro") == deckReads + 1,
+          "an error before the DELETE is sent sends nothing, reads nothing back and cleans nothing up (\(text ?? "-"))")
+    tokenStatus = nil
+    tokenLife = 900
+    try await session.signIn(interactive: true)
+    await restore()
+
+    // An unexpected answer, even with the deck gone afterwards: unconfirmed, no read back, no cleanup.
+    let unexpected: [(says: String, answer: (String) throws -> (Int, Data))] = [
+        ("200", { slug in deleted.insert(slug); return (200, Data("{}".utf8)) }),
+        ("202", { slug in deleted.insert(slug); return (202, Data()) }),
+        ("302", { slug in deleted.insert(slug); return (302, Data()) }),
+        ("a bad server response", { slug in deleted.insert(slug); throw URLError(.badServerResponse) }),
+    ]
+    for (says, answer) in unexpected {
+        deleteAnswer = answer
+        count = deletes().count
+        cleaned = cleanups().count
+        deckReads = deckGets("intro")
+        text = await message { try await list.delete(row("intro")!) }
+        check(text == Publisher.deleteUnconfirmed && deletes().count == count + 1 && cleanups().count == cleaned
+              && deckGets("intro") == deckReads + 1,
+              "\(says) to the DELETE is unconfirmed, with no read back and no cleanup even when the deck is gone (\(text ?? "-"))")
+        await restore()
+    }
+
     // A newer version published meanwhile: 409 stale_base deletes nothing and gives the new version.
     deleteAnswer = { _ in revs["intro"] = 3; return (409, try json(["code": "stale_base"])) }
-    var count = deletes().count
+    count = deletes().count
     var stale: Publisher.DeleteStale?
     do { try await list.delete(row("intro")!) } catch let error as Publisher.DeleteStale { stale = error } catch {}
     check(stale?.revision == 3 && deletes().count == count + 1 && baseRevs([deletes().last!]) == ["baseRev=2"],
@@ -566,17 +622,16 @@ func checkHomeServerDelete() async throws {
     // 409 with another code: a definite refusal; not read back, not retried.
     deleteAnswer = { _ in (409, try json(["code": "conflict"])) }
     count = deletes().count
-    var gets = network.requests(to: "/api/v1/decks/intro").filter { $0.httpMethod == "GET" }.count
-    var text = await message { try await list.delete(row("intro")!) }
-    check(text == Publisher.deleteRejected(409) && deletes().count == count + 1
-          && network.requests(to: "/api/v1/decks/intro").filter { $0.httpMethod == "GET" }.count == gets + 1,
+    deckReads = deckGets("intro")
+    text = await message { try await list.delete(row("intro")!) }
+    check(text == Publisher.deleteRejected(409) && deletes().count == count + 1 && deckGets("intro") == deckReads + 1,
           "another 409 is a refusal that deleted nothing, with no read back and no retry (\(text ?? "-"))")
     await restore()
 
     // A server error after the deck was marked deleted: read back (404), then only the cleanup.
     deleteAnswer = { slug in deleted.insert(slug); return (500, try json(["code": "route_unsettled"])) }
     count = deletes().count
-    var cleaned = cleanups().count
+    cleaned = cleanups().count
     try await list.delete(row("intro")!)
     let cleanup = cleanups().last
     check(deletes().count == count + 1 && cleanups().count == cleaned + 1 && cleanup?.url?.path == "/api/v1/decks/intro/cleanup"
@@ -594,17 +649,17 @@ func checkHomeServerDelete() async throws {
     await restore()
 
     // The cleanup fails: never reported as success, whatever it answers.
-    for (status, code) in [(500, "x"), (409, "stale_base"), (403, "forbidden"), (401, "unauthorized"), (400, "bad_request")] {
+    for (status, code) in [(500, "x"), (409, "stale_base"), (403, "forbidden"), (401, "unauthorized"), (404, "not_found"), (400, "bad_request")] {
         deleteAnswer = { slug in deleted.insert(slug); return (500, try json(["code": "x"])) }
         cleanupAnswer = { _ in (status, try json(["code": code])) }
         count = deletes().count
         cleaned = cleanups().count
         text = await message { try await list.delete(row("intro")!) }
-        // A 401 refreshes the token once and sends the cleanup again, as every request does.
+        // Sent once whatever it answers, 401 and 404 included, and never followed by a plain DELETE.
         check(text == Publisher.deleteCleanupUnconfirmed
               && HomeServerList.deleteFailureTitle(text ?? "") == "게시본은 삭제했지만 정리를 확인하지 못했습니다"
-              && deletes().count == count + 1 && cleanups().count == cleaned + (status == 401 ? 2 : 1),
-              "a cleanup answering \(status) \(code) is not success and says the cleanup is unconfirmed (\(text ?? "-"))")
+              && deletes().count == count + 1 && cleanups().count == cleaned + 1,
+              "a cleanup answering \(status) \(code) is sent once, is not success and says the cleanup is unconfirmed (\(text ?? "-"))")
         await restore()
     }
     // The cleanup finds the deck live (409 not_deleted): the first request's outcome is unknown.
@@ -621,10 +676,9 @@ func checkHomeServerDelete() async throws {
     // A server error and the deck is still listed: it may still be applying, so unconfirmed, no retry.
     deleteAnswer = { _ in (500, try json(["code": "x"])) }
     count = deletes().count
-    gets = network.requests(to: "/api/v1/decks/intro").filter { $0.httpMethod == "GET" }.count
+    deckReads = deckGets("intro")
     text = await message { try await list.delete(row("intro")!) }
-    check(text == Publisher.deleteUnconfirmed && deletes().count == count + 1 && row("intro") != nil
-          && network.requests(to: "/api/v1/decks/intro").filter { $0.httpMethod == "GET" }.count == gets + 2,
+    check(text == Publisher.deleteUnconfirmed && deletes().count == count + 1 && row("intro") != nil && deckGets("intro") == deckReads + 2,
           "a 500 with the deck still there is read back once, reported unconfirmed and not resent")
     await restore()
     // A timeout and the deck is still listed: the same.
@@ -657,7 +711,11 @@ func checkHomeServerDelete() async throws {
     check(await first.value == nil && list.deleting == nil, "the first deletion finishes")
     await restore()
 
-    // Another account signs in while the DELETE is out: its outcome is unknown and the new list is untouched.
+    // Another account signs in while the DELETE is out, which then answers 500 with the deck gone:
+    // its outcome is unknown, nothing is read back or cleaned up, and the new list is untouched.
+    deleteAnswer = { slug in deleted.insert(slug); return (500, try json(["code": "x"])) }
+    let cleanupsBeforeRace = cleanups().count
+    let readsBeforeRace = deckGets("intro")
     network.holdWhen = { $0.httpMethod == "DELETE" }
     network.pending = nil
     let racing = Task { await message { try await list.delete(row("intro")!) } }
@@ -670,7 +728,8 @@ func checkHomeServerDelete() async throws {
     network.pending?.resume()
     let raced = await racing.value
     check(raced == Publisher.deleteInterrupted && list.decks.isEmpty && list.account == "u-2"
-          && network.requests(to: "/api/v1/workspace").count == loadsAfterSwitch,
+          && network.requests(to: "/api/v1/workspace").count == loadsAfterSwitch
+          && cleanups().count == cleanupsBeforeRace && deckGets("intro") == readsBeforeRace + 1,
           "a DELETE out when the account changed reports an unknown outcome and never touches the new list (\(raced ?? "-"))")
     // The account changes during the read before the DELETE: nothing is deleted.
     sub = "u-1"
