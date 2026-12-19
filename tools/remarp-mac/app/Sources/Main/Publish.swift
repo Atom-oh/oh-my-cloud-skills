@@ -349,9 +349,9 @@ struct Publication: Codable {
     /// audience, title and version that the confirmation showed; otherwise nothing is sent.
     /// A newer version (409 `stale_base`) deletes nothing and throws `DeleteStale`; the request
     /// never falls back to a delete without `baseRev`. After a lost answer or a server error the
-    /// deck is read again: only when it is gone (404) is the same request sent once more, which
-    /// the platform repeats idempotently to finish removing the public address and lists; a
-    /// second failure is not reported as success.
+    /// deck is read again: only when it is gone (404) is the cleanup-only request sent once
+    /// (`confirmGone`) to finish removing the public address and lists; its failure is not
+    /// reported as success, and the plain DELETE is never sent again.
     /// Platform contract this relies on (its api/src decks.ts `deleteDeck`, outside this
     /// repository): only the owner (or an admin, which the app never acts as) may delete; the
     /// deck record stays marked deleted, so its address is never published again; GET answers
@@ -406,16 +406,24 @@ struct Publication: Codable {
         }
     }
 
-    /// After an unknown outcome: 404 means deleted, and the same DELETE goes once more to finish
-    /// the cleanup (204 is success). The deck still listed is not proof of a failure (the server
+    /// After an unknown outcome: 404 (read by the same account) means deleted, and
+    /// DELETE /api/v1/decks/{slug}/cleanup?baseRev=N, with no body, finishes removing its public
+    /// address and lists (only its 204 is success). The cleanup has its own path so that a server
+    /// that ignores the query can never take it for a plain delete; it answers 204 only for a deck
+    /// marked deleted at that version, 409 `not_deleted` for a live deck and 409 `stale_base` for
+    /// another version. The deck still listed is not proof of a failure (the server
     /// may still be applying the request), so that is reported as unconfirmed and nothing is resent.
     private func confirmGone(_ path: String, baseRev: Int) async throws {
         do {
             _ = try await api(path)
         } catch AccountError.server(404) {
+            // Gone for this account: finish only the cleanup, never another plain DELETE.
             do {
-                try await remove(path, baseRev: baseRev)
+                try await remove(path + "/cleanup", baseRev: baseRev)
                 return
+            } catch AccountError.server(409) where lastErrorCode == "not_deleted" {
+                // The server still has the deck live: the first request's outcome is not known.
+                throw CoreError.failed(Self.deleteUnconfirmed)
             } catch {
                 throw CoreError.failed(Self.deleteCleanupUnconfirmed)
             }

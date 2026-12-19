@@ -14,7 +14,8 @@ context menu. The confirmation names its title, full address, audience and versi
 the deletion cannot be undone and the address cannot be published again; the original file and
 working copies on this Mac stay. 취소 is the default, also for Return and Escape. The app deletes
 only the version it showed (`baseRev`): a version published meanwhile stops the deletion and asks
-again, and a lost answer is checked before anything is reported. Publishing again at a deleted
+again, and a lost answer is checked before anything is reported (a deck found deleted gets one
+cleanup-only request). Publishing again at a deleted
 address asks for a new path. See [Deleting a published deck](#deleting-a-published-deck).
 
 ## 0.3.9 (11) release notes
@@ -239,9 +240,12 @@ only 204 is success. The request never falls back to a delete without `baseRev`.
   or replaced read, or a list without the deck, stops with an explanation instead.
 - 403, 404, 400 and any other answer in 400–499 are refusals that deleted nothing; they are
   explained in Korean and not retried.
-- After a lost answer or a server error the app reads the deck again. If it is gone (404), the same
-  request goes once more so the platform finishes removing the public address and lists, and only
-  its 204 counts as success; a second failure says the cleanup is unconfirmed. A deck still there
+- After a lost answer or a server error the app reads the deck again. If it is gone (404), it sends
+  `DELETE /api/v1/decks/{slug}/cleanup?baseRev=N` once, with no body, so the platform finishes
+  removing the public address and lists; only its 204 counts as success, and the plain DELETE is
+  never sent again. The cleanup has its own path so that a server ignoring the query can never take
+  it for a delete. Any other answer says the cleanup is unconfirmed, except 409 `not_deleted` (the
+  deck is still live), which reports the outcome as unknown. A deck still there
   may be one the server is still deleting, so that, like a read that fails, is reported as
   unconfirmed and nothing is sent again.
 - The failure alert's title says which it was: 게시본을 삭제하지 않았습니다 (nothing deleted,
@@ -751,8 +755,8 @@ scripts/check.sh                                    # WebKit and core checks, sc
 - AuthCheck (`scripts/auth-check.sh`): the platform sign-in core check, the publish browser
   (including topic folders) and the home's recent rows and server list (sign-out and account
   switch clear it, late replies are dropped), renaming and deleting a published deck (the read
-  before the DELETE, `baseRev`, 409 `stale_base`, refusals, the read back and single retry after a
-  lost answer or server error, one deletion at a time, account switch and sign-out races), against
+  before the DELETE, `baseRev`, 409 `stale_base`, refusals, the read back and single cleanup-only
+  request after a lost answer or server error, one deletion at a time, account switch and sign-out races), against
   a synthetic API. It also checks AI CLI
   discovery against fake installs in a temporary home (order, nvm version sort over hundreds of
   entries, stale and updated links, the picker's folder); nothing it finds is run.
