@@ -109,7 +109,7 @@ struct HomeCover {
               }
               document.querySelectorAll('aside.notes, .presenter-notes, .speaker-notes').forEach(node => node.remove());
               first.scrollIntoView({block: 'start', behavior: 'instant'});
-              return {author: document.querySelector('meta[name="author" i]')?.content || ''};
+              return {author: document.head.querySelector('meta[name="author" i]')?.content || ''};
             })()
             """
             guard let result = try await view.evaluateJavaScript(script) as? [String: Any] else { break }

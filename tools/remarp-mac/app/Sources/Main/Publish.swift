@@ -234,8 +234,10 @@ struct Publication: Codable {
             let reply = try await api("customers")
             guard let rows = reply["customers"] as? [[String: Any]] else { throw AuthError.malformed }
             customers = rows
-        } catch AccountError.server(403) {
-            return complete
+        } catch {
+            try checkSession()
+            if error as? AccountError == .server(401) || error as? AccountError == .notSignedIn { throw error }
+            return error as? AccountError == .server(403) && complete
         }
         var seen = Set<String>()
         for row in customers {

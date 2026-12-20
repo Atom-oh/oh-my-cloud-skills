@@ -56,7 +56,7 @@ func checkHomeServerList() async throws {
     let network = FakeTransport(), web = FakeWeb()
     let session = makeSession(network, web, FakeStore())
     var sub = "u-1"
-    var customerAccess = false
+    var customerStatus = 403
     var workspace: [[String: Any]] = [
         ["owned": true, "slug": "intro", "title": "소개", "headRev": 2, "editable": true],
         ["owned": true, "slug": "plan", "title": "고객 계획", "headRev": 1, "editable": true, "customer": "acme"],
@@ -71,7 +71,7 @@ func checkHomeServerList() async throws {
             check(request.value(forHTTPHeaderField: "X-Remarp-Token") == nil, "public catalog gets no account token")
             return (200, Data(#"[{"slug":"shared","title":"Read only","entry":"part/첫 장.html"},{"slug":"bad","title":"Bad","entry":"../outside.html"},{"slug":"gone","title":"Gone","entry":"index.html","takenDown":true}]"#.utf8))
         case "/api/v1/customers":
-            return customerAccess ? (200, Data(#"{"customers":[{"name":"acme"},{"name":"other"}]}"#.utf8)) : (403, Data())
+            return customerStatus == 200 ? (200, Data(#"{"customers":[{"name":"acme"},{"name":"other"}]}"#.utf8)) : (customerStatus, Data())
         case "/api/v1/customers/acme/catalog":
             check(request.value(forHTTPHeaderField: "X-Remarp-Token") != nil, "customer catalog requires the API token")
             return (200, Data(#"[{"slug":"shared","title":"Private","entry":"index.html"},{"slug":"mismatch","title":"Mismatch","entry":"index.html","customer":"other"}]"#.utf8))
@@ -120,7 +120,11 @@ func checkHomeServerList() async throws {
     check(publicOnly && visible.map(\.title) == ["Read only"] && visible.first?.viewer.path == "/shared/part/첫 장.html"
           && network.requests(to: "/api/v1/customers/acme/catalog").isEmpty,
           "a viewer gets the public catalog even without customer access, including non-workspace rows")
-    customerAccess = true
+    customerStatus = 503
+    visible = []
+    let partial = try await viewer.browseCatalogs { visible += $0 }
+    check(!partial && visible.map(\.title) == ["Read only"], "an unavailable customer directory leaves a partial public catalog")
+    customerStatus = 200
     visible = []
     let complete = try await viewer.browseCatalogs { visible += $0 }
     check(!complete && visible.map(\.title) == ["Read only", "Private"]

@@ -144,7 +144,9 @@ pub fn html_author(page: &str) -> Option<String> {
                     return attrs.get("content").map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
                 }
             }
-            Kind::Start { name, .. } if matches!(name.as_str(), "body" | "template") => break,
+            Kind::Start { name, .. } if !matches!(name.as_str(),
+                "html" | "head" | "base" | "link" | "title" | "style" | "script" | "noscript") => break,
+            Kind::Text if !page[token.start..token.end].trim().is_empty() => break,
             Kind::End { name } if name == "head" => break,
             _ => {}
         }

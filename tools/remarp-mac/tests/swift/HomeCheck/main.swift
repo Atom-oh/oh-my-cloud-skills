@@ -651,35 +651,46 @@ MainActor.assumeIsolated {
     }
     gallery.table.scrollRowToVisible(0)
     capture("home-catalog")
-    let beforeClick = opened.count
-    let active = app.isActive
-    let keyWindow = controller.window?.isKeyWindow == true
-    check(active && keyWindow, "the home click uses an active key window (active \(active), key \(keyWindow))")
-    let firstRow = gallery.table.rect(ofRow: 0)
-    let point = gallery.table.convert(NSPoint(x: firstRow.midX, y: firstRow.midY), to: nil)
-    let clicked = gallery.table.row(at: gallery.table.convert(point, from: nil))
-    if let window = controller.window {
+    @MainActor func clickCatalog(row: Int, artwork: Bool, record: String) {
+        let beforeClick = opened.count
+        gallery.table.scrollRowToVisible(row)
+        settle()
+        guard let window = controller.window,
+              let cell = gallery.table.view(atColumn: 0, row: row, makeIfNecessary: false) as? HomeCoverCell else {
+            check(false, "\(record): catalog row is visible")
+            return
+        }
+        let target: NSView = artwork ? cell.artwork : cell.title
+        let point = target.convert(NSPoint(x: target.bounds.midX, y: target.bounds.midY), to: nil)
+        let clicked = gallery.table.row(at: gallery.table.convert(point, from: nil))
         let hit = window.contentView?.superview?.hitTest(point)
-        check(hit === gallery.table || hit?.isDescendant(of: gallery.table) == true,
-              "the click lands inside the catalog (\(String(describing: hit)))")
+        let active = app.isActive
+        let keyWindow = window.isKeyWindow
+        check(active && keyWindow, "\(record): active \(active), key \(keyWindow)")
+        check(clicked == row && (hit === gallery.table || hit?.isDescendant(of: gallery.table) == true),
+              "\(record): the click lands inside row \(row) (\(String(describing: hit)))")
         // NSTableView tracks the press synchronously. Queue the release with a later timestamp.
         let pressed = ProcessInfo.processInfo.systemUptime
         for type in [NSEvent.EventType.leftMouseUp, .leftMouseDown] {
             let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: pressed + (type == .leftMouseUp ? 0.05 : 0),
                                           windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
-            if type == .leftMouseUp { NSApp.postEvent(event, atStart: true) }
+            if type == .leftMouseUp { app.postEvent(event, atStart: true) }
             else { app.sendEvent(event) }
         }
+        settle()
+        let item = publicRows[row]
+        let calls = opened.count - beforeClick
+        log[record] = ["active": active, "keyWindow": keyWindow, "clicked": clicked,
+                       "target": artwork ? "cover" : "title", "selected": gallery.table.selectedRow,
+                       "preview": gallery.title.stringValue, "opens": calls] as [String: Any]
+        check(gallery.selected == item && calls == 0 && controller.deck == nil,
+              "\(record): one click selects the target (row \(gallery.table.selectedRow), opens \(calls))")
+        check(!gallery.preview.isHidden && gallery.title.stringValue == item.title
+              && gallery.artwork.image.image != nil && gallery.artwork.image.image === rendered[item.target.slug]?.image,
+              "\(record): the matching image and title are visible")
     }
-    settle()
-    log["catalogClick"] = ["active": active, "keyWindow": keyWindow, "clicked": clicked,
-                           "selected": gallery.table.selectedRow, "preview": gallery.title.stringValue,
-                           "opens": opened.count - beforeClick] as [String: Any]
-    check(clicked == 0 && gallery.selected == publicRows.first && opened.count == beforeClick && controller.deck == nil,
-          "one click selects only the first row (row \(gallery.table.selectedRow), opens \(opened.count - beforeClick))")
-    check(!gallery.preview.isHidden && gallery.title.stringValue == publicRows[0].title
-          && gallery.artwork.image.image === rendered["ocean"]?.image
-          && gallery.detail.stringValue.contains("김바다"), "preview shows the selected image and its author")
+    clickCatalog(row: 0, artwork: true, record: "catalogClick")
+    check(gallery.detail.stringValue.contains("김바다"), "the cover preview shows the document author")
     @MainActor func capturePreview(_ name: String) {
         capture(name)
         if let cell = gallery.table.view(atColumn: 0, row: 0, makeIfNecessary: false) as? HomeCoverCell {
@@ -698,12 +709,13 @@ MainActor.assumeIsolated {
     capturePreview("home-cover-dark")
     NSApp.appearance = nil
     size(1280, 820)
-    gallery.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
     let beforeButton = opened.count
     gallery.openButton.performClick(nil)
-    check(gallery.selected == publicRows[0] && opened.count == beforeButton + 1 && opened.last == publicRows[0]
+    let buttonCalls = opened.count - beforeButton
+    check(gallery.selected == publicRows[0] && buttonCalls == 1 && opened.last == publicRows[0]
           && controller.deck == nil, "button opens only the selected viewer (calls \(opened.count - beforeButton))")
-    gallery.table.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+    clickCatalog(row: 1, artwork: false, record: "catalogTitleClick")
+    capturePreview("home-title-selected")
     check(!gallery.detail.stringValue.contains("만든 사람"), "switching selection clears the previous byline")
     let beforeReturn = opened.count
     controller.window?.makeFirstResponder(gallery.table)
@@ -712,7 +724,8 @@ MainActor.assumeIsolated {
                                 charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36) {
         controller.window?.sendEvent(key)
     }
-    check(gallery.selected == publicRows[1] && opened.count == beforeReturn + 1 && opened.last == publicRows[1]
+    let returnCalls = opened.count - beforeReturn
+    check(gallery.selected == publicRows[1] && returnCalls == 1 && opened.last == publicRows[1]
           && controller.deck == nil, "Return opens only the selected viewer (calls \(opened.count - beforeReturn))")
     gallery.table.selectRowIndexes(IndexSet(integer: 2), byExtendingSelection: false)
     check(gallery.artwork.image.image == nil && gallery.detail.stringValue.contains("acme"), "the gate has no preview")
@@ -744,6 +757,8 @@ MainActor.assumeIsolated {
     waitFor { controller.position == 1 }
     check(controller.position == 1 && controller.sidebar.table.selectedRow == 1 && opened.count == beforeEditing,
           "slide navigation never invokes a viewer (slide \(controller.position), calls \(opened.count - beforeEditing))")
+    log["viewerActions"] = ["button": buttonCalls, "return": returnCalls,
+                            "editing": opened.count - beforeEditing, "targets": opened.map { $0.target.slug }] as [String: Any]
     @MainActor func homeInToolbar() -> Bool {
         controller.window?.toolbar?.visibleItems?.contains { $0.itemIdentifier == .home } == true
     }
