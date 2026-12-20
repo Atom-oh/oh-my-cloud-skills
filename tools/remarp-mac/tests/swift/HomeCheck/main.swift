@@ -56,6 +56,7 @@ MainActor.assumeIsolated {
                                 home.openRecentButton, home.publishButton, home.openServerButton,
                                 home.renameRecentButton, home.renameServerButton, home.deleteServerButton]
         if !home.newTopicButton.isHidden { inside.append(home.newTopicButton) }
+        if !home.clearScopeButton.isHidden { inside += [home.scopeLabel, home.clearScopeButton] }
         let clipped = inside.filter { view in
             let frame = home.convert(view.bounds, from: view)
             return view.window == nil || frame.minX < home.bounds.minX - 0.5 || frame.maxX > home.bounds.maxX + 0.5
@@ -327,7 +328,8 @@ MainActor.assumeIsolated {
     controller.serverList.fetchFolders = { .loaded([.init(id: "cloud", name: "클라우드"), .init(id: "empty", name: "빈 폴더")]) }
     controller.serverList.fetch = {
         var rows = try await listing()
-        rows[2].folderId = "cloud"
+        rows[2] = PublishDirectory.Deck(slug: "eks-intro", customer: nil, title: rows[0].title, headRev: 7,
+                                       owned: true, editable: true, takenDown: nil, folderId: "cloud")
         return rows
     }
     controller.serverList.load()
@@ -381,10 +383,60 @@ MainActor.assumeIsolated {
     check(home.isNarrow && home.newTopicButton.isEnabled && !home.newTopicButton.visibleRect.isEmpty,
           "the smallest window can reach the folder controls")
     capture("home-folders-narrow")
+    @MainActor func searchIn(_ heading: HomeRow) {
+        guard let action = home.serverCommands(heading).first(where: { $0.title == "이 폴더에서 검색" }) else {
+            check(false, "folder offers the scoped search command")
+            return
+        }
+        action.run()
+    }
+    searchIn(topic)
+    home.searchField.stringValue = "워크숍"
+    home.reloadServer()
+    settle()
+    check(table.rows.compactMap(\.deck).map(\.slug) == ["eks-intro"]
+          && home.scopeLabel.stringValue.contains("전체 공개 › 클라우드")
+          && home.searchField.accessibilityLabel()?.contains("클라우드") == true,
+          "a scoped title search excludes the same title in unfiled and identifies the folder to VoiceOver")
+    for view in [home.scopeLabel, home.clearScopeButton] as [NSView] {
+        check(view.bounds.width >= view.intrinsicContentSize.width - 0.5
+              && view.visibleRect.insetBy(dx: -0.5, dy: -0.5).contains(view.bounds),
+              "narrow scope label and clear button fit at their natural widths")
+    }
+    capture("home-folder-search-narrow")
+    home.clearScopeButton.performClick(nil)
+    check(home.searchField.stringValue == "워크숍" && home.clearScopeButton.isHidden
+          && table.rows.compactMap(\.deck).map(\.slug) == ["agentcore-workshop", "eks-intro"],
+          "clearing only the scope reveals both titles")
+    home.searchField.stringValue = ""
+    home.reloadServer()
+    searchIn(clientFolder)
+    home.searchField.stringValue = "/acme/h2"
+    home.reloadServer()
+    check(table.rows.compactMap(\.deck).map(\.slug) == ["h2-briefing"], "a customer scope matches the address")
+    controller.setAccount(.signedIn(IdClaims(sub: owner.sub, name: owner.name, email: owner.email,
+                                            groups: ["changed"], exp: owner.exp)))
+    check(home.clearScopeButton.isHidden && home.searchField.stringValue.isEmpty, "changed grants reset a folder search")
+    controller.setAccount(.signedIn(owner))
+    searchIn(topic)
+    home.searchField.stringValue = "워크숍"
+    controller.serverList.fetchFolders = { .loaded([]) }
+    controller.serverList.load()
+    waitFor { !controller.serverList.refreshing }
+    check(home.clearScopeButton.isHidden && home.searchField.stringValue.isEmpty,
+          "a vanished topic resets the search even if the workspace still refers to its id")
+    if let currentUnfiled = table.rows.first(where: { $0.group == .folder(.everyone) }) {
+        searchIn(currentUnfiled)
+        home.searchField.stringValue = "워크숍"
+        home.reloadServer()
+        check(table.rows.compactMap(\.deck).map(\.slug) == ["agentcore-workshop"], "unfiled is a distinct scope")
+    } else { check(false, "unfiled remains searchable") }
     controller.serverList.fetchFolders = nil
     controller.serverList.fetch = listing
     controller.serverList.load()
     waitFor { !controller.serverList.refreshing }
+    check(home.clearScopeButton.isHidden && home.searchField.stringValue.isEmpty && table.rows.count == 4,
+          "losing folder access clears the scoped query before the flat list returns")
     size(1280, 820)
 
     // Dark mode elsewhere: the home stays in its light theme.

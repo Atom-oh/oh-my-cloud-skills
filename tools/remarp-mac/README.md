@@ -14,6 +14,11 @@ left and right arrows to fold or expand 전체 공개 (미분류 and public topi
 (one folder per customer). Counts reflect the current search. Searching by folder, title,
 address or customer reveals matching rows. Clearing the search restores the folded groups.
 
+For a title or address search within a single topic, 미분류 or customer, choose 이 폴더에서 검색
+in that folder’s context menu or VoiceOver actions. 검색 범위 shows the audience and folder.
+범위 해제 keeps the query and returns to the previous audience filter. A change of account,
+permissions or folder identity clears both the scope and query.
+
 Use 새 주제 폴더… to create an empty public topic. Drag an owned public deck onto a different
 topic or 미분류, or choose 폴더로 이동… from the context menu or VoiceOver actions
 (Shift-Command-M with the deck selected). Check the source and destination, then choose

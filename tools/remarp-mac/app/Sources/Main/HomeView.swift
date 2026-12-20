@@ -46,6 +46,9 @@ import AppKit
     let renameRecentButton = NSButton(title: "이름 변경…", target: nil, action: nil)
 
     let searchField = NSSearchField()
+    private var searchScope: (folder: PublishFolder, label: String)?
+    let scopeLabel = HomeTheme.label("")
+    let clearScopeButton = NSButton(title: "범위 해제", target: nil, action: nil)
     let audienceFilter = NSSegmentedControl(labels: HomeAudience.allCases.map(\.title), trackingMode: .selectOne,
                                             target: nil, action: nil)
     let refreshButton = NSButton(title: "새로고침", target: nil, action: nil)
@@ -254,7 +257,10 @@ import AppKit
         serverCard.add(row([heading("내 서버 발표자료"), spacer(), refreshButton]))
         serverCard.add(searchField)
         button(newTopicButton, symbol: nil, #selector(createTopic), tip: "전체 공개에 주제 폴더 만들기")
-        serverCard.add(row([audienceFilter, spacer(), newTopicButton]))
+        button(clearScopeButton, symbol: nil, #selector(clearScope), tip: "폴더 검색 범위를 해제하고 검색어 유지")
+        clearScopeButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        scopeLabel.setContentCompressionResistancePriority(.init(200), for: .horizontal)
+        serverCard.add(row([audienceFilter, scopeLabel, spacer(), clearScopeButton, newTopicButton]))
         serverCard.add(serverStatus)
         serverCard.add(serverList)
         serverCard.add(row([spacer(), deleteServerButton, renameServerButton, openServerButton]))
@@ -421,6 +427,10 @@ import AppKit
 
     /// The account in the header and the server list's state.
     func setAccount(_ state: AccountSession.State) {
+        if case .signedIn(let previous) = account, case .signedIn(let next) = state,
+           Set(previous.groups) != Set(next.groups), searchScope != nil {
+            resetScope()
+        }
         account = state
         // Another account, signing in or signing out drops the previous search and audience; a token
         // refresh of the same account keeps them.
@@ -428,8 +438,7 @@ import AppKit
         if case .signedIn(let claims) = state { owner = claims.sub }
         if owner == nil || owner != filterOwner {
             collapsed.removeAll()
-            searchCollapsed.removeAll()
-            searchField.stringValue = ""
+            resetScope()
             audienceFilter.selectedSegment = HomeAudience.all.rawValue
         }
         filterOwner = owner
@@ -487,6 +496,9 @@ import AppKit
         let signedIn: Bool
         if case .signedIn = account { signedIn = true } else { signedIn = false }
         let phase = server?.phase ?? .signedOut
+        if let scope = searchScope, !signedIn || server?.account != filterOwner || server?.searchLabel(scope.folder) != scope.label {
+            resetScope()
+        }
         var rows: [HomeRow] = []
         var status: String?
         var statusIsError = false
@@ -500,7 +512,7 @@ import AppKit
         } else if let server {
             rows = server.homeRows(search: searchField.stringValue,
                                    audience: HomeAudience(rawValue: audienceFilter.selectedSegment) ?? .all,
-                                   collapsed: searching ? searchCollapsed : collapsed)
+                                   collapsed: searching ? searchCollapsed : collapsed, scope: searchScope?.folder)
             if case .failed(let text) = server.folderLookup {
                 status = text
                 statusIsError = true
@@ -535,8 +547,19 @@ import AppKit
             }
         }
         serverList.set(rows)
-        newTopicButton.isHidden = !signedIn || server?.topics == nil
-        searchField.placeholderString = newTopicButton.isHidden ? "제목, 주소 또는 고객 검색" : "제목, 주소, 고객 또는 폴더 검색"
+        audienceFilter.isHidden = searchScope != nil
+        newTopicButton.isHidden = !signedIn || server?.topics == nil || searchScope != nil
+        scopeLabel.isHidden = searchScope == nil
+        clearScopeButton.isHidden = searchScope == nil
+        scopeLabel.stringValue = searchScope.map { "검색 범위 · " + $0.label } ?? ""
+        scopeLabel.toolTip = scopeLabel.stringValue
+        if let scope = searchScope {
+            searchField.setAccessibilityLabel(scope.label + " 폴더에서 검색")
+            searchField.placeholderString = "이 폴더에서 제목 또는 주소 검색"
+        } else {
+            searchField.setAccessibilityLabel("내 서버 발표자료 검색")
+            searchField.placeholderString = newTopicButton.isHidden ? "제목, 주소 또는 고객 검색" : "제목, 주소, 고객 또는 폴더 검색"
+        }
         serverStatus.stringValue = status ?? ""
         serverStatus.textColor = statusIsError ? HomeTheme.textError : HomeTheme.textSecondary
         serverStatus.isHidden = status == nil
@@ -579,7 +602,17 @@ import AppKit
     /// A server row's context menu: 가져와서 열기, 이름 변경… and, for the user's own deck, 삭제….
     func serverCommands(_ row: HomeRow) -> [HomeCommand] {
         if row.group != nil {
-            return [HomeCommand(title: row.expanded ? "접기" : "펼치기") { [weak self] in self?.toggle(row) }]
+            var actions = [HomeCommand(title: row.expanded ? "접기" : "펼치기") { [weak self] in self?.toggle(row) }]
+            if case .folder(let folder)? = row.group, let label = server?.searchLabel(folder) {
+                actions.append(HomeCommand(title: "이 폴더에서 검색") { [weak self] in
+                    guard let self, self.server?.epoch == row.epoch, self.serverList.rows.contains(row),
+                          self.server?.searchLabel(folder) == label else { return }
+                    self.searchScope = (folder, label)
+                    self.reloadServer()
+                    self.searchField.selectText(nil)
+                })
+            }
+            return actions
         }
         var commands = [HomeCommand(title: "가져와서 열기", enabled: !busy) { [weak self] in self?.open(server: row) },
                         HomeCommand(title: "이름 변경…", enabled: !busy) { [weak self] in self?.rename(server: row) }]
@@ -651,6 +684,18 @@ import AppKit
     @objc private func serverFilterChanged() {
         searchCollapsed.removeAll()
         reloadServer()
+    }
+
+    private func resetScope() {
+        searchScope = nil
+        searchField.stringValue = ""
+        searchCollapsed.removeAll()
+    }
+
+    @objc private func clearScope() {
+        searchScope = nil
+        serverFilterChanged()
+        searchField.selectText(nil)
     }
 
     private var searching: Bool {

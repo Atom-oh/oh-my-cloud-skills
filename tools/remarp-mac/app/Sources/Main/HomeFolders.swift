@@ -19,13 +19,35 @@ enum HomeGroup: Hashable {
 }
 
 extension HomeServerList {
-    func homeRows(search: String, audience: HomeAudience, collapsed: Set<HomeGroup>) -> [HomeRow] {
+    /// Only confirmed topics, unfiled and customers in this account's library are searchable.
+    func searchLabel(_ folder: PublishFolder) -> String? {
+        guard phase == .loaded, let topics else { return nil }
+        switch folder {
+        case .everyone: return "전체 공개 › " + PublishChoice.unfiled
+        case .topic(let id): return topics.first { $0.id == id }.map { "전체 공개 › " + $0.name }
+        case .customer(let name): return decks.contains { $0.customer == name } ? "고객 전용 › " + name : nil
+        case .all: return nil
+        }
+    }
+
+    func homeRows(search: String, audience: HomeAudience, collapsed: Set<HomeGroup>,
+                  scope: PublishFolder? = nil) -> [HomeRow] {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         func item(_ deck: PublishDirectory.Deck, level: Int) -> HomeRow {
             let path = (deck.customer.map { $0 + "/" } ?? "") + deck.slug
             return HomeRow(id: path, title: deck.title, detail: "/\(path) · v\(deck.headRev)",
                            badge: HomeAudience.label(deck), tone: deck.customer == nil ? .green : .orange,
                            level: level, deck: deck, epoch: epoch)
+        }
+        if let scope {
+            guard searchLabel(scope) != nil else { return [] }
+            return decks.compactMap { deck in
+                guard PublishFolder(deck) == scope, audience.includes(deck) else { return nil }
+                let path = "/" + (deck.customer.map { $0 + "/" } ?? "") + deck.slug
+                guard query.isEmpty || deck.title.localizedCaseInsensitiveContains(query)
+                    || path.localizedCaseInsensitiveContains(query) else { return nil }
+                return item(deck, level: 0)
+            }
         }
         guard let topics else {
             return rows(search: query, audience: audience).map { item($0, level: 0) }
