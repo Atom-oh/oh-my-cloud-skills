@@ -7,6 +7,17 @@ The window has a sidebar of slide thumbnails, the slide on a stage at its own as
 speaker notes under it, and an editing inspector on the right that stays collapsed until you
 need it. It uses system fonts and colours and follows light and dark appearance.
 
+## 0.3.13 (15) release notes
+
+Sign in on Home to browse public and customer decks you can view in the 서버 발표자료
+sidebar. Click a cover or title to preview the first slide. Choose 고객 인증… when a customer
+preview requires authentication. Click 웹에서 열기 or press Return to open the selected deck
+in your browser.
+
+The preview includes shortcuts to 최근 항목 and 내 서버 발표자료. File, folder and URL actions
+stay in view in narrow windows. Previews and recent working copies show 만든 사람 when the
+document provides author metadata.
+
 ## 0.3.12 (14) release notes
 
 Home and the phone remote share a light Astryx palette. On Home, 파일·HTML 가져오기… is the
