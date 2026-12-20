@@ -214,8 +214,9 @@ controls (it stays light when macOS uses dark appearance):
   the signed-in account. Select a row with a click or the arrow keys to preview its first slide.
   웹에서 열기 or Return opens the viewer in the default browser, including its customer gate.
   고객 인증… opens the platform gate for a locked customer preview. The gate and that customer's
-  cover renderer share a temporary WebKit data store. Switching customers, accounts or grants,
-  signing out, refreshing and leaving Home drop this access. The default browser authenticates
+  cover renderer share a temporary WebKit data store. The gate reloads the same viewer on
+  submission. Closing the preview, selecting a public row, switching customers, accounts or
+  grants, signing out, refreshing and leaving Home drop this access. The default browser authenticates
   separately. Failed loads offer 다시 시도. An unrecognized page shows 표지 없음.
   Viewer previews and HTML copies use explicit author metadata in the document head.
   The Markdown front matter author appears in local recents and stays out of the public bundle.

@@ -10,7 +10,7 @@ import WebKit
     let title = HomeTheme.label("", font: HomeTheme.headingFont)
     let detail = HomeTheme.label("", color: HomeTheme.textSecondary)
     let openButton = NSButton(title: "웹에서 열기", target: nil, action: nil)
-    private let closeButton = NSButton(title: "닫기", target: nil, action: nil)
+    let closeButton = NSButton(title: "닫기", target: nil, action: nil)
     let recentsButton = NSButton(title: "최근 항목", target: nil, action: nil)
     let libraryButton = NSButton(title: "내 서버 발표자료", target: nil, action: nil)
     let retryButton = NSButton(title: "다시 시도", target: nil, action: nil)
@@ -106,7 +106,7 @@ import WebKit
         body.alignment = .centerY
         preview.add(body)
         let ideal = artwork.widthAnchor.constraint(equalTo: body.widthAnchor, multiplier: 0.37)
-        ideal.priority = .defaultHigh
+        ideal.priority = .init(260)
         NSLayoutConstraint.activate([
             artwork.heightAnchor.constraint(equalTo: artwork.widthAnchor, multiplier: 9.0 / 16),
             artwork.widthAnchor.constraint(lessThanOrEqualToConstant: 320),

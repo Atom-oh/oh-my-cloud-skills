@@ -71,6 +71,7 @@ import WebKit
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         let allowed = action.targetFrame?.isMainFrame == true && action.request.url == viewer
         decisionHandler(allowed ? .allow : .cancel)
+        if !allowed && action.targetFrame?.isMainFrame == true { failure() }
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,

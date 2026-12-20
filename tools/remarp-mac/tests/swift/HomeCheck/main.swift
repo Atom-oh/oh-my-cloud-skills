@@ -649,7 +649,40 @@ MainActor.assumeIsolated {
             app.sendEvent(event)
         }
     }
+    @MainActor func previewWindow(_ width: CGFloat, _ height: CGFloat) {
+        size(width, height)
+        controller.split.splitView.setPosition(160, ofDividerAt: 0)
+        size(width, height)
+        check(abs((controller.window?.contentView?.bounds.width ?? 0) - width) <= 1,
+              "the preview window reaches \(width) points")
+    }
     gallery.table.scrollRowToVisible(0)
+    previewWindow(1024, 684)
+    check(!home.isNarrow && abs(home.documentOverflow) <= 0.5, "ordinary labels fit two columns at 1024 before preview")
+    let originalOpenTitle = home.openServerButton.title
+    home.openServerButton.title = "선택한 서버 자료를 내 Mac에 가져와서 열기"
+    settle()
+    @MainActor func checkActions(_ name: String, stacked: Bool) {
+        home.openServerButton.scrollToVisible(home.openServerButton.bounds)
+        settle()
+        let buttons = [home.deleteServerButton, home.renameServerButton, home.openServerButton]
+        let whole = buttons.allSatisfy { button in
+            let frame = home.convert(button.bounds, from: button)
+            return button.frame.width + 1 >= button.intrinsicContentSize.width &&
+                home.visibleRect.contains(frame.insetBy(dx: 5, dy: 5)) && !button.isHiddenOrHasHiddenAncestor
+        }
+        check(home.isNarrow == stacked && whole && abs(home.documentOverflow) <= 0.5,
+              "\(name): all labels and buttons are visible, stacked=\(home.isNarrow), overflow=\(home.documentOverflow)")
+        capture(name)
+    }
+    checkActions("home-long-label-stacked", stacked: true)
+    previewWindow(1280, 820)
+    checkActions("home-long-label-restored", stacked: false)
+    home.openServerButton.title = originalOpenTitle
+    previewWindow(1024, 684)
+    home.titleLabel.scrollToVisible(home.titleLabel.bounds)
+    settle()
+    check(!home.isNarrow && abs(home.documentOverflow) <= 0.5, "restoring the original label restores both columns at 1024")
     capture("home-catalog")
     @MainActor func clickCatalog(row: Int, artwork: Bool, record: String) {
         let beforeClick = opened.count
@@ -709,9 +742,14 @@ MainActor.assumeIsolated {
         check(gallery.artwork.bounds.width >= 192 && abs(gallery.artwork.bounds.height / gallery.artwork.bounds.width - 0.5625) < 0.01,
               "\(name): compact preview preserves the first slide aspect ratio")
     }
-    size(1024, 684)
+    previewWindow(1024, 684)
     capturePreview("home-cover-selected")
-    size(900, 600)
+    gallery.closeButton.performClick(nil)
+    settle()
+    check(gallery.preview.isHidden && abs(home.documentOverflow) <= 0.5, "closing the preview restores the 1024 clip width")
+    clickCatalog(row: 0, artwork: true, record: "catalogReopen")
+    check(abs(home.documentOverflow) <= 0.5, "reopening at 1024 follows the vertical scrollbar")
+    previewWindow(900, 600)
     capturePreview("home-cover-narrow")
     NSApp.appearance = NSAppearance(named: .darkAqua)
     capturePreview("home-cover-dark")
@@ -723,7 +761,9 @@ MainActor.assumeIsolated {
     settle()
     check(!home.recentList.visibleRect.isEmpty, "the preview shortcut reaches recents")
     gallery.preview.scrollToVisible(gallery.preview.bounds)
-    size(1280, 820)
+    previewWindow(1024, 684)
+    check(abs(home.documentOverflow) <= 0.5, "900 to 1024 with the preview keeps the clip width")
+    previewWindow(1280, 820)
     capturePreview("home-cover-wide")
     let beforeButton = opened.count
     gallery.openButton.performClick(nil)

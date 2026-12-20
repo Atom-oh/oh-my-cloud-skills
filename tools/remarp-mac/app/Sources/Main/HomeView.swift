@@ -59,6 +59,8 @@ import AppKit
     let deleteServerButton = HomeActionButton(title: "삭제…", destructive: true)
 
     private let scroll = NSScrollView()
+    private var documentWidth: NSLayoutConstraint?
+    private var minimumWidth: NSLayoutConstraint?
     private let column = HomeStack()
     private weak var gallery: HomeGallery?
 
@@ -115,6 +117,7 @@ import AppKit
     static let narrowWidth: CGFloat = 760
     /// The smallest width the side-by-side layout turned out to need (longer labels, larger text).
     private var wideNeeds: CGFloat = 0
+    private var measuredActions: CGFloat = 0
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -133,7 +136,7 @@ import AppKit
     /// After each layout pass, see whether the side-by-side layout overflowed (`checkOverflow`).
     override func layout() {
         super.layout()
-        if !isNarrow && !overflowCheckQueued && !isHiddenOrHasHiddenAncestor {
+        if !overflowCheckQueued && !isHiddenOrHasHiddenAncestor {
             overflowCheckQueued = true
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
@@ -357,7 +360,7 @@ import AppKit
         document.addSubview(column)
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
-        scroll.hasHorizontalScroller = false
+        scroll.hasHorizontalScroller = true
         scroll.autohidesScrollers = true
         scroll.documentView = document
         scroll.translatesAutoresizingMaskIntoConstraints = false
@@ -371,10 +374,16 @@ import AppKit
         // stacked layout); side by side the lists stretch to its bottom.
         let tall = document.heightAnchor.constraint(equalTo: clip.heightAnchor)
         tall.priority = .init(250)
-        // The vertical scroller consumes width on systems with always-visible scrollbars.
-        // Follow the clip width instead of retaining the pre-preview document width.
-        let wide = document.widthAnchor.constraint(equalTo: clip.widthAnchor)
-        wide.priority = .init(999)
+        // Let the document grow before compressing the controls. The measured overflow
+        // below includes the space lost to an always-visible vertical scrollbar.
+        let wide = document.widthAnchor.constraint(equalToConstant: clip.bounds.width)
+        wide.priority = .init(490)
+        documentWidth = wide
+        let minimum = document.widthAnchor.constraint(greaterThanOrEqualToConstant: clip.bounds.width)
+        minimumWidth = minimum
+        clip.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(clipResized),
+                                               name: NSView.frameDidChangeNotification, object: clip)
         let reach = column.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -inset)
         reach.priority = .init(500)
         NSLayoutConstraint.activate([
@@ -384,8 +393,7 @@ import AppKit
             scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
             document.topAnchor.constraint(equalTo: clip.topAnchor),
             document.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
-            document.widthAnchor.constraint(greaterThanOrEqualTo: clip.widthAnchor),
-            wide,
+            minimum, wide,
             document.heightAnchor.constraint(greaterThanOrEqualTo: clip.heightAnchor),
             tall,
             column.topAnchor.constraint(equalTo: document.topAnchor, constant: inset),
@@ -397,6 +405,16 @@ import AppKit
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel("remarp 홈")
+    }
+
+    // NSScrollView can tile its legacy scrollers after the home layout has completed.
+    // Measure the actual viewport after each tile, including changes without a window resize.
+    @objc private func clipResized() {
+        let width = scroll.contentView.bounds.width
+        guard width > 0, let documentWidth, abs(documentWidth.constant - width) > 0.5 else { return }
+        minimumWidth?.constant = width
+        documentWidth.constant = width
+        needsLayout = true
     }
 
     /// Below `narrowWidth` (or the width the side-by-side layout was seen to need) the header, the
@@ -429,9 +447,26 @@ import AppKit
     /// than the visible area. Remember the width it needed and stack instead. Checked after the
     /// layout pass, once the scroll view's frames are final.
     private func checkOverflow() {
-        guard !isNarrow, bounds.width > 0, let document = scroll.documentView,
-              document.frame.width > scroll.contentView.bounds.width + 0.5 else { return }
-        wideNeeds = document.frame.width + HomeTheme.space(1)
+        guard bounds.width > 0, scroll.contentView.bounds.width > 0, column.bounds.width > 0 else { return }
+        clipResized()
+        scroll.documentView?.layoutSubtreeIfNeeded()
+        // AppKit can compress a button before widening its stack. Each column must fit the
+        // longer action row at its intrinsic widths, with the spacer and both card insets.
+        let actions = [[renameRecentButton, publishButton, openRecentButton],
+                       [deleteServerButton, renameServerButton, openServerButton]]
+        let widest = actions.map { buttons in
+            buttons.reduce(CGFloat(0)) { $0 + $1.intrinsicContentSize.width + HomeTheme.space(2) }
+        }.max() ?? 0
+        if widest < measuredActions - 0.5 {
+            wideNeeds = 0
+            applyWidth(bounds.width)
+        }
+        measuredActions = widest
+        guard !isNarrow else { return }
+        let needed = 2 * (widest + HomeTheme.space(8)) + lists.spacing
+        let excess = max(documentOverflow, needed - column.bounds.width)
+        guard excess > 0.5 else { return }
+        wideNeeds = bounds.width + excess + HomeTheme.space(1)
         applyWidth(bounds.width)
     }
     private var overflowCheckQueued = false

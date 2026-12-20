@@ -57,6 +57,7 @@ swift_check() { # name output sources... -- args...
         exit 1
     fi
     if [[ -n "${REMARP_EVIDENCE:-}" && "$name" == RemoteCheck ]]; then
+        mkdir -p "$REMARP_EVIDENCE"
         cp "$work/$name.log" "$REMARP_EVIDENCE/RemoteCheck.log"
     fi
     # Diagnostic lines a check prints for the CI log (where rendered text was found, ...).
@@ -196,6 +197,7 @@ mkdir -p "$work/EditSelectCheck.app/Contents/MacOS" "$work/edit-select"
 cp tests/swift/EditSelectCheck/Info.plist "$work/EditSelectCheck.app/Contents/Info.plist"
 REMARP_LIBRARY="$work/edit-select-library" swift_check EditSelectCheck EditSelectCheck.app/Contents/MacOS/edit-select-check \
     "${app_sources[@]}" tests/swift/EditSelectCheck/main.swift -- "$work/edit-select" ${REMARP_EVIDENCE:+"$REMARP_EVIDENCE/edit-select"}
+# HomeCheck runs as a regular app and activates its test window for the mouse/keyboard checks.
 # The home in each state (signed out and in, narrow, offline, system dark mode), drawn by AppKit
 # into PNGs with their measurements: kept under REMARP_EVIDENCE/home, else in the logs folder.
 mkdir -p "$work/HomeCheck.app/Contents/MacOS"

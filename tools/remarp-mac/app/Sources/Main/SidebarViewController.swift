@@ -28,7 +28,7 @@ import AppKit
         table.delegate = self
         scroll.documentView = table
         view = scroll
-        gallery.autoresizingMask = [.width, .height]
+        gallery.translatesAutoresizingMaskIntoConstraints = false
     }
 
     /// The empty sidebar shares Home's opaque surface. Slides use the system source list.
@@ -40,8 +40,15 @@ import AppKit
         scroll.hasVerticalScroller = !showingHome
         scroll.contentView.isHidden = showingHome
         if showingHome {
-            gallery.frame = scroll.bounds
-            if gallery.superview == nil { scroll.addSubview(gallery) }
+            if gallery.superview == nil {
+                scroll.addSubview(gallery)
+                NSLayoutConstraint.activate([
+                    gallery.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
+                    gallery.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
+                    gallery.topAnchor.constraint(equalTo: scroll.topAnchor),
+                    gallery.bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
+                ])
+            }
         } else if gallery.superview != nil {
             gallery.removeFromSuperview()
             gallery.reset()

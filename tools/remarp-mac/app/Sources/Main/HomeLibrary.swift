@@ -187,7 +187,7 @@ enum HomeAudience: Int, CaseIterable {
         do {
             result = try await patchTitle(deck, title, owner)
         } catch {
-            if account == owner, !(error is CancellationError) { load() }
+            if account == owner, !(error is CancellationError) { load(refreshCatalog: false) }
             throw error
         }
         // An answer for an account that is no longer signed in never changes this list.
@@ -232,7 +232,7 @@ enum HomeAudience: Int, CaseIterable {
             let current = read ? decks.first(where: { $0.slug == deck.slug && $0.customer == deck.customer }) : nil
             throw Publisher.DeleteStale(revision: stale.revision, current: current, reloaded: read)
         } catch {
-            if account == owner, !(error is CancellationError) { await load()?.value }
+            if account == owner, !(error is CancellationError) { await load(refreshCatalog: false)?.value }
             throw error
         }
         guard account == owner else { return }
