@@ -1251,7 +1251,9 @@ back from the settings link, the app refreshes folders and retains valid selecti
 
 The sidebar reads public rows from GET /catalog.json without credentials and customer rows
 from GET /api/v1/customers/{name}/catalog for names returned by GET /api/v1/customers. These
-two API requests use the signed-in account's ID token. Viewer loads use the catalog's slug
+two API requests use the signed-in account's ID token. Customer names follow the platform's
+slug rules, including its reserved paths. Invalid customer names produce a partial list.
+Viewer loads use the catalog's slug
 and entry within the corresponding audience path and receive no API token.
 
 The publish sheet reads canPublish and decks from GET /api/v1/workspace. Each row supplies

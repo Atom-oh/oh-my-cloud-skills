@@ -656,7 +656,19 @@ MainActor.assumeIsolated {
         check(abs((controller.window?.contentView?.bounds.width ?? 0) - width) <= 1,
               "the preview window reaches \(width) points")
     }
+    @MainActor func checkSidebar(_ name: String) {
+        settle()
+        let sidebar = controller.sidebar.view.bounds.width
+        let width = gallery.bounds.width
+        let table = gallery.table.bounds.width
+        let visible = gallery.table.enclosingScrollView?.contentView.bounds.width ?? 0
+        log[name + "-sidebar"] = ["sidebar": sidebar, "gallery": width, "table": table, "clip": visible]
+        check(abs(sidebar - width) <= 1 && abs(table - visible) <= 1 && width - visible <= 20,
+              "\(name): sidebar \(sidebar), gallery \(width), table \(table), clip \(visible)")
+    }
     gallery.table.scrollRowToVisible(0)
+    checkSidebar("natural")
+    capture("home-catalog-natural")
     previewWindow(1024, 684)
     check(!home.isNarrow && abs(home.documentOverflow) <= 0.5, "ordinary labels fit two columns at 1024 before preview")
     let originalOpenTitle = home.openServerButton.title
@@ -726,6 +738,7 @@ MainActor.assumeIsolated {
     check(gallery.detail.stringValue.contains("김바다"), "the cover preview shows the document author")
     @MainActor func capturePreview(_ name: String) {
         capture(name)
+        checkSidebar(name)
         if let cell = gallery.table.view(atColumn: 0, row: 0, makeIfNecessary: false) as? HomeCoverCell {
             check(cell.artwork.bounds.width > 90 && cell.artwork.bounds.height > 45
                   && cell.bounds.contains(cell.audience.frame) && cell.bounds.contains(cell.title.frame),
@@ -765,6 +778,12 @@ MainActor.assumeIsolated {
     check(abs(home.documentOverflow) <= 0.5, "900 to 1024 with the preview keeps the clip width")
     previewWindow(1280, 820)
     capturePreview("home-cover-wide")
+    for divider in [190, 220, 280] {
+        controller.split.splitView.setPosition(CGFloat(divider), ofDividerAt: 0)
+        checkSidebar("width-\(divider)")
+        check(abs(controller.sidebar.view.bounds.width - CGFloat(divider)) <= 1, "divider reaches \(divider)")
+    }
+    capturePreview("home-cover-expanded-sidebar")
     let beforeButton = opened.count
     gallery.openButton.performClick(nil)
     let buttonCalls = opened.count - beforeButton
@@ -800,6 +819,38 @@ MainActor.assumeIsolated {
     controller.setAccount(.signedIn(other))
     check(gallery.rows.isEmpty && gallery.preview.isHidden && gallery.artwork.image.image == nil,
           "switching account synchronously clears the selection and image")
+    var deletedRender: CheckedContinuation<HomeCover, Never>?
+    var deletedRequests = 0
+    var nextRender: CheckedContinuation<HomeCover, Never>?
+    var nextRequests = 0
+    gallery.fetch = { append in append(publicRows + privateRows); return true }
+    gallery.render = { item in
+        if item.target.slug == "ocean" {
+            deletedRequests += 1
+            if deletedRequests == 1 { return await withCheckedContinuation { deletedRender = $0 } }
+        }
+        if item.target.slug == "forest" {
+            nextRequests += 1
+            if nextRequests == 1 { return await withCheckedContinuation { nextRender = $0 } }
+        }
+        return HomeCover(image: rendered[item.target.slug]?.image, author: item.title)
+    }
+    controller.serverList.load()
+    waitFor { deletedRender != nil }
+    gallery.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+    controller.serverList.onDeletePublication?(sample)
+    gallery.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+    waitFor { nextRender != nil }
+    deletedRender?.resume(returning: HomeCover(image: rendered["ocean"]?.image, author: "late"))
+    settle()
+    check(nextRender != nil && gallery.artwork.image.image == nil && !gallery.detail.stringValue.contains("late")
+          && gallery.selected?.target.slug == "forest", "a late response cannot replace the pending neighbor")
+    nextRender?.resume(returning: HomeCover(image: rendered["forest"]?.image, author: "숲과 도시"))
+    waitFor { gallery.cachedCount == 2 }
+    check(deletedRender != nil && deletedRequests == 1 && nextRequests == 1 && gallery.cachedCount == 2
+          && gallery.selected?.target.slug == "forest"
+          && gallery.artwork.image.image === rendered["forest"]?.image && gallery.detail.stringValue.contains("숲과 도시"),
+          "deleting during capture cannot transfer an image or byline to the next row")
     var late: CheckedContinuation<HomeCover, Never>?
     gallery.fetch = { append in append(publicRows); return true }
     gallery.render = { _ in await withCheckedContinuation { late = $0 } }
@@ -887,6 +938,7 @@ MainActor.assumeIsolated {
     check(controller.isShowingEmptyState && home.serverList.rows.count == 4 && NSApp.modalWindow == nil
           && controller.window?.attachedSheet == nil, "going home lists the server decks at once, with no dialog")
     check(controller.sidebar.table.backgroundColor == HomeTheme.body, "going home restores the light sidebar")
+    checkSidebar("returned")
     capture("home-after-deck")
 
     controller.setAccount(.signedOut)

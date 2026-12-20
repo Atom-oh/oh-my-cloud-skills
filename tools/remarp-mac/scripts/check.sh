@@ -32,6 +32,7 @@ export REMARP_LIBRARY="$work/library" REMARP_COMPILE_PY="$PWD/app/compile.py"
 swift_check() { # name output sources... -- args...
     local name="$1" out="$work/$2"; shift 2
     local optimization=-Onone
+    # Exercise the weak WebKit navigation delegate and customer sheet at release optimization.
     if [[ "$name" == RemoteCheck ]]; then optimization=-O; fi
     local sources=() args=()
     while [[ $# -gt 0 && "$1" != -- ]]; do sources+=("$1"); shift; done

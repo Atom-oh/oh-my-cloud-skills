@@ -28,7 +28,11 @@ import AppKit
         table.delegate = self
         scroll.documentView = table
         view = scroll
-        gallery.translatesAutoresizingMaskIntoConstraints = false
+        // NSScrollView tiles its own clip view and scrollers. Resize the overlay explicitly
+        // with the split item, independently of that private layout.
+        scroll.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(resizeGallery(_:)),
+                                               name: NSView.frameDidChangeNotification, object: scroll)
     }
 
     /// The empty sidebar shares Home's opaque surface. Slides use the system source list.
@@ -40,15 +44,8 @@ import AppKit
         scroll.hasVerticalScroller = !showingHome
         scroll.contentView.isHidden = showingHome
         if showingHome {
-            if gallery.superview == nil {
-                scroll.addSubview(gallery)
-                NSLayoutConstraint.activate([
-                    gallery.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
-                    gallery.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
-                    gallery.topAnchor.constraint(equalTo: scroll.topAnchor),
-                    gallery.bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
-                ])
-            }
+            if gallery.superview == nil { scroll.addSubview(gallery) }
+            gallery.frame = scroll.bounds
         } else if gallery.superview != nil {
             gallery.removeFromSuperview()
             gallery.reset()
@@ -56,6 +53,10 @@ import AppKit
         scroll.backgroundColor = showingHome ? HomeTheme.body : .controlBackgroundColor
         scroll.drawsBackground = showingHome
         table.backgroundColor = showingHome ? HomeTheme.body : .clear
+    }
+
+    @objc private func resizeGallery(_ notification: Notification) {
+        if gallery.superview === scroll { gallery.frame = scroll.bounds }
     }
 
     func load(_ deck: Deck) {

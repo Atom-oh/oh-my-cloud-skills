@@ -25,7 +25,8 @@ import WebKit
     private var loading: Task<Void, Never>?
     private var rendering: Task<Void, Never>?
     private var epoch = 0
-    private var renderingRow: Int?
+    private var renderID: UUID?
+    private var removingRow = false
     var fetch: (@MainActor (@escaping ([HomePublication]) -> Void) async throws -> Bool)?
     var render: (@MainActor (HomePublication) async throws -> HomeCover)?
     var cachedCount: Int { covers.count }
@@ -131,7 +132,7 @@ import WebKit
         epoch += 1
         loading?.cancel()
         rendering?.cancel()
-        renderingRow = nil
+        renderID = nil
         gate?.cancel()
         gate = nil
         access = nil
@@ -183,8 +184,11 @@ import WebKit
 
     func remove(_ deck: PublishDirectory.Deck) {
         guard let row = index(of: deck) else { return }
+        // AppKit sends selection notifications synchronously while deselecting and removing
+        // a row. Suspend capture until both the model and the table use the new indices.
+        removingRow = true
         rendering?.cancel()
-        renderingRow = nil
+        renderID = nil
         if table.selectedRow == row { table.deselectAll(nil) }
         rows.remove(at: row)
         var remaining: [Int: HomeCover] = [:]
@@ -193,6 +197,7 @@ import WebKit
         }
         covers = remaining
         table.removeRows(at: IndexSet(integer: row), withAnimation: [])
+        removingRow = false
         status.stringValue = rows.isEmpty ? "열람 가능한 자료가 없습니다." : "\(rows.count)개 · 선택하면 미리보기"
         showSelection()
         schedule()
@@ -217,11 +222,12 @@ import WebKit
     /// Render one visible row at a time, giving the selection priority. Keep a bounded set in
     /// memory only. The epoch also rejects a late WebKit reply after returning to the same user.
     private func schedule() {
-        guard renderingRow == nil, !rows.isEmpty else { return }
+        guard !removingRow, renderID == nil, !rows.isEmpty else { return }
         let visible = table.rows(in: table.visibleRect)
         let candidates = [table.selectedRow] + Array(visible.location..<NSMaxRange(visible))
         guard let index = candidates.first(where: { rows.indices.contains($0) && covers[$0] == nil }) else { return }
-        renderingRow = index
+        let request = UUID()
+        renderID = request
         let current = epoch
         let item = rows[index]
         let capture = render
@@ -234,7 +240,14 @@ import WebKit
             } catch {
                 cover = HomeCover(image: nil, author: nil, retryable: true)
             }
-            guard let self, self.epoch == current, !Task.isCancelled else { return }
+            // The epoch binds this job to its account/grants. A replacement job for the
+            // same viewer or the same row must also win over a late, cancelled capture.
+            guard let self, self.epoch == current, self.renderID == request, !Task.isCancelled else { return }
+            guard self.rows.indices.contains(index), self.rows[index].viewer == item.viewer else {
+                self.renderID = nil
+                self.schedule()
+                return
+            }
             if cover.gated, store != nil { self.clearAccess() }
             self.covers[index] = cover
             if self.covers.count > 40, let old = self.covers.keys.first(where: { !candidates.contains($0) }) {
@@ -242,7 +255,7 @@ import WebKit
             }
             self.refreshCell(index)
             if self.table.selectedRow == index { self.showSelection() }
-            self.renderingRow = nil
+            self.renderID = nil
             self.schedule()
         }
     }
@@ -289,7 +302,7 @@ import WebKit
     private func clearAccess() {
         guard let customer = access?.customer else { return }
         rendering?.cancel()
-        renderingRow = nil
+        renderID = nil
         access = nil
         for i in Array(covers.keys) where rows[i].target.customer == customer {
             covers[i] = HomeCover(image: nil, author: nil, gated: true)
@@ -309,7 +322,7 @@ import WebKit
                 self.gate = nil
                 guard let store, self.selected?.viewer == item.viewer else { return }
                 self.rendering?.cancel()
-                self.renderingRow = nil
+                self.renderID = nil
                 self.access = (customer, store)
                 for index in Array(self.covers.keys) where self.rows[index].target.customer == customer {
                     self.covers[index] = nil

@@ -136,6 +136,14 @@ import AppKit
     /// After each layout pass, see whether the side-by-side layout overflowed (`checkOverflow`).
     override func layout() {
         super.layout()
+        queueWidthCheck()
+    }
+
+    @objc private func actionResized(_ notification: Notification) {
+        queueWidthCheck()
+    }
+
+    private func queueWidthCheck() {
         if !overflowCheckQueued && !isHiddenOrHasHiddenAncestor {
             overflowCheckQueued = true
             DispatchQueue.main.async { [weak self] in
@@ -341,6 +349,13 @@ import AppKit
             narrowRules.append(card.widthAnchor.constraint(equalTo: lists.widthAnchor))
         }
         NSLayoutConstraint.activate(wideRules)
+        // A changed label can redistribute width between the two cards without resizing Home.
+        for item in [recentCard, serverCard, renameRecentButton, publishButton, openRecentButton,
+                     deleteServerButton, renameServerButton, openServerButton] as [NSView] {
+            item.postsFrameChangedNotifications = true
+            NotificationCenter.default.addObserver(self, selector: #selector(actionResized(_:)),
+                                                   name: NSView.frameDidChangeNotification, object: item)
+        }
 
         column.setViews([header, actions, lists], in: .top)
         column.orientation = .vertical
@@ -382,7 +397,7 @@ import AppKit
         let minimum = document.widthAnchor.constraint(greaterThanOrEqualToConstant: clip.bounds.width)
         minimumWidth = minimum
         clip.postsFrameChangedNotifications = true
-        NotificationCenter.default.addObserver(self, selector: #selector(clipResized),
+        NotificationCenter.default.addObserver(self, selector: #selector(clipResized(_:)),
                                                name: NSView.frameDidChangeNotification, object: clip)
         let reach = column.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -inset)
         reach.priority = .init(500)
@@ -409,7 +424,11 @@ import AppKit
 
     // NSScrollView can tile its legacy scrollers after the home layout has completed.
     // Measure the actual viewport after each tile, including changes without a window resize.
-    @objc private func clipResized() {
+    @objc private func clipResized(_ notification: Notification) {
+        updateDocumentWidth()
+    }
+
+    private func updateDocumentWidth() {
         let width = scroll.contentView.bounds.width
         guard width > 0, let documentWidth, abs(documentWidth.constant - width) > 0.5 else { return }
         minimumWidth?.constant = width
@@ -448,7 +467,7 @@ import AppKit
     /// layout pass, once the scroll view's frames are final.
     private func checkOverflow() {
         guard bounds.width > 0, scroll.contentView.bounds.width > 0, column.bounds.width > 0 else { return }
-        clipResized()
+        updateDocumentWidth()
         scroll.documentView?.layoutSubtreeIfNeeded()
         // AppKit can compress a button before widening its stack. Each column must fit the
         // longer action row at its intrinsic widths, with the spacer and both card insets.
@@ -464,7 +483,8 @@ import AppKit
         measuredActions = widest
         guard !isNarrow else { return }
         let needed = 2 * (widest + HomeTheme.space(8)) + lists.spacing
-        let excess = max(documentOverflow, needed - column.bounds.width)
+        let available = min(column.bounds.width, scroll.contentView.bounds.width - 2 * HomeTheme.space(6))
+        let excess = max(documentOverflow, needed - available)
         guard excess > 0.5 else { return }
         wideNeeds = bounds.width + excess + HomeTheme.space(1)
         applyWidth(bounds.width)
