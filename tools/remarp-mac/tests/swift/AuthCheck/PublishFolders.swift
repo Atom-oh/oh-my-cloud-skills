@@ -17,6 +17,7 @@ func checkPublishFolders() async throws {
     // A customer and a topic folder deliberately share the name "claude". "common" is a reserved
     // deck path but a valid folder id: folder ids are not deck paths.
     var folderStatus = 200
+    var workspaceCanPublish = true
     var folders: [[String: Any]] = [["id": "common", "name": "Common"], ["id": "claude", "name": "Claude"]]
     var decks: [String: [String: Any]] = [
         "intro": ["owned": true, "ownerSub": "u-1", "entry": "index.html", "slug": "intro", "title": "Intro", "headRev": 2, "editable": true],
@@ -43,7 +44,7 @@ func checkPublishFolders() async throws {
         case ("GET", "/api/v1/workspace"):
             // A server without folders never sends folder fields.
             let rows = decks.values.map { legacyRows ? $0.filter { $0.key != "folderId" && $0.key != "folderRevision" } : $0 }
-            return try json(200, ["canPublish": true, "decks": rows.sorted { "\($0["slug"]!)" < "\($1["slug"]!)" }])
+            return try json(200, ["canPublish": workspaceCanPublish, "decks": rows.sorted { "\($0["slug"]!)" < "\($1["slug"]!)" }])
         case ("GET", "/api/v1/decks/plain/files"), ("GET", "/api/v1/decks/intro/files"):
             let file: [String: Any] = ["path": objectPath, "size": 7, "sha256": sha256Hex("Example"),
                                        "url": objectURL]
@@ -102,9 +103,9 @@ func checkPublishFolders() async throws {
     let mine = try await publisher.ownedDecks()
     check(mine.map(\.slug) == ["intro", "plain"], "only published and owned decks are listed")
     check(mine.filter { $0.matchesLibrarySearch(" CLAUDE ") }.map(\.slug) == ["plain"]
-          && mine.filter { $0.matchesLibrarySearch("공개") }.map(\.slug) == ["intro"]
+          && mine.filter { $0.matchesLibrarySearch("공개") }.isEmpty
           && mine.filter { $0.matchesLibrarySearch("intro") }.map(\.slug) == ["intro"],
-          "library search includes audience, customer, title and address")
+          "library search matches customer, title and address and excludes fixed audience text")
     for deck in mine {
         let download = try await publisher.download(deck, support: work)
         let requests = network.requests(to: "/example.html").count
@@ -534,4 +535,93 @@ func checkPublishFolders() async throws {
     createFolderStatus = 201
     createdFolder = ["id": "Not Valid", "name": "X"]
     check((try? await publisher.createFolder("X")) == nil, "a malformed folder id from the server is refused")
+
+    // Home uses the same fake server, with only two owned rows. A customer and a public
+    // topic share an id, and the customer row carries a misleading folderId.
+    folders = [["id": "common", "name": "Common"], ["id": "claude", "name": "Claude"]]
+    decks = decks.filter { ["intro", "plain"].contains($0.key) }
+    decks["intro"]?["folderId"] = "common"
+    decks["plain"]?["folderId"] = "claude"
+    let home = HomeServerList()
+    home.accountChanged(session.state)
+    home.fetch = { try await publisher.ownedLibrary() }
+    home.fetchFolders = { try await publisher.folderLookup(forHome: true) }
+    workspaceCanPublish = false
+    let priorFolderReads = network.requests(to: "/api/v1/folders").count
+    await home.load()?.value
+    check(home.decks.count == 2 && home.folderLookup == .unsupported
+          && network.requests(to: "/api/v1/folders").count == priorFolderReads,
+          "an account without publisher or admin access reads owned rows without a folder request")
+    workspaceCanPublish = true
+    network.pending = nil
+    network.holdWhen = { $0.url?.path == "/api/v1/folders" }
+    decks["intro"]?["title"] = "Updated Intro"
+    let delayedRead = home.load()
+    await waitUntil { network.pending != nil }
+    check(home.phase == .loaded && home.decks.contains { $0.title == "Updated Intro" } && !home.canOrganize,
+          "the current workspace is usable while folders are pending")
+    network.holdWhen = nil
+    network.pending?.resume()
+    await delayedRead?.value
+    let visible = home.homeRows(search: "", audience: .all, collapsed: [])
+    check(visible.compactMap(\.deck).map(\.slug) == ["intro", "plain"]
+          && visible.first { $0.group == .folder(.topic("claude")) }?.badge == "0개"
+          && visible.first { $0.group == .folder(.customer("claude")) }?.badge == "1개",
+          "Home counts owned decks by audience, including empty topics and a same-name customer")
+    check(home.homeRows(search: "Common", audience: .all, collapsed: []).compactMap(\.deck).map(\.slug) == ["intro"]
+          && home.homeRows(search: "", audience: .all, collapsed: [.everyone]).compactMap(\.deck).map(\.slug) == ["plain"],
+          "folder search and disclosure keep the customer boundary")
+    let source = home.decks.first { $0.slug == "intro" }!
+    let customer = home.decks.first { $0.slug == "plain" }!
+    let requestCount = network.requests.count
+    for change in [HomeServerList.FolderChange.move(customer, .everyone), .move(source, .customer("claude")),
+                   .move(source, .topic("common")), .move(source, .topic("missing"))] {
+        check((try? await home.organize(change, epoch: home.epoch, session: session, transport: network)) == nil,
+              "invalid Home destination or source rejected")
+    }
+    check(network.requests.count == requestCount, "rejected Home moves send nothing")
+    for status in [404, 403, 500] {
+        folderStatus = status
+        await home.load()?.value
+        if status == 403 { check(home.folderLookup == .unsupported, "folder access denied falls back quietly") }
+        check(home.homeRows(search: "", audience: .all, collapsed: []).count == 2 && !home.canOrganize,
+              "folder HTTP \(status) keeps the original list and disables writes")
+    }
+    folderStatus = 200
+    await home.load()?.value
+    createdFolder = ["id": "new-topic", "name": "New Topic"]
+    _ = try await home.organize(.create("New Topic"), epoch: home.epoch, session: session, transport: network)
+    await waitUntil { !home.refreshing }
+    check(home.destinations(for: source).contains(.topic("new-topic")), "a new empty topic is available by server id")
+    let originalEpoch = home.epoch
+    network.holdWhen = { $0.httpMethod == "PUT" }
+    network.pending = nil
+    let moving = Task {
+        try await home.organize(.move(source, .topic("new-topic")), epoch: originalEpoch, session: session, transport: network)
+    }
+    await waitUntil { network.pending != nil }
+    network.holdWhen = nil
+    let sent = network.requests.count
+    check((try? await home.organize(.move(source, .everyone), epoch: originalEpoch, session: session, transport: network)) == nil
+          && network.requests.count == sent, "a second move during a PUT sends nothing")
+    network.pending?.resume()
+    _ = try await moving.value
+    await waitUntil { !home.refreshing }
+    let movedRow = home.decks.first { $0.slug == "intro" }!
+    check(movedRow.folderId == "new-topic" && movedRow.headRev == source.headRev && movedRow.customer == nil,
+          "Home moves classification alone and reloads")
+    let staleMove = try? await home.organize(.move(movedRow, .everyone), epoch: originalEpoch, session: session, transport: network)
+    check(staleMove == nil, "a confirmation from an earlier read is stale")
+    _ = try await home.organize(.move(movedRow, .everyone), epoch: home.epoch, session: session, transport: network)
+    await waitUntil { !home.refreshing }
+    check(home.decks.first { $0.slug == "intro" }?.folderId == nil, "Home moves back to unfiled")
+    network.pending = nil
+    network.holdWhen = { $0.url?.path == "/api/v1/folders" }
+    let lateFolders = home.load()
+    await waitUntil { network.pending != nil }
+    home.accountChanged(.signedOut)
+    network.holdWhen = nil
+    network.pending?.resume()
+    await lateFolders?.value
+    check(home.decks.isEmpty && home.topics == nil && home.phase == .signedOut, "a late folder list cannot restore a signed-out account")
 }

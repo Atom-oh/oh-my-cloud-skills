@@ -52,9 +52,11 @@ MainActor.assumeIsolated {
             return
         }
         try? png.write(to: evidence.appendingPathComponent(name + ".png"))
-        let inside: [NSView] = [home.importButton, home.folderButton, home.urlButton, home.recentList, home.serverList,
+        var inside: [NSView] = [home.importButton, home.folderButton, home.urlButton, home.recentList, home.serverList,
                                 home.openRecentButton, home.publishButton, home.openServerButton,
                                 home.renameRecentButton, home.renameServerButton, home.deleteServerButton]
+        if !home.newTopicButton.isHidden { inside.append(home.newTopicButton) }
+        if !home.clearScopeButton.isHidden { inside += [home.scopeLabel, home.clearScopeButton] }
         let clipped = inside.filter { view in
             let frame = home.convert(view.bounds, from: view)
             return view.window == nil || frame.minX < home.bounds.minX - 0.5 || frame.maxX > home.bounds.maxX + 0.5
@@ -162,11 +164,12 @@ MainActor.assumeIsolated {
     capture("home-signed-out")
 
     // Signed in: the user's own public and customer-only decks.
-    let listing: @MainActor () async throws -> [PublishDirectory.Deck] = {
-        [PublishDirectory.Deck(slug: "agentcore-workshop", customer: nil, title: "Bedrock AgentCore 워크숍", headRev: 4, owned: true, editable: true, takenDown: nil),
+    let listing: @MainActor () async throws -> PublishDirectory = {
+        PublishDirectory(canPublish: true, decks: [
+         PublishDirectory.Deck(slug: "agentcore-workshop", customer: nil, title: "Bedrock AgentCore 워크숍", headRev: 4, owned: true, editable: true, takenDown: nil),
          PublishDirectory.Deck(slug: "h2-briefing", customer: "acme", title: "2026 하반기 고객 브리핑", headRev: 2, owned: true, editable: true, takenDown: nil),
          PublishDirectory.Deck(slug: "eks-intro", customer: nil, title: "EKS 소개", headRev: 7, owned: true, editable: true, takenDown: nil),
-         PublishDirectory.Deck(slug: "security-review", customer: "globex", title: "보안 점검 결과 보고", headRev: 1, owned: true, editable: true, takenDown: nil)]
+         PublishDirectory.Deck(slug: "security-review", customer: "globex", title: "보안 점검 결과 보고", headRev: 1, owned: true, editable: true, takenDown: nil)])
     }
     controller.serverList.fetch = listing
     let owner = IdClaims(sub: "home-check", name: "발표자", email: "presenter@example.com", groups: [], exp: now.addingTimeInterval(3600))
@@ -198,7 +201,7 @@ MainActor.assumeIsolated {
     home.setPlatformBusy(false)
     let notOwned = PublishDirectory.Deck(slug: "shared", customer: nil, title: "공동 편집 자료", headRev: 1, owned: false, editable: true, takenDown: nil)
     let ownedFetch = controller.serverList.fetch
-    controller.serverList.fetch = { return [notOwned] }
+    controller.serverList.fetch = { return PublishDirectory(canPublish: true, decks: [notOwned]) }
     controller.serverList.load()
     waitFor { home.serverList.rows.count == 1 }
     home.serverList.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
@@ -321,6 +324,163 @@ MainActor.assumeIsolated {
     capture("home-narrow-delete-button")
     size(1280, 820)
 
+    // Repeat with a folder-capable server. Exercise the same callbacks as native
+    // disclosure, local drag validation, VoiceOver and the confirmation dialog.
+    controller.serverList.fetchFolders = { .loaded([.init(id: "cloud", name: "클라우드"), .init(id: "empty", name: "빈 폴더")]) }
+    controller.serverList.fetch = { PublishDirectory(canPublish: true, decks: []) }
+    controller.serverList.load()
+    waitFor { !controller.serverList.refreshing }
+    check(home.serverStatus.stringValue.contains("아직 게시한") && !home.serverStatus.isHidden
+          && home.serverList.shownMessage == nil && home.serverList.rows.contains { $0.title == "빈 폴더" },
+          "an empty folder-capable account keeps both publishing guidance and empty topics")
+    capture("home-folders-empty")
+    controller.serverList.fetch = {
+        var rows = try await listing().decks
+        rows[2] = PublishDirectory.Deck(slug: "eks-intro", customer: nil, title: rows[0].title, headRev: 7,
+                                       owned: true, editable: true, takenDown: nil, folderId: "cloud")
+        return PublishDirectory(canPublish: true, decks: rows)
+    }
+    controller.serverList.load()
+    waitFor { !controller.serverList.refreshing }
+    let table = home.serverList
+    let topic = table.rows.first { $0.group == .folder(.topic("cloud")) }!
+    let unfiled = table.rows.first { $0.group == .folder(.everyone) }!
+    let publicRow = table.rows.first { $0.deck?.slug == "agentcore-workshop" }!
+    let clientRow = table.rows.first { $0.deck?.customer == "acme" }!
+    let clientFolder = table.rows.first { $0.group == .folder(.customer("acme")) }!
+    check(table.rows.compactMap(\.deck).count == 4 && topic.badge == "1개"
+          && table.rows.contains { $0.title == "빈 폴더" && $0.badge == "0개" },
+          "the folder tree counts every deck once and includes empty topics")
+    check(table.canDrop?(publicRow, topic) == true && table.canDrop?(publicRow, unfiled) == false
+          && table.canDrop?(publicRow, clientFolder) == false && table.canDrag?(clientRow) == false,
+          "dragging is local to different public folders")
+    check(table.menuTitles(for: publicRow).contains { $0.title == "폴더로 이동…" && $0.enabled }
+          && !table.menuTitles(for: clientRow).contains { $0.title == "폴더로 이동…" },
+          "only a public deck offers the move command")
+    var changes: [HomeServerList.FolderChange] = []
+    home.onOrganize = { change, _ in changes.append(change) }
+    Dialogs.answer = { _ in false }
+    table.onDrop?(publicRow, topic)
+    check(changes.isEmpty, "cancelling a drop sends nothing")
+    Dialogs.answer = { _ in true }
+    table.onDrop?(publicRow, topic)
+    Dialogs.renameAnswer = "새 폴더"
+    home.newTopicButton.performClick(nil)
+    Dialogs.answer = nil
+    Dialogs.renameAnswer = nil
+    check(changes == [.move(publicRow.deck!, .topic("cloud")), .create("새 폴더")],
+          "confirmed move and create each send one request")
+    home.onOrganize = nil
+    table.onActivate?(topic)
+    check(!table.rows.contains { $0.deck?.slug == "eks-intro" }, "folding hides the group's contents")
+    for query in ["cloud", "전체 공개", "고객 전용"] {
+        home.searchField.stringValue = query
+        home.reloadServer()
+        check(table.rows.isEmpty, "a hidden topic id or audience label does not match the search")
+    }
+    home.searchField.stringValue = "클라우드"
+    home.reloadServer()
+    check(table.rows.compactMap(\.deck).map(\.slug) == ["eks-intro"], "search reveals a match in a folded topic")
+    home.searchField.stringValue = ""
+    home.reloadServer()
+    check(!table.rows.contains { $0.deck?.slug == "eks-intro" }, "clearing search restores disclosure")
+    let topicIndex = table.rows.firstIndex { $0.group == topic.group }!
+    check(table.table.onDisclosure?(topicIndex, true) == true && table.rows.contains { $0.deck?.slug == "eks-intro" },
+          "the keyboard expands a folded topic")
+    table.table.scrollRowToVisible(0)
+    @MainActor func checkCounts(_ layout: String) {
+        settle()
+        var rightEdges: [CGFloat] = []
+        for (index, row) in table.rows.enumerated() where row.group != nil {
+            guard let cell = table.table.view(atColumn: 0, row: index, makeIfNecessary: false) as? HomeRowCell,
+                  !cell.visibleRect.isEmpty else { continue }
+            rightEdges.append(cell.badge.convert(cell.badge.bounds, to: table.table).maxX)
+        }
+        let spread = (rightEdges.max() ?? 0) - (rightEdges.min() ?? 0)
+        check(rightEdges.count >= 2 && spread <= 1, "\(layout) heading counts align at the trailing edge \(rightEdges)")
+        log["home-folder-counts-" + layout] = rightEdges
+    }
+    checkCounts("wide")
+    capture("home-folders-wide")
+    controller.window?.setFrame(NSRect(origin: NSPoint(x: 40, y: 40), size: minimum), display: true)
+    settle()
+    home.serverCard.scrollToVisible(home.serverCard.bounds)
+    settle()
+    check(home.isNarrow && home.newTopicButton.isEnabled && !home.newTopicButton.visibleRect.isEmpty,
+          "the smallest window can reach the folder controls")
+    checkCounts("narrow")
+    capture("home-folders-narrow")
+    @MainActor func searchIn(_ heading: HomeRow) {
+        guard let action = home.serverCommands(heading).first(where: { $0.title == "이 폴더에서 검색" }) else {
+            check(false, "folder offers the scoped search command")
+            return
+        }
+        action.run()
+    }
+    searchIn(topic)
+    home.searchField.stringValue = "워크숍"
+    home.reloadServer()
+    settle()
+    check(table.rows.compactMap(\.deck).map(\.slug) == ["eks-intro"]
+          && home.scopeLabel.stringValue.contains("전체 공개 › 클라우드")
+          && home.searchField.accessibilityLabel()?.contains("클라우드") == true,
+          "a scoped title search excludes the same title in unfiled and identifies the folder to VoiceOver")
+    for view in [home.scopeLabel, home.clearScopeButton] as [NSView] {
+        check(view.bounds.width >= view.intrinsicContentSize.width - 0.5
+              && view.visibleRect.insetBy(dx: -0.5, dy: -0.5).contains(view.bounds),
+              "narrow scope label and clear button fit at their natural widths")
+    }
+    capture("home-folder-search-narrow")
+    let cachedListing = controller.serverList.fetch
+    let cachedFolders = controller.serverList.fetchFolders
+    for failWorkspace in [true, false] {
+        if failWorkspace { controller.serverList.fetch = { throw URLError(.notConnectedToInternet) } }
+        else { controller.serverList.fetchFolders = { throw URLError(.timedOut) } }
+        controller.serverList.load()
+        waitFor { !controller.serverList.refreshing }
+        check(home.searchField.stringValue == "워크숍" && !home.clearScopeButton.isHidden
+              && table.rows.compactMap(\.deck).map(\.slug) == ["eks-intro"] && !controller.serverList.canOrganize,
+              "offline cached results keep their folder and query with writes disabled")
+        controller.serverList.fetch = cachedListing
+        controller.serverList.fetchFolders = cachedFolders
+    }
+    controller.serverList.load()
+    waitFor { !controller.serverList.refreshing }
+    home.clearScopeButton.performClick(nil)
+    check(home.searchField.stringValue == "워크숍" && home.clearScopeButton.isHidden
+          && table.rows.compactMap(\.deck).map(\.slug) == ["agentcore-workshop", "eks-intro"],
+          "clearing only the scope reveals both titles")
+    home.searchField.stringValue = ""
+    home.reloadServer()
+    if let client = table.rows.first(where: { $0.group == clientFolder.group }) { searchIn(client) }
+    home.searchField.stringValue = "/acme/h2"
+    home.reloadServer()
+    check(table.rows.compactMap(\.deck).map(\.slug) == ["h2-briefing"], "a customer scope matches the address")
+    controller.setAccount(.signedIn(IdClaims(sub: owner.sub, name: owner.name, email: owner.email,
+                                            groups: ["changed"], exp: owner.exp)))
+    check(home.clearScopeButton.isHidden && home.searchField.stringValue.isEmpty, "changed grants reset a folder search")
+    controller.setAccount(.signedIn(owner))
+    if let currentTopic = table.rows.first(where: { $0.group == topic.group }) { searchIn(currentTopic) }
+    home.searchField.stringValue = "워크숍"
+    controller.serverList.fetchFolders = { .loaded([]) }
+    controller.serverList.load()
+    waitFor { !controller.serverList.refreshing }
+    check(home.clearScopeButton.isHidden && home.searchField.stringValue.isEmpty,
+          "a vanished topic resets the search even if the workspace still refers to its id")
+    if let currentUnfiled = table.rows.first(where: { $0.group == .folder(.everyone) }) {
+        searchIn(currentUnfiled)
+        home.searchField.stringValue = "워크숍"
+        home.reloadServer()
+        check(table.rows.compactMap(\.deck).map(\.slug) == ["agentcore-workshop"], "unfiled is a distinct scope")
+    } else { check(false, "unfiled remains searchable") }
+    controller.serverList.fetchFolders = nil
+    controller.serverList.fetch = listing
+    controller.serverList.load()
+    waitFor { !controller.serverList.refreshing }
+    check(home.clearScopeButton.isHidden && home.searchField.stringValue.isEmpty && table.rows.count == 4,
+          "losing folder access clears the scoped query before the flat list returns")
+    size(1280, 820)
+
     // Dark mode elsewhere: the home stays in its light theme.
     NSApp.appearance = NSAppearance(named: .darkAqua)
     check(home.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua, "the home stays light in dark mode")
@@ -337,7 +497,7 @@ MainActor.assumeIsolated {
     capture("home-offline")
 
     // An account whose list is empty.
-    controller.serverList.fetch = { [] }
+    controller.serverList.fetch = { PublishDirectory(canPublish: true, decks: []) }
     home.serverList.messageButton.performClick(nil)
     waitFor { home.serverList.shownMessage?.contains("연결할 수 없습니다") != true }
     capture("home-signed-in-empty")
