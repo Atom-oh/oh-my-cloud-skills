@@ -174,10 +174,11 @@ final class HomeActionButton: NSButton {
             super.draw(dirtyRect)
             return
         }
-        // AppKit includes shadow and hit padding in the frame. Paint only the native
-        // alignment rectangle so adjoining rounded buttons share a visual baseline.
+        // A large rounded bezel extends 2 pt above and below its alignment rectangle
+        // on macOS 15. Keep the hit area intact and clip the paint to smaller frames.
         let aligned = alignmentRect(forFrame: bounds)
-        let rect = destructive ? aligned.insetBy(dx: 0.5, dy: 0.5) : aligned
+        let face = aligned.insetBy(dx: 0, dy: -2).intersection(bounds)
+        let rect = destructive ? face.insetBy(dx: 0.5, dy: 0.5) : face
         let bezel = NSBezierPath(roundedRect: rect, xRadius: HomeTheme.radiusElement,
                                  yRadius: HomeTheme.radiusElement)
         if destructive {
