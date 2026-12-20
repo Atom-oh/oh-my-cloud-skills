@@ -52,9 +52,10 @@ MainActor.assumeIsolated {
             return
         }
         try? png.write(to: evidence.appendingPathComponent(name + ".png"))
-        let inside: [NSView] = [home.importButton, home.folderButton, home.urlButton, home.recentList, home.serverList,
+        var inside: [NSView] = [home.importButton, home.folderButton, home.urlButton, home.recentList, home.serverList,
                                 home.openRecentButton, home.publishButton, home.openServerButton,
                                 home.renameRecentButton, home.renameServerButton, home.deleteServerButton]
+        if !home.newTopicButton.isHidden { inside.append(home.newTopicButton) }
         let clipped = inside.filter { view in
             let frame = home.convert(view.bounds, from: view)
             return view.window == nil || frame.minX < home.bounds.minX - 0.5 || frame.maxX > home.bounds.maxX + 0.5
@@ -319,6 +320,71 @@ MainActor.assumeIsolated {
                                             "bounds": NSStringFromRect(home.deleteServerButton.bounds)]
     }
     capture("home-narrow-delete-button")
+    size(1280, 820)
+
+    // Repeat with a folder-capable server. Exercise the same callbacks as native
+    // disclosure, local drag validation, VoiceOver and the confirmation dialog.
+    controller.serverList.fetchFolders = { .loaded([.init(id: "cloud", name: "클라우드"), .init(id: "empty", name: "빈 폴더")]) }
+    controller.serverList.fetch = {
+        var rows = try await listing()
+        rows[2].folderId = "cloud"
+        return rows
+    }
+    controller.serverList.load()
+    waitFor { !controller.serverList.refreshing }
+    let table = home.serverList
+    let topic = table.rows.first { $0.group == .folder(.topic("cloud")) }!
+    let unfiled = table.rows.first { $0.group == .folder(.everyone) }!
+    let publicRow = table.rows.first { $0.deck?.slug == "agentcore-workshop" }!
+    let clientRow = table.rows.first { $0.deck?.customer == "acme" }!
+    let clientFolder = table.rows.first { $0.group == .folder(.customer("acme")) }!
+    check(table.rows.compactMap(\.deck).count == 4 && topic.badge == "1개"
+          && table.rows.contains { $0.title == "빈 폴더" && $0.badge == "0개" },
+          "the folder tree counts every deck once and includes empty topics")
+    check(table.canDrop?(publicRow, topic) == true && table.canDrop?(publicRow, unfiled) == false
+          && table.canDrop?(publicRow, clientFolder) == false && table.canDrag?(clientRow) == false,
+          "dragging is local to different public folders")
+    check(table.menuTitles(for: publicRow).contains { $0.title == "폴더로 이동…" && $0.enabled }
+          && !table.menuTitles(for: clientRow).contains { $0.title == "폴더로 이동…" },
+          "only a public deck offers the move command")
+    var changes: [HomeServerList.FolderChange] = []
+    home.onOrganize = { change, _ in changes.append(change) }
+    Dialogs.answer = { _ in false }
+    table.onDrop?(publicRow, topic)
+    check(changes.isEmpty, "cancelling a drop sends nothing")
+    Dialogs.answer = { _ in true }
+    table.onDrop?(publicRow, topic)
+    Dialogs.renameAnswer = "새 폴더"
+    home.newTopicButton.performClick(nil)
+    Dialogs.answer = nil
+    Dialogs.renameAnswer = nil
+    check(changes == [.move(publicRow.deck!, .topic("cloud")), .create("새 폴더")],
+          "confirmed move and create each send one request")
+    home.onOrganize = nil
+    table.onActivate?(topic)
+    check(!table.rows.contains { $0.deck?.slug == "eks-intro" }, "folding hides the group's contents")
+    home.searchField.stringValue = "클라우드"
+    home.reloadServer()
+    check(table.rows.compactMap(\.deck).map(\.slug) == ["eks-intro"], "search reveals a match in a folded topic")
+    home.searchField.stringValue = ""
+    home.reloadServer()
+    check(!table.rows.contains { $0.deck?.slug == "eks-intro" }, "clearing search restores disclosure")
+    let topicIndex = table.rows.firstIndex { $0.group == topic.group }!
+    check(table.table.onDisclosure?(topicIndex, true) == true && table.rows.contains { $0.deck?.slug == "eks-intro" },
+          "the keyboard expands a folded topic")
+    table.table.scrollRowToVisible(0)
+    capture("home-folders-wide")
+    controller.window?.setFrame(NSRect(origin: NSPoint(x: 40, y: 40), size: minimum), display: true)
+    settle()
+    home.serverCard.scrollToVisible(home.serverCard.bounds)
+    settle()
+    check(home.isNarrow && home.newTopicButton.isEnabled && !home.newTopicButton.visibleRect.isEmpty,
+          "the smallest window can reach the folder controls")
+    capture("home-folders-narrow")
+    controller.serverList.fetchFolders = nil
+    controller.serverList.fetch = listing
+    controller.serverList.load()
+    waitFor { !controller.serverList.refreshing }
     size(1280, 820)
 
     // Dark mode elsewhere: the home stays in its light theme.

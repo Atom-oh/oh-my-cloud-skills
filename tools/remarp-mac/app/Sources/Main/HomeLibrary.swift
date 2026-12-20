@@ -129,6 +129,9 @@ enum HomeAudience: Int, CaseIterable {
     private(set) var account: String?
     /// Bumped by every reset and request; a reply for an older value is ignored.
     private(set) var epoch = 0
+    private(set) var folderLookup = PublishDirectory.FolderLookup.unsupported
+    var fetchFolders: (@MainActor () async throws -> PublishDirectory.FolderLookup)?
+    private var changingFolders = false
     private var running: Task<Void, Never>?
 
     /// The owned decks of the signed-in account (Publisher.ownedDecks); set by the app delegate.
@@ -291,6 +294,7 @@ enum HomeAudience: Int, CaseIterable {
         running?.cancel()
         running = nil
         decks = []
+        folderLookup = .unsupported
         account = nil
         refreshing = false
         phase = next
@@ -310,17 +314,22 @@ enum HomeAudience: Int, CaseIterable {
             let result: Result<[PublishDirectory.Deck], Error>
             do { result = .success(try await fetch()) } catch { result = .failure(error) }
             guard let self, mine == self.epoch, self.account == owner else { return }
-            self.refreshing = false
-            self.running = nil
             switch result {
             case .success(let rows):
+                var lookup = PublishDirectory.FolderLookup.unsupported
+                if let fetchFolders = self.fetchFolders {
+                    do { lookup = try await fetchFolders() }
+                    catch { lookup = .failed("주제 폴더를 불러오지 못했습니다. 새로고침하세요.") }
+                }
+                guard mine == self.epoch, self.account == owner else { return }
+                self.folderLookup = lookup
                 self.decks = rows
                 self.phase = .loaded
             case .failure(let error):
-                // A cancelled request was replaced by a newer one, which owns the state.
-                if error is CancellationError { return }
                 self.phase = Self.describe(error)
             }
+            self.refreshing = false
+            self.running = nil
             self.onChange?()
         }
         running = task
@@ -353,5 +362,75 @@ enum HomeAudience: Int, CaseIterable {
             return .failed("서버 응답 형식을 확인할 수 없습니다. 관리자에게 문의하세요.")
         }
         return .failed("목록을 불러오지 못했습니다. 새로고침하세요.")
+    }
+}
+
+extension HomeServerList {
+    enum FolderChange: Equatable {
+        case create(String)
+        case move(PublishDirectory.Deck, PublishFolder)
+    }
+
+    var topics: [PublishDirectory.Folder]? {
+        guard case .loaded(let folders) = folderLookup else { return nil }
+        return folders
+    }
+
+    var canOrganize: Bool {
+        account != nil && topics != nil && phase == .loaded && !refreshing && !changingFolders && deleting == nil
+    }
+
+    func name(of folder: PublishFolder) -> String {
+        switch folder {
+        case .everyone: return PublishChoice.unfiled
+        case .topic(let id): return topics?.first { $0.id == id }?.name ?? id
+        default: return folder.name
+        }
+    }
+
+    func destinations(for deck: PublishDirectory.Deck) -> [PublishFolder] {
+        guard canOrganize, let topics, deck.owned == true, deck.customer == nil, deck.available,
+              deck.headRev > 0, decks.contains(deck), (try? PublishTarget(slug: deck.slug, customer: nil)) != nil
+        else { return [] }
+        return ([PublishFolder.everyone] + topics.map { .topic($0.id) }).filter { $0 != PublishFolder(deck) }
+    }
+
+    /// A dialog, drag and write all refer to the same read of the same account. A refresh
+    /// supersedes that read, even when a user signs back in with the same subject.
+    func organize(_ change: FolderChange, epoch expected: Int, session: AccountSession,
+                  transport: HTTPTransport) async throws -> String {
+        let stale = CoreError.failed("계정이나 목록이 바뀌었습니다. 새로고침한 다음 다시 선택하세요.")
+        guard canOrganize, epoch == expected, case .signedIn(let claims) = session.state,
+              account == claims.sub else { throw stale }
+        if case .move(let deck, let folder) = change, !destinations(for: deck).contains(folder) { throw stale }
+        let publisher = try Publisher(session, transport: transport, stale: stale.localizedDescription) { [weak self] in
+            self?.epoch == expected
+        }
+        changingFolders = true
+        defer {
+            changingFolders = false
+            if epoch == expected { load() }
+            else { onChange?() }
+        }
+        switch change {
+        case .create(let name):
+            let created = try await publisher.createFolder(name)
+            return "전체 공개에서 ‘\(created.name)’ 폴더를 사용할 수 있습니다."
+        case .move(let deck, let folder):
+            let id: String?
+            switch folder {
+            case .everyone: id = nil
+            case .topic(let value): id = value
+            default: throw stale
+            }
+            // The general publish browser also handles shared editable decks. Home requires
+            // a fresh ownership check against exactly the row the user confirmed.
+            guard try await publisher.ownedDecks().contains(deck) else { throw stale }
+            let result = try await publisher.classify(deck, to: id)
+            if result == .listingDelayed {
+                return "폴더를 옮겼습니다. 웹 공개 목록에는 조금 늦게 반영됩니다."
+            }
+            return "‘\(deck.title)’ 자료가 ‘\(name(of: folder))’에 있습니다."
+        }
     }
 }

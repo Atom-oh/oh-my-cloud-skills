@@ -90,6 +90,12 @@ import AppKit
         controller.serverList.fetch = {
             try await Publisher(session, transport: network, current: { true }).ownedDecks()
         }
+        controller.serverList.fetchFolders = {
+            try await Publisher(session, transport: network, current: { true }).folderLookup()
+        }
+        controller.home.onOrganize = { [weak self] change, epoch in
+            self?.organize(change, epoch: epoch, session: session, network: network)
+        }
         controller.serverList.renameThrough(session, transport: network)
         controller.serverList.deleteThrough(session, transport: network)
         controller.onSignOut = { [weak self] in
@@ -145,6 +151,27 @@ import AppKit
                 guard !Task.isCancelled else { return }
                 let reason = (error as? CoreError)?.localizedDescription ?? AccountMenu.failureMessage(error)
                 Dialogs.alert("플랫폼 요청을 완료하지 못했습니다", reason, style: .warning)
+            }
+        }
+    }
+
+    private func organize(_ change: HomeServerList.FolderChange, epoch: Int, session: AccountSession,
+                          network: HTTPTransport) {
+        guard let main, publishing == nil, main.session == nil, main.deck == nil, !main.home.busy,
+              main.serverList.epoch == epoch, main.serverList.canOrganize else { NSSound.beep(); return }
+        let generation = session.generation
+        publishing = Task {
+            defer { self.publishing = nil }
+            main.setActivity("주제 폴더를 업데이트하는 중…")
+            defer { main.setActivity(nil) }
+            do {
+                let message = try await main.serverList.organize(change, epoch: epoch, session: session, transport: network)
+                guard !Task.isCancelled, session.generation == generation else { return }
+                Dialogs.alert("주제 폴더", message)
+            } catch {
+                guard !Task.isCancelled, session.generation == generation else { return }
+                let reason = (error as? CoreError)?.localizedDescription ?? AccountMenu.failureMessage(error)
+                Dialogs.alert("주제 폴더 변경을 확인하지 못했습니다", reason, style: .warning)
             }
         }
     }

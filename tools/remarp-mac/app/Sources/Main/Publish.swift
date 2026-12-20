@@ -739,7 +739,7 @@ struct Publication: Codable {
 
     /// 404 means a server without topic folders: the feature stays hidden.
     /// Any other failure leaves every classification unknown and unchanged.
-    private func folderLookup() async throws -> PublishDirectory.FolderLookup {
+    func folderLookup() async throws -> PublishDirectory.FolderLookup {
         do {
             return .loaded(try await folders())
         } catch {

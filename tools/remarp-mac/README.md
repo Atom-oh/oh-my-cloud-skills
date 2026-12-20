@@ -7,6 +7,21 @@ The window has a sidebar of slide thumbnails, the slide on a stage at its own as
 speaker notes under it, and an editing inspector on the right that stays collapsed until you
 need it. It uses system fonts and colours and follows light and dark appearance.
 
+## 0.3.11 (13) release notes
+
+Organize your published decks on Home. Under 내 서버 발표자료, click a heading or use the
+left and right arrows to fold or expand 전체 공개 (미분류 and public topics) and 고객 전용
+(one folder per customer). Counts reflect the current search. Searching by folder, title,
+address or customer reveals matching rows. Clearing the search restores the folded groups.
+
+Use 새 주제 폴더… to create an empty public topic. Drag an owned public deck onto a different
+topic or 미분류, or choose 폴더로 이동… from the context menu or VoiceOver actions
+(Shift-Command-M with the deck selected). Check the source and destination, then choose
+이동 or 취소. Moving changes only the public listing. The shared URL, audience, published
+version, original and working copies stay the same. Customer decks stay with their customer.
+On servers without folder support or when the lookup fails, Home keeps the flat deck list.
+After a conflict, check the refreshed listing before choosing again.
+
 ## 0.3.10 (12) release notes
 
 Delete one of your own published decks from the home: 삭제… under 내 서버 발표자료, or the row's

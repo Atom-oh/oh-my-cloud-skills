@@ -8,9 +8,14 @@ struct HomeRow: Equatable {
     let detail: String
     let badge: String
     let tone: Tone
+    var level = 0
+    var group: HomeGroup?
+    var expanded = false
+    var deck: PublishDirectory.Deck?
+    var epoch = 0
 
     /// What VoiceOver reads for the row.
-    var spoken: String { [title, badge, detail].filter { !$0.isEmpty }.joined(separator: ", ") }
+    var spoken: String { [title, badge, detail, group == nil ? "" : (expanded ? "펼쳐짐" : "접힘")].filter { !$0.isEmpty }.joined(separator: ", ") }
 }
 
 /// One command of a home row: its context menu item and its VoiceOver action.
@@ -29,7 +34,19 @@ private final class HomeCommandBox: NSObject {
 /// A home table: Return or Enter opens the selected row, as a double click does.
 final class HomeTable: NSTableView {
     var onActivate: ((Int) -> Void)?
+    var onDisclosure: ((Int, Bool) -> Bool)?
+    var onMove: (() -> Bool)?
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if window?.firstResponder === self, event.charactersIgnoringModifiers?.lowercased() == "m",
+           event.modifierFlags.intersection([.command, .control, .option, .shift]) == [.command, .shift],
+           onMove?() == true { return true }
+        return super.performKeyEquivalent(with: event)
+    }
+
     override func keyDown(with event: NSEvent) {
+        if [123, 124].contains(event.keyCode), selectedRow >= 0,
+           event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+           onDisclosure?(selectedRow, event.keyCode == 124) == true { return }
         if [36, 76].contains(event.keyCode), selectedRow >= 0,
            event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
             onActivate?(selectedRow)
@@ -53,6 +70,7 @@ final class HomeRowCell: NSTableCellView {
     let title = NSTextField(labelWithString: "")
     let detail = NSTextField(labelWithString: "")
     let badge = HomeBadge()
+    private var indent: NSLayoutConstraint!
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -75,8 +93,9 @@ final class HomeRowCell: NSTableCellView {
         row.spacing = HomeTheme.space(2)
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
+        indent = row.leadingAnchor.constraint(equalTo: leadingAnchor)
         NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: HomeTheme.space(2)),
+            indent,
             row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -HomeTheme.space(2)),
             row.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
@@ -93,7 +112,9 @@ final class HomeRowCell: NSTableCellView {
     }
 
     func show(_ row: HomeRow) {
-        title.stringValue = row.title
+        indent.constant = HomeTheme.space(2) + CGFloat(row.level) * HomeTheme.space(3)
+        let prefix = row.group == nil ? "" : (row.expanded ? "▾  " : "▸  ")
+        title.stringValue = prefix + row.title
         detail.stringValue = row.detail
         detail.isHidden = row.detail.isEmpty
         badge.text.stringValue = row.badge
@@ -148,6 +169,7 @@ final class HomeRowCell: NSTableCellView {
         table.dataSource = self
         table.delegate = self
         table.target = self
+        table.action = #selector(clicked)
         table.doubleAction = #selector(doubleClicked)
         table.onActivate = { [weak self] index in self?.activate(index) }
         table.setAccessibilityLabel(label)
@@ -276,7 +298,64 @@ final class HomeRowCell: NSTableCellView {
         onActivate?(rows[index])
     }
 
-    @objc private func doubleClicked() { activate(table.clickedRow) }
+    @objc private func clicked() {
+        let index = table.clickedRow
+        if rows.indices.contains(index), rows[index].group != nil { activate(index) }
+    }
+
+    @objc private func doubleClicked() {
+        let index = table.clickedRow
+        if rows.indices.contains(index), rows[index].group == nil { activate(index) }
+    }
+
+    private static let deckType = NSPasteboard.PasteboardType("studio.reactive.presenter.home-deck")
+    private var drag: (token: String, row: HomeRow)?
+    var canDrag: ((HomeRow) -> Bool)?
+    var canDrop: ((HomeRow, HomeRow) -> Bool)?
+    var onDrop: ((HomeRow, HomeRow) -> Void)?
+
+    func enableDeckDrag() {
+        table.registerForDraggedTypes([Self.deckType])
+        table.setDraggingSourceOperationMask(.move, forLocal: true)
+        table.setDraggingSourceOperationMask([], forLocal: false)
+    }
+
+    func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
+        guard rows.indices.contains(row), canDrag?(rows[row]) == true else { return nil }
+        let token = UUID().uuidString
+        drag = (token, rows[row])
+        let item = NSPasteboardItem()
+        item.setString(token, forType: Self.deckType)
+        return item
+    }
+
+    private func source(_ info: NSDraggingInfo, target: Int) -> HomeRow? {
+        guard info.draggingSource as? NSTableView === table, let drag,
+              info.draggingPasteboard.string(forType: Self.deckType) == drag.token,
+              rows.indices.contains(target), rows.contains(drag.row),
+              canDrop?(drag.row, rows[target]) == true else { return nil }
+        return drag.row
+    }
+
+    func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int,
+                   proposedDropOperation operation: NSTableView.DropOperation) -> NSDragOperation {
+        guard source(info, target: row) != nil else { return [] }
+        tableView.setDropRow(row, dropOperation: .on)
+        return .move
+    }
+
+    func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int,
+                   dropOperation: NSTableView.DropOperation) -> Bool {
+        guard dropOperation == .on, let from = source(info, target: row) else { return false }
+        drag = nil
+        onDrop?(from, rows[row])
+        return true
+    }
+
+    func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession,
+                   endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        drag = nil
+    }
 
     /// The row a context menu is for: the clicked row, which becomes the selection, else the
     /// selected row (the menu opened from the keyboard).

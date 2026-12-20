@@ -75,8 +75,10 @@ import AppKit
     /// The account whose search and audience filter the server card shows.
     private var filterOwner: String?
     private weak var server: HomeServerList?
-    /// The server decks shown, in row order.
-    private var shownDecks: [PublishDirectory.Deck] = []
+    var onOrganize: ((HomeServerList.FolderChange, Int) -> Void)?
+    let newTopicButton = NSButton(title: "새 주제 폴더…", target: nil, action: nil)
+    private var collapsed = Set<HomeGroup>()
+    private var searchCollapsed = Set<HomeGroup>()
     /// An open, import or check is running, or a platform request (a download, a publish): the
     /// home's actions wait.
     var busy: Bool { opening || platformBusy }
@@ -251,12 +253,36 @@ import AppKit
         serverStatus.isHidden = true
         serverCard.add(row([heading("내 서버 발표자료"), spacer(), refreshButton]))
         serverCard.add(searchField)
-        serverCard.add(row([audienceFilter, spacer()]))
+        button(newTopicButton, symbol: nil, #selector(createTopic), tip: "전체 공개에 주제 폴더 만들기")
+        serverCard.add(row([audienceFilter, spacer(), newTopicButton]))
         serverCard.add(serverStatus)
         serverCard.add(serverList)
         serverCard.add(row([spacer(), deleteServerButton, renameServerButton, openServerButton]))
         serverList.onSelect = { [weak self] _ in self?.updateButtons() }
-        serverList.onActivate = { [weak self] row in self?.open(server: row) }
+        serverList.onActivate = { [weak self] row in
+            if row.group != nil { self?.toggle(row) } else { self?.open(server: row) }
+        }
+        serverList.table.onDisclosure = { [weak self] index, open in
+            guard let self, self.serverList.rows.indices.contains(index) else { return false }
+            let row = self.serverList.rows[index]
+            guard row.group != nil else { return false }
+            if open != row.expanded { self.toggle(row) }
+            return true
+        }
+        serverList.table.onMove = { [weak self] in
+            guard let self, let row = self.serverList.selected else { return false }
+            return self.chooseDestination(row)
+        }
+        serverList.enableDeckDrag()
+        serverList.canDrag = { [weak self] row in self?.destinations(row).isEmpty == false }
+        serverList.canDrop = { [weak self] row, target in
+            guard case .folder(let folder)? = target.group else { return false }
+            return self?.destinations(row).contains(folder) == true
+        }
+        serverList.onDrop = { [weak self] row, target in
+            guard case .folder(let folder)? = target.group else { return }
+            self?.confirmMove(row, to: folder)
+        }
         serverList.commands = { [weak self] row in self?.serverCommands(row) ?? [] }
 
         lists.setViews([recentCard, serverCard], in: .leading)
@@ -401,6 +427,8 @@ import AppKit
         var owner: String?
         if case .signedIn(let claims) = state { owner = claims.sub }
         if owner == nil || owner != filterOwner {
+            collapsed.removeAll()
+            searchCollapsed.removeAll()
             searchField.stringValue = ""
             audienceFilter.selectedSegment = HomeAudience.all.rawValue
         }
@@ -459,7 +487,7 @@ import AppKit
         let signedIn: Bool
         if case .signedIn = account { signedIn = true } else { signedIn = false }
         let phase = server?.phase ?? .signedOut
-        var rows: [PublishDirectory.Deck] = []
+        var rows: [HomeRow] = []
         var status: String?
         var statusIsError = false
         if !signedIn {
@@ -470,8 +498,13 @@ import AppKit
                                        button: ("로그인…", { [weak self] in self?.onSignIn?() }))
             }
         } else if let server {
-            rows = server.rows(search: searchField.stringValue,
-                               audience: HomeAudience(rawValue: audienceFilter.selectedSegment) ?? .all)
+            rows = server.homeRows(search: searchField.stringValue,
+                                   audience: HomeAudience(rawValue: audienceFilter.selectedSegment) ?? .all,
+                                   collapsed: searching ? searchCollapsed : collapsed)
+            if case .failed(let text) = server.folderLookup {
+                status = text
+                statusIsError = true
+            }
             switch phase {
             case .failed(let text), .offline(let text):
                 if server.decks.isEmpty {
@@ -501,12 +534,9 @@ import AppKit
                 }
             }
         }
-        shownDecks = rows
-        serverList.set(rows.map { deck in
-            let path = (deck.customer.map { $0 + "/" } ?? "") + deck.slug
-            return HomeRow(id: path, title: deck.title, detail: "/\(path) · v\(deck.headRev)",
-                           badge: HomeAudience.label(deck), tone: deck.customer == nil ? .green : .orange)
-        })
+        serverList.set(rows)
+        newTopicButton.isHidden = !signedIn || server?.topics == nil
+        searchField.placeholderString = newTopicButton.isHidden ? "제목, 주소 또는 고객 검색" : "제목, 주소, 고객 또는 폴더 검색"
         serverStatus.stringValue = status ?? ""
         serverStatus.textColor = statusIsError ? HomeTheme.textError : HomeTheme.textSecondary
         serverStatus.isHidden = status == nil
@@ -528,7 +558,8 @@ import AppKit
         renameServerButton.isEnabled = !busy && signedIn && selectedServerDeck != nil
         // Only the owner's own deck is offered for deletion.
         deleteServerButton.isEnabled = !busy && signedIn && selectedServerDeck?.owned == true
-        refreshButton.isEnabled = signedIn && server?.refreshing != true
+        newTopicButton.isEnabled = !busy && signedIn && server?.canOrganize == true
+        refreshButton.isEnabled = !busy && signedIn && server?.refreshing != true
         recentList.refreshCommands()
         serverList.refreshCommands()
     }
@@ -547,8 +578,14 @@ import AppKit
 
     /// A server row's context menu: 가져와서 열기, 이름 변경… and, for the user's own deck, 삭제….
     func serverCommands(_ row: HomeRow) -> [HomeCommand] {
+        if row.group != nil {
+            return [HomeCommand(title: row.expanded ? "접기" : "펼치기") { [weak self] in self?.toggle(row) }]
+        }
         var commands = [HomeCommand(title: "가져와서 열기", enabled: !busy) { [weak self] in self?.open(server: row) },
                         HomeCommand(title: "이름 변경…", enabled: !busy) { [weak self] in self?.rename(server: row) }]
+        if !destinations(row).isEmpty {
+            commands.append(HomeCommand(title: "폴더로 이동…") { [weak self] in _ = self?.chooseDestination(row) })
+        }
         if serverDeck(row)?.owned == true {
             commands.append(HomeCommand(title: "삭제…", enabled: !busy) { [weak self] in self?.delete(server: row) })
         }
@@ -557,8 +594,8 @@ import AppKit
 
     /// The deck a server row shows, by its place in the list.
     private func serverDeck(_ row: HomeRow) -> PublishDirectory.Deck? {
-        guard let index = serverList.rows.firstIndex(of: row), shownDecks.indices.contains(index) else { return nil }
-        return shownDecks[index]
+        guard row.epoch == server?.epoch, serverList.rows.contains(row) else { return nil }
+        return row.deck
     }
 
     /// What 파일 ▸ 이름 변경… renames on the home: the selection of the list with the keyboard
@@ -600,8 +637,7 @@ import AppKit
     }
 
     var selectedServerDeck: PublishDirectory.Deck? {
-        let index = serverList.table.selectedRow
-        return shownDecks.indices.contains(index) ? shownDecks[index] : nil
+        serverList.selected?.deck
     }
 
     // MARK: Actions
@@ -612,7 +648,71 @@ import AppKit
     @objc private func importFolder() { if !busy { onImportFolder?() } }
     @objc private func openURL() { if !busy { onOpenURL?() } }
     @objc private func recentFilterChanged() { reloadRecent() }
-    @objc private func serverFilterChanged() { reloadServer() }
+    @objc private func serverFilterChanged() {
+        searchCollapsed.removeAll()
+        reloadServer()
+    }
+
+    private var searching: Bool {
+        !searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func toggle(_ row: HomeRow) {
+        guard let group = row.group, serverList.rows.contains(row) else { return }
+        if searching {
+            if row.expanded { searchCollapsed.insert(group) } else { searchCollapsed.remove(group) }
+        } else {
+            if row.expanded { collapsed.insert(group) } else { collapsed.remove(group) }
+        }
+        reloadServer()
+    }
+
+    @objc private func createTopic() {
+        guard !busy, let server, server.canOrganize else { return }
+        let epoch = server.epoch
+        let name = Dialogs.rename("새 주제 폴더", "전체 공개 목록에 폴더를 만듭니다. 같은 이름의 폴더가 있으면 다시 사용합니다.",
+                                  current: "", ok: "만들기", problem: { name in
+            PublishPath.validName(name) ? nil : "글자나 숫자로 시작하는 60자 이내 이름을 입력하세요. 전체와 미분류는 쓸 수 없습니다."
+        }, normalize: PublishPath.displayName)
+        guard let name, !busy, epoch == server.epoch, server.canOrganize else { return }
+        onOrganize?(.create(name), epoch)
+    }
+
+    private func destinations(_ row: HomeRow) -> [PublishFolder] {
+        guard !busy, let deck = serverDeck(row), let server else { return [] }
+        return server.destinations(for: deck)
+    }
+
+    private func chooseDestination(_ row: HomeRow) -> Bool {
+        let choices = destinations(row)
+        guard !choices.isEmpty, let server, let deck = row.deck else { return false }
+        let alert = NSAlert()
+        alert.messageText = "‘\(deck.title)’ 자료를 옮길 폴더 선택"
+        let picker = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 320, height: 26), pullsDown: false)
+        picker.setAccessibilityLabel("전체 공개 대상 폴더")
+        for folder in choices {
+            picker.menu?.addItem(withTitle: server.name(of: folder), action: nil, keyEquivalent: "")
+        }
+        picker.selectItem(at: 0)
+        alert.accessoryView = picker
+        alert.window.initialFirstResponder = picker
+        alert.addButton(withTitle: "계속")
+        alert.addButton(withTitle: "취소")
+        if alert.runModal() == .alertFirstButtonReturn, choices.indices.contains(picker.indexOfSelectedItem) {
+            confirmMove(row, to: choices[picker.indexOfSelectedItem])
+        }
+        return true
+    }
+
+    private func confirmMove(_ row: HomeRow, to folder: PublishFolder) {
+        guard let server, let deck = row.deck, destinations(row).contains(folder) else { return }
+        let message = "전체 공개 · /\(deck.slug) · v\(deck.headRev)\n" +
+            "\(server.name(of: PublishFolder(deck))) → \(server.name(of: folder))\n\n" +
+            "목록 분류만 바뀝니다. 공유 주소, 공개 범위, 게시 버전과 이 Mac의 원본 및 작업본은 그대로입니다."
+        guard Dialogs.alert("‘\(deck.title)’ 자료를 옮길까요?", message, ok: "이동", cancel: "취소"),
+              destinations(row).contains(folder) else { return }
+        onOrganize?(.move(deck, folder), row.epoch)
+    }
     @objc private func refreshServer() { onRefreshServer?() }
 
     @objc private func openRecent() {
@@ -648,10 +748,10 @@ import AppKit
     }
 
     private func rename(server row: HomeRow) {
-        guard !busy, let index = serverList.rows.firstIndex(of: row), shownDecks.indices.contains(index) else {
+        guard !busy, let deck = serverDeck(row) else {
             NSSound.beep(); return
         }
-        onRenameServer?(shownDecks[index])
+        onRenameServer?(deck)
     }
 
     @objc private func deleteServer() {
@@ -671,10 +771,10 @@ import AppKit
     }
 
     private func open(server row: HomeRow) {
-        guard !busy, let index = serverList.rows.firstIndex(of: row), shownDecks.indices.contains(index) else {
+        guard !busy, let deck = serverDeck(row) else {
             NSSound.beep(); return
         }
-        onOpenServerDeck?(shownDecks[index])
+        onOpenServerDeck?(deck)
     }
 }
 
