@@ -39,6 +39,7 @@ class Build(unittest.TestCase):
         self.assertEqual(set(reply["slides"][0]), {"title", "body", "notes", "file", "span", "eol"})
         html = (self.output / reply["html"]).read_text()
         self.assertNotIn("발표자 전용 메모", html)
+        self.assertNotIn("박하늘", html, "local author metadata stays out of the audience bundle")
 
     def test_build_failure_is_json_on_exit_1(self):
         (self.source / "deck.md").write_text(

@@ -125,7 +125,7 @@ MainActor.assumeIsolated {
         }
         log[name] = ["window": ["width": content.bounds.width, "height": content.bounds.height],
                      "home": ["width": home.bounds.width, "height": home.bounds.height],
-                     "narrow": home.isNarrow, "recentRows": home.recentList.rows.count,
+                     "overflow": home.documentOverflow, "narrow": home.isNarrow, "recentRows": home.recentList.rows.count,
                      "serverRows": home.serverList.rows.count, "serverMessage": home.serverList.shownMessage ?? "",
                      "clipped": clipped.map { $0.accessibilityLabel() ?? String(describing: type(of: $0)) }] as [String: Any]
         check(clipped.isEmpty, "\(name): every action and list is inside the home (\(Int(home.bounds.width)) pt)")
@@ -615,7 +615,7 @@ MainActor.assumeIsolated {
     gallery.fetch = { append in append(publicRows + privateRows); return true }
     var rendered: [String: HomeCover] = [:]
     gallery.render = { item in
-        let result = try await HomeCoverRenderer(item).render(item.viewer, html: pages[item.target.slug]!)
+        let result = try await HomeCoverRenderer.capture(item, html: pages[item.target.slug]!)
         rendered[item.target.slug] = result
         return result
     }
@@ -633,7 +633,7 @@ MainActor.assumeIsolated {
     Task { @MainActor in
         for html in ["<form><input type='password'></form>", "<h1>Server error</h1>"] {
             let item = publicRows[0]
-            let result = try? await HomeCoverRenderer(item).render(item.viewer, html: html)
+            let result = try? await HomeCoverRenderer.capture(item, html: html)
             if result?.image == nil { rejected += 1 }
         }
     }
@@ -698,17 +698,33 @@ MainActor.assumeIsolated {
                   && cell.bounds.contains(cell.audience.frame) && cell.bounds.contains(cell.title.frame),
                   "\(name): cover, title and audience fit the sidebar")
         } else { check(false, "\(name): first cover is visible") }
-        check(home.visibleRect.contains(home.convert(gallery.openButton.bounds, from: gallery.openButton).insetBy(dx: 1, dy: 1))
-              && gallery.artwork.bounds.width > 280 && gallery.artwork.bounds.height > 180,
-              "\(name): preview and explicit open fit the home")
+        check(abs(home.documentOverflow) <= 0.5, "\(name): document matches clip width (excess \(home.documentOverflow))")
+        let controls: [NSView] = [gallery.artwork, gallery.openButton, gallery.recentsButton, gallery.libraryButton,
+                                  home.importButton, home.folderButton, home.urlButton]
+        for view in controls {
+            let frame = home.convert(view.bounds, from: view)
+            check(!view.isHiddenOrHasHiddenAncestor && home.visibleRect.contains(frame.insetBy(dx: 1, dy: 1)),
+                  "\(name): \(view.accessibilityLabel() ?? String(describing: type(of: view))) is visible \(frame)")
+        }
+        check(gallery.artwork.bounds.width >= 192 && abs(gallery.artwork.bounds.height / gallery.artwork.bounds.width - 0.5625) < 0.01,
+              "\(name): compact preview preserves the first slide aspect ratio")
     }
+    size(1024, 684)
     capturePreview("home-cover-selected")
     size(900, 600)
     capturePreview("home-cover-narrow")
     NSApp.appearance = NSAppearance(named: .darkAqua)
     capturePreview("home-cover-dark")
     NSApp.appearance = nil
+    gallery.libraryButton.performClick(nil)
+    settle()
+    check(!home.serverList.visibleRect.isEmpty, "the preview shortcut reaches the server list")
+    gallery.recentsButton.performClick(nil)
+    settle()
+    check(!home.recentList.visibleRect.isEmpty, "the preview shortcut reaches recents")
+    gallery.preview.scrollToVisible(gallery.preview.bounds)
     size(1280, 820)
+    capturePreview("home-cover-wide")
     let beforeButton = opened.count
     gallery.openButton.performClick(nil)
     let buttonCalls = opened.count - beforeButton
@@ -731,6 +747,15 @@ MainActor.assumeIsolated {
     check(gallery.artwork.image.image == nil && gallery.detail.stringValue.contains("acme"), "the gate has no preview")
     capture("home-cover-unavailable")
     gallery.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+    let sample = PublishDirectory.Deck(slug: "ocean", customer: nil, title: "푸른 바다의 기록", headRev: 1,
+                                       owned: true, editable: true, takenDown: nil)
+    controller.serverList.onRenamePublication?(sample, "바다와 사람")
+    check(gallery.title.stringValue == "바다와 사람" && gallery.selected?.target.slug == "ocean"
+          && gallery.artwork.image.image === rendered["ocean"]?.image, "a rename keeps selection and image")
+    controller.serverList.onDeletePublication?(sample)
+    check(gallery.selected == nil && gallery.preview.isHidden && gallery.rows.count == 2,
+          "deleting the selected publication clears its preview")
+    gallery.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
     gallery.fetch = { _ in true }
     controller.setAccount(.signedIn(other))
     check(gallery.rows.isEmpty && gallery.preview.isHidden && gallery.artwork.image.image == nil,
@@ -745,8 +770,38 @@ MainActor.assumeIsolated {
     late?.resume(returning: HomeCover(image: NSImage(size: NSSize(width: 20, height: 20)), author: "late"))
     settle()
     check(gallery.rows.isEmpty && gallery.artwork.image.image == nil, "a late render after sign-out is ignored")
-    gallery.render = { _ in HomeCover(image: nil, author: nil) }
+    let many = (0..<55).map { index in
+        HomePublication(target: try! PublishTarget(slug: "demo-\(index)", customer: nil), title: "자료 \(index)",
+                        root: base.appendingPathComponent("demo-\(index)"), viewer: base.appendingPathComponent("demo-\(index)/index.html"))
+    }
+    gallery.fetch = { append in append(many); return true }
+    var attempts: [String: Int] = [:]
+    gallery.render = { item in
+        attempts[item.title, default: 0] += 1
+        if item == many[0] && attempts[item.title] == 1 { throw URLError(.timedOut) }
+        return HomeCover(image: NSImage(size: NSSize(width: 160, height: 90)), author: item.title)
+    }
     controller.setAccount(.signedIn(owner))
+    waitFor { gallery.rows.count == 55 && attempts[many[0].title] == 1 }
+    gallery.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+    waitFor { attempts[many[0].title] == 2 }
+    check(gallery.artwork.image.image != nil && attempts[many[0].title] == 2, "reselecting a failed cover retries it")
+    for index in many.indices {
+        gallery.table.scrollRowToVisible(index)
+        gallery.table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
+        waitFor { gallery.artwork.image.image != nil }
+        check(gallery.cachedCount <= 40 && gallery.detail.stringValue.hasSuffix(many[index].title),
+              "scrolling keeps the matching cover and bounds the cache at row \(index)")
+    }
+    gallery.table.scrollRowToVisible(0)
+    gallery.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+    waitFor { gallery.artwork.image.image != nil }
+    check(gallery.detail.stringValue.hasSuffix(many[0].title) && attempts.count == many.count,
+          "the first preview is correct after scrolling beyond the cache")
+    log["catalogScroll"] = ["visited": attempts.count, "cached": gallery.cachedCount]
+    gallery.fetch = { append in append(publicRows); return true }
+    gallery.render = { _ in HomeCover(image: nil, author: nil) }
+    controller.serverList.load()
     waitFor { gallery.rows.count == 2 && home.serverList.rows.count == 4 }
     gallery.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
     let beforeEditing = opened.count

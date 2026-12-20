@@ -31,11 +31,13 @@ export REMARP_LIBRARY="$work/library" REMARP_COMPILE_PY="$PWD/app/compile.py"
 
 swift_check() { # name output sources... -- args...
     local name="$1" out="$work/$2"; shift 2
+    local optimization=-Onone
+    if [[ "$name" == RemoteCheck ]]; then optimization=-O; fi
     local sources=() args=()
     while [[ $# -gt 0 && "$1" != -- ]]; do sources+=("$1"); shift; done
     [[ $# -gt 0 ]] && shift
     args=("$@")
-    if ! xcrun swiftc -swift-version 5 -target "${arch}-apple-macosx13.0" -framework AppKit -framework WebKit \
+    if ! xcrun swiftc "$optimization" -swift-version 5 -target "${arch}-apple-macosx13.0" -framework AppKit -framework WebKit \
             -framework AuthenticationServices -framework Security "${core[@]}" "${sources[@]}" -o "$out" >"$work/$name.build.log" 2>&1; then
         result "$name" FAIL "compile (see $work/$name.build.log)"
         grep -E "error|warning: unre" "$work/$name.build.log" | head -20
@@ -53,6 +55,9 @@ swift_check() { # name output sources... -- args...
         # The fixture server of the remote checks, if it is running, goes with this run.
         [[ -n "${server:-}" ]] && { kill "$server" 2>/dev/null; wait "$server" 2>/dev/null; }
         exit 1
+    fi
+    if [[ -n "${REMARP_EVIDENCE:-}" && "$name" == RemoteCheck ]]; then
+        cp "$work/$name.log" "$REMARP_EVIDENCE/RemoteCheck.log"
     fi
     # Diagnostic lines a check prints for the CI log (where rendered text was found, ...).
     grep -hE '^     (rendered box|slide switch)' "$work/$name.log" 2>/dev/null || true

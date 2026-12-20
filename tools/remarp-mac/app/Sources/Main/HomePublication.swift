@@ -4,7 +4,7 @@ import WebKit
 /// The catalog supplies viewer addresses, never working-copy or management permissions.
 struct HomePublication: Equatable {
     let target: PublishTarget
-    let title: String
+    var title: String
     let root: URL
     let viewer: URL
     var audience: String { target.customer.map { "고객 전용 · " + $0 } ?? "전체 공개" }
@@ -31,12 +31,15 @@ struct HomePublication: Equatable {
 struct HomeCover {
     let image: NSImage?
     let author: String?
+    var gated = false
+    var retryable = false
 }
 
 /// One ephemeral viewer per capture. It receives neither the API token nor browser cookies.
 /// Only a recognized first slide may be photographed, never a whole page or a customer gate.
 @MainActor final class HomeCoverRenderer: NSObject, WKNavigationDelegate {
     private let root: URL
+    private var denied = false
     private var finished = false
     private let pageTimeout = 5
     private var failed = false
@@ -61,7 +64,10 @@ struct HomeCover {
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
                  decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
-        if let http = response.response as? HTTPURLResponse, http.statusCode != 200 { failed = true }
+        if let http = response.response as? HTTPURLResponse, http.statusCode != 200 {
+            denied = [401, 403].contains(http.statusCode)
+            failed = true
+        }
         decisionHandler(failed ? .cancel : .allow)
     }
 
@@ -72,14 +78,20 @@ struct HomeCover {
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed = true }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { failed = true }
 
-    func render(_ address: URL, html: String? = nil) async throws -> HomeCover {
+    static func capture(_ item: HomePublication, store: WKWebsiteDataStore? = nil, html: String? = nil) async throws -> HomeCover {
+        let renderer = HomeCoverRenderer(item)
+        defer { withExtendedLifetime(renderer) {} }
+        return try await renderer.render(item.viewer, store: store, html: html)
+    }
+
+    private func render(_ address: URL, store: WKWebsiteDataStore?, html: String?) async throws -> HomeCover {
         let frame = NSRect(x: 0, y: 0, width: 1280, height: 720)
         let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.alphaValue = 0
         window.ignoresMouseEvents = true
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
+        config.websiteDataStore = store ?? .nonPersistent()
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         config.mediaTypesRequiringUserActionForPlayback = .all
         let view = WKWebView(frame: frame, configuration: config)
@@ -94,33 +106,40 @@ struct HomeCover {
         if let html { view.loadHTMLString(html, baseURL: address) }
         else { view.load(URLRequest(url: address, timeoutInterval: TimeInterval(pageTimeout))) }
 
+        var author: String?
         for page in 0...1 {
             for _ in 0..<(pageTimeout * 10) where !finished && !failed { try await Task.sleep(nanoseconds: 100_000_000) }
+            if denied { return HomeCover(image: nil, author: nil, gated: true) }
             guard finished, !failed else { throw URLError(.cannotLoadFromNetwork) }
             try await Task.sleep(nanoseconds: 350_000_000)
             let script = """
             (() => {
-              if (document.querySelector('#gate-form, input[type=password]')) return {};
+              if (document.querySelector('#gate-form, input[type=password]')) return {gated: true};
+              const author = document.head.querySelector('meta[name="author" i]')?.content || '';
               const first = document.querySelector('body .slide-deck .slide, html[data-rp-web-slides="1"] body > section');
-              if (!first) return {next: document.querySelector('a.block-card[href], .block-card a.block-link[href]')?.href || ''};
+              if (!first) return {author, next: document.querySelector('a.block-card[href], .block-card a.block-link[href]')?.href || ''};
               if (typeof deck !== 'undefined' && typeof deck.showSlide === 'function') {
                 deck.hideSidebar?.();
                 deck.showSlide(0, false);
               }
               document.querySelectorAll('aside.notes, .presenter-notes, .speaker-notes').forEach(node => node.remove());
               first.scrollIntoView({block: 'start', behavior: 'instant'});
-              return {author: document.head.querySelector('meta[name="author" i]')?.content || ''};
+              return {author};
             })()
             """
             guard let result = try await view.evaluateJavaScript(script) as? [String: Any] else { break }
+            if result["gated"] as? Bool == true { return HomeCover(image: nil, author: nil, gated: true) }
+            if author == nil, let raw = result["author"] as? String {
+                let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !name.isEmpty { author = name }
+            }
             if page == 0, let link = result["next"] as? String, let url = URL(string: link),
                DeckView.isInside(url, root: root) {
                 finished = false
                 view.load(URLRequest(url: url, timeoutInterval: TimeInterval(pageTimeout)))
                 continue
             }
-            guard let raw = result["author"] as? String else { break }
-            let author = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard result["next"] == nil else { break }
             try await Task.sleep(nanoseconds: 350_000_000)
             let measure = """
             (() => {
@@ -140,7 +159,7 @@ struct HomeCover {
             snapshot.snapshotWidth = 640
             let image = try await view.takeSnapshot(configuration: snapshot)
             guard finished, !failed else { break }
-            return HomeCover(image: image, author: author.isEmpty ? nil : author)
+            return HomeCover(image: image, author: author)
         }
         return HomeCover(image: nil, author: nil)
     }

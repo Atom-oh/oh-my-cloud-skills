@@ -223,6 +223,17 @@ MainActor.assumeIsolated {
     @MainActor func capture(_ name: String) async {
         guard let evidence, let content = main.window?.contentView else { return }
         content.layoutSubtreeIfNeeded()
+        let top = main.window?.contentLayoutRect.maxY ?? 0
+        let save = main.inspector.saveButton
+        let saveBottom = save.convert(save.bounds, to: nil).minY
+        if let list = main.inspector.rows.first?.enclosingScrollView {
+            let frame = list.convert(list.bounds, to: nil)
+            let upperGap = top - frame.maxY
+            log[name + "-inspector"] = ["topGap": upperGap, "bottomGap": saveBottom,
+                                        "editorHeight": frame.height, "width": frame.width]
+            check((28...40).contains(upperGap) && (6...22).contains(saveBottom),
+                  "\(name): page editor stays aligned to the safe area (top \(upperGap), bottom \(saveBottom))")
+        }
         guard let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) else { return }
         content.cacheDisplay(in: content.bounds, to: rep)
         let web = main.stage.deckView

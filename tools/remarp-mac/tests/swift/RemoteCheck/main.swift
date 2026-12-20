@@ -3,11 +3,87 @@
 // /missing.html (404), /file.pdf, /redirect (to /deck/default.html?theme=dark) and /slow?hold=…
 // (the deck, answered only on /release; /started counts the requests that arrived).
 import AppKit
+import WebKit
 
 var failures = 0
 func check(_ ok: Bool, _ what: String) {
     print(ok ? "ok  " : "FAIL", what)
     if !ok { failures += 1 }
+}
+
+/// Real WebKit and HTTP, using only the loopback fixture and a synthetic consent button.
+@MainActor func checkGalleryNetwork(base: URL) async {
+    func publication(_ entry: String, customer: String? = nil) -> HomePublication {
+        let target = try! PublishTarget(slug: "collection", customer: customer)
+        let root = target.address(base)
+        return HomePublication(target: target, title: entry, root: root, viewer: root.appendingPathComponent(entry))
+    }
+    let index = try? await HomeCoverRenderer.capture(publication("index.html"))
+    check(index?.image != nil && index?.author == "Index author", "a block index uses its explicit author and its first block image")
+    let denied = try? await HomeCoverRenderer.capture(publication("denied"))
+    check(denied?.gated == true && denied?.image == nil, "403 is never a cover")
+    for entry in ["outside", "failure"] {
+        let result = try? await HomeCoverRenderer.capture(publication(entry))
+        check(result?.image == nil, "a redirect outside the deck or HTTP failure never becomes a cover: \(entry)")
+    }
+    let controller = MainWindowController(rememberLayout: false)
+    let gallery = controller.sidebar.gallery
+    let customer = publication("index.html", customer: "acme")
+    let other = publication("index.html", customer: "globex")
+    gallery.fetch = { append in append([customer, other]); return true }
+    controller.serverList.fetch = { PublishDirectory(canPublish: false, decks: []) }
+    controller.showWindow(nil)
+    defer { controller.setAccount(.signedOut); controller.window?.orderOut(nil) }
+    func account(_ sub: String, groups: [String] = []) -> AccountSession.State {
+        .signedIn(IdClaims(sub: sub, name: "Test", email: "test@example.com", groups: groups, exp: Date().addingTimeInterval(3600)))
+    }
+    @MainActor func waitFor(_ ready: () -> Bool) async {
+        for _ in 0..<100 where !ready() { try? await Task.sleep(nanoseconds: 50_000_000) }
+    }
+    @MainActor func selectLocked(_ row: Int) async {
+        await waitFor { gallery.rows.count == 2 }
+        guard gallery.rows.count == 2 else { check(false, "customer rows loaded"); return }
+        gallery.table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        await waitFor { !gallery.retryButton.isHidden }
+        check(gallery.artwork.image.image == nil && gallery.artwork.message.stringValue == "인증 필요"
+              && !gallery.retryButton.isHidden, "a fresh customer selection requires authentication and hides the previous preview")
+    }
+    @MainActor func authorize() async {
+        gallery.retryButton.performClick(nil)
+        await waitFor { gallery.gate?.web.isLoading == false }
+        guard let gate = gallery.gate else { check(false, "the official viewer is visible"); return }
+        for _ in 0..<40 {
+            let clicked = try? await gate.web.evaluateJavaScript("!!document.querySelector('#allow') && (document.querySelector('#allow').click(), true)")
+            if clicked as? Bool == true { break }
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        await waitFor { gallery.artwork.image.image != nil }
+        check(gallery.gate == nil && gallery.artwork.image.image != nil && gallery.detail.stringValue.contains("Fixture author"),
+              "authentication in a visible ephemeral viewer enables a separate first-slide capture")
+    }
+    controller.setAccount(account("one"))
+    await selectLocked(0)
+    gallery.retryButton.performClick(nil)
+    await waitFor { gallery.gate != nil }
+    gallery.gate?.cancel()
+    check(gallery.gate == nil && gallery.artwork.image.image == nil, "cancel closes the gate without granting access")
+    await waitFor { controller.window?.attachedSheet == nil }
+    await authorize()
+    await selectLocked(1)
+    await selectLocked(0)
+    await authorize()
+    controller.setAccount(account("two"))
+    check(gallery.artwork.image.image == nil, "changing accounts clears the previous cover synchronously")
+    await selectLocked(0)
+    await authorize()
+    controller.setAccount(account("two", groups: ["changed"]))
+    check(gallery.artwork.image.image == nil, "a grant change drops the authenticated store")
+    await selectLocked(0)
+    await authorize()
+    controller.setAccount(.signedOut)
+    check(gallery.rows.isEmpty && gallery.artwork.image.image == nil, "sign-out drops customer covers")
+    controller.setAccount(account("two", groups: ["changed"]))
+    await selectLocked(0)
 }
 
 MainActor.assumeIsolated {
@@ -16,6 +92,7 @@ MainActor.assumeIsolated {
     let base = CommandLine.arguments[1]
     func url(_ path: String) -> URL { URL(string: base + path)! }
     Task { @MainActor in
+        await checkGalleryNetwork(base: URL(string: base)!)
         let good = await URLInspector.inspect(url("/deck/default.html?theme=dark#3"))
         check(good.errors.isEmpty && good.warnings.isEmpty, "a published deck passes (\(good.errors + good.warnings))")
         check(good.deck?.slides.count == 2 && good.deck?.slides[0].notes.isEmpty == false, "its slides and notes are read")

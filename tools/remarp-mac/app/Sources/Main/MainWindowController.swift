@@ -234,6 +234,8 @@ import WebKit
             guard let self, self.isShowingEmptyState else { return }
             self.sidebar.gallery.reload()
         }
+        serverList.onRenamePublication = { [weak gallery] deck, title in gallery?.rename(deck, to: title) }
+        serverList.onDeletePublication = { [weak gallery] deck in gallery?.remove(deck) }
         home.bind(serverList)
         home.onImport = { [weak self] in self?.homeActions += 1; self?.onImport?() }
         home.onImportFolder = { [weak self] in self?.homeActions += 1; self?.onImportFolder?() }

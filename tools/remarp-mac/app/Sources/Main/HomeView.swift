@@ -65,7 +65,23 @@ import AppKit
     func attach(_ gallery: HomeGallery) {
         self.gallery = gallery
         column.insertFullWidth(gallery.preview, at: 1)
+        gallery.onPreview = { [weak self] showing in
+            guard let self else { return }
+            self.dropNote.isHidden = showing
+            self.importHeading.isHidden = showing
+            self.configureActions()
+        }
+        gallery.onRecents = { [weak self] in
+            guard let self else { return }
+            self.recentCard.scrollToVisible(self.recentCard.bounds)
+            self.window?.makeFirstResponder(self.recentList.table)
+        }
+        gallery.onLibrary = { [weak self] in self?.focusServerList() }
     }
+
+    var documentOverflow: CGFloat { (scroll.documentView?.frame.width ?? 0) - scroll.contentView.bounds.width }
+
+    private let importHeading = HomeTheme.label("이 Mac에서 가져오기 · URL 열기", font: HomeTheme.headingFont)
     private let header = NSStackView()
     private let accountRow = NSStackView()
     private let actionRow = NSStackView()
@@ -226,7 +242,7 @@ import AppKit
         // Import and open.
         let actions = actionsCard
         actions.content.setHuggingPriority(.defaultHigh, for: .vertical)
-        actions.add(heading("이 Mac에서 가져오기 · URL 열기"))
+        actions.add(importHeading)
         actionRow.setViews([importButton, folderButton, urlButton], in: .leading)
         actionRow.spacing = HomeTheme.space(2)
         actions.add(actionRow)
@@ -341,7 +357,7 @@ import AppKit
         document.addSubview(column)
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
-        scroll.hasHorizontalScroller = true
+        scroll.hasHorizontalScroller = false
         scroll.autohidesScrollers = true
         scroll.documentView = document
         scroll.translatesAutoresizingMaskIntoConstraints = false
@@ -355,10 +371,10 @@ import AppKit
         // stacked layout); side by side the lists stretch to its bottom.
         let tall = document.heightAnchor.constraint(equalTo: clip.heightAnchor)
         tall.priority = .init(250)
-        // Below the window's own size priority (500): content that does not fit widens the
-        // document, which scrolls, instead of pushing the window or the split view wider.
+        // The vertical scroller consumes width on systems with always-visible scrollbars.
+        // Follow the clip width instead of retaining the pre-preview document width.
         let wide = document.widthAnchor.constraint(equalTo: clip.widthAnchor)
-        wide.priority = .init(490)
+        wide.priority = .init(999)
         let reach = column.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -inset)
         reach.priority = .init(500)
         NSLayoutConstraint.activate([
@@ -392,16 +408,21 @@ import AppKit
         guard !wideRules.isEmpty, narrow != isNarrow else { return }
         isNarrow = narrow
         let orientation: NSUserInterfaceLayoutOrientation = narrow ? .vertical : .horizontal
-        header.orientation = orientation
-        header.alignment = narrow ? .leading : .centerY
-        actionRow.orientation = orientation
-        actionRow.alignment = narrow ? .leading : .centerY
+        configureActions()
         lists.orientation = orientation
         lists.alignment = narrow ? .leading : .top
         lists.distribution = narrow ? .fill : .fillEqually
         NSLayoutConstraint.deactivate(narrow ? wideRules : narrowRules)
         NSLayoutConstraint.activate(narrow ? narrowRules : wideRules)
         needsLayout = true
+    }
+
+    private func configureActions() {
+        let stacked = isNarrow && gallery?.selected == nil
+        header.orientation = stacked ? .vertical : .horizontal
+        header.alignment = stacked ? .leading : .centerY
+        actionRow.orientation = stacked ? .vertical : .horizontal
+        actionRow.alignment = stacked ? .leading : .centerY
     }
 
     /// The side-by-side layout did not fit (longer labels, larger text): the document grew wider

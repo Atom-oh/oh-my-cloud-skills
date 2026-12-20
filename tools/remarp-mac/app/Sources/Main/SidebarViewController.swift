@@ -27,25 +27,25 @@ import AppKit
         table.dataSource = self
         table.delegate = self
         scroll.documentView = table
-        view = NSView()
-        for child in [scroll, gallery] as [NSView] {
-            child.translatesAutoresizingMaskIntoConstraints = false
-            view.addSubview(child)
-            NSLayoutConstraint.activate([
-                child.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-                child.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-                child.topAnchor.constraint(equalTo: view.topAnchor),
-                child.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            ])
-        }
+        view = scroll
+        gallery.autoresizingMask = [.width, .height]
     }
 
     /// The empty sidebar shares Home's opaque surface. Slides use the system source list.
     func showHomeBackground(_ showingHome: Bool) {
         view.appearance = showingHome ? NSAppearance(named: .aqua) : nil
-        scroll.isHidden = showingHome
+        // Keep the original slide scroll view as the split item. The home overlay has no
+        // constraints in the split view and leaves the hierarchy completely while editing.
         gallery.isHidden = !showingHome
-        if !showingHome { gallery.reset() }
+        scroll.hasVerticalScroller = !showingHome
+        scroll.contentView.isHidden = showingHome
+        if showingHome {
+            gallery.frame = scroll.bounds
+            if gallery.superview == nil { scroll.addSubview(gallery) }
+        } else if gallery.superview != nil {
+            gallery.removeFromSuperview()
+            gallery.reset()
+        }
         scroll.backgroundColor = showingHome ? HomeTheme.body : .controlBackgroundColor
         scroll.drawsBackground = showingHome
         table.backgroundColor = showingHome ? HomeTheme.body : .clear

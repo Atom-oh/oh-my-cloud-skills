@@ -1,4 +1,5 @@
 import AppKit
+import WebKit
 
 /// The sidebar is a viewer. Opening a catalog row never imports files or invokes an editor.
 @MainActor final class HomeGallery: NSView, NSTableViewDataSource, NSTableViewDelegate {
@@ -10,6 +11,14 @@ import AppKit
     let detail = HomeTheme.label("", color: HomeTheme.textSecondary)
     let openButton = NSButton(title: "웹에서 열기", target: nil, action: nil)
     private let closeButton = NSButton(title: "닫기", target: nil, action: nil)
+    let recentsButton = NSButton(title: "최근 항목", target: nil, action: nil)
+    let libraryButton = NSButton(title: "내 서버 발표자료", target: nil, action: nil)
+    let retryButton = NSButton(title: "다시 시도", target: nil, action: nil)
+    var onPreview: ((Bool) -> Void)?
+    var onRecents: (() -> Void)?
+    var onLibrary: (() -> Void)?
+    private var access: (customer: String, store: WKWebsiteDataStore)?
+    private(set) var gate: HomeCustomerGate?
     private let scroll = NSScrollView()
     private(set) var rows: [HomePublication] = []
     private var covers: [Int: HomeCover] = [:]
@@ -18,11 +27,15 @@ import AppKit
     private var epoch = 0
     private var renderingRow: Int?
     var fetch: (@MainActor (@escaping ([HomePublication]) -> Void) async throws -> Bool)?
-    var render: @MainActor (HomePublication) async throws -> HomeCover = { item in
-        try await HomeCoverRenderer(item).render(item.viewer)
-    }
+    var render: (@MainActor (HomePublication) async throws -> HomeCover)?
+    var cachedCount: Int { covers.count }
     var onOpen: ((HomePublication) -> Void)?
-    var busy = false { didSet { openButton.isEnabled = !busy } }
+    var busy = false {
+        didSet {
+            openButton.isEnabled = !busy
+            retryButton.isEnabled = !busy
+        }
+    }
     var selected: HomePublication? { rows.indices.contains(table.selectedRow) ? rows[table.selectedRow] : nil }
 
     override init(frame: NSRect) {
@@ -72,12 +85,35 @@ import AppKit
         openButton.bezelColor = HomeTheme.accent
         closeButton.target = self
         closeButton.action = #selector(closePreview)
-        let controls = NSStackView(views: [title, closeButton, openButton])
-        controls.spacing = 8
-        preview.add(controls)
-        preview.add(detail)
-        preview.add(artwork)
-        artwork.heightAnchor.constraint(equalToConstant: 248).isActive = true
+        recentsButton.target = self
+        recentsButton.action = #selector(recents)
+        libraryButton.target = self
+        libraryButton.action = #selector(library)
+        retryButton.target = self
+        retryButton.action = #selector(retry)
+        let controls = NSStackView(views: [openButton, retryButton, closeButton])
+        let shortcuts = NSStackView(views: [recentsButton, libraryButton])
+        for button in [recentsButton, libraryButton] {
+            button.bezelStyle = .inline
+            button.contentTintColor = HomeTheme.accent
+        }
+        let info = NSStackView(views: [title, detail, controls, shortcuts])
+        info.orientation = .vertical
+        info.alignment = .leading
+        info.spacing = 8
+        let body = NSStackView(views: [artwork, info])
+        body.spacing = 18
+        body.alignment = .centerY
+        preview.add(body)
+        let ideal = artwork.widthAnchor.constraint(equalTo: body.widthAnchor, multiplier: 0.37)
+        ideal.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            artwork.heightAnchor.constraint(equalTo: artwork.widthAnchor, multiplier: 9.0 / 16),
+            artwork.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
+            ideal,
+            title.widthAnchor.constraint(lessThanOrEqualTo: info.widthAnchor),
+            detail.widthAnchor.constraint(lessThanOrEqualTo: info.widthAnchor),
+        ])
         preview.isHidden = true
         reset()
     }
@@ -96,6 +132,9 @@ import AppKit
         loading?.cancel()
         rendering?.cancel()
         renderingRow = nil
+        gate?.cancel()
+        gate = nil
+        access = nil
         rows.removeAll()
         covers.removeAll()
         table.deselectAll(nil)
@@ -131,6 +170,39 @@ import AppKit
         }
     }
 
+    private func index(of deck: PublishDirectory.Deck) -> Int? {
+        rows.firstIndex { $0.target.slug == deck.slug && $0.target.customer == deck.customer }
+    }
+
+    func rename(_ deck: PublishDirectory.Deck, to name: String) {
+        guard let row = index(of: deck) else { return }
+        rows[row].title = name
+        refreshCell(row)
+        if table.selectedRow == row { showSelection() }
+    }
+
+    func remove(_ deck: PublishDirectory.Deck) {
+        guard let row = index(of: deck) else { return }
+        rendering?.cancel()
+        renderingRow = nil
+        if table.selectedRow == row { table.deselectAll(nil) }
+        rows.remove(at: row)
+        var remaining: [Int: HomeCover] = [:]
+        for (index, cover) in covers where index != row {
+            remaining[index > row ? index - 1 : index] = cover
+        }
+        covers = remaining
+        table.removeRows(at: IndexSet(integer: row), withAnimation: [])
+        status.stringValue = rows.isEmpty ? "열람 가능한 자료가 없습니다." : "\(rows.count)개 · 선택하면 미리보기"
+        showSelection()
+        schedule()
+    }
+
+    private func refreshCell(_ index: Int) {
+        let cell = table.view(atColumn: 0, row: index, makeIfNecessary: false) as? HomeCoverCell
+        cell?.configure(rows[index], cover: covers[index])
+    }
+
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { HomeRowView() }
 
@@ -153,15 +225,22 @@ import AppKit
         let current = epoch
         let item = rows[index]
         let capture = render
+        let store = access?.customer == item.target.customer ? access?.store : nil
         rendering = Task { [weak self] in
-            let cover = (try? await capture(item)) ?? HomeCover(image: nil, author: nil)
-            guard let self, self.epoch == current else { return }
+            let cover: HomeCover
+            do {
+                if let capture { cover = try await capture(item) }
+                else { cover = try await HomeCoverRenderer.capture(item, store: store) }
+            } catch {
+                cover = HomeCover(image: nil, author: nil, retryable: true)
+            }
+            guard let self, self.epoch == current, !Task.isCancelled else { return }
+            if cover.gated, store != nil { self.clearAccess() }
             self.covers[index] = cover
             if self.covers.count > 40, let old = self.covers.keys.first(where: { !candidates.contains($0) }) {
                 self.covers[old] = nil
             }
-            let cell = self.table.view(atColumn: 0, row: index, makeIfNecessary: false) as? HomeCoverCell
-            cell?.configure(item, cover: cover)
+            self.refreshCell(index)
             if self.table.selectedRow == index { self.showSelection() }
             self.renderingRow = nil
             self.schedule()
@@ -169,6 +248,12 @@ import AppKit
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
+        gate?.cancel()
+        if let access, access.customer != selected?.target.customer { clearAccess() }
+        if covers[table.selectedRow]?.retryable == true {
+            covers[table.selectedRow] = nil
+            refreshCell(table.selectedRow)
+        }
         showSelection()
         schedule()
         if selected != nil {
@@ -189,7 +274,56 @@ import AppKit
         }
         detail.stringValue = fields.joined(separator: "  ·  ")
         detail.toolTip = detail.stringValue
-        preview.isHidden = selected == nil
+        let locked = cover?.gated == true && selected?.target.customer != nil
+        retryButton.isHidden = !locked && cover?.retryable != true
+        retryButton.title = locked ? "고객 인증…" : "다시 시도"
+        if preview.isHidden != (selected == nil) {
+            preview.isHidden = selected == nil
+            onPreview?(selected != nil)
+        }
+    }
+
+    @objc private func recents() { onRecents?() }
+    @objc private func library() { onLibrary?() }
+
+    private func clearAccess() {
+        guard let customer = access?.customer else { return }
+        rendering?.cancel()
+        renderingRow = nil
+        access = nil
+        for i in Array(covers.keys) where rows[i].target.customer == customer {
+            covers[i] = HomeCover(image: nil, author: nil, gated: true)
+            refreshCell(i)
+        }
+        showSelection()
+    }
+
+    @objc private func retry() {
+        guard !busy, let item = selected, let parent = window, gate == nil else { return }
+        if covers[table.selectedRow]?.gated == true, let customer = item.target.customer {
+            let current = epoch
+            let sheet = HomeCustomerGate(item: item)
+            gate = sheet
+            sheet.present(in: parent) { [weak self] store in
+                guard let self, current == self.epoch else { return }
+                self.gate = nil
+                guard let store, self.selected?.viewer == item.viewer else { return }
+                self.rendering?.cancel()
+                self.renderingRow = nil
+                self.access = (customer, store)
+                for index in Array(self.covers.keys) where self.rows[index].target.customer == customer {
+                    self.covers[index] = nil
+                    self.refreshCell(index)
+                }
+                self.showSelection()
+                self.schedule()
+            }
+        } else {
+            covers[table.selectedRow] = nil
+            refreshCell(table.selectedRow)
+            showSelection()
+            schedule()
+        }
     }
 
     @objc private func closePreview() {
@@ -234,7 +368,9 @@ final class HomeArtwork: NSView {
     func set(_ cover: HomeCover?) {
         image.image = cover?.image
         message.isHidden = cover?.image != nil
-        message.stringValue = cover == nil ? "표지 불러오는 중…" : "표지 없음"
+        if cover?.gated == true { message.stringValue = "인증 필요" }
+        else if cover?.retryable == true { message.stringValue = "표지 로드 실패" }
+        else { message.stringValue = cover == nil ? "표지 불러오는 중…" : "표지 없음" }
     }
 }
 

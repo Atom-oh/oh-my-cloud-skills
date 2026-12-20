@@ -144,6 +144,8 @@ enum HomeAudience: Int, CaseIterable {
     var removeDeck: (@MainActor (_ deck: PublishDirectory.Deck, _ owner: String) async throws -> Void)?
     var onChange: (() -> Void)?
     var onReloadCatalog: (() -> Void)?
+    var onRenamePublication: ((PublishDirectory.Deck, String) -> Void)?
+    var onDeletePublication: ((PublishDirectory.Deck) -> Void)?
     var onResetCatalog: (() -> Void)?
     private var grants = Set<String>()
     /// The slug of the deck being deleted, so a second request for any deck waits.
@@ -198,7 +200,8 @@ enum HomeAudience: Int, CaseIterable {
             decks.sort { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
             onChange?()
         }
-        load()
+        onRenamePublication?(deck, result.deck.title)
+        load(refreshCatalog: false)
         return result
     }
 
@@ -237,7 +240,8 @@ enum HomeAudience: Int, CaseIterable {
             decks.remove(at: index)
             onChange?()
         }
-        load()
+        onDeletePublication?(deck)
+        load(refreshCatalog: false)
     }
 
     /// Read the list again and wait for it. True only when this very request succeeded for
