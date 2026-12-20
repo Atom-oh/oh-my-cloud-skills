@@ -111,7 +111,14 @@ import AppKit
         for wide in [notesBox, actions] as [NSView] {
             wide.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
         }
+        // A page has two flexible scroll views. Give the column a preferred bottom as well as
+        // its upper bound, so the spare height goes to the editors after a pane or deck switch.
+        let fill = column.bottomAnchor.constraint(equalTo: pane.bottomAnchor, constant: -14)
+        fill.priority = .defaultHigh
+        sourceCaption.setContentHuggingPriority(.required, for: .vertical)
+        notesCaption.setContentHuggingPriority(.required, for: .vertical)
         NSLayoutConstraint.activate([
+            fill,
             column.topAnchor.constraint(equalTo: pane.safeAreaLayoutGuide.topAnchor, constant: 12),
             column.leadingAnchor.constraint(equalTo: pane.leadingAnchor, constant: 14),
             column.trailingAnchor.constraint(equalTo: pane.trailingAnchor, constant: -14),

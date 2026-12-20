@@ -591,6 +591,7 @@ impl Library {
         }
         let count = rows.len();
         let source = fs::read_to_string(stage.join("source.html")).ok();
+        meta["author"] = json!(source.as_deref().and_then(build::html_author));
         let mut notice = format!("Remarp로 만든 HTML이 아니라 발표 전용으로 열었습니다. 슬라이드 {count}장을 찾았습니다.");
         let mut private = Value::Null;
         if let (Some(page), true) = (source, texts.is_array()) {
@@ -701,6 +702,11 @@ impl Library {
             fs::create_dir_all(path.parent().unwrap()).map_err(io)?;
             fs::write(&path, data).map_err(io)?;
         }
+        meta["author"] = if let Some(source) = private.as_ref().filter(|s| s["sources"].is_object()) {
+            source["author"].clone()
+        } else {
+            json!(std::str::from_utf8(&files["index.html"]).ok().and_then(build::html_author))
+        };
         write_json(&stage.0.join("data.json"), &json!({"private": private, "slides": slides}))?;
         let generation = uuid::Uuid::new_v4().simple().to_string();
         fs::rename(&stage.0, folder.join(&generation)).map_err(io)?;
@@ -822,7 +828,7 @@ impl Library {
             let touched = fs::metadata(&head).and_then(|m| m.modified()).ok()
                 .and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0.0, |d| d.as_secs_f64());
             let meta = read_json(&head).unwrap_or(Value::Null);
-            items.push(json!({"id": name, "title": shown_title(&meta), "source_title": meta["title"],
+            items.push(json!({"id": name, "author": meta["author"], "title": shown_title(&meta), "source_title": meta["title"],
                               "origin": meta["origin"].as_str().unwrap_or(""), "touched": touched}));
         }
         items.sort_by(|a, b| b["touched"].as_f64().partial_cmp(&a["touched"].as_f64()).unwrap_or(std::cmp::Ordering::Equal));

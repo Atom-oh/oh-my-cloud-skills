@@ -35,7 +35,12 @@ fn project(label: &str) -> PathBuf {
 fn source_beside_the_html_opens_editable() {
     let lib = library("html-beside");
     let dir = project("html-beside");
-    let deck = lib.import_path(&compile(&dir.join("deck.md"), &dir)).unwrap();
+    let html = compile(&dir.join("deck.md"), &dir);
+    let page = read(&html).replacen("</head>", r#"<!-- <meta name="author" content="comment"> -->
+        <meta content="Ada &amp; Lin" name="author"></head>"#, 1);
+    fs::write(&html, page).unwrap();
+    let deck = lib.import_path(&html).unwrap();
+    assert_eq!(lib.recent().unwrap()[0]["author"], "Ada & Lin");
     assert_eq!(deck["editable"], true);
     assert_eq!(deck["kind"], "page", "the HTML is the original");
     assert_eq!(deck["slides"][0]["notes"], NOTE);

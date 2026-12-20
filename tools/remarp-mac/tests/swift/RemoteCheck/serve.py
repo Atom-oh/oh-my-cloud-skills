@@ -24,6 +24,27 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
         parts = urlsplit(self.path)
         query = parse_qs(parts.query)
+        if parts.path.startswith(("/acme/", "/globex/", "/collection/")):
+            if self.headers.get("X-Remarp-Token"):
+                return self.send_error(400)
+            if parts.path == "/collection/outside":
+                self.send_response(302)
+                self.send_header("Location", "/deck/default.html")
+                self.end_headers()
+                return
+            if parts.path == "/collection/denied":
+                return self.send_error(403)
+            if parts.path == "/collection/failure":
+                return self.send_error(503)
+            if parts.path == "/collection/index.html":
+                return self.page('<meta name="author" content="Index author"><a class="block-card" href="first.html">First</a>')
+            if parts.path.startswith(("/acme/", "/globex/")) and "fixture=yes" not in self.headers.get("Cookie", ""):
+                return self.page("""<form id="gate-form"><button type="button" id="allow"
+                    onclick="document.cookie='fixture=yes; Path=/'; location.reload()">Continue</button></form>
+                    <main class="slide-deck"><div class="slide">Gate only</div></main>""")
+            return self.page("""<meta name="author" content="Fixture author">
+                <style>body{margin:0}.slide{height:100vh;background:#2454d6;color:white;font:70px system-ui}</style>
+                <main class="slide-deck"><div class="slide">First slide</div></main>""")
         if parts.path == "/started":
             name = query.get("name", [""])[0]
             with lock:
@@ -48,6 +69,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.end_headers()
             return
         super().do_GET()
+
+    def page(self, body):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(("<!doctype html>" + body).encode())
 
     def answer(self, text):
         body = text.encode()

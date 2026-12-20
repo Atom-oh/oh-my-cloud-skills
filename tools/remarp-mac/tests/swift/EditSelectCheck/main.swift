@@ -220,9 +220,24 @@ MainActor.assumeIsolated {
     }
     /// This window only: its views drawn by AppKit, with the stage's web view and the mark drawn
     /// in from WebKit's own snapshot (no screen recording, no other window).
+    var homeWidth: CGFloat = 0
     @MainActor func capture(_ name: String) async {
         guard let evidence, let content = main.window?.contentView else { return }
         content.layoutSubtreeIfNeeded()
+        let top = main.window?.contentLayoutRect.maxY ?? 0
+        log[name + "-width"] = content.bounds.width
+        check(abs(content.bounds.width - homeWidth) <= 1,
+              "\(name): editing keeps the initial home width \(homeWidth) (actual \(content.bounds.width))")
+        let save = main.inspector.saveButton
+        let saveBottom = save.convert(save.bounds, to: nil).minY
+        if let list = main.inspector.rows.first?.enclosingScrollView {
+            let frame = list.convert(list.bounds, to: nil)
+            let upperGap = top - frame.maxY
+            log[name + "-inspector"] = ["topGap": upperGap, "bottomGap": saveBottom,
+                                        "editorHeight": frame.height, "width": frame.width]
+            check((28...40).contains(upperGap) && (6...22).contains(saveBottom),
+                  "\(name): page editor stays aligned to the safe area (top \(upperGap), bottom \(saveBottom))")
+        }
         guard let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) else { return }
         content.cacheDisplay(in: content.bounds, to: rep)
         let web = main.stage.deckView
@@ -458,6 +473,10 @@ MainActor.assumeIsolated {
     func bytes(_ url: URL) -> String { (try? String(contentsOf: url, encoding: .utf8)) ?? "" }
 
     Task { @MainActor in
+        // Measure the actual window after AppKit fits it to the available screen.
+        await wait(300)
+        homeWidth = main.window?.contentView?.bounds.width ?? 0
+        log["homeWidth"] = homeWidth
         // ---- A built Remarp page: the same text four times, nested formatting, a long paragraph.
         let original = bytes(page)
         await opener.open(page)
@@ -947,6 +966,29 @@ MainActor.assumeIsolated {
         main.session?.stop()
         await wait(800)
 
+        // Keep the same user-positioned divider through a complete home → page → home cycle.
+        check(await opener.goHome(), "presentation returns to home")
+        main.window?.setContentSize(NSSize(width: 1024, height: 681))
+        main.split.splitView.setPosition(160, ofDividerAt: 0)
+        await wait(350)
+        @MainActor func checkWindow(_ label: String) {
+            main.window?.contentView?.layoutSubtreeIfNeeded()
+            let width = main.window?.contentView?.bounds.width ?? 0
+            let sidebar = main.sidebar.view.bounds.width
+            log[label] = ["width": width, "sidebar": sidebar, "gallery": main.sidebar.gallery.bounds.width]
+            check(abs(width - 1024) <= 1 && abs(sidebar - 160) <= 1,
+                  "\(label): 1024 window and 160 divider stay fixed (\(width), \(sidebar))")
+        }
+        checkWindow("beforePage")
+        await opener.open(page)
+        main.inspectorItem.isCollapsed = false
+        await ready()
+        check(main.deck?.isPage == true && !main.inspector.rows.isEmpty, "the page inspector reopened for the transition check")
+        checkWindow("editingPage")
+        check(await opener.goHome(), "editing returns to home")
+        await wait(350)
+        checkWindow("afterPage")
+        check(abs(main.sidebar.gallery.bounds.width - main.sidebar.view.bounds.width) <= 1, "the gallery fills the restored sidebar")
         log["failures"] = failures
         if let evidence, let data = try? JSONSerialization.data(withJSONObject: log, options: [.prettyPrinted, .sortedKeys]) {
             try? data.write(to: evidence.appendingPathComponent("edit-select.json"))

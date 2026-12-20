@@ -129,4 +129,5 @@ struct RecentItem: Equatable {
     /// For a working copy: the title its import gave it, and the file or folder it came from.
     var sourceTitle = ""
     var origin = ""
+    var author: String? = nil
 }

@@ -143,6 +143,11 @@ enum HomeAudience: Int, CaseIterable {
     /// requests stop once `isCurrent(owner)` turns false.
     var removeDeck: (@MainActor (_ deck: PublishDirectory.Deck, _ owner: String) async throws -> Void)?
     var onChange: (() -> Void)?
+    var onReloadCatalog: (() -> Void)?
+    var onRenamePublication: ((PublishDirectory.Deck, String) -> Void)?
+    var onDeletePublication: ((PublishDirectory.Deck) -> Void)?
+    var onResetCatalog: (() -> Void)?
+    private var grants = Set<String>()
     /// The slug of the deck being deleted, so a second request for any deck waits.
     private(set) var deleting: String?
 
@@ -182,7 +187,7 @@ enum HomeAudience: Int, CaseIterable {
         do {
             result = try await patchTitle(deck, title, owner)
         } catch {
-            if account == owner, !(error is CancellationError) { load() }
+            if account == owner, !(error is CancellationError) { load(refreshCatalog: false) }
             throw error
         }
         // An answer for an account that is no longer signed in never changes this list.
@@ -195,7 +200,8 @@ enum HomeAudience: Int, CaseIterable {
             decks.sort { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
             onChange?()
         }
-        load()
+        onRenamePublication?(deck, result.deck.title)
+        load(refreshCatalog: false)
         return result
     }
 
@@ -226,7 +232,7 @@ enum HomeAudience: Int, CaseIterable {
             let current = read ? decks.first(where: { $0.slug == deck.slug && $0.customer == deck.customer }) : nil
             throw Publisher.DeleteStale(revision: stale.revision, current: current, reloaded: read)
         } catch {
-            if account == owner, !(error is CancellationError) { await load()?.value }
+            if account == owner, !(error is CancellationError) { await load(refreshCatalog: false)?.value }
             throw error
         }
         guard account == owner else { return }
@@ -234,7 +240,8 @@ enum HomeAudience: Int, CaseIterable {
             decks.remove(at: index)
             onChange?()
         }
-        load()
+        onDeletePublication?(deck)
+        load(refreshCatalog: false)
     }
 
     /// Read the list again and wait for it. True only when this very request succeeded for
@@ -275,7 +282,9 @@ enum HomeAudience: Int, CaseIterable {
     func accountChanged(_ state: AccountSession.State) -> Bool {
         switch state {
         case .signedIn(let claims):
-            guard claims.sub != account else { return false }
+            let next = Set(claims.groups)
+            guard claims.sub != account || grants != next else { return false }
+            grants = next
             reset(.idle)
             account = claims.sub
             onChange?()
@@ -290,6 +299,7 @@ enum HomeAudience: Int, CaseIterable {
     }
 
     private func reset(_ next: Phase) {
+        onResetCatalog?()
         epoch += 1
         running?.cancel()
         running = nil
@@ -302,8 +312,9 @@ enum HomeAudience: Int, CaseIterable {
 
     /// Ask for the list again. Rows of the same account stay until the reply replaces them.
     @discardableResult
-    func load() -> Task<Void, Never>? {
+    func load(refreshCatalog: Bool = true) -> Task<Void, Never>? {
         guard let owner = account, let fetch else { return nil }
+        if refreshCatalog { onReloadCatalog?() }
         epoch += 1
         let mine = epoch
         running?.cancel()
@@ -421,7 +432,7 @@ extension HomeServerList {
         changingFolders = true
         defer {
             changingFolders = false
-            if epoch == expected { load() }
+            if epoch == expected { load(refreshCatalog: false) }
             else { onChange?() }
         }
         switch change {

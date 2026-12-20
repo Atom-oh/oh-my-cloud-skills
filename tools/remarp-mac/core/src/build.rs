@@ -119,6 +119,41 @@ pub fn unescape_html(value: &str) -> String {
         .into_owned()
 }
 
+fn html_attributes(text: &str) -> BTreeMap<String, String> {
+    let attr_re = regex!(r#"([^\s=/>]+)(?:\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+)))?"#);
+    let mut attrs: BTreeMap<String, String> = BTreeMap::new();
+    for a in attr_re.captures_iter(text) {
+        let value = a.get(3).or(a.get(4)).or(a.get(5)).map(|m| unescape_html(m.as_str())).unwrap_or_default();
+        attrs.entry(a[1].to_ascii_lowercase()).or_insert(value);
+    }
+    attrs
+}
+
+/// Only an actual author meta tag in the document head supplies a byline. Ignore examples,
+/// scripts and template contents, including when the imported page is read-only.
+pub fn html_author(page: &str) -> Option<String> {
+    use crate::htmledit::{tokenize, Kind};
+    if !regex!(r"(?i)\bauthor\b").is_match(page) {
+        return None;
+    }
+    for token in tokenize(page).ok()? {
+        match token.kind {
+            Kind::Start { name, .. } if name == "meta" => {
+                let attrs = html_attributes(&page[token.start..token.end]);
+                if attrs.get("name").is_some_and(|s| s.eq_ignore_ascii_case("author")) {
+                    return attrs.get("content").map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+                }
+            }
+            Kind::Start { name, .. } if !matches!(name.as_str(),
+                "html" | "head" | "base" | "link" | "title" | "style" | "script" | "noscript") => break,
+            Kind::Text if !page[token.start..token.end].trim().is_empty() => break,
+            Kind::End { name } if name == "head" => break,
+            _ => {}
+        }
+    }
+    None
+}
+
 /// References an HTML page makes to other files, plus the text of its inline scripts.
 fn html_references(text: &str, allow_notes: bool) -> Result<(Vec<String>, String), String> {
     let mut links = Vec::new();
@@ -136,14 +171,9 @@ fn html_references(text: &str, allow_notes: bool) -> Result<(Vec<String>, String
         links.extend(css_urls(&c[1]));
     }
     let tag_re = regex!(r#"(?s)<([a-zA-Z][a-zA-Z0-9:-]*)((?:\s+[^\s=/>]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?)*)\s*/?>"#);
-    let attr_re = regex!(r#"([^\s=/>]+)(?:\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+)))?"#);
     for tag in tag_re.captures_iter(&without) {
         let name = tag[1].to_ascii_lowercase();
-        let mut attrs: BTreeMap<String, String> = BTreeMap::new();
-        for a in attr_re.captures_iter(&tag[2]) {
-            let value = a.get(3).or(a.get(4)).or(a.get(5)).map(|m| unescape_html(m.as_str())).unwrap_or_default();
-            attrs.entry(a[1].to_ascii_lowercase()).or_insert(value);
-        }
+        let attrs = html_attributes(&tag[2]);
         if name == "template" && attrs.get("class").map_or(false, |c| c.split_whitespace().any(|w| w == "notes")) && !allow_notes {
             return Err("발표자 노트를 Remarp :::notes 블록으로 옮겨 주세요.".into());
         }
@@ -420,6 +450,7 @@ pub fn build(private: &mut Value, staging: &Path, imported: Option<&Path>, compi
             assets.insert(name.clone(), json!(encode(data)));
         }
     }
+    private["author"] = reply["author"].clone();
     Ok((files, reply["slides"].clone()))
 }
 

@@ -87,6 +87,21 @@ import AppKit
         controller.platformBusy = { [weak self] in self?.publishing != nil }
         // The home's list of the user's decks. It never signs in: a signed-out session throws, and a
         // reply that arrives after a sign-out or an account switch is dropped by the list.
+        controller.sidebar.gallery.fetch = { append in
+            try await Publisher(session, transport: network, current: { true }).browseCatalogs(append: append)
+        }
+        controller.sidebar.gallery.onOpen = { [weak controller] publication in
+            session.expireIfNeeded()
+            guard let controller, controller.isShowingEmptyState, case .signedIn(let claims) = session.state,
+                  controller.serverList.account == claims.sub,
+                  controller.sidebar.gallery.selected == publication else {
+                Dialogs.alert("발표자료를 열 수 없습니다", "로그인 상태를 확인하고 자료를 다시 선택하세요.", style: .warning)
+                return
+            }
+            if !NSWorkspace.shared.open(publication.viewer) {
+                Dialogs.alert("발표자료를 열지 못했습니다", "기본 웹 브라우저를 확인하세요.", style: .warning)
+            }
+        }
         controller.serverList.fetch = {
             try await Publisher(session, transport: network, current: { true }).ownedLibrary()
         }

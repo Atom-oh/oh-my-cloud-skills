@@ -210,6 +210,16 @@ controls (it stays light when macOS uses dark appearance):
   모두 / 작업본 / URL filter. Double-click, Return or 열기 reopens one. 게시… opens the chosen working
   copy and then runs 초안 게시: the same destination browser and final confirmation, so nothing is
   published without that confirmation. Addresses cannot be published.
+- The 서버 발표자료 sidebar browses the public catalog and the customer catalogs available to
+  the signed-in account. Select a row with a click or the arrow keys to preview its first slide.
+  웹에서 열기 or Return opens the viewer in the default browser, including its customer gate.
+  고객 인증… opens the platform gate for a locked customer preview. The gate and that customer's
+  cover renderer share a temporary WebKit data store. The gate reloads the same viewer on
+  submission. Closing the preview, selecting a public row, switching customers, accounts or
+  grants, signing out, refreshing and leaving Home drop this access. The default browser authenticates
+  separately. Failed loads offer 다시 시도. An unrecognized page shows 표지 없음.
+  Viewer previews and HTML copies use explicit author metadata in the document head.
+  The Markdown front matter author appears in local recents and stays out of the public bundle.
 - 로그인… signs in to the platform, as the remarp menu does. Signed in, 내 서버 발표자료 lists your
   own published decks (전체 공개 and 고객 전용) with a search field and an audience filter.
   가져와서 열기 downloads the latest revision and opens it as a working copy.
@@ -1238,6 +1248,13 @@ customer list is empty. The app opens the HTTPS dashboardUrl origin from
 use the platform's /login/ redirect. Sign in there and open 고객 관리. When you switch
 back from the settings link, the app refreshes folders and retains valid selections. Use
 새로고침 if the web browser opened in the background or the lookup failed.
+
+The sidebar reads public rows from GET /catalog.json without credentials and customer rows
+from GET /api/v1/customers/{name}/catalog for names returned by GET /api/v1/customers. These
+two API requests use the signed-in account's ID token. Customer names follow the platform's
+slug rules, including its reserved paths. Invalid customer names produce a partial list.
+Viewer loads use the catalog's slug
+and entry within the corresponding audience path and receive no API token.
 
 The publish sheet reads canPublish and decks from GET /api/v1/workspace. Each row supplies
 slug, title, headRev, optional customer, editable, optional takenDown and, for public decks,

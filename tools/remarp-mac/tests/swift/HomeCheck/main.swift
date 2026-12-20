@@ -25,7 +25,9 @@ let evidence = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
 try? FileManager.default.createDirectory(at: evidence, withIntermediateDirectories: true)
 
 MainActor.assumeIsolated {
-    NSApplication.shared.setActivationPolicy(.accessory)
+    let app = NSApplication.shared
+    app.setActivationPolicy(.regular)
+    app.finishLaunching()
     NoteOverrides.store = MemoryNoteStore()
     let controller = MainWindowController(rememberLayout: false)
     check(controller.window?.frameAutosaveName == "" && controller.split.splitView.autosaveName == nil
@@ -123,7 +125,7 @@ MainActor.assumeIsolated {
         }
         log[name] = ["window": ["width": content.bounds.width, "height": content.bounds.height],
                      "home": ["width": home.bounds.width, "height": home.bounds.height],
-                     "narrow": home.isNarrow, "recentRows": home.recentList.rows.count,
+                     "overflow": home.documentOverflow, "narrow": home.isNarrow, "recentRows": home.recentList.rows.count,
                      "serverRows": home.serverList.rows.count, "serverMessage": home.serverList.shownMessage ?? "",
                      "clipped": clipped.map { $0.accessibilityLabel() ?? String(describing: type(of: $0)) }] as [String: Any]
         check(clipped.isEmpty, "\(name): every action and list is inside the home (\(Int(home.bounds.width)) pt)")
@@ -199,7 +201,7 @@ MainActor.assumeIsolated {
     // Recent working copies and addresses, signed out.
     let now = Date()
     controller.setRecent([
-        RecentItem(id: String(repeating: "a", count: 32), title: "2026 하반기 고객 브리핑", touched: now.addingTimeInterval(-600)),
+        RecentItem(id: String(repeating: "a", count: 32), title: "2026 하반기 고객 브리핑", touched: now.addingTimeInterval(-600), author: "박하늘"),
         RecentItem(id: "url:https://example.com/decks/eks-intro/", title: "🌐 EKS 소개", touched: now.addingTimeInterval(-3600 * 5)),
         RecentItem(id: String(repeating: "b", count: 32), title: "Bedrock AgentCore 워크숍", touched: now.addingTimeInterval(-86_400)),
         RecentItem(id: String(repeating: "c", count: 32), title: "보안 점검 결과 보고", touched: now.addingTimeInterval(-86_400 * 9)),
@@ -209,6 +211,8 @@ MainActor.assumeIsolated {
     let selectedCell = home.recentList.table.view(atColumn: 0, row: 0, makeIfNecessary: true) as? HomeRowCell
     check(selectedCell?.title.textColor == HomeTheme.selectionText && selectedCell?.detail.textColor == HomeTheme.textSecondary,
           "the selected title and detail stay dark on the pale selection")
+    check(home.recentList.rows[0].detail.contains("만든 사람 박하늘") && !home.recentList.rows[1].detail.contains("만든 사람"),
+          "recents show only an explicit author")
     check(home.publishButton.isEnabled && home.openRecentButton.isEnabled, "a chosen working copy can be opened or published")
     check(home.renameRecentButton.isEnabled && home.renameTarget == .copy(String(repeating: "a", count: 32)),
           "a chosen working copy can be renamed")
@@ -528,6 +532,7 @@ MainActor.assumeIsolated {
                                             groups: ["changed"], exp: owner.exp)))
     check(home.clearScopeButton.isHidden && home.searchField.stringValue.isEmpty, "changed grants reset a folder search")
     controller.setAccount(.signedIn(owner))
+    waitFor { !controller.serverList.refreshing }
     if let currentTopic = table.rows.first(where: { $0.group == topic.group }) { searchIn(currentTopic) }
     home.searchField.stringValue = "워크숍"
     controller.serverList.fetchFolders = { .loaded([]) }
@@ -588,7 +593,318 @@ MainActor.assumeIsolated {
                               "editable": true, "version": 0,
                               "slides": (1...3).map { ["title": "장 \($0)", "body": "", "notes": ""] }])
     controller.showWindow(nil)
+    // Synthetic catalog pages run in the same WebKit renderer as the sidebar. No platform IO.
+    let gallery = controller.sidebar.gallery
+    let base = URL(string: "https://platform.example.com")!
+    let publicRows = try! HomePublication.decode(Data(#"[{"slug":"ocean","title":"푸른 바다의 기록","entry":"index.html"},{"slug":"forest","title":"숲과 도시","entry":"index.html"}]"#.utf8), customer: nil, base: base)
+    let privateRows = try! HomePublication.decode(Data(#"[{"slug":"brief","title":"고객 브리핑","entry":"index.html"}]"#.utf8), customer: "acme", base: base)
+    let pages = [
+        "ocean": """
+            <!doctype html><meta charset="utf-8"><meta name="author" content="김바다">
+            <style>body{margin:0}section{height:100vh;box-sizing:border-box;padding:12%;background:linear-gradient(120deg,#11345a,#086e96);color:white;font:600 76px system-ui}small{display:block;font:32px system-ui;color:#8de4df;margin-bottom:42px}</style>
+            <script>const deck = { showSlide(index) { location.hash = String(index + 1); } };</script>
+            <main class="slide-deck"><section class="slide"><small>해양 생태 연구소</small>푸른 바다의 기록<aside class="notes">개인 메모</aside></section><section class="slide">두 번째 장</section></main>
+            """,
+        "forest": """
+            <!doctype html><html data-rp-web-slides="1"><meta charset="utf-8">
+            <style>body{margin:0}section{height:100vh;box-sizing:border-box;padding:14%;background:#d9ead8;color:#164938;font:600 86px system-ui}</style>
+            <body><section>숲과 도시</section></body></html>
+            """,
+        "brief": "<form id='gate-form'><input type='password'></form><div class='slide-deck'><div class='slide'>Gate</div></div>"
+    ]
+    gallery.fetch = { append in append(publicRows + privateRows); return true }
+    var rendered: [String: HomeCover] = [:]
+    gallery.render = { item in
+        let result = try await HomeCoverRenderer.capture(item, html: pages[item.target.slug]!)
+        rendered[item.target.slug] = result
+        return result
+    }
+    var opened: [HomePublication] = []
+    gallery.onOpen = { opened.append($0) }
+    controller.serverList.load()
+    waitFor { gallery.rows.count == 3 }
+    settle()
+    for _ in 0..<120 where rendered.count < 3 { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
+    check(rendered["ocean"]?.image != nil && rendered["ocean"]?.author == "김바다"
+          && rendered["forest"]?.image != nil && rendered["forest"]?.author == nil
+          && rendered["brief"] != nil && rendered["brief"]?.image == nil,
+          "real slide captures distinguish explicit author, missing author and customer gate")
+    var rejected = 0
+    Task { @MainActor in
+        for html in ["<form><input type='password'></form>", "<h1>Server error</h1>"] {
+            let item = publicRows[0]
+            let result = try? await HomeCoverRenderer.capture(item, html: html)
+            if result?.image == nil { rejected += 1 }
+        }
+    }
+    for _ in 0..<60 where rejected != 2 { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
+    check(rejected == 2, "login and error pages never become covers")
+    controller.window?.makeKeyAndOrderFront(nil)
+    NSApp.activate(ignoringOtherApps: true)
+    // This command-line check normally pumps just the run loop. Dispatch AppKit activation
+    // events as well, so the synthetic mouse down reaches the key window as a selection.
+    let deadline = Date().addingTimeInterval(5)
+    while (!app.isActive || controller.window?.isKeyWindow != true) && Date() < deadline {
+        if let event = app.nextEvent(matching: .any, until: Date().addingTimeInterval(0.05), inMode: .default, dequeue: true) {
+            app.sendEvent(event)
+        }
+    }
+    @MainActor func previewWindow(_ width: CGFloat, _ height: CGFloat) {
+        size(width, height)
+        controller.split.splitView.setPosition(160, ofDividerAt: 0)
+        size(width, height)
+        check(abs((controller.window?.contentView?.bounds.width ?? 0) - width) <= 1,
+              "the preview window reaches \(width) points")
+    }
+    @MainActor func checkSidebar(_ name: String) {
+        settle()
+        let sidebar = controller.sidebar.view.bounds.width
+        let width = gallery.bounds.width
+        let table = gallery.table.bounds.width
+        let visible = gallery.table.enclosingScrollView?.contentView.bounds.width ?? 0
+        log[name + "-sidebar"] = ["sidebar": sidebar, "gallery": width, "table": table, "clip": visible]
+        check(abs(sidebar - width) <= 1 && abs(table - visible) <= 1 && width - visible <= 20,
+              "\(name): sidebar \(sidebar), gallery \(width), table \(table), clip \(visible)")
+    }
+    gallery.table.scrollRowToVisible(0)
+    checkSidebar("natural")
+    capture("home-catalog-natural")
+    previewWindow(1024, 684)
+    check(!home.isNarrow && abs(home.documentOverflow) <= 0.5, "ordinary labels fit two columns at 1024 before preview")
+    let originalOpenTitle = home.openServerButton.title
+    home.openServerButton.title = "선택한 서버 자료를 내 Mac에 가져와서 열기"
+    settle()
+    @MainActor func checkActions(_ name: String, stacked: Bool) {
+        home.openServerButton.scrollToVisible(home.openServerButton.bounds)
+        settle()
+        let buttons = [home.deleteServerButton, home.renameServerButton, home.openServerButton]
+        let whole = buttons.allSatisfy { button in
+            let frame = home.convert(button.bounds, from: button)
+            return button.frame.width + 1 >= button.intrinsicContentSize.width &&
+                home.visibleRect.contains(frame.insetBy(dx: 5, dy: 5)) && !button.isHiddenOrHasHiddenAncestor
+        }
+        check(home.isNarrow == stacked && whole && abs(home.documentOverflow) <= 0.5,
+              "\(name): all labels and buttons are visible, stacked=\(home.isNarrow), overflow=\(home.documentOverflow)")
+        capture(name)
+    }
+    checkActions("home-long-label-stacked", stacked: true)
+    previewWindow(1280, 820)
+    checkActions("home-long-label-restored", stacked: false)
+    home.openServerButton.title = originalOpenTitle
+    previewWindow(1024, 684)
+    home.titleLabel.scrollToVisible(home.titleLabel.bounds)
+    settle()
+    check(!home.isNarrow && abs(home.documentOverflow) <= 0.5, "restoring the original label restores both columns at 1024")
+    capture("home-catalog")
+    @MainActor func clickCatalog(row: Int, artwork: Bool, record: String) {
+        let beforeClick = opened.count
+        gallery.table.scrollRowToVisible(row)
+        settle()
+        guard let window = controller.window,
+              let cell = gallery.table.view(atColumn: 0, row: row, makeIfNecessary: false) as? HomeCoverCell else {
+            check(false, "\(record): catalog row is visible")
+            return
+        }
+        let target: NSView = artwork ? cell.artwork : cell.title
+        let point = target.convert(NSPoint(x: target.bounds.midX, y: target.bounds.midY), to: nil)
+        let clicked = gallery.table.row(at: gallery.table.convert(point, from: nil))
+        let hit = window.contentView?.superview?.hitTest(point)
+        let active = app.isActive
+        let keyWindow = window.isKeyWindow
+        check(active && keyWindow, "\(record): active \(active), key \(keyWindow)")
+        check(clicked == row && (hit === gallery.table || hit?.isDescendant(of: gallery.table) == true),
+              "\(record): the click lands inside row \(row) (\(String(describing: hit)))")
+        // NSTableView tracks the press synchronously. Queue the release with a later timestamp.
+        let pressed = ProcessInfo.processInfo.systemUptime
+        for type in [NSEvent.EventType.leftMouseUp, .leftMouseDown] {
+            let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: pressed + (type == .leftMouseUp ? 0.05 : 0),
+                                          windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+            if type == .leftMouseUp { app.postEvent(event, atStart: true) }
+            else { app.sendEvent(event) }
+        }
+        settle()
+        let item = publicRows[row]
+        let calls = opened.count - beforeClick
+        log[record] = ["active": active, "keyWindow": keyWindow, "clicked": clicked,
+                       "target": artwork ? "cover" : "title", "selected": gallery.table.selectedRow,
+                       "preview": gallery.title.stringValue, "opens": calls] as [String: Any]
+        check(gallery.selected == item && calls == 0 && controller.deck == nil,
+              "\(record): one click selects the target (row \(gallery.table.selectedRow), opens \(calls))")
+        check(!gallery.preview.isHidden && gallery.title.stringValue == item.title
+              && gallery.artwork.image.image != nil && gallery.artwork.image.image === rendered[item.target.slug]?.image,
+              "\(record): the matching image and title are visible")
+    }
+    clickCatalog(row: 0, artwork: true, record: "catalogClick")
+    check(gallery.detail.stringValue.contains("김바다"), "the cover preview shows the document author")
+    @MainActor func capturePreview(_ name: String) {
+        capture(name)
+        checkSidebar(name)
+        if let cell = gallery.table.view(atColumn: 0, row: 0, makeIfNecessary: false) as? HomeCoverCell {
+            check(cell.artwork.bounds.width > 90 && cell.artwork.bounds.height > 45
+                  && cell.bounds.contains(cell.audience.frame) && cell.bounds.contains(cell.title.frame),
+                  "\(name): cover, title and audience fit the sidebar")
+        } else { check(false, "\(name): first cover is visible") }
+        check(abs(home.documentOverflow) <= 0.5, "\(name): document matches clip width (excess \(home.documentOverflow))")
+        let controls: [NSView] = [gallery.artwork, gallery.openButton, gallery.recentsButton, gallery.libraryButton,
+                                  home.importButton, home.folderButton, home.urlButton]
+        for view in controls {
+            let frame = home.convert(view.bounds, from: view)
+            check(!view.isHiddenOrHasHiddenAncestor && home.visibleRect.contains(frame.insetBy(dx: 1, dy: 1)),
+                  "\(name): \(view.accessibilityLabel() ?? String(describing: type(of: view))) is visible \(frame)")
+        }
+        check(gallery.artwork.bounds.width >= 192 && abs(gallery.artwork.bounds.height / gallery.artwork.bounds.width - 0.5625) < 0.01,
+              "\(name): compact preview preserves the first slide aspect ratio")
+    }
+    previewWindow(1024, 684)
+    capturePreview("home-cover-selected")
+    gallery.closeButton.performClick(nil)
+    settle()
+    check(gallery.preview.isHidden && abs(home.documentOverflow) <= 0.5, "closing the preview restores the 1024 clip width")
+    clickCatalog(row: 0, artwork: true, record: "catalogReopen")
+    check(abs(home.documentOverflow) <= 0.5, "reopening at 1024 follows the vertical scrollbar")
+    previewWindow(900, 600)
+    capturePreview("home-cover-narrow")
+    NSApp.appearance = NSAppearance(named: .darkAqua)
+    capturePreview("home-cover-dark")
+    NSApp.appearance = nil
+    gallery.libraryButton.performClick(nil)
+    settle()
+    check(!home.serverList.visibleRect.isEmpty, "the preview shortcut reaches the server list")
+    gallery.recentsButton.performClick(nil)
+    settle()
+    check(!home.recentList.visibleRect.isEmpty, "the preview shortcut reaches recents")
+    gallery.preview.scrollToVisible(gallery.preview.bounds)
+    previewWindow(1024, 684)
+    check(abs(home.documentOverflow) <= 0.5, "900 to 1024 with the preview keeps the clip width")
+    previewWindow(1280, 820)
+    capturePreview("home-cover-wide")
+    for divider in [190, 220, 280] {
+        controller.split.splitView.setPosition(CGFloat(divider), ofDividerAt: 0)
+        checkSidebar("width-\(divider)")
+        check(abs(controller.sidebar.view.bounds.width - CGFloat(divider)) <= 1, "divider reaches \(divider)")
+    }
+    capturePreview("home-cover-expanded-sidebar")
+    let beforeButton = opened.count
+    gallery.openButton.performClick(nil)
+    let buttonCalls = opened.count - beforeButton
+    check(gallery.selected == publicRows[0] && buttonCalls == 1 && opened.last == publicRows[0]
+          && controller.deck == nil, "button opens only the selected viewer (calls \(opened.count - beforeButton))")
+    clickCatalog(row: 1, artwork: false, record: "catalogTitleClick")
+    capturePreview("home-title-selected")
+    check(!gallery.detail.stringValue.contains("만든 사람"), "switching selection clears the previous byline")
+    let beforeReturn = opened.count
+    controller.window?.makeFirstResponder(gallery.table)
+    if let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                windowNumber: controller.window!.windowNumber, context: nil, characters: "\r",
+                                charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36) {
+        controller.window?.sendEvent(key)
+    }
+    let returnCalls = opened.count - beforeReturn
+    check(gallery.selected == publicRows[1] && returnCalls == 1 && opened.last == publicRows[1]
+          && controller.deck == nil, "Return opens only the selected viewer (calls \(opened.count - beforeReturn))")
+    gallery.table.selectRowIndexes(IndexSet(integer: 2), byExtendingSelection: false)
+    check(gallery.artwork.image.image == nil && gallery.detail.stringValue.contains("acme"), "the gate has no preview")
+    capture("home-cover-unavailable")
+    gallery.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+    let sample = PublishDirectory.Deck(slug: "ocean", customer: nil, title: "푸른 바다의 기록", headRev: 1,
+                                       owned: true, editable: true, takenDown: nil)
+    controller.serverList.onRenamePublication?(sample, "바다와 사람")
+    check(gallery.title.stringValue == "바다와 사람" && gallery.selected?.target.slug == "ocean"
+          && gallery.artwork.image.image === rendered["ocean"]?.image, "a rename keeps selection and image")
+    controller.serverList.onDeletePublication?(sample)
+    check(gallery.selected == nil && gallery.preview.isHidden && gallery.rows.count == 2,
+          "deleting the selected publication clears its preview")
+    gallery.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+    gallery.fetch = { _ in true }
+    controller.setAccount(.signedIn(other))
+    check(gallery.rows.isEmpty && gallery.preview.isHidden && gallery.artwork.image.image == nil,
+          "switching account synchronously clears the selection and image")
+    var deletedRender: CheckedContinuation<HomeCover, Never>?
+    var deletedRequests = 0
+    var nextRender: CheckedContinuation<HomeCover, Never>?
+    var nextRequests = 0
+    gallery.fetch = { append in append(publicRows + privateRows); return true }
+    gallery.render = { item in
+        if item.target.slug == "ocean" {
+            deletedRequests += 1
+            if deletedRequests == 1 { return await withCheckedContinuation { deletedRender = $0 } }
+        }
+        if item.target.slug == "forest" {
+            nextRequests += 1
+            if nextRequests == 1 { return await withCheckedContinuation { nextRender = $0 } }
+        }
+        return HomeCover(image: rendered[item.target.slug]?.image, author: item.title)
+    }
+    controller.serverList.load()
+    waitFor { deletedRender != nil }
+    gallery.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+    controller.serverList.onDeletePublication?(sample)
+    gallery.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+    waitFor { nextRender != nil }
+    deletedRender?.resume(returning: HomeCover(image: rendered["ocean"]?.image, author: "late"))
+    settle()
+    check(nextRender != nil && gallery.artwork.image.image == nil && !gallery.detail.stringValue.contains("late")
+          && gallery.selected?.target.slug == "forest", "a late response cannot replace the pending neighbor")
+    nextRender?.resume(returning: HomeCover(image: rendered["forest"]?.image, author: "숲과 도시"))
+    waitFor { gallery.cachedCount == 2 }
+    check(deletedRender != nil && deletedRequests == 1 && nextRequests == 1 && gallery.cachedCount == 2
+          && gallery.selected?.target.slug == "forest"
+          && gallery.artwork.image.image === rendered["forest"]?.image && gallery.detail.stringValue.contains("숲과 도시"),
+          "deleting during capture cannot transfer an image or byline to the next row")
+    var late: CheckedContinuation<HomeCover, Never>?
+    gallery.fetch = { append in append(publicRows); return true }
+    gallery.render = { _ in await withCheckedContinuation { late = $0 } }
+    controller.serverList.load()
+    waitFor { late != nil }
+    check(late != nil, "a synthetic cover request is pending")
+    controller.setAccount(.signedOut)
+    late?.resume(returning: HomeCover(image: NSImage(size: NSSize(width: 20, height: 20)), author: "late"))
+    settle()
+    check(gallery.rows.isEmpty && gallery.artwork.image.image == nil, "a late render after sign-out is ignored")
+    let many = (0..<55).map { index in
+        HomePublication(target: try! PublishTarget(slug: "demo-\(index)", customer: nil), title: "자료 \(index)",
+                        root: base.appendingPathComponent("demo-\(index)"), viewer: base.appendingPathComponent("demo-\(index)/index.html"))
+    }
+    gallery.fetch = { append in append(many); return true }
+    var attempts: [String: Int] = [:]
+    gallery.render = { item in
+        attempts[item.title, default: 0] += 1
+        if item == many[0] && attempts[item.title] == 1 { throw URLError(.timedOut) }
+        return HomeCover(image: NSImage(size: NSSize(width: 160, height: 90)), author: item.title)
+    }
+    controller.setAccount(.signedIn(owner))
+    waitFor { gallery.rows.count == 55 && attempts[many[0].title] == 1 }
+    gallery.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+    waitFor { attempts[many[0].title] == 2 }
+    check(gallery.artwork.image.image != nil && attempts[many[0].title] == 2, "reselecting a failed cover retries it")
+    for index in many.indices {
+        gallery.table.scrollRowToVisible(index)
+        gallery.table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
+        waitFor { gallery.artwork.image.image != nil }
+        check(gallery.cachedCount <= 40 && gallery.detail.stringValue.hasSuffix(many[index].title),
+              "scrolling keeps the matching cover and bounds the cache at row \(index)")
+    }
+    gallery.table.scrollRowToVisible(0)
+    gallery.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+    waitFor { gallery.artwork.image.image != nil }
+    check(gallery.detail.stringValue.hasSuffix(many[0].title) && attempts.count == many.count,
+          "the first preview is correct after scrolling beyond the cache")
+    log["catalogScroll"] = ["visited": attempts.count, "cached": gallery.cachedCount]
+    gallery.fetch = { append in append(publicRows); return true }
+    gallery.render = { _ in HomeCover(image: nil, author: nil) }
+    controller.serverList.load()
+    waitFor { gallery.rows.count == 2 && home.serverList.rows.count == 4 }
+    gallery.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+    let beforeEditing = opened.count
     controller.show(restored)
+    check(gallery.isHidden && gallery.preview.isHidden && controller.sidebar.table.numberOfRows == 3,
+          "editing replaces the preview and catalog with real slide navigation")
+    controller.sidebar.table.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+    waitFor { controller.position == 1 }
+    check(controller.position == 1 && controller.sidebar.table.selectedRow == 1 && opened.count == beforeEditing,
+          "slide navigation never invokes a viewer (slide \(controller.position), calls \(opened.count - beforeEditing))")
+    log["viewerActions"] = ["button": buttonCalls, "return": returnCalls,
+                            "editing": opened.count - beforeEditing, "targets": opened.map { $0.target.slug }] as [String: Any]
     @MainActor func homeInToolbar() -> Bool {
         controller.window?.toolbar?.visibleItems?.contains { $0.itemIdentifier == .home } == true
     }
@@ -622,6 +938,7 @@ MainActor.assumeIsolated {
     check(controller.isShowingEmptyState && home.serverList.rows.count == 4 && NSApp.modalWindow == nil
           && controller.window?.attachedSheet == nil, "going home lists the server decks at once, with no dialog")
     check(controller.sidebar.table.backgroundColor == HomeTheme.body, "going home restores the light sidebar")
+    checkSidebar("returned")
     capture("home-after-deck")
 
     controller.setAccount(.signedOut)

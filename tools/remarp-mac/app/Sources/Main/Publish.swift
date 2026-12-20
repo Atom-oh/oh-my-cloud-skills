@@ -175,6 +175,12 @@ struct Publication: Codable {
     }
 
     private func api(_ suffix: String, _ body: [String: Any]? = nil, method: String? = nil) async throws -> [String: Any] {
+        let data = try await apiData(suffix, body, method: method)
+        guard let result = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw AuthError.malformed }
+        return result
+    }
+
+    private func apiData(_ suffix: String, _ body: [String: Any]? = nil, method: String? = nil) async throws -> Data {
         lastErrorCode = nil
         try checkSession()
         var token = try await session.idToken()
@@ -203,10 +209,53 @@ struct Publication: Codable {
                 lastErrorCode = (error?["code"] as? String).flatMap { $0.count <= 64 ? $0 : nil }
                 throw AccountError.server(response.statusCode)
             }
-            guard let result = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw AuthError.malformed }
-            return result
+            return data
         }
         throw AccountError.server(401)
+    }
+
+    /// Catalogs authorize viewing only. Only the named customer API receives the ID token.
+    func browseCatalogs(append: ([HomePublication]) -> Void) async throws -> Bool {
+        try checkSession()
+        var complete = true
+        do {
+            let url = session.baseURL.appendingPathComponent("catalog.json")
+            let (data, response) = try await transport.send(URLRequest(url: url))
+            try checkSession()
+            guard response.statusCode == 200 else { throw AccountError.server(response.statusCode) }
+            append(try HomePublication.decode(data, customer: nil, base: session.baseURL))
+        } catch {
+            try checkSession()
+            complete = false
+        }
+
+        let customers: [[String: Any]]
+        do {
+            let reply = try await api("customers")
+            guard let rows = reply["customers"] as? [[String: Any]] else { throw AuthError.malformed }
+            customers = rows
+        } catch {
+            try checkSession()
+            if error as? AccountError == .server(401) || error as? AccountError == .notSignedIn { throw error }
+            return error as? AccountError == .server(403) && complete
+        }
+        var seen = Set<String>()
+        for row in customers {
+            guard let name = row["name"] as? String, (try? PublishTarget(slug: name, customer: nil)) != nil else {
+                complete = false
+                continue
+            }
+            guard seen.insert(name).inserted else { continue }
+            do {
+                let data = try await apiData("customers/" + name + "/catalog")
+                append(try HomePublication.decode(data, customer: name, base: session.baseURL))
+            } catch {
+                try checkSession()
+                if error as? AccountError == .server(401) { throw error }
+                complete = false
+            }
+        }
+        return complete
     }
 
     private func workspace() async throws -> PublishDirectory {

@@ -31,11 +31,14 @@ export REMARP_LIBRARY="$work/library" REMARP_COMPILE_PY="$PWD/app/compile.py"
 
 swift_check() { # name output sources... -- args...
     local name="$1" out="$work/$2"; shift 2
+    local optimization=-Onone
+    # Exercise the weak WebKit navigation delegate and customer sheet at release optimization.
+    if [[ "$name" == RemoteCheck ]]; then optimization=-O; fi
     local sources=() args=()
     while [[ $# -gt 0 && "$1" != -- ]]; do sources+=("$1"); shift; done
     [[ $# -gt 0 ]] && shift
     args=("$@")
-    if ! xcrun swiftc -swift-version 5 -target "${arch}-apple-macosx13.0" -framework AppKit -framework WebKit \
+    if ! xcrun swiftc "$optimization" -swift-version 5 -target "${arch}-apple-macosx13.0" -framework AppKit -framework WebKit \
             -framework AuthenticationServices -framework Security "${core[@]}" "${sources[@]}" -o "$out" >"$work/$name.build.log" 2>&1; then
         result "$name" FAIL "compile (see $work/$name.build.log)"
         grep -E "error|warning: unre" "$work/$name.build.log" | head -20
@@ -53,6 +56,10 @@ swift_check() { # name output sources... -- args...
         # The fixture server of the remote checks, if it is running, goes with this run.
         [[ -n "${server:-}" ]] && { kill "$server" 2>/dev/null; wait "$server" 2>/dev/null; }
         exit 1
+    fi
+    if [[ -n "${REMARP_EVIDENCE:-}" && "$name" == RemoteCheck ]]; then
+        mkdir -p "$REMARP_EVIDENCE"
+        cp "$work/$name.log" "$REMARP_EVIDENCE/RemoteCheck.log"
     fi
     # Diagnostic lines a check prints for the CI log (where rendered text was found, ...).
     grep -hE '^     (rendered box|slide switch)' "$work/$name.log" 2>/dev/null || true
@@ -191,9 +198,12 @@ mkdir -p "$work/EditSelectCheck.app/Contents/MacOS" "$work/edit-select"
 cp tests/swift/EditSelectCheck/Info.plist "$work/EditSelectCheck.app/Contents/Info.plist"
 REMARP_LIBRARY="$work/edit-select-library" swift_check EditSelectCheck EditSelectCheck.app/Contents/MacOS/edit-select-check \
     "${app_sources[@]}" tests/swift/EditSelectCheck/main.swift -- "$work/edit-select" ${REMARP_EVIDENCE:+"$REMARP_EVIDENCE/edit-select"}
+# HomeCheck runs as a regular app and activates its test window for the mouse/keyboard checks.
 # The home in each state (signed out and in, narrow, offline, system dark mode), drawn by AppKit
 # into PNGs with their measurements: kept under REMARP_EVIDENCE/home, else in the logs folder.
-REMARP_LIBRARY="$work/home-library" swift_check HomeCheck home-check "${app_sources[@]}" tests/swift/HomeCheck/main.swift -- \
+mkdir -p "$work/HomeCheck.app/Contents/MacOS"
+cp tests/swift/HomeCheck/Info.plist "$work/HomeCheck.app/Contents/Info.plist"
+REMARP_LIBRARY="$work/home-library" swift_check HomeCheck HomeCheck.app/Contents/MacOS/home-check "${app_sources[@]}" tests/swift/HomeCheck/main.swift -- \
     "${REMARP_EVIDENCE:-$work/evidence}/home"
 
 swift_check RemoteProtocolCheck remote-protocol-check app/Sources/Remote/*.swift tests/swift/RemoteProtocolCheck/main.swift -- loopback
@@ -213,7 +223,7 @@ if [[ "$guards" == true ]]; then
     exit "$failed"
 fi
 
-swift_check CoreCheck core-check app/Sources/Core/*.swift tests/swift/CoreCheck/main.swift -- "$PWD/tests/example.remarp.md"
+REMARP_LIBRARY="$work/core-library" swift_check CoreCheck core-check app/Sources/Core/*.swift tests/swift/CoreCheck/main.swift -- "$PWD/tests/example.remarp.md"
 
 web=(app/Sources/Core/*.swift app/Sources/Web/*.swift)
 swift_check PresenterCheck presenter-check "${web[@]}" tests/swift/PresenterCheck/main.swift -- "$PWD/tests/fixtures/steps.remarp.md"

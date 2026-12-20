@@ -3,6 +3,8 @@ import AppKit
 /// The slide list: numbered thumbnails, the current one ringed in the accent colour.
 @MainActor final class SidebarViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate {
     let table = NSTableView()
+    let gallery = HomeGallery()
+    private let scroll = NSScrollView()
     var onSelect: ((Int) -> Void)?
     private var titles: [String] = []
     private var images: [Int: NSImage] = [:]
@@ -10,7 +12,6 @@ import AppKit
     private var rowWidth: CGFloat = 0
 
     override func loadView() {
-        let scroll = NSScrollView()
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
@@ -27,15 +28,35 @@ import AppKit
         table.delegate = self
         scroll.documentView = table
         view = scroll
+        // NSScrollView tiles its own clip view and scrollers. Resize the overlay explicitly
+        // with the split item, independently of that private layout.
+        scroll.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(resizeGallery(_:)),
+                                               name: NSView.frameDidChangeNotification, object: scroll)
     }
 
     /// The empty sidebar shares Home's opaque surface. Slides use the system source list.
     func showHomeBackground(_ showingHome: Bool) {
-        guard let scroll = view as? NSScrollView else { return }
-        scroll.appearance = showingHome ? NSAppearance(named: .aqua) : nil
+        view.appearance = showingHome ? NSAppearance(named: .aqua) : nil
+        // Keep the original slide scroll view as the split item. The home overlay has no
+        // constraints in the split view and leaves the hierarchy completely while editing.
+        gallery.isHidden = !showingHome
+        scroll.hasVerticalScroller = !showingHome
+        scroll.contentView.isHidden = showingHome
+        if showingHome {
+            if gallery.superview == nil { scroll.addSubview(gallery) }
+            gallery.frame = scroll.bounds
+        } else if gallery.superview != nil {
+            gallery.removeFromSuperview()
+            gallery.reset()
+        }
         scroll.backgroundColor = showingHome ? HomeTheme.body : .controlBackgroundColor
         scroll.drawsBackground = showingHome
         table.backgroundColor = showingHome ? HomeTheme.body : .clear
+    }
+
+    @objc private func resizeGallery(_ notification: Notification) {
+        if gallery.superview === scroll { gallery.frame = scroll.bounds }
     }
 
     func load(_ deck: Deck) {
