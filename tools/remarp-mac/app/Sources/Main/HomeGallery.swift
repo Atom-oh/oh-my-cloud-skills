@@ -33,6 +33,7 @@ import AppKit
         status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         status.setContentHuggingPriority(.required, for: .vertical)
         table.style = .plain
+        table.allowsEmptySelection = true
         table.headerView = nil
         table.backgroundColor = HomeTheme.body
         table.intercellSpacing = .zero
@@ -256,6 +257,10 @@ final class HomeCoverCell: NSTableCellView {
         setAccessibilityElement(true)
     }
     required init?(coder: NSCoder) { fatalError("HomeCoverCell is built in code") }
+
+    // All descendants are display-only. Let the table handle the entire row as one selection,
+    // including a press on NSImageView, which can otherwise start image tracking.
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     func configure(_ item: HomePublication, cover: HomeCover?) {
         title.stringValue = item.title

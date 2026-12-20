@@ -214,8 +214,8 @@ controls (it stays light when macOS uses dark appearance):
   the signed-in account. Select a row with a click or the arrow keys to preview its first slide.
   웹에서 열기 or Return opens the viewer in the default browser, including its customer gate.
   The preview uses a separate ephemeral WebKit view with no account token or browser cookies.
-  A locked or unrecognized page shows 표지 없음. Only an explicit HTML author meta tag or the
-  Markdown working copy’s author field supplies 만든 사람. Refreshing, switching accounts,
+  A locked or unrecognized page shows 표지 없음. Viewer previews and imported HTML copies use explicit HTML author meta tags. Markdown copies use
+  the author field in the document or project front matter for 만든 사람. Refreshing, switching accounts,
   signing out and leaving Home discard the in-memory previews.
 - 로그인… signs in to the platform, as the remarp menu does. Signed in, 내 서버 발표자료 lists your
   own published decks (전체 공개 and 고객 전용) with a search field and an audience filter.

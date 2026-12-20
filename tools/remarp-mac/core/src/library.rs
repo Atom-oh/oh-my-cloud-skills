@@ -701,7 +701,11 @@ impl Library {
             fs::create_dir_all(path.parent().unwrap()).map_err(io)?;
             fs::write(&path, data).map_err(io)?;
         }
-        meta["author"] = private.as_ref().map(|source| source["author"].clone()).unwrap_or(Value::Null);
+        meta["author"] = if let Some(source) = private.as_ref().filter(|s| s["sources"].is_object()) {
+            source["author"].clone()
+        } else {
+            json!(std::str::from_utf8(&files["index.html"]).ok().and_then(build::html_author))
+        };
         write_json(&stage.0.join("data.json"), &json!({"private": private, "slides": slides}))?;
         let generation = uuid::Uuid::new_v4().simple().to_string();
         fs::rename(&stage.0, folder.join(&generation)).map_err(io)?;
