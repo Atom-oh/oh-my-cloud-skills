@@ -71,7 +71,7 @@ import AppKit
     private let actionRow = NSStackView()
     private let lists = NSStackView()
     /// The import and open card: as tall as its rows, never stretched.
-    let actionsCard = HomeCard(label: "가져오기와 열기")
+    let actionsCard = HomeCard(label: "이 Mac에서 가져오기 · URL 열기")
     private let recentCard = HomeCard(label: "최근 항목")
     let serverCard = HomeCard(label: "내 서버 발표자료")
     /// Side by side, both list cards fill the height the home leaves them.

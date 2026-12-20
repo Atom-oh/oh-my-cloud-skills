@@ -38,6 +38,7 @@ struct HomeCover {
 @MainActor final class HomeCoverRenderer: NSObject, WKNavigationDelegate {
     private let root: URL
     private var finished = false
+    private let pageTimeout = 5
     private var failed = false
 
     init(_ publication: HomePublication) {
@@ -55,7 +56,6 @@ struct HomeCover {
             decisionHandler(.cancel)
             return
         }
-        finished = false
         decisionHandler(.allow)
     }
 
@@ -65,6 +65,9 @@ struct HomeCover {
         decisionHandler(failed ? .cancel : .allow)
     }
 
+    // Remarp updates location.hash on showSlide. A fragment change has no new document
+    // and no matching didFinish, so only a provisional page load invalidates readiness.
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { finished = false }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { finished = true }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed = true }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { failed = true }
@@ -89,10 +92,10 @@ struct HomeCover {
             window.contentView = nil
         }
         if let html { view.loadHTMLString(html, baseURL: address) }
-        else { view.load(URLRequest(url: address, timeoutInterval: 10)) }
+        else { view.load(URLRequest(url: address, timeoutInterval: TimeInterval(pageTimeout))) }
 
         for page in 0...1 {
-            for _ in 0..<100 where !finished && !failed { try await Task.sleep(nanoseconds: 100_000_000) }
+            for _ in 0..<(pageTimeout * 10) where !finished && !failed { try await Task.sleep(nanoseconds: 100_000_000) }
             guard finished, !failed else { throw URLError(.cannotLoadFromNetwork) }
             try await Task.sleep(nanoseconds: 350_000_000)
             let script = """
@@ -113,7 +116,7 @@ struct HomeCover {
             if page == 0, let link = result["next"] as? String, let url = URL(string: link),
                DeckView.isInside(url, root: root) {
                 finished = false
-                view.load(URLRequest(url: url, timeoutInterval: 10))
+                view.load(URLRequest(url: url, timeoutInterval: TimeInterval(pageTimeout)))
                 continue
             }
             guard let raw = result["author"] as? String else { break }

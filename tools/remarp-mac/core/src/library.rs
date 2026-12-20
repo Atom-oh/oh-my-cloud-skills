@@ -591,6 +591,7 @@ impl Library {
         }
         let count = rows.len();
         let source = fs::read_to_string(stage.join("source.html")).ok();
+        meta["author"] = json!(source.as_deref().and_then(build::html_author));
         let mut notice = format!("Remarp로 만든 HTML이 아니라 발표 전용으로 열었습니다. 슬라이드 {count}장을 찾았습니다.");
         let mut private = Value::Null;
         if let (Some(page), true) = (source, texts.is_array()) {

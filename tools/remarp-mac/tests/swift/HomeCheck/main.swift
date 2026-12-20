@@ -25,7 +25,9 @@ let evidence = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
 try? FileManager.default.createDirectory(at: evidence, withIntermediateDirectories: true)
 
 MainActor.assumeIsolated {
-    NSApplication.shared.setActivationPolicy(.accessory)
+    let app = NSApplication.shared
+    app.setActivationPolicy(.regular)
+    app.finishLaunching()
     NoteOverrides.store = MemoryNoteStore()
     let controller = MainWindowController(rememberLayout: false)
     check(controller.window?.frameAutosaveName == "" && controller.split.splitView.autosaveName == nil
@@ -600,6 +602,7 @@ MainActor.assumeIsolated {
         "ocean": """
             <!doctype html><meta charset="utf-8"><meta name="author" content="김바다">
             <style>body{margin:0}section{height:100vh;box-sizing:border-box;padding:12%;background:linear-gradient(120deg,#11345a,#086e96);color:white;font:600 76px system-ui}small{display:block;font:32px system-ui;color:#8de4df;margin-bottom:42px}</style>
+            <script>const deck = { showSlide(index) { location.hash = String(index + 1); } };</script>
             <main class="slide-deck"><section class="slide"><small>해양 생태 연구소</small>푸른 바다의 기록<aside class="notes">개인 메모</aside></section><section class="slide">두 번째 장</section></main>
             """,
         "forest": """
@@ -638,11 +641,23 @@ MainActor.assumeIsolated {
     check(rejected == 2, "login and error pages never become covers")
     controller.window?.makeKeyAndOrderFront(nil)
     NSApp.activate(ignoringOtherApps: true)
+    // This command-line check normally pumps just the run loop. Dispatch AppKit activation
+    // events as well, so the synthetic mouse down reaches the key window as a selection.
+    let deadline = Date().addingTimeInterval(5)
+    while (!app.isActive || controller.window?.isKeyWindow != true) && Date() < deadline {
+        if let event = app.nextEvent(matching: .any, until: Date().addingTimeInterval(0.05), inMode: .default, dequeue: true) {
+            app.sendEvent(event)
+        }
+    }
     gallery.table.scrollRowToVisible(0)
     capture("home-catalog")
     let beforeClick = opened.count
+    let active = app.isActive
+    let keyWindow = controller.window?.isKeyWindow == true
+    check(active && keyWindow, "the home click uses an active key window (active \(active), key \(keyWindow))")
     let firstRow = gallery.table.rect(ofRow: 0)
     let point = gallery.table.convert(NSPoint(x: firstRow.midX, y: firstRow.midY), to: nil)
+    let clicked = gallery.table.row(at: gallery.table.convert(point, from: nil))
     if let window = controller.window {
         let hit = window.contentView?.superview?.hitTest(point)
         check(hit === gallery.table || hit?.isDescendant(of: gallery.table) == true,
@@ -653,13 +668,17 @@ MainActor.assumeIsolated {
             let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: pressed + (type == .leftMouseUp ? 0.05 : 0),
                                           windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
             if type == .leftMouseUp { NSApp.postEvent(event, atStart: true) }
-            else { window.sendEvent(event) }
+            else { app.sendEvent(event) }
         }
     }
     settle()
-    check(gallery.selected == publicRows.first && opened.count == beforeClick && controller.deck == nil,
+    log["catalogClick"] = ["active": active, "keyWindow": keyWindow, "clicked": clicked,
+                           "selected": gallery.table.selectedRow, "preview": gallery.title.stringValue,
+                           "opens": opened.count - beforeClick] as [String: Any]
+    check(clicked == 0 && gallery.selected == publicRows.first && opened.count == beforeClick && controller.deck == nil,
           "one click selects only the first row (row \(gallery.table.selectedRow), opens \(opened.count - beforeClick))")
-    check(!gallery.preview.isHidden && gallery.artwork.image.image === rendered["ocean"]?.image
+    check(!gallery.preview.isHidden && gallery.title.stringValue == publicRows[0].title
+          && gallery.artwork.image.image === rendered["ocean"]?.image
           && gallery.detail.stringValue.contains("김바다"), "preview shows the selected image and its author")
     @MainActor func capturePreview(_ name: String) {
         capture(name)

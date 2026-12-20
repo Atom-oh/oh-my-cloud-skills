@@ -193,7 +193,9 @@ REMARP_LIBRARY="$work/edit-select-library" swift_check EditSelectCheck EditSelec
     "${app_sources[@]}" tests/swift/EditSelectCheck/main.swift -- "$work/edit-select" ${REMARP_EVIDENCE:+"$REMARP_EVIDENCE/edit-select"}
 # The home in each state (signed out and in, narrow, offline, system dark mode), drawn by AppKit
 # into PNGs with their measurements: kept under REMARP_EVIDENCE/home, else in the logs folder.
-REMARP_LIBRARY="$work/home-library" swift_check HomeCheck home-check "${app_sources[@]}" tests/swift/HomeCheck/main.swift -- \
+mkdir -p "$work/HomeCheck.app/Contents/MacOS"
+cp tests/swift/HomeCheck/Info.plist "$work/HomeCheck.app/Contents/Info.plist"
+REMARP_LIBRARY="$work/home-library" swift_check HomeCheck HomeCheck.app/Contents/MacOS/home-check "${app_sources[@]}" tests/swift/HomeCheck/main.swift -- \
     "${REMARP_EVIDENCE:-$work/evidence}/home"
 
 swift_check RemoteProtocolCheck remote-protocol-check app/Sources/Remote/*.swift tests/swift/RemoteProtocolCheck/main.swift -- loopback
@@ -213,7 +215,7 @@ if [[ "$guards" == true ]]; then
     exit "$failed"
 fi
 
-swift_check CoreCheck core-check app/Sources/Core/*.swift tests/swift/CoreCheck/main.swift -- "$PWD/tests/example.remarp.md"
+REMARP_LIBRARY="$work/core-library" swift_check CoreCheck core-check app/Sources/Core/*.swift tests/swift/CoreCheck/main.swift -- "$PWD/tests/example.remarp.md"
 
 web=(app/Sources/Core/*.swift app/Sources/Web/*.swift)
 swift_check PresenterCheck presenter-check "${web[@]}" tests/swift/PresenterCheck/main.swift -- "$PWD/tests/fixtures/steps.remarp.md"

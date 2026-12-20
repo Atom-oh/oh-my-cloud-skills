@@ -122,7 +122,10 @@ import AppKit
                 else { self.status.stringValue = self.rows.isEmpty ? "열람 가능한 자료가 없습니다." : "\(self.rows.count)개 · 선택하면 미리보기" }
             } catch {
                 guard let self, self.epoch == current else { return }
-                if error as? AccountError == .server(401) || error as? AccountError == .notSignedIn { self.reset() }
+                if error as? AccountError == .server(401) || error as? AccountError == .notSignedIn {
+                    self.reset()
+                    return
+                }
                 self.status.stringValue = "목록을 불러오지 못했습니다. 새로고침하세요."
             }
         }
@@ -225,6 +228,9 @@ final class HomeArtwork: NSView {
     }
     required init?(coder: NSCoder) { fatalError("HomeArtwork is built in code") }
 
+    // The artwork is decoration. Selection and tooltips belong to its enclosing table cell.
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
     func set(_ cover: HomeCover?) {
         image.image = cover?.image
         message.isHidden = cover?.image != nil
@@ -257,10 +263,6 @@ final class HomeCoverCell: NSTableCellView {
         setAccessibilityElement(true)
     }
     required init?(coder: NSCoder) { fatalError("HomeCoverCell is built in code") }
-
-    // All descendants are display-only. Let the table handle the entire row as one selection,
-    // including a press on NSImageView, which can otherwise start image tracking.
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     func configure(_ item: HomePublication, cover: HomeCover?) {
         title.stringValue = item.title

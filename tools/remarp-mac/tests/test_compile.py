@@ -27,7 +27,7 @@ class Build(unittest.TestCase):
         self.output.mkdir()
 
     def test_build_strips_notes_from_html(self):
-        (self.source / "deck.md").write_text(EXAMPLE.read_text().replace("---\n", "---\nauthor: 박하늘\n", 1))
+        (self.source / "deck.md").write_text(EXAMPLE.read_text(encoding="utf-8").replace("---\n", "---\nauthor: 박하늘\n", 1), encoding="utf-8")
         proc = run("build", str(self.source), str(self.output), "deck.md")
         self.assertEqual(proc.returncode, 0, proc.stderr[-800:])
         lines = proc.stdout.strip().splitlines()

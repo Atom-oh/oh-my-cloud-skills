@@ -308,9 +308,9 @@ enum HomeAudience: Int, CaseIterable {
 
     /// Ask for the list again. Rows of the same account stay until the reply replaces them.
     @discardableResult
-    func load() -> Task<Void, Never>? {
+    func load(refreshCatalog: Bool = true) -> Task<Void, Never>? {
         guard let owner = account, let fetch else { return nil }
-        onReloadCatalog?()
+        if refreshCatalog { onReloadCatalog?() }
         epoch += 1
         let mine = epoch
         running?.cancel()
@@ -428,7 +428,7 @@ extension HomeServerList {
         changingFolders = true
         defer {
             changingFolders = false
-            if epoch == expected { load() }
+            if epoch == expected { load(refreshCatalog: false) }
             else { onChange?() }
         }
         switch change {
