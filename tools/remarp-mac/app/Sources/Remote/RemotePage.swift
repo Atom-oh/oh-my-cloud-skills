@@ -27,49 +27,49 @@ enum RemotePage {
     --font-size-3xl: 2.125rem;
     --font-size-4xl: 2.6875rem;
     --font-size-5xl: 3.3125rem;
-    --color-accent: #225bff;
-    --color-accent-muted: #225bff33;
+    --color-accent: #2454d6;
+    --color-accent-muted: #2454d633;
     --color-background-surface: #ffffff;
-    --color-background-body: #fdfbe4;
-    --color-background-muted: #f3f2e2;
-    --color-text-primary: #1d1c11;
-    --color-text-secondary: #605f52;
-    --color-text-disabled: #adac9e;
-    --color-text-accent: #225bff;
-    --color-text-info: #225bff;
-    --color-text-success: #004a05;
-    --color-text-warning: #443c00;
-    --color-text-error: #6f1400;
+    --color-background-body: #f5f7fa;
+    --color-background-muted: #eef1f6;
+    --color-text-primary: #182336;
+    --color-text-secondary: #536279;
+    --color-text-disabled: #536279;
+    --color-text-accent: #2454d6;
+    --color-text-info: #1d43ad;
+    --color-text-success: #146347;
+    --color-text-warning: #894a0b;
+    --color-text-error: #ad303c;
     --color-background-card: #ffffff;
     --color-background-popover: #ffffff;
-    --color-background-inverted: #1d1c11;
-    --color-border: #e5e3d4;
-    --color-border-emphasized: #c7c4b2;
-    --color-border-control: #89877a;
-    --color-background-blue: #dbe1ff;
-    --color-border-blue: #bdc5eb;
-    --color-text-blue: #203a6c;
+    --color-background-inverted: #182336;
+    --color-border: #dde3ec;
+    --color-border-emphasized: #c2ccda;
+    --color-border-control: #7c899d;
+    --color-background-blue: #e8efff;
+    --color-border-blue: #b8cbfa;
+    --color-text-blue: #1d43ad;
     --color-background-cyan: #a9eff0;
     --color-border-cyan: #8dd2d3;
     --color-text-cyan: #004649;
-    --color-background-gray: #f0edd4;
-    --color-border-gray: #d6d3b8;
-    --color-text-gray: #4a4732;
-    --color-background-green: #caeec8;
-    --color-border-green: #a2d7a0;
-    --color-text-green: #004a05;
-    --color-background-orange: #ffdcb6;
-    --color-border-orange: #f2bd81;
-    --color-text-orange: #622e00;
+    --color-background-gray: #eef1f6;
+    --color-border-gray: #dde3ec;
+    --color-text-gray: #536279;
+    --color-background-green: #e5f6ed;
+    --color-border-green: #abdcc5;
+    --color-text-green: #146347;
+    --color-background-orange: #fff3df;
+    --color-border-orange: #efcd9b;
+    --color-text-orange: #894a0b;
     --color-background-pink: #ffd5fb;
     --color-border-pink: #f0b3e8;
     --color-text-pink: #6c0a68;
     --color-background-purple: #f2daff;
     --color-border-purple: #ddb9f6;
     --color-text-purple: #52237b;
-    --color-background-red: #ffd9cf;
-    --color-border-red: #ffb09b;
-    --color-text-red: #6f1400;
+    --color-background-red: #fdecef;
+    --color-border-red: #efb9c1;
+    --color-text-red: #ad303c;
     --color-background-teal: #b0f0d7;
     --color-border-teal: #94d3bb;
     --color-text-teal: #00482d;
@@ -95,23 +95,25 @@ enum RemotePage {
   #deck { flex: 1; min-width: 0; color: var(--color-text-secondary); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #timer { font: 600 20px ui-monospace, Menlo, monospace; color: var(--color-text-primary); background: var(--color-background-surface); border: 1px solid var(--color-border);
            border-radius: var(--radius-element); padding: 4px 10px; }
-  #timer.paused { color: var(--color-text-accent); border-color: var(--color-accent); }
+  #timer.paused { color: var(--color-text-warning); border-color: var(--color-border-orange); background: var(--color-background-orange); }
   #timer.paused::before { content: "⏸ "; }
   main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 4px 16px 10px; overflow-y: auto; }
   .top { display: flex; align-items: baseline; gap: 12px; }
   #pos { font: 700 34px/1.1 -apple-system, system-ui, sans-serif; letter-spacing: -0.5px; }
   #pos small { font-size: 18px; color: var(--color-text-secondary); font-weight: 600; }
   #cue { font-size: 13px; color: var(--color-text-secondary); }
-  #cue.more { color: var(--color-text-accent); font-weight: 600; }
+  #cue.more { color: var(--color-text-blue); background: var(--color-background-blue); font-weight: 600;
+              font-size: 1rem; padding: .15rem .6rem; border-radius: var(--radius-element); }
   #title { margin: 0; font-size: 18px; font-weight: 650; line-height: 1.35; word-break: keep-all; }
   #notes { flex: 1; min-height: 80px; overflow-y: auto; -webkit-overflow-scrolling: touch; background: var(--color-background-surface);
            border: 1px solid var(--color-border); border-radius: var(--radius-container); padding: 14px 16px; font-size: 19px; line-height: 1.65;
            white-space: pre-wrap; word-break: keep-all; user-select: text; -webkit-user-select: text; }
   #notes.empty { color: var(--color-text-secondary); font-size: 16px; }
-  #notes .mark { display: inline-block; background: var(--color-accent); color: var(--color-background-surface); font-weight: 800; font-size: .8em;
+  #notes .mark { display: inline-block; background: var(--color-background-muted); color: var(--color-text-secondary); font-weight: 700; font-size: .9em;
                  padding: 0 .4em; margin: 0 .15em; border-radius: var(--radius-inner); line-height: 1.4; }
-  #notes .now { background: var(--color-background-blue); color: var(--color-text-blue); border-radius: var(--radius-inner); box-shadow: 0 0 0 2px var(--color-background-blue); }
-  #next { display: flex; gap: 12px; align-items: center; background: var(--color-background-surface); border: 1px solid var(--color-border);
+  #notes .mark:has(+ .now) { background: var(--color-accent); color: var(--color-background-surface); }
+  #notes .now { background: var(--color-background-blue); color: var(--color-text-blue); font-weight: 600; border-radius: var(--radius-inner); box-shadow: 0 0 0 2px var(--color-background-blue); }
+  #next { display: flex; gap: 12px; align-items: center; background: var(--color-background-muted); border: 1px solid var(--color-border);
           border-radius: var(--radius-container); padding: 8px; min-height: 72px; }
   #thumb { width: 112px; aspect-ratio: 16 / 9; border-radius: var(--radius-element); background: var(--color-background-muted); object-fit: contain; flex: none; }
   #thumb[hidden] { display: none; }
@@ -130,9 +132,11 @@ enum RemotePage {
            font-weight: 600; touch-action: manipulation; }
   button:active { background: var(--color-background-muted); transform: scale(.985); }
   #go:active { background: var(--color-text-blue); }
-  button:disabled { opacity: .4; }
-  /* The black screen is on: the button turns dark like the audience screen. */
+  button:focus-visible { outline: .15rem solid var(--color-accent); outline-offset: .15rem; }
   #black.on { background: var(--color-background-inverted); border-color: var(--color-background-inverted); color: var(--color-background-surface); }
+  button:disabled, #go:disabled, #black:disabled, #timer:disabled {
+    background: var(--color-background-muted); color: var(--color-text-disabled); border-color: var(--color-border);
+  }
   #notes.keywords { font-size: clamp(var(--font-size-xl), 5vw, var(--font-size-3xl)); font-weight: 650; line-height: 1.5; white-space: pre-line; }
   /* Short screens (landscape, large text): the card scrolls and the buttons shrink instead of overlapping. */
   @media (max-height: 560px) {
@@ -148,7 +152,7 @@ enum RemotePage {
      never hands it to the page, so there is no pull-to-refresh to lose the connection. */
   html { overscroll-behavior-y: none; }
   #card, #notes { touch-action: pan-y pinch-zoom; overscroll-behavior: contain; }
-  /* A tablet or desktop browser: a phone-width column on the cream page. */
+  /* A tablet or desktop browser: a phone-width column on the page. */
   @media (min-width: 64rem) { body { max-width: 40rem; margin: 0 auto; border-inline: 1px solid var(--color-border); } }
 </style>
 </head>

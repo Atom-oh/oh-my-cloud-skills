@@ -4,7 +4,7 @@ import AppKit
 /// recent working copy or address, sign in, and, once signed in, the user's own published decks
 /// (public and customer-only) to download and open, and a working copy to publish. Publishing
 /// goes through the usual destination browser and final confirmation; the home never publishes
-/// by itself. It is drawn in Astryx Butter (light) with native controls.
+/// by itself. It is drawn in Astryx light with native controls.
 @MainActor final class HomeView: NSView {
     // Actions, wired by the window controller.
     var onImport: (() -> Void)?
@@ -29,7 +29,7 @@ import AppKit
     let signInButton = NSButton(title: "로그인…", target: nil, action: nil)
     let signOutButton = NSButton(title: "로그아웃", target: nil, action: nil)
 
-    let importButton = NSButton(title: "파일·HTML 가져오기…", target: nil, action: nil)
+    let importButton = HomeActionButton(title: "파일·HTML 가져오기…")
     let folderButton = NSButton(title: "폴더 가져오기…", target: nil, action: nil)
     let urlButton = NSButton(title: "URL 열기…", target: nil, action: nil)
     let dropNote = HomeTheme.label("Markdown, HTML, PDF, PPTX 파일이나 프로젝트 폴더, 링크를 창에 끌어다 놓아도 됩니다.",
@@ -56,7 +56,7 @@ import AppKit
     let serverList = HomeList(label: "내 서버 발표자료 목록")
     let openServerButton = NSButton(title: "가져와서 열기", target: nil, action: nil)
     let renameServerButton = NSButton(title: "이름 변경…", target: nil, action: nil)
-    let deleteServerButton = NSButton(title: "삭제…", target: nil, action: nil)
+    let deleteServerButton = HomeActionButton(title: "삭제…", destructive: true)
 
     private let scroll = NSScrollView()
     private let column = NSStackView()
@@ -139,7 +139,7 @@ import AppKit
 
     // MARK: Building
 
-    private func button(_ control: NSButton, symbol: String?, _ action: Selector, primary: Bool = false, tip: String? = nil) {
+    private func button(_ control: NSButton, symbol: String?, _ action: Selector, tip: String? = nil) {
         control.bezelStyle = .rounded
         control.controlSize = .large
         control.target = self
@@ -148,7 +148,6 @@ import AppKit
             control.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
             control.imagePosition = .imageLeading
         }
-        if primary { control.bezelColor = HomeTheme.accent }
         control.toolTip = tip
     }
 
@@ -169,10 +168,10 @@ import AppKit
     }
 
     private func build() {
-        button(signInButton, symbol: "person.crop.circle", #selector(signIn), primary: true,
+        button(signInButton, symbol: "person.crop.circle", #selector(signIn),
                tip: "플랫폼에 로그인하면 내가 게시한 발표자료를 여기서 열고 작업본을 게시할 수 있습니다.")
         button(signOutButton, symbol: nil, #selector(signOut))
-        button(importButton, symbol: "doc.badge.plus", #selector(importFile), primary: true,
+        button(importButton, symbol: "doc.badge.plus", #selector(importFile),
                tip: "Markdown, HTML, PDF, PPTX 파일이나 프로젝트 폴더 가져오기 (⌘O)")
         button(folderButton, symbol: "folder.badge.plus", #selector(importFolder),
                tip: "블록 프로젝트 폴더나 HTML 덱 폴더를 가져와 작업본을 만듭니다.")
@@ -180,7 +179,7 @@ import AppKit
         button(openRecentButton, symbol: nil, #selector(openRecent))
         button(publishButton, symbol: "square.and.arrow.up", #selector(publishCopy),
                tip: "선택한 작업본을 열고 게시 대상을 고릅니다. 게시하기 전에 주소와 공개 범위를 다시 확인합니다.")
-        button(openServerButton, symbol: "arrow.down.doc", #selector(openServerDeck), primary: true,
+        button(openServerButton, symbol: "arrow.down.doc", #selector(openServerDeck),
                tip: "최신 게시본을 내려받아 이 Mac의 작업본으로 엽니다.")
         button(renameRecentButton, symbol: "pencil", #selector(renameRecent),
                tip: "선택한 작업본의 이름만 바꿉니다. 원본 파일의 이름과 위치, 편집·게시 기록은 그대로입니다. 항목을 보조 클릭해도 됩니다.")
@@ -229,6 +228,19 @@ import AppKit
         activityRow.spacing = HomeTheme.space(2)
         activityRow.isHidden = true
         actions.add(activityRow)
+
+        // Keep each label's width through stack reflow. On macOS 26 automatic segment
+        // widths can collapse even when the control itself has plenty of room.
+        for filter in [recentFilter, audienceFilter] {
+            filter.segmentDistribution = .fit
+            let font = filter.font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
+            for index in 0..<filter.segmentCount {
+                let label = (filter.label(forSegment: index) ?? "") as NSString
+                let width = ceil(label.size(withAttributes: [.font: font]).width)
+                filter.setWidth(width + HomeTheme.space(5), forSegment: index)
+            }
+            filter.setContentCompressionResistancePriority(.required, for: .horizontal)
+        }
 
         // Recent working copies and addresses.
         recentFilter.selectedSegment = 0
@@ -410,9 +422,9 @@ import AppKit
             let when = HomeRecents.when(item.touched)
             if let address = HomeRecents.address(item) {
                 let host = URL(string: address)?.host ?? address
-                return HomeRow(id: item.id, title: HomeRecents.title(item), detail: host + " · " + when, badge: "URL", tone: .gray)
+                return HomeRow(id: item.id, title: HomeRecents.title(item), detail: host + " · " + when, badge: "URL")
             }
-            return HomeRow(id: item.id, title: item.title, detail: HomeRecents.copyDetail(item, when: when), badge: "작업본", tone: .blue)
+            return HomeRow(id: item.id, title: item.title, detail: HomeRecents.copyDetail(item, when: when), badge: "작업본")
         }
         recentList.set(shown)
         if !shown.isEmpty {
@@ -520,7 +532,7 @@ import AppKit
             switch phase {
             case .failed(let text), .offline(let text):
                 if server.decks.isEmpty {
-                    serverList.showMessage(text, button: ("다시 시도", { [weak self] in self?.onRefreshServer?() }))
+                    serverList.showMessage(text, error: true, button: ("다시 시도", { [weak self] in self?.onRefreshServer?() }))
                 } else {
                     status = text + " 아래는 이전에 받은 목록입니다."
                     statusIsError = true

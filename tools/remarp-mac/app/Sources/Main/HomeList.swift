@@ -2,12 +2,10 @@ import AppKit
 
 /// One row of a home list.
 struct HomeRow: Equatable {
-    enum Tone: Equatable { case blue, green, orange, gray }
     let id: String
     let title: String
     let detail: String
     let badge: String
-    let tone: Tone
     var level = 0
     var group: HomeGroup?
     var expanded = false
@@ -56,16 +54,39 @@ final class HomeTable: NSTableView {
     }
 }
 
-/// The selection in Butter colours: the accent while the list has focus, muted otherwise.
+/// Keep both selections legible. Only the focused list gets a strong leading marker.
 final class HomeRowView: NSTableRowView {
+    override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
+
+    override var isSelected: Bool {
+        didSet {
+            // AppKit sets selection before installing any columns, including during reuse.
+            for case let cell as HomeRowCell in subviews {
+                cell.recolor(selected: isSelected)
+            }
+        }
+    }
+
+    override func didAddSubview(_ subview: NSView) {
+        super.didAddSubview(subview)
+        (subview as? HomeRowCell)?.recolor(selected: isSelected)
+    }
+
     override func drawSelection(in dirtyRect: NSRect) {
-        (isEmphasized ? HomeTheme.accent : HomeTheme.muted).setFill()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 1),
-                     xRadius: HomeTheme.radiusInner, yRadius: HomeTheme.radiusInner).fill()
+        let rect = bounds.insetBy(dx: 2, dy: 1)
+        let path = NSBezierPath(roundedRect: rect, xRadius: HomeTheme.radiusInner, yRadius: HomeTheme.radiusInner)
+        HomeTheme.selection.setFill()
+        path.fill()
+        (isEmphasized ? HomeTheme.accent : HomeTheme.selectionBorder).setStroke()
+        path.stroke()
+        if isEmphasized {
+            let marker = NSRect(x: rect.minX + 1, y: rect.minY + 5, width: 3, height: rect.height - 10)
+            HomeTheme.accent.setFill()
+            NSBezierPath(roundedRect: marker, xRadius: 1.5, yRadius: 1.5).fill()
+        }
     }
 }
 
-/// Title, detail and badge. Text turns white on the focused accent selection.
 final class HomeRowCell: NSTableCellView {
     let title = NSTextField(labelWithString: "")
     let detail = NSTextField(labelWithString: "")
@@ -100,16 +121,13 @@ final class HomeRowCell: NSTableCellView {
             row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -HomeTheme.space(2)),
             row.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
-        recolor()
+        recolor(selected: false)
     }
     required init?(coder: NSCoder) { fatalError("HomeRowCell is built in code") }
 
-    override var backgroundStyle: NSView.BackgroundStyle { didSet { recolor() } }
-
-    private func recolor() {
-        let selected = backgroundStyle == .emphasized
-        title.textColor = selected ? .white : HomeTheme.textPrimary
-        detail.textColor = selected ? .white : HomeTheme.textSecondary
+    func recolor(selected: Bool) {
+        title.textColor = selected ? HomeTheme.selectionText : HomeTheme.textPrimary
+        detail.textColor = HomeTheme.textSecondary
     }
 
     func show(_ row: HomeRow) {
@@ -123,12 +141,6 @@ final class HomeRowCell: NSTableCellView {
         detail.isHidden = row.detail.isEmpty
         badge.text.stringValue = row.badge
         badge.isHidden = row.badge.isEmpty
-        switch row.tone {
-        case .blue: badge.tone = HomeTheme.blue
-        case .green: badge.tone = HomeTheme.green
-        case .orange: badge.tone = HomeTheme.orange
-        case .gray: badge.tone = HomeTheme.gray
-        }
         setAccessibilityLabel(row.spoken)
         toolTip = row.detail.isEmpty ? row.title : row.title + "\n" + row.detail
     }
@@ -278,12 +290,14 @@ final class HomeRowCell: NSTableCellView {
     }
 
     /// Show `text` over the list (rows hidden), with a spinner or one button; nil shows the rows.
-    func showMessage(_ text: String?, spinning: Bool = false, button: (title: String, action: () -> Void)? = nil) {
+    func showMessage(_ text: String?, spinning: Bool = false, error: Bool = false,
+                     button: (title: String, action: () -> Void)? = nil) {
         let changed = text != shownMessage
         messageBox.isHidden = text == nil
         table.isHidden = text != nil
         needsLayout = true
         message.stringValue = text ?? ""
+        message.textColor = error ? HomeTheme.textError : HomeTheme.textSecondary
         if spinning { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
         messageButton.isHidden = button == nil
         messageButton.title = button?.title ?? ""
