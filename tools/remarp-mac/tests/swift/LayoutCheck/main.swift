@@ -104,7 +104,7 @@ MainActor.assumeIsolated {
     check(controller.window?.toolbar?.items.contains { $0.itemIdentifier == .present } == true, "the toolbar has Present")
     check(controller.window?.frameAutosaveName == "remarp.main", "the window frame is remembered")
 
-    // The home: import, folder import, URL and sign-in in view, in the light Butter theme.
+    // The home: import, folder import, URL and sign-in in view, in the Astryx light theme.
     let home = controller.home
     func inside(_ view: NSView) -> Bool {
         let frame = home.convert(view.bounds, from: view)

@@ -278,7 +278,19 @@ class DocumentHTML(unittest.TestCase):
             page.wait_for_function("Remarp.deck.initialized && Remarp.current().id === 's001'")
             page.evaluate("Remarp.deck.hideSidebar()")
             page.wait_for_selector(".slide.active h2")
-            actual = page.screenshot(animations="disabled")
+
+            def painted_frame(target):
+                # Visibility of the heading alone doesn't ensure Chromium has painted the
+                # resized deck. Give both the deck and the independent reference a paint
+                # after font layout before sampling their pixels.
+                target.bring_to_front()
+                target.evaluate("""async () => {
+                    await document.fonts.ready
+                    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+                }""")
+                return target.screenshot(animations="disabled")
+
+            actual = painted_frame(page)
             reference = browser.new_page(viewport={"width": 960, "height": 720})
             reference.set_content("""<body style="margin:0;background:#eef0f2">
                 <div style="position:absolute;top:48px;width:960px;text-align:center;
@@ -299,7 +311,7 @@ class DocumentHTML(unittest.TestCase):
                     return ctx.getImageData(0, 0, img.width, img.height).data
                 }
             }""")
-            images = [base64.b64encode(png).decode() for png in (actual, reference.screenshot())]
+            images = [base64.b64encode(png).decode() for png in (actual, painted_frame(reference))]
             difference = reference.evaluate("""async images => {
                 const [actual, expected] = await Promise.all(images.map(pixels))
                 let changed = 0

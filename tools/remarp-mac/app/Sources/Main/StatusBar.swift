@@ -11,6 +11,7 @@ final class StatusBar: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
+        wantsLayer = true
         let line = NSBox()
         line.boxType = .separator
         pill.font = .systemFont(ofSize: 11, weight: .semibold)
@@ -52,6 +53,9 @@ final class StatusBar: NSView {
     required init?(coder: NSCoder) { fatalError("StatusBar is built in code") }
 
     func update(deck: Deck?, edited: Bool, position index: Int) {
+        // The strip is a sibling of the Aqua home, outside its appearance hierarchy.
+        layer?.backgroundColor = deck == nil ? HomeTheme.body.cgColor : nil
+        account.textColor = deck == nil ? HomeTheme.textSecondary : .secondaryLabelColor
         guard let deck = deck else {
             pill.isHidden = true; info.stringValue = ""; position.stringValue = ""; return
         }

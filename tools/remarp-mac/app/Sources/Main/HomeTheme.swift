@@ -1,32 +1,25 @@
 import AppKit
 
-/// Astryx Butter, light: the token values of the platform's generated butter.css as AppKit
-/// colours, for the home only. The home pins the aqua appearance, so these never sit under the
-/// dark system label colours. Text colours meet WCAG AA on `surface` and `body`.
+/// Shared Astryx light roles. HomeView pins Aqua even when the system uses dark mode.
 enum HomeTheme {
     static func hex(_ value: UInt32) -> NSColor {
         NSColor(srgbRed: CGFloat((value >> 16) & 0xff) / 255, green: CGFloat((value >> 8) & 0xff) / 255,
                 blue: CGFloat(value & 0xff) / 255, alpha: 1)
     }
 
-    static let body = hex(0xfdfbe4)             // --color-background-body
-    static let surface = hex(0xffffff)          // --color-background-surface, --color-background-card
-    static let muted = hex(0xf3f2e2)            // --color-background-muted
-    static let border = hex(0xe5e3d4)           // --color-border
-    static let borderEmphasized = hex(0xc7c4b2) // --color-border-emphasized
-    static let textPrimary = hex(0x1d1c11)      // --color-text-primary
-    static let textSecondary = hex(0x605f52)    // --color-text-secondary
-    static let textError = hex(0x6f1400)        // --color-text-error
-    static let accent = hex(0x225bff)           // --color-accent
-
-    /// A badge: --color-background-*, --color-border-* and --color-text-* of one hue.
-    struct Tone {
-        let background: NSColor, border: NSColor, text: NSColor
-    }
-    static let blue = Tone(background: hex(0xdbe1ff), border: hex(0xbdc5eb), text: hex(0x203a6c))
-    static let green = Tone(background: hex(0xcaeec8), border: hex(0xa2d7a0), text: hex(0x004a05))
-    static let orange = Tone(background: hex(0xffdcb6), border: hex(0xf2bd81), text: hex(0x622e00))
-    static let gray = Tone(background: hex(0xf0edd4), border: hex(0xd6d3b8), text: hex(0x4a4732))
+    static let body = hex(0xf5f7fa)
+    static let surface = hex(0xffffff)
+    static let muted = hex(0xeef1f6)
+    static let border = hex(0xdde3ec)
+    static let borderEmphasized = hex(0xc2ccda)
+    static let textPrimary = hex(0x182336)
+    static let textSecondary = hex(0x536279)
+    static let textError = hex(0xad303c)
+    static let errorSurface = hex(0xfdecef)
+    static let accent = hex(0x2454d6)
+    static let selection = hex(0xe8efff)
+    static let selectionText = hex(0x1d43ad)
+    static let selectionBorder = hex(0xb8cbfa)
 
     static let radiusContainer: CGFloat = 12    // --radius-container (0.75rem)
     static let radiusElement: CGFloat = 8       // --radius-element (0.5rem)
@@ -78,7 +71,7 @@ final class HomeStack: NSStackView {
     }
 }
 
-/// A Butter card: the surface colour, a hairline border and the container radius.
+/// A home card: the surface colour, a hairline border and the container radius.
 final class HomeCard: NSView {
     let content = HomeStack()
 
@@ -121,13 +114,12 @@ final class HomeCard: NSView {
 /// A small pill: the kind of a recent row, or the audience of a server deck.
 final class HomeBadge: NSView {
     let text = NSTextField(labelWithString: "")
-    var tone = HomeTheme.gray { didSet { needsDisplay = true; text.textColor = tone.text } }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
         text.font = .systemFont(ofSize: 11, weight: .medium)
-        text.textColor = tone.text
+        text.textColor = HomeTheme.textSecondary
         text.lineBreakMode = .byTruncatingTail
         text.translatesAutoresizingMaskIntoConstraints = false
         addSubview(text)
@@ -144,9 +136,60 @@ final class HomeBadge: NSView {
 
     override var wantsUpdateLayer: Bool { true }
     override func updateLayer() {
-        layer?.backgroundColor = tone.background.cgColor
-        layer?.borderColor = tone.border.cgColor
+        layer?.backgroundColor = HomeTheme.muted.cgColor
+        layer?.borderColor = HomeTheme.border.cgColor
         layer?.borderWidth = 1
         layer?.cornerRadius = HomeTheme.radiusInner
+    }
+}
+
+/// AppKit can ignore bezelColor on rounded buttons. Paint the bezel while retaining the
+/// native button's sizing, symbol placement, keyboard focus ring and disabled appearance.
+final class HomeActionButton: NSButton {
+    private let destructive: Bool
+
+    init(title: String, destructive: Bool = false) {
+        self.destructive = destructive
+        super.init(frame: .zero)
+        self.title = title
+    }
+    required init?(coder: NSCoder) { fatalError("HomeActionButton is built in code") }
+
+    override var isEnabled: Bool {
+        didSet { if oldValue != isEnabled { applyTint() } }
+    }
+
+    // Configure the title after HomeView assigns the button's final control size.
+    func applyTint() {
+        let tint = destructive ? HomeTheme.textError : HomeTheme.surface
+        contentTintColor = isEnabled ? tint : nil
+        let titleFont = font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize(for: controlSize))
+        var attributes: [NSAttributedString.Key: Any] = [.font: titleFont]
+        if isEnabled { attributes[.foregroundColor] = tint }
+        attributedTitle = NSAttributedString(string: title, attributes: attributes)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard isEnabled, let cell else {
+            super.draw(dirtyRect)
+            return
+        }
+        // A large rounded bezel extends 2 pt above and below its alignment rectangle
+        // on macOS 15. Keep the hit area intact and clip the paint to smaller frames.
+        let aligned = alignmentRect(forFrame: bounds)
+        let face = aligned.insetBy(dx: 0, dy: -2).intersection(bounds)
+        let rect = destructive ? face.insetBy(dx: 0.5, dy: 0.5) : face
+        let bezel = NSBezierPath(roundedRect: rect, xRadius: HomeTheme.radiusElement,
+                                 yRadius: HomeTheme.radiusElement)
+        if destructive {
+            (cell.isHighlighted ? HomeTheme.errorSurface : HomeTheme.surface).setFill()
+            bezel.fill()
+            HomeTheme.textError.setStroke()
+            bezel.stroke()
+        } else {
+            (cell.isHighlighted ? HomeTheme.selectionText : HomeTheme.accent).setFill()
+            bezel.fill()
+        }
+        cell.drawInterior(withFrame: bounds, in: self)
     }
 }

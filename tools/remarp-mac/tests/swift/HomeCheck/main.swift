@@ -2,6 +2,14 @@
 // the measurements beside it. AppKit only, no network, no deck. Run by scripts/check.sh:
 //   home-check <evidence dir>
 import AppKit
+import QuartzCore
+
+private final class MemoryNoteStore: NoteOverrideStore {
+    private var values: [String: Any] = [:]
+    func object(forKey key: String) -> Any? { values[key] }
+    func set(_ value: Any?, forKey key: String) { values[key] = value }
+    func removeObject(forKey key: String) { values.removeValue(forKey: key) }
+}
 
 var failures = 0
 func check(_ ok: Bool, _ what: String) {
@@ -18,16 +26,35 @@ try? FileManager.default.createDirectory(at: evidence, withIntermediateDirectori
 
 MainActor.assumeIsolated {
     NSApplication.shared.setActivationPolicy(.accessory)
-    for key in ["NSWindow Frame remarp.main", "NSSplitView Subview Frames remarp.main.split"] {
-        UserDefaults.standard.removeObject(forKey: key)
-    }
-    let controller = MainWindowController()
+    NoteOverrides.store = MemoryNoteStore()
+    let controller = MainWindowController(rememberLayout: false)
+    check(controller.window?.frameAutosaveName == "" && controller.split.splitView.autosaveName == nil
+          && controller.stageSplit.autosaveName == nil && controller.window?.isRestorable == false,
+          "HomeCheck does not restore or save the window or split views")
+
+    // AppKit sets isSelected before columns exist. A reused cell must take its new row's
+    // selection on attachment and stop following the previous row once removed.
+    let row = HomeRowView()
+    row.isSelected = true
+    let cell = HomeRowCell()
+    row.addSubview(cell)
+    check(cell.title.textColor == HomeTheme.selectionText, "a late cell inherits selection")
+    cell.removeFromSuperview()
+    let otherRow = HomeRowView()
+    otherRow.addSubview(cell)
+    check(cell.title.textColor == HomeTheme.textPrimary, "reuse clears the old selection")
+    otherRow.isSelected = true
+    row.isSelected = false
+    check(cell.title.textColor == HomeTheme.selectionText, "only the attached row updates a reused cell")
+    cell.removeFromSuperview()
     let home = controller.home
     var log: [String: Any] = [:]
 
     @MainActor func settle() {
         for _ in 0..<3 {
             controller.window?.contentView?.layoutSubtreeIfNeeded()
+            controller.window?.displayIfNeeded()
+            CATransaction.flush()
             RunLoop.main.run(until: Date().addingTimeInterval(0.1)) // the home's overflow check runs after layout
         }
     }
@@ -38,6 +65,35 @@ MainActor.assumeIsolated {
         controller.window?.setContentSize(NSSize(width: width, height: height))
         settle()
     }
+    // A correctly sized segmented control can still render all its labels as dots at
+    // the leading edge. Inspect the trailing label in the actual window capture.
+    @MainActor func checkFilter(_ filter: NSSegmentedControl, in content: NSView, bitmap: NSBitmapImageRep, name: String) {
+        let label = filter.accessibilityLabel() ?? "filter"
+        let widths = (0..<filter.segmentCount).map { filter.width(forSegment: $0) }
+        check(widths.allSatisfy { $0 > 0 } && filter.bounds.width + 1 >= widths.reduce(0, +),
+              "\(name): \(label) has room for its segments (\(filter.bounds.width), \(widths))")
+        guard filter.isEnabled, filter.visibleRect.insetBy(dx: -1, dy: -1).contains(filter.bounds),
+              let last = widths.last, let image = bitmap.cgImage else { return }
+        let frame = content.convert(filter.bounds, from: filter)
+        let top = content.isFlipped ? frame.minY : content.bounds.height - frame.maxY
+        let scale = CGFloat(image.width) / content.bounds.width
+        let sample = CGRect(x: (frame.maxX - last + 6) * scale, y: (top + 5) * scale,
+                            width: (last - 12) * scale, height: (frame.height - 10) * scale)
+        guard let crop = image.cropping(to: sample.integral) else {
+            check(false, "\(name): \(label) is in the capture")
+            return
+        }
+        let pixels = NSBitmapImageRep(cgImage: crop)
+        var ink = 0
+        for x in 0..<pixels.pixelsWide {
+            for y in 0..<pixels.pixelsHigh {
+                if let color = pixels.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                   color.alphaComponent > 0.5, color.greenComponent < 0.55 { ink += 1 }
+            }
+        }
+        check(ink > 10, "\(name): \(label) draws its trailing label (\(ink) dark pixels)")
+    }
+
     /// Every view of the window drawn by AppKit into one bitmap (no screen recording).
     @MainActor func capture(_ name: String) {
         settle()
@@ -55,6 +111,10 @@ MainActor.assumeIsolated {
         var inside: [NSView] = [home.importButton, home.folderButton, home.urlButton, home.recentList, home.serverList,
                                 home.openRecentButton, home.publishButton, home.openServerButton,
                                 home.renameRecentButton, home.renameServerButton, home.deleteServerButton]
+        for filter in [home.recentFilter, home.audienceFilter] where !filter.isHidden {
+            inside.append(filter)
+            checkFilter(filter, in: content, bitmap: rep, name: name)
+        }
         if !home.newTopicButton.isHidden { inside.append(home.newTopicButton) }
         if !home.clearScopeButton.isHidden { inside += [home.scopeLabel, home.clearScopeButton] }
         let clipped = inside.filter { view in
@@ -132,6 +192,8 @@ MainActor.assumeIsolated {
     check(controller.isShowingEmptyState, "with no deck the home shows")
 
     // First run: nothing recent, signed out.
+    check(home.importButton.contentTintColor == HomeTheme.surface && home.deleteServerButton.contentTintColor == nil,
+          "import uses the on-accent tint and disabled delete uses native styling")
     capture("home-first-run")
 
     // Recent working copies and addresses, signed out.
@@ -143,6 +205,10 @@ MainActor.assumeIsolated {
         RecentItem(id: String(repeating: "c", count: 32), title: "보안 점검 결과 보고", touched: now.addingTimeInterval(-86_400 * 9)),
     ])
     home.recentList.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+    settle()
+    let selectedCell = home.recentList.table.view(atColumn: 0, row: 0, makeIfNecessary: true) as? HomeRowCell
+    check(selectedCell?.title.textColor == HomeTheme.selectionText && selectedCell?.detail.textColor == HomeTheme.textSecondary,
+          "the selected title and detail stay dark on the pale selection")
     check(home.publishButton.isEnabled && home.openRecentButton.isEnabled, "a chosen working copy can be opened or published")
     check(home.renameRecentButton.isEnabled && home.renameTarget == .copy(String(repeating: "a", count: 32)),
           "a chosen working copy can be renamed")
@@ -157,6 +223,7 @@ MainActor.assumeIsolated {
     if let renameItem { home.recentList.rowMenu.performActionForItem(at: renameItem) }
     check(renamedCopy == String(repeating: "a", count: 32), "the context menu's 이름 변경… renames the selected copy")
     home.recentList.table.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+    check(selectedCell?.title.textColor == HomeTheme.textPrimary, "the previous selection returns to normal text")
     check(!home.renameRecentButton.isEnabled && home.renameTarget == nil
           && home.recentList.menuTitles(for: home.recentList.rows[1]).map(\.title) == ["열기"],
           "an address cannot be renamed or published")
@@ -186,6 +253,7 @@ MainActor.assumeIsolated {
     check(home.deleteServerButton.isEnabled && home.deleteServerButton.accessibilityLabel() == "선택한 게시 자료 삭제"
           && home.deleteServerButton.toolTip?.contains("원본과 작업본은 그대로") == true,
           "the chosen own deck can be deleted by a labelled button")
+    check(home.deleteServerButton.contentTintColor == HomeTheme.textError, "enabled delete uses the destructive tint")
     var deletedServer: [PublishDirectory.Deck] = []
     controller.onDeleteServerDeck = { deletedServer.append($0) }
     home.deleteServerButton.performClick(nil)
@@ -485,6 +553,12 @@ MainActor.assumeIsolated {
     NSApp.appearance = NSAppearance(named: .darkAqua)
     check(home.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua, "the home stays light in dark mode")
     capture("home-system-dark")
+    check(controller.sidebar.table.backgroundColor == HomeTheme.body
+          && controller.sidebar.view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua,
+          "the empty sidebar follows the light home in dark mode")
+    check(controller.status.account.textColor == HomeTheme.textSecondary
+          && controller.status.layer?.backgroundColor == HomeTheme.body.cgColor,
+          "the home account has an opaque light background and dark text in dark mode")
     NSApp.appearance = nil
 
     // Offline with nothing listed yet: another account whose list cannot load.
@@ -494,12 +568,14 @@ MainActor.assumeIsolated {
     waitFor { home.serverList.shownMessage?.contains("연결할 수 없습니다") == true }
     check(home.serverList.rows.isEmpty && home.serverList.shownMessage?.contains("연결할 수 없습니다") == true
           && home.serverList.messageButton.title == "다시 시도", "offline, the server list says so and offers to retry")
+    check(home.serverList.message.textColor == HomeTheme.textError, "offline failure uses error text")
     capture("home-offline")
 
     // An account whose list is empty.
     controller.serverList.fetch = { PublishDirectory(canPublish: true, decks: []) }
     home.serverList.messageButton.performClick(nil)
     waitFor { home.serverList.shownMessage?.contains("연결할 수 없습니다") != true }
+    check(home.serverList.message.textColor == HomeTheme.textSecondary, "the empty list clears the error tint")
     capture("home-signed-in-empty")
 
     // A deck restored at launch: 홈 is in the toolbar itself (not its overflow menu) at full and
@@ -517,7 +593,11 @@ MainActor.assumeIsolated {
         controller.window?.toolbar?.visibleItems?.contains { $0.itemIdentifier == .home } == true
     }
     settle()
+    check(controller.status.layer?.backgroundColor == nil && controller.status.account.textColor == .secondaryLabelColor,
+          "the deck restores the system status colors")
     check(controller.canGoHome && homeInToolbar(), "with a restored deck, 홈 shows in the toolbar")
+    check(controller.sidebar.view.appearance == nil && controller.sidebar.table.backgroundColor == .clear,
+          "the deck sidebar inherits the system appearance and source-list material")
     captureWindow("deck-toolbar")
     controller.window?.setFrame(NSRect(origin: NSPoint(x: 40, y: 40), size: minimum), display: true)
     settle()
@@ -541,6 +621,7 @@ MainActor.assumeIsolated {
     waitFor { home.serverList.rows.count == 4 && !controller.serverList.refreshing }
     check(controller.isShowingEmptyState && home.serverList.rows.count == 4 && NSApp.modalWindow == nil
           && controller.window?.attachedSheet == nil, "going home lists the server decks at once, with no dialog")
+    check(controller.sidebar.table.backgroundColor == HomeTheme.body, "going home restores the light sidebar")
     capture("home-after-deck")
 
     controller.setAccount(.signedOut)

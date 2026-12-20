@@ -92,7 +92,7 @@ import WebKit
     private(set) lazy var picker = StagePicker(main: self)
     private var inspectorShown: NSKeyValueObservation?
 
-    init() {
+    init(rememberLayout: Bool = true) {
         contentHost.view = NSView()
         sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)
         sidebarItem.minimumThickness = 140
@@ -122,23 +122,27 @@ import WebKit
         window.onDragging = { [weak self] on in self?.dropHint.isHidden = !on }
         split.splitView.isVertical = true
         split.splitView.dividerStyle = .thin
-        split.splitView.autosaveName = "remarp.main.split"
+        if rememberLayout { split.splitView.autosaveName = "remarp.main.split" }
         [sidebarItem, contentItem, inspectorItem].forEach(split.addSplitViewItem)
         inspectorItem.isCollapsed = true
         sidebarItem.viewController.view.widthAnchor.constraint(greaterThanOrEqualToConstant: 140).isActive = true
-        layoutContent()
+        layoutContent(rememberLayout: rememberLayout)
         wireHome()
         inspectorShown = inspectorItem.observe(\.isCollapsed) { [weak self] _, _ in
             MainActor.assumeIsolated { self?.picker.update() }
         }
         window.contentViewController = split
         window.toolbar = toolbar.toolbar
-        placeWindow(window)
+        if rememberLayout {
+            placeWindow(window)
+        } else {
+            window.isRestorable = false
+        }
         show(nil)
     }
     required init?(coder: NSCoder) { fatalError("MainWindowController is built in code") }
 
-    private func layoutContent() {
+    private func layoutContent(rememberLayout: Bool) {
         let host = contentHost.view
         dropHint.font = .systemFont(ofSize: 22, weight: .semibold)
         dropHint.alignment = .center
@@ -159,8 +163,8 @@ import WebKit
         stageSplit.addArrangedSubview(notesPane.view)
         stageSplit.setHoldingPriority(.init(250), forSubviewAt: 0)
         stageSplit.setHoldingPriority(.init(260), forSubviewAt: 1)
-        stageSplit.autosaveName = "remarp.main.stage"
-        firstNotesLayout = UserDefaults.standard.object(forKey: "NSSplitView Subview Frames remarp.main.stage") == nil
+        if rememberLayout { stageSplit.autosaveName = "remarp.main.stage" }
+        firstNotesLayout = !rememberLayout || UserDefaults.standard.object(forKey: "NSSplitView Subview Frames remarp.main.stage") == nil
         stageSplit.translatesAutoresizingMaskIntoConstraints = false
         deckArea.addSubview(stageSplit)
         notesPane.onSize = { [weak self] size in self?.onNoteSize?(size) }
@@ -292,6 +296,7 @@ import WebKit
         let returning = self.deck != nil && deck == nil
         self.deck = deck
         home.isHidden = deck != nil
+        sidebar.showHomeBackground(deck == nil)
         // Back on the home, or an account signed in while a deck was shown: the list loads once.
         if deck == nil, returning || serverList.phase == .idle { serverList.load() }
         deckArea.isHidden = deck == nil

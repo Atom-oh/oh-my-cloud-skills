@@ -40,7 +40,7 @@ extension HomeServerList {
         func item(_ deck: PublishDirectory.Deck, level: Int) -> HomeRow {
             let path = (deck.customer.map { $0 + "/" } ?? "") + deck.slug
             return HomeRow(id: path, title: deck.title, detail: "/\(path) · v\(deck.headRev)",
-                           badge: HomeAudience.label(deck), tone: deck.customer == nil ? .green : .orange,
+                           badge: HomeAudience.label(deck),
                            level: level, deck: deck, epoch: epoch)
         }
         if let scope {
@@ -93,7 +93,7 @@ extension HomeServerList {
 
 extension HomeRow {
     static func heading(_ group: HomeGroup, _ label: String, count: Int, level: Int, open: Bool, epoch: Int) -> HomeRow {
-        HomeRow(id: group.id, title: label, detail: "", badge: "\(count)개", tone: .gray,
+        HomeRow(id: group.id, title: label, detail: "", badge: "\(count)개",
                 level: level, group: group, expanded: open, epoch: epoch)
     }
 }

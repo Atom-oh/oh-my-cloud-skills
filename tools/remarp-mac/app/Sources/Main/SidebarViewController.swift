@@ -29,6 +29,15 @@ import AppKit
         view = scroll
     }
 
+    /// The empty sidebar shares Home's opaque surface. Slides use the system source list.
+    func showHomeBackground(_ showingHome: Bool) {
+        guard let scroll = view as? NSScrollView else { return }
+        scroll.appearance = showingHome ? NSAppearance(named: .aqua) : nil
+        scroll.backgroundColor = showingHome ? HomeTheme.body : .controlBackgroundColor
+        scroll.drawsBackground = showingHome
+        table.backgroundColor = showingHome ? HomeTheme.body : .clear
+    }
+
     func load(_ deck: Deck) {
         _ = view
         titles = deck.slides.map(\.title)

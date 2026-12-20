@@ -7,6 +7,16 @@ The window has a sidebar of slide thumbnails, the slide on a stage at its own as
 speaker notes under it, and an editing inspector on the right that stays collapsed until you
 need it. It uses system fonts and colours and follows light and dark appearance.
 
+## 0.3.12 (14) release notes
+
+Home and the phone remote share a light Astryx palette. On Home, 파일·HTML 가져오기… is the
+primary action. A pale blue row shows each selection, and a blue edge marks the focused list.
+Neutral badges keep folder counts and audience labels easy to scan. Errors and 삭제… use red.
+
+On the phone, the current step stands out from upcoming cues. A paused timer turns amber,
+and keyboard focus has a blue outline. If the connection drops, a banner appears and controls
+are disabled. The timer and blackout button keep their last known state colors.
+
 ## 0.3.11 (13) release notes
 
 Organize your published decks on Home. Under 내 서버 발표자료, click a heading or use the
@@ -191,7 +201,7 @@ moves into the body) is listed as text a script made, and is read-only.
 
 ## Home
 
-With no deck open the window shows the home, in the Astryx Butter light theme with native
+With no deck open the window shows the home, in the Astryx light theme with native
 controls (it stays light when macOS uses dark appearance):
 
 - 파일·HTML 가져오기…, 폴더 가져오기… and URL 열기… open the import panel (files and folders, or
