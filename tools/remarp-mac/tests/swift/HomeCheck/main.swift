@@ -199,7 +199,7 @@ MainActor.assumeIsolated {
     // Recent working copies and addresses, signed out.
     let now = Date()
     controller.setRecent([
-        RecentItem(id: String(repeating: "a", count: 32), title: "2026 하반기 고객 브리핑", touched: now.addingTimeInterval(-600)),
+        RecentItem(id: String(repeating: "a", count: 32), title: "2026 하반기 고객 브리핑", touched: now.addingTimeInterval(-600), author: "박하늘"),
         RecentItem(id: "url:https://example.com/decks/eks-intro/", title: "🌐 EKS 소개", touched: now.addingTimeInterval(-3600 * 5)),
         RecentItem(id: String(repeating: "b", count: 32), title: "Bedrock AgentCore 워크숍", touched: now.addingTimeInterval(-86_400)),
         RecentItem(id: String(repeating: "c", count: 32), title: "보안 점검 결과 보고", touched: now.addingTimeInterval(-86_400 * 9)),
@@ -209,6 +209,8 @@ MainActor.assumeIsolated {
     let selectedCell = home.recentList.table.view(atColumn: 0, row: 0, makeIfNecessary: true) as? HomeRowCell
     check(selectedCell?.title.textColor == HomeTheme.selectionText && selectedCell?.detail.textColor == HomeTheme.textSecondary,
           "the selected title and detail stay dark on the pale selection")
+    check(home.recentList.rows[0].detail.contains("만든 사람 박하늘") && !home.recentList.rows[1].detail.contains("만든 사람"),
+          "recents show only an explicit author")
     check(home.publishButton.isEnabled && home.openRecentButton.isEnabled, "a chosen working copy can be opened or published")
     check(home.renameRecentButton.isEnabled && home.renameTarget == .copy(String(repeating: "a", count: 32)),
           "a chosen working copy can be renamed")
@@ -528,6 +530,7 @@ MainActor.assumeIsolated {
                                             groups: ["changed"], exp: owner.exp)))
     check(home.clearScopeButton.isHidden && home.searchField.stringValue.isEmpty, "changed grants reset a folder search")
     controller.setAccount(.signedIn(owner))
+    waitFor { !controller.serverList.refreshing }
     if let currentTopic = table.rows.first(where: { $0.group == topic.group }) { searchIn(currentTopic) }
     home.searchField.stringValue = "워크숍"
     controller.serverList.fetchFolders = { .loaded([]) }
@@ -588,7 +591,121 @@ MainActor.assumeIsolated {
                               "editable": true, "version": 0,
                               "slides": (1...3).map { ["title": "장 \($0)", "body": "", "notes": ""] }])
     controller.showWindow(nil)
+    // Synthetic catalog pages run in the same WebKit renderer as the sidebar. No platform IO.
+    let gallery = controller.sidebar.gallery
+    let base = URL(string: "https://platform.example.com")!
+    let publicRows = try! HomePublication.decode(Data(#"[{"slug":"ocean","title":"푸른 바다의 기록","entry":"index.html"},{"slug":"forest","title":"숲과 도시","entry":"index.html"}]"#.utf8), customer: nil, base: base)
+    let privateRows = try! HomePublication.decode(Data(#"[{"slug":"brief","title":"고객 브리핑","entry":"index.html"}]"#.utf8), customer: "acme", base: base)
+    let pages = [
+        "ocean": """
+            <!doctype html><meta charset="utf-8"><meta name="author" content="김바다">
+            <style>body{margin:0}section{height:100vh;box-sizing:border-box;padding:12%;background:linear-gradient(120deg,#11345a,#086e96);color:white;font:600 76px system-ui}small{display:block;font:32px system-ui;color:#8de4df;margin-bottom:42px}</style>
+            <main class="slide-deck"><section class="slide"><small>해양 생태 연구소</small>푸른 바다의 기록<aside class="notes">개인 메모</aside></section><section class="slide">두 번째 장</section></main>
+            """,
+        "forest": """
+            <!doctype html><html data-rp-web-slides="1"><meta charset="utf-8">
+            <style>body{margin:0}section{height:100vh;box-sizing:border-box;padding:14%;background:#d9ead8;color:#164938;font:600 86px system-ui}</style>
+            <body><section>숲과 도시</section></body></html>
+            """,
+        "brief": "<form id='gate-form'><input type='password'></form><div class='slide-deck'><div class='slide'>Gate</div></div>"
+    ]
+    gallery.fetch = { append in append(publicRows + privateRows); return true }
+    var rendered: [String: HomeCover] = [:]
+    gallery.render = { item in
+        let result = try await HomeCoverRenderer(item).render(item.viewer, html: pages[item.target.slug]!)
+        rendered[item.target.slug] = result
+        return result
+    }
+    var opened: [HomePublication] = []
+    gallery.onOpen = { opened.append($0) }
+    controller.serverList.load()
+    waitFor { gallery.rows.count == 3 }
+    settle()
+    for _ in 0..<120 where rendered.count < 3 { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
+    check(rendered["ocean"]?.image != nil && rendered["ocean"]?.author == "김바다"
+          && rendered["forest"]?.image != nil && rendered["forest"]?.author == nil
+          && rendered["brief"] != nil && rendered["brief"]?.image == nil,
+          "real slide captures distinguish explicit author, missing author and customer gate")
+    var rejected = 0
+    Task { @MainActor in
+        for html in ["<form><input type='password'></form>", "<h1>Server error</h1>"] {
+            let item = publicRows[0]
+            let result = try? await HomeCoverRenderer(item).render(item.viewer, html: html)
+            if result?.image == nil { rejected += 1 }
+        }
+    }
+    for _ in 0..<60 where rejected != 2 { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
+    check(rejected == 2, "login and error pages never become covers")
+    capture("home-catalog")
+    let firstRow = gallery.table.rect(ofRow: 0)
+    let point = gallery.table.convert(NSPoint(x: firstRow.midX, y: firstRow.midY), to: nil)
+    if let window = controller.window {
+        for type in [NSEvent.EventType.leftMouseUp, .leftMouseDown] {
+            let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                          windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+            if type == .leftMouseUp { NSApp.postEvent(event, atStart: true) }
+            else { window.sendEvent(event) }
+        }
+    }
+    settle()
+    check(gallery.selected == publicRows.first && opened.isEmpty && controller.deck == nil && !gallery.preview.isHidden
+          && gallery.artwork.image.image != nil && gallery.detail.stringValue.contains("김바다"),
+          "one click previews the cover without opening or editing")
+    @MainActor func capturePreview(_ name: String) {
+        capture(name)
+        if let cell = gallery.table.view(atColumn: 0, row: 0, makeIfNecessary: false) as? HomeCoverCell {
+            check(cell.artwork.bounds.width > 90 && cell.artwork.bounds.height > 45
+                  && cell.bounds.contains(cell.audience.frame) && cell.bounds.contains(cell.title.frame),
+                  "\(name): cover, title and audience fit the sidebar")
+        } else { check(false, "\(name): first cover is visible") }
+        check(home.visibleRect.contains(home.convert(gallery.openButton.bounds, from: gallery.openButton).insetBy(dx: 1, dy: 1))
+              && gallery.artwork.bounds.width > 280 && gallery.artwork.bounds.height > 180,
+              "\(name): preview and explicit open fit the home")
+    }
+    capturePreview("home-cover-selected")
+    size(900, 600)
+    capturePreview("home-cover-narrow")
+    NSApp.appearance = NSAppearance(named: .darkAqua)
+    capturePreview("home-cover-dark")
+    NSApp.appearance = nil
+    size(1280, 820)
+    gallery.openButton.performClick(nil)
+    gallery.table.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+    check(!gallery.detail.stringValue.contains("만든 사람"), "switching selection clears the previous byline")
+    if let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                windowNumber: controller.window!.windowNumber, context: nil, characters: "\r",
+                                charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36) {
+        gallery.table.keyDown(with: key)
+    }
+    check(opened == publicRows && controller.deck == nil, "button and Return open only their selected viewer")
+    gallery.table.selectRowIndexes(IndexSet(integer: 2), byExtendingSelection: false)
+    check(gallery.artwork.image.image == nil && gallery.detail.stringValue.contains("acme"), "the gate has no preview")
+    capture("home-cover-unavailable")
+    gallery.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+    gallery.fetch = { _ in true }
+    controller.setAccount(.signedIn(other))
+    check(gallery.rows.isEmpty && gallery.preview.isHidden && gallery.artwork.image.image == nil,
+          "switching account synchronously clears the selection and image")
+    var late: CheckedContinuation<HomeCover, Never>?
+    gallery.fetch = { append in append(publicRows); return true }
+    gallery.render = { _ in await withCheckedContinuation { late = $0 } }
+    controller.serverList.load()
+    waitFor { late != nil }
+    check(late != nil, "a synthetic cover request is pending")
+    controller.setAccount(.signedOut)
+    late?.resume(returning: HomeCover(image: NSImage(size: NSSize(width: 20, height: 20)), author: "late"))
+    settle()
+    check(gallery.rows.isEmpty && gallery.artwork.image.image == nil, "a late render after sign-out is ignored")
+    gallery.render = { _ in HomeCover(image: nil, author: nil) }
+    controller.setAccount(.signedIn(owner))
+    waitFor { gallery.rows.count == 2 && home.serverList.rows.count == 4 }
+    gallery.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
     controller.show(restored)
+    check(gallery.isHidden && gallery.preview.isHidden && controller.sidebar.table.numberOfRows == 3,
+          "editing replaces the preview and catalog with real slide navigation")
+    controller.sidebar.table.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+    waitFor { controller.position == 1 }
+    check(controller.position == 1 && opened.count == 2, "slide navigation never invokes a viewer")
     @MainActor func homeInToolbar() -> Bool {
         controller.window?.toolbar?.visibleItems?.contains { $0.itemIdentifier == .home } == true
     }

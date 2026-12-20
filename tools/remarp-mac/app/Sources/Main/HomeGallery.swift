@@ -1,0 +1,268 @@
+import AppKit
+
+/// The sidebar is a viewer. Opening a catalog row never imports files or invokes an editor.
+@MainActor final class HomeGallery: NSView, NSTableViewDataSource, NSTableViewDelegate {
+    let table = HomeTable()
+    let status = HomeTheme.label("", font: HomeTheme.captionFont, color: HomeTheme.textSecondary, wraps: true)
+    let preview = HomeCard(label: "첫 장 미리보기")
+    let artwork = HomeArtwork()
+    let title = HomeTheme.label("", font: HomeTheme.headingFont)
+    let detail = HomeTheme.label("", color: HomeTheme.textSecondary)
+    let openButton = NSButton(title: "웹에서 열기", target: nil, action: nil)
+    private let closeButton = NSButton(title: "닫기", target: nil, action: nil)
+    private let scroll = NSScrollView()
+    private(set) var rows: [HomePublication] = []
+    private var covers: [Int: HomeCover] = [:]
+    private var loading: Task<Void, Never>?
+    private var rendering: Task<Void, Never>?
+    private var epoch = 0
+    private var renderingRow: Int?
+    var fetch: (@MainActor (@escaping ([HomePublication]) -> Void) async throws -> Bool)?
+    var render: @MainActor (HomePublication) async throws -> HomeCover = { item in
+        try await HomeCoverRenderer(item).render(item.viewer)
+    }
+    var onOpen: ((HomePublication) -> Void)?
+    var busy = false { didSet { openButton.isEnabled = !busy } }
+    var selected: HomePublication? { rows.indices.contains(table.selectedRow) ? rows[table.selectedRow] : nil }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.backgroundColor = HomeTheme.body.cgColor
+        let heading = HomeTheme.label("서버 발표자료", font: HomeTheme.headingFont)
+        status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        status.setContentHuggingPriority(.required, for: .vertical)
+        table.style = .plain
+        table.headerView = nil
+        table.backgroundColor = HomeTheme.body
+        table.intercellSpacing = .zero
+        table.setAccessibilityLabel("열람 가능한 서버 발표자료")
+        let column = NSTableColumn(identifier: .init("publication"))
+        column.resizingMask = .autoresizingMask
+        table.addTableColumn(column)
+        table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        table.dataSource = self
+        table.delegate = self
+        table.onActivate = { [weak self] _ in self?.open() }
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.drawsBackground = false
+        scroll.documentView = table
+        let stack = HomeStack()
+        stack.orientation = .vertical
+        stack.alignment = .centerX
+        stack.spacing = 6
+        stack.addFullWidth(heading, inset: 28)
+        stack.addFullWidth(status, inset: 28)
+        stack.addFullWidth(scroll, inset: 0)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stack.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: 16),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        for field in [title, detail] {
+            field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        }
+        openButton.target = self
+        openButton.action = #selector(open)
+        openButton.bezelColor = HomeTheme.accent
+        closeButton.target = self
+        closeButton.action = #selector(closePreview)
+        let controls = NSStackView(views: [title, closeButton, openButton])
+        controls.spacing = 8
+        preview.add(controls)
+        preview.add(detail)
+        preview.add(artwork)
+        artwork.heightAnchor.constraint(equalToConstant: 248).isActive = true
+        preview.isHidden = true
+        reset()
+    }
+
+    required init?(coder: NSCoder) { fatalError("HomeGallery is built in code") }
+
+    override func layout() {
+        super.layout()
+        let height = max(100, ((table.bounds.width - 28) * 9 / 16).rounded() + 56)
+        if abs(table.rowHeight - height) > 1 { table.rowHeight = height }
+        schedule()
+    }
+
+    func reset() {
+        epoch += 1
+        loading?.cancel()
+        rendering?.cancel()
+        renderingRow = nil
+        rows.removeAll()
+        covers.removeAll()
+        table.deselectAll(nil)
+        table.reloadData()
+        showSelection()
+        status.stringValue = "로그인하면 열람 가능한 자료가 표시됩니다."
+    }
+
+    func reload() {
+        reset()
+        guard let fetch else { return }
+        status.stringValue = "목록 불러오는 중…"
+        let current = epoch
+        loading = Task { [weak self] in
+            do {
+                let complete = try await fetch { [weak self] batch in
+                    guard let self, self.epoch == current, !batch.isEmpty else { return }
+                    let first = self.rows.count
+                    self.rows.append(contentsOf: batch)
+                    self.table.insertRows(at: IndexSet(integersIn: first..<self.rows.count), withAnimation: [])
+                }
+                guard let self, self.epoch == current else { return }
+                if !complete { self.status.stringValue = "일부 목록을 불러오지 못했습니다. 새로고침하세요." }
+                else { self.status.stringValue = self.rows.isEmpty ? "열람 가능한 자료가 없습니다." : "\(self.rows.count)개 · 선택하면 미리보기" }
+            } catch {
+                guard let self, self.epoch == current else { return }
+                if error as? AccountError == .server(401) || error as? AccountError == .notSignedIn { self.reset() }
+                self.status.stringValue = "목록을 불러오지 못했습니다. 새로고침하세요."
+            }
+        }
+    }
+
+    func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { HomeRowView() }
+
+    func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
+        guard rows.indices.contains(row) else { return nil }
+        let cell = tableView.makeView(withIdentifier: HomeCoverCell.id, owner: self) as? HomeCoverCell ?? HomeCoverCell()
+        cell.configure(rows[row], cover: covers[row])
+        schedule()
+        return cell
+    }
+
+    /// Render one visible row at a time, giving the selection priority. Keep a bounded set in
+    /// memory only. The epoch also rejects a late WebKit reply after returning to the same user.
+    private func schedule() {
+        guard renderingRow == nil, !rows.isEmpty else { return }
+        let visible = table.rows(in: table.visibleRect)
+        let candidates = [table.selectedRow] + Array(visible.location..<NSMaxRange(visible))
+        guard let index = candidates.first(where: { rows.indices.contains($0) && covers[$0] == nil }) else { return }
+        renderingRow = index
+        let current = epoch
+        let item = rows[index]
+        let capture = render
+        rendering = Task { [weak self] in
+            let cover = (try? await capture(item)) ?? HomeCover(image: nil, author: nil)
+            guard let self, self.epoch == current else { return }
+            self.covers[index] = cover
+            if self.covers.count > 40, let old = self.covers.keys.first(where: { !candidates.contains($0) }) {
+                self.covers[old] = nil
+            }
+            let cell = self.table.view(atColumn: 0, row: index, makeIfNecessary: false) as? HomeCoverCell
+            cell?.configure(item, cover: cover)
+            if self.table.selectedRow == index { self.showSelection() }
+            self.renderingRow = nil
+            self.schedule()
+        }
+    }
+
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        showSelection()
+        schedule()
+        if selected != nil {
+            preview.window?.contentView?.layoutSubtreeIfNeeded()
+            preview.scrollToVisible(preview.bounds)
+        }
+    }
+
+    private func showSelection() {
+        let cover = covers[table.selectedRow]
+        artwork.set(cover)
+        title.stringValue = selected?.title ?? ""
+        title.toolTip = selected?.title
+        var fields: [String] = []
+        if let item = selected {
+            fields = [item.audience, "/" + item.target.slug]
+            if let author = cover?.author { fields.append("만든 사람 " + author) }
+        }
+        detail.stringValue = fields.joined(separator: "  ·  ")
+        detail.toolTip = detail.stringValue
+        preview.isHidden = selected == nil
+    }
+
+    @objc private func closePreview() {
+        table.deselectAll(nil)
+        window?.makeFirstResponder(table)
+    }
+
+    @objc private func open() {
+        guard !busy, let selected else { return }
+        onOpen?(selected)
+    }
+}
+
+final class HomeArtwork: NSView {
+    let image = NSImageView()
+    let message = HomeTheme.label("", font: HomeTheme.captionFont, color: HomeTheme.textSecondary)
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.backgroundColor = HomeTheme.muted.cgColor
+        layer?.cornerRadius = HomeTheme.radiusElement
+        layer?.masksToBounds = true
+        image.imageScaling = .scaleProportionallyUpOrDown
+        image.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        image.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        for child in [image, message] as [NSView] {
+            child.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(child)
+        }
+        NSLayoutConstraint.activate([
+            image.leadingAnchor.constraint(equalTo: leadingAnchor), image.trailingAnchor.constraint(equalTo: trailingAnchor),
+            image.topAnchor.constraint(equalTo: topAnchor), image.bottomAnchor.constraint(equalTo: bottomAnchor),
+            message.centerXAnchor.constraint(equalTo: centerXAnchor), message.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+    required init?(coder: NSCoder) { fatalError("HomeArtwork is built in code") }
+
+    func set(_ cover: HomeCover?) {
+        image.image = cover?.image
+        message.isHidden = cover?.image != nil
+        message.stringValue = cover == nil ? "표지 불러오는 중…" : "표지 없음"
+    }
+}
+
+final class HomeCoverCell: NSTableCellView {
+    static let id = NSUserInterfaceItemIdentifier("home-cover")
+    let artwork = HomeArtwork()
+    let title = HomeTheme.label("", font: .systemFont(ofSize: 13, weight: .medium))
+    let audience = HomeTheme.label("", font: HomeTheme.captionFont, color: HomeTheme.textSecondary)
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        identifier = Self.id
+        for child in [artwork, title, audience] as [NSView] {
+            child.translatesAutoresizingMaskIntoConstraints = false
+            child.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            addSubview(child)
+            child.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14).isActive = true
+            child.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14).isActive = true
+        }
+        NSLayoutConstraint.activate([
+            artwork.topAnchor.constraint(equalTo: topAnchor, constant: 8),
+            artwork.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -48),
+            title.topAnchor.constraint(equalTo: artwork.bottomAnchor, constant: 5),
+            audience.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 2),
+        ])
+        setAccessibilityElement(true)
+    }
+    required init?(coder: NSCoder) { fatalError("HomeCoverCell is built in code") }
+
+    func configure(_ item: HomePublication, cover: HomeCover?) {
+        title.stringValue = item.title
+        audience.stringValue = item.audience
+        audience.textColor = item.target.customer == nil ? HomeTheme.textSecondary : HomeTheme.selectionText
+        artwork.set(cover)
+        toolTip = item.title + "\n" + item.audience + " · /" + item.target.slug
+        setAccessibilityLabel(item.title + ", " + item.audience + ", Return 키로 웹에서 열기")
+    }
+}

@@ -3,6 +3,8 @@ import AppKit
 /// The slide list: numbered thumbnails, the current one ringed in the accent colour.
 @MainActor final class SidebarViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate {
     let table = NSTableView()
+    let gallery = HomeGallery()
+    private let scroll = NSScrollView()
     var onSelect: ((Int) -> Void)?
     private var titles: [String] = []
     private var images: [Int: NSImage] = [:]
@@ -10,7 +12,6 @@ import AppKit
     private var rowWidth: CGFloat = 0
 
     override func loadView() {
-        let scroll = NSScrollView()
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
@@ -26,13 +27,25 @@ import AppKit
         table.dataSource = self
         table.delegate = self
         scroll.documentView = table
-        view = scroll
+        view = NSView()
+        for child in [scroll, gallery] as [NSView] {
+            child.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(child)
+            NSLayoutConstraint.activate([
+                child.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                child.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+                child.topAnchor.constraint(equalTo: view.topAnchor),
+                child.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            ])
+        }
     }
 
     /// The empty sidebar shares Home's opaque surface. Slides use the system source list.
     func showHomeBackground(_ showingHome: Bool) {
-        guard let scroll = view as? NSScrollView else { return }
-        scroll.appearance = showingHome ? NSAppearance(named: .aqua) : nil
+        view.appearance = showingHome ? NSAppearance(named: .aqua) : nil
+        scroll.isHidden = showingHome
+        gallery.isHidden = !showingHome
+        if !showingHome { gallery.reset() }
         scroll.backgroundColor = showingHome ? HomeTheme.body : .controlBackgroundColor
         scroll.drawsBackground = showingHome
         table.backgroundColor = showingHome ? HomeTheme.body : .clear

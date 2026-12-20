@@ -420,6 +420,7 @@ pub fn build(private: &mut Value, staging: &Path, imported: Option<&Path>, compi
             assets.insert(name.clone(), json!(encode(data)));
         }
     }
+    private["author"] = reply["author"].clone();
     Ok((files, reply["slides"].clone()))
 }
 

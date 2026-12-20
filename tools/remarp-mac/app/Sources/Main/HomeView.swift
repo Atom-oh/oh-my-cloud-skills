@@ -59,7 +59,13 @@ import AppKit
     let deleteServerButton = HomeActionButton(title: "삭제…", destructive: true)
 
     private let scroll = NSScrollView()
-    private let column = NSStackView()
+    private let column = HomeStack()
+    private weak var gallery: HomeGallery?
+
+    func attach(_ gallery: HomeGallery) {
+        self.gallery = gallery
+        column.insertFullWidth(gallery.preview, at: 1)
+    }
     private let header = NSStackView()
     private let accountRow = NSStackView()
     private let actionRow = NSStackView()
@@ -220,7 +226,7 @@ import AppKit
         // Import and open.
         let actions = actionsCard
         actions.content.setHuggingPriority(.defaultHigh, for: .vertical)
-        actions.add(heading("가져오기와 열기"))
+        actions.add(heading("이 Mac에서 가져오기 · URL 열기"))
         actionRow.setViews([importButton, folderButton, urlButton], in: .leading)
         actionRow.spacing = HomeTheme.space(2)
         actions.add(actionRow)
@@ -425,7 +431,9 @@ import AppKit
                 let host = URL(string: address)?.host ?? address
                 return HomeRow(id: item.id, title: HomeRecents.title(item), detail: host + " · " + when, badge: "URL")
             }
-            return HomeRow(id: item.id, title: item.title, detail: HomeRecents.copyDetail(item, when: when), badge: "작업본")
+            let detail = HomeRecents.copyDetail(item, when: when)
+            let byline = item.author.map { "만든 사람 " + $0 + " · " } ?? ""
+            return HomeRow(id: item.id, title: item.title, detail: byline + detail, badge: "작업본")
         }
         recentList.set(shown)
         if !shown.isEmpty {
@@ -587,6 +595,7 @@ import AppKit
     }
 
     private func updateButtons() {
+        gallery?.busy = busy
         for control in [importButton, folderButton, urlButton] { control.isEnabled = !busy }
         let recent = recentList.selected
         openRecentButton.isEnabled = !busy && recent != nil

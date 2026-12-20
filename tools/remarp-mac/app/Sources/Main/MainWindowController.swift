@@ -227,6 +227,13 @@ import WebKit
     /// The home's buttons send the window's own actions; an open, publish or rename counts as the
     /// user's choice.
     private func wireHome() {
+        let gallery = sidebar.gallery
+        home.attach(gallery)
+        serverList.onResetCatalog = { [weak gallery] in gallery?.reset() }
+        serverList.onReloadCatalog = { [weak self] in
+            guard let self, self.isShowingEmptyState else { return }
+            self.sidebar.gallery.reload()
+        }
         home.bind(serverList)
         home.onImport = { [weak self] in self?.homeActions += 1; self?.onImport?() }
         home.onImportFolder = { [weak self] in self?.homeActions += 1; self?.onImportFolder?() }

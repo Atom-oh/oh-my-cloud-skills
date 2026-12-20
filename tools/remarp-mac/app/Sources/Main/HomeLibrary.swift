@@ -143,6 +143,9 @@ enum HomeAudience: Int, CaseIterable {
     /// requests stop once `isCurrent(owner)` turns false.
     var removeDeck: (@MainActor (_ deck: PublishDirectory.Deck, _ owner: String) async throws -> Void)?
     var onChange: (() -> Void)?
+    var onReloadCatalog: (() -> Void)?
+    var onResetCatalog: (() -> Void)?
+    private var grants = Set<String>()
     /// The slug of the deck being deleted, so a second request for any deck waits.
     private(set) var deleting: String?
 
@@ -275,7 +278,9 @@ enum HomeAudience: Int, CaseIterable {
     func accountChanged(_ state: AccountSession.State) -> Bool {
         switch state {
         case .signedIn(let claims):
-            guard claims.sub != account else { return false }
+            let next = Set(claims.groups)
+            guard claims.sub != account || grants != next else { return false }
+            grants = next
             reset(.idle)
             account = claims.sub
             onChange?()
@@ -290,6 +295,7 @@ enum HomeAudience: Int, CaseIterable {
     }
 
     private func reset(_ next: Phase) {
+        onResetCatalog?()
         epoch += 1
         running?.cancel()
         running = nil
@@ -304,6 +310,7 @@ enum HomeAudience: Int, CaseIterable {
     @discardableResult
     func load() -> Task<Void, Never>? {
         guard let owner = account, let fetch else { return nil }
+        onReloadCatalog?()
         epoch += 1
         let mine = epoch
         running?.cancel()

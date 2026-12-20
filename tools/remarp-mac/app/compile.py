@@ -106,8 +106,12 @@ def references(folder, names):
 def build(source, output, entry=""):
     import remarp_to_slides as compiler
     import remarp_studio as studio
+    author = None
+    master = entry or ("_presentation.md" if (source / "_presentation.md").exists() else "_presentation.remarp.md")
     for path in sorted(source.glob("*.md")):
         config, blocks = compiler.RemarpParser(path.read_text(encoding="utf-8")).parse()
+        if path.name == master and isinstance(config.get("author"), str):
+            author = config["author"].strip() or None
         list(theme_refs(config))  # raises on a theme path outside the staged folder
         if config.get("_theme_dir"):
             safe(posixpath.normpath(str(config["_theme_dir"])))
@@ -135,7 +139,7 @@ def build(source, output, entry=""):
                            file=slide["file"], span=slide["range"], eol=slide["eol"]))
     if not slides:
         raise ValueError("발표할 슬라이드가 없습니다.")
-    return {"html": manifest["html"], "slides": slides}
+    return {"html": manifest["html"], "slides": slides, "author": author}
 
 
 def stray_notes(compiler, raw):

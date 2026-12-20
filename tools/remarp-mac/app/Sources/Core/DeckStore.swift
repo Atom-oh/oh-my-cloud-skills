@@ -45,7 +45,8 @@ final class LocalDeckStore: DeckStore {
             guard let id = $0["id"] as? String else { return nil }
             return RecentItem(id: id, title: $0["title"] as? String ?? id,
                               touched: Date(timeIntervalSince1970: $0["touched"] as? Double ?? 0),
-                              sourceTitle: $0["source_title"] as? String ?? "", origin: $0["origin"] as? String ?? "")
+                              sourceTitle: $0["source_title"] as? String ?? "", origin: $0["origin"] as? String ?? "",
+                              author: $0["author"] as? String)
         }
     }
 

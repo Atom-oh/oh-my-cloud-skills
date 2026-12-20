@@ -701,6 +701,7 @@ impl Library {
             fs::create_dir_all(path.parent().unwrap()).map_err(io)?;
             fs::write(&path, data).map_err(io)?;
         }
+        meta["author"] = private.as_ref().map(|source| source["author"].clone()).unwrap_or(Value::Null);
         write_json(&stage.0.join("data.json"), &json!({"private": private, "slides": slides}))?;
         let generation = uuid::Uuid::new_v4().simple().to_string();
         fs::rename(&stage.0, folder.join(&generation)).map_err(io)?;
@@ -822,7 +823,7 @@ impl Library {
             let touched = fs::metadata(&head).and_then(|m| m.modified()).ok()
                 .and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0.0, |d| d.as_secs_f64());
             let meta = read_json(&head).unwrap_or(Value::Null);
-            items.push(json!({"id": name, "title": shown_title(&meta), "source_title": meta["title"],
+            items.push(json!({"id": name, "author": meta["author"], "title": shown_title(&meta), "source_title": meta["title"],
                               "origin": meta["origin"].as_str().unwrap_or(""), "touched": touched}));
         }
         items.sort_by(|a, b| b["touched"].as_f64().partial_cmp(&a["touched"].as_f64()).unwrap_or(std::cmp::Ordering::Equal));

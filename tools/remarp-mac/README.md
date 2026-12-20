@@ -210,6 +210,13 @@ controls (it stays light when macOS uses dark appearance):
   모두 / 작업본 / URL filter. Double-click, Return or 열기 reopens one. 게시… opens the chosen working
   copy and then runs 초안 게시: the same destination browser and final confirmation, so nothing is
   published without that confirmation. Addresses cannot be published.
+- The 서버 발표자료 sidebar browses the public catalog and the customer catalogs available to
+  the signed-in account. Select a row with a click or the arrow keys to preview its first slide.
+  웹에서 열기 or Return opens the viewer in the default browser, including its customer gate.
+  The preview uses a separate ephemeral WebKit view with no account token or browser cookies.
+  A locked or unrecognized page shows 표지 없음. Only an explicit HTML author meta tag or the
+  Markdown working copy’s author field supplies 만든 사람. Refreshing, switching accounts,
+  signing out and leaving Home discard the in-memory previews.
 - 로그인… signs in to the platform, as the remarp menu does. Signed in, 내 서버 발표자료 lists your
   own published decks (전체 공개 and 고객 전용) with a search field and an audience filter.
   가져와서 열기 downloads the latest revision and opens it as a working copy.

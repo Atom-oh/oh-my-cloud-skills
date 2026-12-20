@@ -56,6 +56,7 @@ func checkHomeServerList() async throws {
     let network = FakeTransport(), web = FakeWeb()
     let session = makeSession(network, web, FakeStore())
     var sub = "u-1"
+    var customerAccess = false
     var workspace: [[String: Any]] = [
         ["owned": true, "slug": "intro", "title": "소개", "headRev": 2, "editable": true],
         ["owned": true, "slug": "plan", "title": "고객 계획", "headRev": 1, "editable": true, "customer": "acme"],
@@ -66,6 +67,15 @@ func checkHomeServerList() async throws {
     network.handler = platform { request in
         switch request.url?.path ?? "" {
         case "/oauth2/token": return (200, homeToken(sub))
+        case "/catalog.json":
+            check(request.value(forHTTPHeaderField: "X-Remarp-Token") == nil, "public catalog gets no account token")
+            return (200, Data(#"[{"slug":"shared","title":"Read only","entry":"part/첫 장.html"},{"slug":"bad","title":"Bad","entry":"../outside.html"},{"slug":"gone","title":"Gone","entry":"index.html","takenDown":true}]"#.utf8))
+        case "/api/v1/customers":
+            return customerAccess ? (200, Data(#"{"customers":[{"name":"acme"},{"name":"other"}]}"#.utf8)) : (403, Data())
+        case "/api/v1/customers/acme/catalog":
+            check(request.value(forHTTPHeaderField: "X-Remarp-Token") != nil, "customer catalog requires the API token")
+            return (200, Data(#"[{"slug":"shared","title":"Private","entry":"index.html"},{"slug":"mismatch","title":"Mismatch","entry":"index.html","customer":"other"}]"#.utf8))
+        case "/api/v1/customers/other/catalog": return (403, Data())
         case "/api/v1/workspace":
             return (200, try JSONSerialization.data(withJSONObject: ["canPublish": true, "decks": workspace]))
         default: return (200, Data("{}".utf8))
@@ -103,6 +113,19 @@ func checkHomeServerList() async throws {
           "the audience filter and the search narrow the rows")
     check(HomeAudience.label(list.decks[0]) == "고객 전용 · acme" && HomeAudience.label(list.decks[1]) == "전체 공개",
           "rows name their audience")
+
+    let viewer = try Publisher(session, transport: network, current: { true })
+    var visible: [HomePublication] = []
+    let publicOnly = try await viewer.browseCatalogs { visible += $0 }
+    check(publicOnly && visible.map(\.title) == ["Read only"] && visible.first?.viewer.path == "/shared/part/첫 장.html"
+          && network.requests(to: "/api/v1/customers/acme/catalog").isEmpty,
+          "a viewer gets the public catalog even without customer access, including non-workspace rows")
+    customerAccess = true
+    visible = []
+    let complete = try await viewer.browseCatalogs { visible += $0 }
+    check(!complete && visible.map(\.title) == ["Read only", "Private"]
+          && visible.last?.viewer.path == "/acme/shared/index.html" && list.decks.count == 2,
+          "partial access keeps public and customer viewer paths distinct and management owner-only")
 
     // A token refresh reports the same account again: the rows stay and nothing reloads.
     let asked = network.requests(to: "/api/v1/workspace").count

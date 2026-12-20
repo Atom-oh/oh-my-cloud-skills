@@ -27,12 +27,13 @@ class Build(unittest.TestCase):
         self.output.mkdir()
 
     def test_build_strips_notes_from_html(self):
-        shutil.copy(EXAMPLE, self.source / "deck.md")
+        (self.source / "deck.md").write_text(EXAMPLE.read_text().replace("---\n", "---\nauthor: 박하늘\n", 1))
         proc = run("build", str(self.source), str(self.output), "deck.md")
         self.assertEqual(proc.returncode, 0, proc.stderr[-800:])
         lines = proc.stdout.strip().splitlines()
         self.assertEqual(len(lines), 1, "stdout carries one JSON line; reports go to stderr")
         reply = json.loads(lines[0])
+        self.assertEqual(reply["author"], "박하늘")
         self.assertEqual(reply["slides"][0]["notes"], NOTE)
         self.assertEqual([s["title"] for s in reply["slides"]], ["발표 리허설", "공유와 편집"])
         self.assertEqual(set(reply["slides"][0]), {"title", "body", "notes", "file", "span", "eol"})
