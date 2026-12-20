@@ -24,7 +24,8 @@ topic or 미분류, or choose 폴더로 이동… from the context menu or Voice
 (Shift-Command-M with the deck selected). Check the source and destination, then choose
 이동 or 취소. Moving changes only the public listing. The shared URL, audience, published
 version, original and working copies stay the same. Customer decks stay with their customer.
-On servers without folder support or when the lookup fails, Home keeps the flat deck list.
+Home shows owned decks as soon as the workspace responds. Only publishers and administrators
+request folders. Accounts without folder access and servers with unavailable folders use the flat list.
 After a conflict, check the refreshed listing before choosing again.
 
 ## 0.3.10 (12) release notes

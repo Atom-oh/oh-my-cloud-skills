@@ -510,8 +510,8 @@ import AppKit
                                        button: ("로그인…", { [weak self] in self?.onSignIn?() }))
             }
         } else if let server {
-            rows = server.homeRows(search: searchField.stringValue,
-                                   audience: HomeAudience(rawValue: audienceFilter.selectedSegment) ?? .all,
+            let audience = HomeAudience(rawValue: audienceFilter.selectedSegment) ?? .all
+            rows = server.homeRows(search: searchField.stringValue, audience: audience,
                                    collapsed: searching ? searchCollapsed : collapsed, scope: searchScope?.folder)
             if case .failed(let text) = server.folderLookup {
                 status = text
@@ -538,6 +538,12 @@ import AppKit
             if server.refreshing && !server.decks.isEmpty { status = "목록을 새로 불러오는 중…"; statusIsError = false }
             let hasRows = !server.decks.isEmpty
             if hasRows || phase == .loaded {
+                // A folded tree can hide every deck. Check the underlying audience before
+                // showing guidance and keep empty topic headings available as destinations.
+                if status == nil, !searching, !rows.isEmpty, !server.decks.contains(where: audience.includes) {
+                    status = hasRows ? "이 공개 범위에 게시한 발표자료가 없습니다."
+                                     : "아직 게시한 발표자료가 없습니다. 최근 항목에서 작업본을 고른 다음 게시…를 누르세요."
+                }
                 if rows.isEmpty {
                     serverList.showMessage(hasRows ? "검색 결과가 없습니다."
                                                    : "아직 게시한 발표자료가 없습니다. 최근 항목에서 작업본을 고른 다음 게시…를 누르세요.")

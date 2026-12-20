@@ -134,8 +134,8 @@ enum HomeAudience: Int, CaseIterable {
     private var changingFolders = false
     private var running: Task<Void, Never>?
 
-    /// The owned decks of the signed-in account (Publisher.ownedDecks); set by the app delegate.
-    var fetch: (@MainActor () async throws -> [PublishDirectory.Deck])?
+    /// The owned decks and workspace permissions (Publisher.ownedLibrary); set by the app delegate.
+    var fetch: (@MainActor () async throws -> PublishDirectory)?
     /// Change one deck's listed title for the account named (Publisher.rename); set by the app
     /// delegate. Its requests stop once `isCurrent(owner)` turns false.
     var patchTitle: (@MainActor (_ deck: PublishDirectory.Deck, _ title: String, _ owner: String) async throws -> Publisher.RenameResult)?
@@ -308,23 +308,35 @@ enum HomeAudience: Int, CaseIterable {
         let mine = epoch
         running?.cancel()
         refreshing = true
-        if decks.isEmpty { phase = .loading }
+        if decks.isEmpty && topics == nil { phase = .loading }
         onChange?()
         let task = Task { @MainActor [weak self] in
-            let result: Result<[PublishDirectory.Deck], Error>
+            let result: Result<PublishDirectory, Error>
             do { result = .success(try await fetch()) } catch { result = .failure(error) }
             guard let self, mine == self.epoch, self.account == owner else { return }
             switch result {
-            case .success(let rows):
-                var lookup = PublishDirectory.FolderLookup.unsupported
-                if let fetchFolders = self.fetchFolders {
-                    do { lookup = try await fetchFolders() }
-                    catch { lookup = .failed("주제 폴더를 불러오지 못했습니다. 새로고침하세요.") }
-                }
-                guard mine == self.epoch, self.account == owner else { return }
-                self.folderLookup = lookup
-                self.decks = rows
+            case .success(let listing):
+                self.decks = listing.decks
                 self.phase = .loaded
+                if listing.canPublish || listing.isAdmin, let fetchFolders = self.fetchFolders {
+                    // The owned rows are usable immediately, even if the optional folder service stalls.
+                    if self.topics == nil { self.folderLookup = .unsupported }
+                    self.onChange?()
+                    do {
+                        let lookup = try await fetchFolders()
+                        guard mine == self.epoch, self.account == owner else { return }
+                        self.folderLookup = lookup
+                    } catch {
+                        guard mine == self.epoch, self.account == owner else { return }
+                        if case .offline(let reason) = Self.describe(error), self.topics != nil {
+                            self.phase = .offline(reason)
+                        } else {
+                            self.folderLookup = .failed("주제 폴더를 불러오지 못했습니다. 새로고침하세요.")
+                        }
+                    }
+                } else {
+                    self.folderLookup = .unsupported
+                }
             case .failure(let error):
                 self.phase = Self.describe(error)
             }

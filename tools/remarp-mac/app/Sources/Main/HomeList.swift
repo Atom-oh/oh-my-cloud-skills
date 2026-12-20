@@ -71,6 +71,7 @@ final class HomeRowCell: NSTableCellView {
     let detail = NSTextField(labelWithString: "")
     let badge = HomeBadge()
     private var indent: NSLayoutConstraint!
+    private lazy var countAlignment = badge.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -HomeTheme.space(2))
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -112,6 +113,9 @@ final class HomeRowCell: NSTableCellView {
     }
 
     func show(_ row: HomeRow) {
+        // A one-line heading has no detail field to size the text stack. Anchor the count
+        // directly so reuse and indentation never change which side takes the extra space.
+        countAlignment.isActive = row.group != nil
         indent.constant = HomeTheme.space(2) + CGFloat(row.level) * HomeTheme.space(3)
         let prefix = row.group == nil ? "" : (row.expanded ? "▾  " : "▸  ")
         title.stringValue = prefix + row.title

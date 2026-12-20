@@ -209,11 +209,23 @@ struct Publication: Codable {
         throw AccountError.server(401)
     }
 
-    func ownedDecks() async throws -> [PublishDirectory.Deck] {
+    private func workspace() async throws -> PublishDirectory {
         let response = try await api("workspace")
-        let listing = try JSONDecoder().decode(PublishDirectory.self, from: JSONSerialization.data(withJSONObject: response))
-        return listing.decks.filter { $0.owned == true && $0.available && $0.headRev > 0 }
+        var listing = try JSONDecoder().decode(PublishDirectory.self, from: JSONSerialization.data(withJSONObject: response))
+        guard case .signedIn(let user) = session.state else { throw AccountError.notSignedIn }
+        listing.isAdmin = user.groups.contains("admins")
+        return listing
+    }
+
+    func ownedLibrary() async throws -> PublishDirectory {
+        let listing = try await workspace()
+        let decks = listing.decks.filter { $0.owned == true && $0.available && $0.headRev > 0 }
             .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        return PublishDirectory(canPublish: listing.canPublish, decks: decks, isAdmin: listing.isAdmin)
+    }
+
+    func ownedDecks() async throws -> [PublishDirectory.Deck] {
+        try await ownedLibrary().decks
     }
 
     /// What a title change of a published deck did.
@@ -706,10 +718,7 @@ struct Publication: Codable {
     }
 
     func directory() async throws -> PublishDirectory {
-        let workspace = try await api("workspace")
-        var listing = try JSONDecoder().decode(PublishDirectory.self, from: JSONSerialization.data(withJSONObject: workspace))
-        guard case .signedIn(let user) = session.state else { throw AccountError.notSignedIn }
-        listing.isAdmin = user.groups.contains("admins")
+        var listing = try await workspace()
         if listing.canPublish || listing.isAdmin {
             do {
                 let response = try await api("customers")
@@ -739,15 +748,17 @@ struct Publication: Codable {
 
     /// 404 means a server without topic folders: the feature stays hidden.
     /// Any other failure leaves every classification unknown and unchanged.
-    func folderLookup() async throws -> PublishDirectory.FolderLookup {
+    func folderLookup(forHome: Bool = false) async throws -> PublishDirectory.FolderLookup {
         do {
             return .loaded(try await folders())
         } catch {
             try checkSession()
             if let accountError = error as? AccountError,
                accountError == .notSignedIn || accountError == .server(401) { throw error }
+            if forHome, error is URLError { throw error }
             if error as? AccountError == .server(404) { return .unsupported }
             if error as? AccountError == .server(403) {
+                if forHome { return .unsupported }
                 return .failed("주제 폴더 목록을 볼 권한이 없습니다. 폴더 분류는 확인하거나 바꿀 수 없습니다.")
             }
             if error as? AuthError == .malformed {

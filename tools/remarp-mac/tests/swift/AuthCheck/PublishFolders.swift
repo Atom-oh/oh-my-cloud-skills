@@ -17,6 +17,7 @@ func checkPublishFolders() async throws {
     // A customer and a topic folder deliberately share the name "claude". "common" is a reserved
     // deck path but a valid folder id: folder ids are not deck paths.
     var folderStatus = 200
+    var workspaceCanPublish = true
     var folders: [[String: Any]] = [["id": "common", "name": "Common"], ["id": "claude", "name": "Claude"]]
     var decks: [String: [String: Any]] = [
         "intro": ["owned": true, "ownerSub": "u-1", "entry": "index.html", "slug": "intro", "title": "Intro", "headRev": 2, "editable": true],
@@ -43,7 +44,7 @@ func checkPublishFolders() async throws {
         case ("GET", "/api/v1/workspace"):
             // A server without folders never sends folder fields.
             let rows = decks.values.map { legacyRows ? $0.filter { $0.key != "folderId" && $0.key != "folderRevision" } : $0 }
-            return try json(200, ["canPublish": true, "decks": rows.sorted { "\($0["slug"]!)" < "\($1["slug"]!)" }])
+            return try json(200, ["canPublish": workspaceCanPublish, "decks": rows.sorted { "\($0["slug"]!)" < "\($1["slug"]!)" }])
         case ("GET", "/api/v1/decks/plain/files"), ("GET", "/api/v1/decks/intro/files"):
             let file: [String: Any] = ["path": objectPath, "size": 7, "sha256": sha256Hex("Example"),
                                        "url": objectURL]
@@ -102,9 +103,9 @@ func checkPublishFolders() async throws {
     let mine = try await publisher.ownedDecks()
     check(mine.map(\.slug) == ["intro", "plain"], "only published and owned decks are listed")
     check(mine.filter { $0.matchesLibrarySearch(" CLAUDE ") }.map(\.slug) == ["plain"]
-          && mine.filter { $0.matchesLibrarySearch("공개") }.map(\.slug) == ["intro"]
+          && mine.filter { $0.matchesLibrarySearch("공개") }.isEmpty
           && mine.filter { $0.matchesLibrarySearch("intro") }.map(\.slug) == ["intro"],
-          "library search includes audience, customer, title and address")
+          "library search matches customer, title and address and excludes fixed audience text")
     for deck in mine {
         let download = try await publisher.download(deck, support: work)
         let requests = network.requests(to: "/example.html").count
@@ -543,9 +544,25 @@ func checkPublishFolders() async throws {
     decks["plain"]?["folderId"] = "claude"
     let home = HomeServerList()
     home.accountChanged(session.state)
-    home.fetch = { try await publisher.ownedDecks() }
-    home.fetchFolders = { try await publisher.folderLookup() }
+    home.fetch = { try await publisher.ownedLibrary() }
+    home.fetchFolders = { try await publisher.folderLookup(forHome: true) }
+    workspaceCanPublish = false
+    let priorFolderReads = network.requests(to: "/api/v1/folders").count
     await home.load()?.value
+    check(home.decks.count == 2 && home.folderLookup == .unsupported
+          && network.requests(to: "/api/v1/folders").count == priorFolderReads,
+          "an account without publisher or admin access reads owned rows without a folder request")
+    workspaceCanPublish = true
+    network.pending = nil
+    network.holdWhen = { $0.url?.path == "/api/v1/folders" }
+    decks["intro"]?["title"] = "Updated Intro"
+    let delayedRead = home.load()
+    await waitUntil { network.pending != nil }
+    check(home.phase == .loaded && home.decks.contains { $0.title == "Updated Intro" } && !home.canOrganize,
+          "the current workspace is usable while folders are pending")
+    network.holdWhen = nil
+    network.pending?.resume()
+    await delayedRead?.value
     let visible = home.homeRows(search: "", audience: .all, collapsed: [])
     check(visible.compactMap(\.deck).map(\.slug) == ["intro", "plain"]
           && visible.first { $0.group == .folder(.topic("claude")) }?.badge == "0개"
@@ -566,6 +583,7 @@ func checkPublishFolders() async throws {
     for status in [404, 403, 500] {
         folderStatus = status
         await home.load()?.value
+        if status == 403 { check(home.folderLookup == .unsupported, "folder access denied falls back quietly") }
         check(home.homeRows(search: "", audience: .all, collapsed: []).count == 2 && !home.canOrganize,
               "folder HTTP \(status) keeps the original list and disables writes")
     }

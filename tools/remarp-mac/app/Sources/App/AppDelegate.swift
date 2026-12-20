@@ -88,10 +88,10 @@ import AppKit
         // The home's list of the user's decks. It never signs in: a signed-out session throws, and a
         // reply that arrives after a sign-out or an account switch is dropped by the list.
         controller.serverList.fetch = {
-            try await Publisher(session, transport: network, current: { true }).ownedDecks()
+            try await Publisher(session, transport: network, current: { true }).ownedLibrary()
         }
         controller.serverList.fetchFolders = {
-            try await Publisher(session, transport: network, current: { true }).folderLookup()
+            try await Publisher(session, transport: network, current: { true }).folderLookup(forHome: true)
         }
         controller.home.onOrganize = { [weak self] change, epoch in
             self?.organize(change, epoch: epoch, session: session, network: network)

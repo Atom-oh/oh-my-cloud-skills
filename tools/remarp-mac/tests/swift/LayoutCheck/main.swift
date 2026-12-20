@@ -158,8 +158,8 @@ MainActor.assumeIsolated {
     var fetched = 0
     controller.serverList.fetch = {
         fetched += 1
-        return [PublishDirectory.Deck(slug: "intro", customer: nil, title: "소개", headRev: 2, owned: true, editable: true, takenDown: nil),
-                PublishDirectory.Deck(slug: "plan", customer: "acme", title: "고객 계획", headRev: 1, owned: true, editable: true, takenDown: nil)]
+        return PublishDirectory(canPublish: true, decks: [PublishDirectory.Deck(slug: "intro", customer: nil, title: "소개", headRev: 2, owned: true, editable: true, takenDown: nil),
+                PublishDirectory.Deck(slug: "plan", customer: "acme", title: "고객 계획", headRev: 1, owned: true, editable: true, takenDown: nil)])
     }
     controller.setAccount(.signedIn(owner))
     for _ in 0..<20 where home.serverList.rows.count < 2 { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
@@ -259,7 +259,7 @@ MainActor.assumeIsolated {
     var later = 0
     controller.serverList.fetch = {
         later += 1
-        return [PublishDirectory.Deck(slug: "intro", customer: nil, title: "소개", headRev: 2, owned: true, editable: true, takenDown: nil)]
+        return PublishDirectory(canPublish: true, decks: [PublishDirectory.Deck(slug: "intro", customer: nil, title: "소개", headRev: 2, owned: true, editable: true, takenDown: nil)])
     }
     let third = IdClaims(sub: "home-u3", name: "Third", email: "t@example.com", groups: [], exp: Date().addingTimeInterval(3600))
     controller.setAccount(.signedIn(third))
@@ -292,7 +292,7 @@ MainActor.assumeIsolated {
     var workspaceReads = 0
     leaving.serverList.fetch = {
         workspaceReads += 1
-        return [PublishDirectory.Deck(slug: "intro", customer: nil, title: "소개", headRev: 2, owned: true, editable: true, takenDown: nil)]
+        return PublishDirectory(canPublish: true, decks: [PublishDirectory.Deck(slug: "intro", customer: nil, title: "소개", headRev: 2, owned: true, editable: true, takenDown: nil)])
     }
     let leaver = IdClaims(sub: "home-leaver", name: "Leaver", email: "l@example.com", groups: [], exp: Date().addingTimeInterval(3600))
     leaving.setAccount(.signedIn(leaver))

@@ -3,8 +3,8 @@ import AppKit
 extension PublishDirectory.Deck {
     func matchesLibrarySearch(_ query: String) -> Bool {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let audience = customer.map { "고객 전용 · " + $0 } ?? "전체 공개"
-        return term.isEmpty || [title, slug, audience].contains { $0.localizedCaseInsensitiveContains(term) }
+        let path = "/" + (customer.map { $0 + "/" } ?? "") + slug
+        return term.isEmpty || title.localizedCaseInsensitiveContains(term) || path.localizedCaseInsensitiveContains(term)
     }
 }
 

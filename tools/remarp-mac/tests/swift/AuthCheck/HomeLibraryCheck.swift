@@ -75,7 +75,7 @@ func checkHomeServerList() async throws {
     let list = HomeServerList()
     var changes = 0
     list.onChange = { changes += 1 }
-    list.fetch = { try await Publisher(session, transport: network, current: { true }).ownedDecks() }
+    list.fetch = { try await Publisher(session, transport: network, current: { true }).ownedLibrary() }
     session.onChange = { state in list.accountChanged(state) }
 
     // Signed out: nothing to show and nothing is asked.
@@ -171,7 +171,7 @@ func checkHomeServerList() async throws {
     list.fetch = {
         let rows = replies.removeFirst()
         await withCheckedContinuation { gates.append($0) }
-        return rows
+        return PublishDirectory(canPublish: true, decks: rows)
     }
     let older = list.load()
     await waitUntil { gates.count == 1 }
@@ -234,7 +234,7 @@ func checkHomeServerRename() async throws {
     }
     approve(web)
     let list = HomeServerList()
-    list.fetch = { try await Publisher(session, transport: network, current: { true }).ownedDecks() }
+    list.fetch = { try await Publisher(session, transport: network, current: { true }).ownedLibrary() }
     list.renameThrough(session, transport: network)
     session.onChange = { state in list.accountChanged(state) }
     try await session.signIn()
@@ -420,7 +420,7 @@ func checkHomeServerDelete() async throws {
     }
     approve(web)
     let list = HomeServerList()
-    list.fetch = { try await Publisher(session, transport: network, current: { true }).ownedDecks() }
+    list.fetch = { try await Publisher(session, transport: network, current: { true }).ownedLibrary() }
     list.deleteThrough(session, transport: network)
     session.onChange = { state in list.accountChanged(state) }
     try await session.signIn()

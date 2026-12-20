@@ -21,7 +21,11 @@ enum HomeGroup: Hashable {
 extension HomeServerList {
     /// Only confirmed topics, unfiled and customers in this account's library are searchable.
     func searchLabel(_ folder: PublishFolder) -> String? {
-        guard phase == .loaded, let topics else { return nil }
+        guard let topics else { return nil }
+        switch phase {
+        case .loaded, .offline: break
+        default: return nil
+        }
         switch folder {
         case .everyone: return "전체 공개 › " + PublishChoice.unfiled
         case .topic(let id): return topics.first { $0.id == id }.map { "전체 공개 › " + $0.name }
@@ -43,9 +47,7 @@ extension HomeServerList {
             guard searchLabel(scope) != nil else { return [] }
             return decks.compactMap { deck in
                 guard PublishFolder(deck) == scope, audience.includes(deck) else { return nil }
-                let path = "/" + (deck.customer.map { $0 + "/" } ?? "") + deck.slug
-                guard query.isEmpty || deck.title.localizedCaseInsensitiveContains(query)
-                    || path.localizedCaseInsensitiveContains(query) else { return nil }
+                guard deck.matchesLibrarySearch(query) else { return nil }
                 return item(deck, level: 0)
             }
         }
@@ -60,7 +62,6 @@ extension HomeServerList {
             for folder in children {
                 let label = name(of: folder)
                 let match = query.isEmpty || label.localizedCaseInsensitiveContains(query)
-                    || folder.name.localizedCaseInsensitiveContains(query)
                 let results = (grouped[folder] ?? []).filter { match || $0.matchesLibrarySearch(query) }
                 guard match || !results.isEmpty else { continue }
                 count += results.count
