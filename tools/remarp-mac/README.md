@@ -14,7 +14,8 @@ primary action. A pale blue row shows each selection, and a blue edge marks the 
 Neutral badges keep folder counts and audience labels easy to scan. Errors and 삭제… use red.
 
 On the phone, the current step stands out from upcoming cues. A paused timer turns amber,
-keyboard focus has a blue outline, and disconnected controls dim even during a blackout.
+and keyboard focus has a blue outline. If the connection drops, a banner appears and controls
+are disabled. The timer and blackout button keep their last known state colors.
 
 ## 0.3.11 (13) release notes
 

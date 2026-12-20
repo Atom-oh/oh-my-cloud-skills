@@ -553,6 +553,9 @@ MainActor.assumeIsolated {
     NSApp.appearance = NSAppearance(named: .darkAqua)
     check(home.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua, "the home stays light in dark mode")
     capture("home-system-dark")
+    check(controller.sidebar.table.backgroundColor == HomeTheme.body
+          && controller.sidebar.view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua,
+          "the empty sidebar follows the light home in dark mode")
     check(controller.status.account.textColor == HomeTheme.textSecondary
           && controller.status.layer?.backgroundColor == HomeTheme.body.cgColor,
           "the home account has an opaque light background and dark text in dark mode")
@@ -593,6 +596,8 @@ MainActor.assumeIsolated {
     check(controller.status.layer?.backgroundColor == nil && controller.status.account.textColor == .secondaryLabelColor,
           "the deck restores the system status colors")
     check(controller.canGoHome && homeInToolbar(), "with a restored deck, 홈 shows in the toolbar")
+    check(controller.sidebar.view.appearance == nil && controller.sidebar.table.backgroundColor == .clear,
+          "the deck sidebar inherits the system appearance and source-list material")
     captureWindow("deck-toolbar")
     controller.window?.setFrame(NSRect(origin: NSPoint(x: 40, y: 40), size: minimum), display: true)
     settle()
@@ -616,6 +621,7 @@ MainActor.assumeIsolated {
     waitFor { home.serverList.rows.count == 4 && !controller.serverList.refreshing }
     check(controller.isShowingEmptyState && home.serverList.rows.count == 4 && NSApp.modalWindow == nil
           && controller.window?.attachedSheet == nil, "going home lists the server decks at once, with no dialog")
+    check(controller.sidebar.table.backgroundColor == HomeTheme.body, "going home restores the light sidebar")
     capture("home-after-deck")
 
     controller.setAccount(.signedOut)

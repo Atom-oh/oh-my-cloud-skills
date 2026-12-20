@@ -558,10 +558,49 @@ class PhonePageTest(unittest.TestCase):
         self.assertEqual(colors("#timer"), ["rgb(255, 243, 223)", "rgb(137, 74, 11)"])
         self.assertEqual(colors("#notes .mark:has(+ .now)"), ["rgb(36, 84, 214)", "rgb(255, 255, 255)"])
         self.assertEqual(colors("#notes .mark:not(:has(+ .now))"), ["rgb(238, 241, 246)", "rgb(83, 98, 121)"])
-        self.page.evaluate("window.__ws.onclose({code: 4001})")
-        self.assertEqual(colors("#banner"), ["rgb(253, 236, 239)", "rgb(173, 48, 60)"])
-        for selector in ("#go", "#timer", "#black", "#prev"):
-            self.assertEqual(colors(selector), ["rgb(238, 241, 246)", "rgb(83, 98, 121)"], selector)
+
+    def test_disconnected_controls_keep_last_known_states(self):
+        muted = ["rgb(238, 241, 246)", "rgb(83, 98, 121)"]
+        normal = ["rgb(255, 255, 255)", "rgb(24, 35, 54)"]
+        warning = ["rgb(255, 243, 223)", "rgb(137, 74, 11)"]
+        inverted = ["rgb(24, 35, 54)", "rgb(255, 255, 255)"]
+
+        for paused in (False, True):
+            for blackout in (False, True):
+                with self.subTest(paused=paused, blackout=blackout):
+                    self.page.reload()
+                    self.page.wait_for_function("window.__ws && !document.getElementById('go').disabled")
+                    self.state(paused=paused, blackout=blackout)
+                    self.page.locator("#timer").click()
+                    self.page.locator("#black").click()
+                    self.assertEqual(self.commands(), ["pause", "blackout"])
+                    self.page.evaluate("window.__ws.onclose({code: 4001})")
+                    self.assertTrue(self.page.locator("#banner.bad").is_visible())
+                    self.assertTrue(self.page.locator("#dot.off").is_visible())
+                    self.assertIn("연결 끊김", self.page.locator("#timer").get_attribute("aria-label"))
+                    for selector, expected in (
+                        ("#banner", ["rgb(253, 236, 239)", "rgb(173, 48, 60)"]),
+                        ("#timer", warning if paused else normal),
+                        ("#black", inverted if blackout else muted),
+                        ("#go", muted), ("#prev", muted),
+                    ):
+                        colors = self.page.locator(selector).evaluate(
+                            "el => [getComputedStyle(el).backgroundColor, getComputedStyle(el).color]")
+                        self.assertEqual(colors, expected, selector)
+                    self.assertEqual(self.page.locator("button:enabled").count(), 0)
+                    self.page.locator("button").evaluate_all("buttons => buttons.forEach(b => b.click())")
+                    self.assertEqual(self.commands(), ["pause", "blackout"])
+
+    def test_transient_disconnect_disables_timer_until_reconnected(self):
+        self.state(paused=True, blackout=True)
+        enabled = self.page.evaluate("""() => {
+            window.__ws.onclose({code: 1006})
+            return document.querySelectorAll('button:enabled').length
+        }""")
+        self.assertEqual(enabled, 0)
+        self.page.wait_for_function("!document.getElementById('timer').disabled")
+        self.page.locator("#timer").click()
+        self.assertEqual(self.commands(), ["pause"])
 
     def test_touch_rules(self):
         styles = self.page.evaluate("""() => ['card', 'notes'].map(id => {

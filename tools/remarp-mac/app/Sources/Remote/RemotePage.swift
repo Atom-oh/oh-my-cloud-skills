@@ -98,7 +98,6 @@ enum RemotePage {
   #timer { font: 600 20px ui-monospace, Menlo, monospace; color: var(--color-text-primary); background: var(--color-background-surface); border: 1px solid var(--color-border);
            border-radius: var(--radius-element); padding: 4px 10px; }
   #timer.paused { color: var(--color-text-warning); border-color: var(--color-border-orange); background: var(--color-background-orange); }
-  #timer.paused::before { content: "⏸ "; }
   main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 4px 16px 10px; overflow-y: auto; }
   .top { display: flex; align-items: baseline; gap: 12px; }
   #pos { font: 700 34px/1.1 -apple-system, system-ui, sans-serif; letter-spacing: -0.5px; }
@@ -135,10 +134,8 @@ enum RemotePage {
   button:active { background: var(--color-background-muted); transform: scale(.985); }
   #go:active { background: var(--color-text-blue); }
   button:focus-visible { outline: .15rem solid var(--color-accent); outline-offset: .15rem; }
+  button:disabled, #go:disabled { background: var(--color-background-muted); color: var(--color-text-disabled); border-color: var(--color-border); }
   #black.on { background: var(--color-background-inverted); border-color: var(--color-background-inverted); color: var(--color-background-surface); }
-  button:disabled, #go:disabled, #black:disabled, #timer:disabled {
-    background: var(--color-background-muted); color: var(--color-text-disabled); border-color: var(--color-border);
-  }
   #notes.keywords { font-size: clamp(var(--font-size-xl), 5vw, var(--font-size-3xl)); font-weight: 650; line-height: 1.5; white-space: pre-line; }
   /* Short screens (landscape, large text): the card scrolls and the buttons shrink instead of overlapping. */
   @media (max-height: 560px) {
@@ -205,7 +202,8 @@ enum RemotePage {
   }
   function dot(kind) { $('dot').className = kind || ''; }
   function setEnabled(on) {
-    document.querySelectorAll('button[data-c]').forEach(function (b) { b.disabled = !on; });
+    document.querySelectorAll('button').forEach(function (b) { b.disabled = !on; });
+    tickTimer();
   }
 
   function connect() {
@@ -250,7 +248,7 @@ enum RemotePage {
   function end(text, keep) {
     finished = true; banner(text, true); dot('off'); setEnabled(false);
     var t = $('timer');
-    t.disabled = true; t.setAttribute('aria-label', '경과 시간 ' + t.textContent + ', 연결 끊김');
+    t.setAttribute('aria-label', '경과 시간 ' + t.textContent + ', 연결 끊김');
     if (!keep) sessionStorage.removeItem('remarp-key');
   }
 
@@ -277,8 +275,11 @@ enum RemotePage {
     if (!state || finished) return;
     var s = baseElapsed + (state.paused ? 0 : Math.floor((Date.now() - receivedAt) / 1000));
     var h = Math.floor(s / 3600), text = (h ? h + ':' : '') + pad(Math.floor(s / 60) % 60) + ':' + pad(s % 60);
-    if ($('timer').textContent !== text) $('timer').textContent = text;
+    var display = text;
+    if (state.paused) display += $('timer').disabled ? ' 정지됨' : ' 정지됨, 재개';
+    if ($('timer').textContent !== display) $('timer').textContent = display;
     var label = (state.paused ? '일시정지됨 ' : '경과 시간 ') + text + (state.paused ? ', 눌러서 계속' : ', 눌러서 일시정지');
+    if ($('timer').disabled) label = '경과 시간 ' + display + ', 연결 끊김';
     if ($('timer').getAttribute('aria-label') !== label) $('timer').setAttribute('aria-label', label);
   }
 

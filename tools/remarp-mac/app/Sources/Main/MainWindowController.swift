@@ -296,6 +296,7 @@ import WebKit
         let returning = self.deck != nil && deck == nil
         self.deck = deck
         home.isHidden = deck != nil
+        sidebar.showHomeBackground(deck == nil)
         // Back on the home, or an account signed in while a deck was shown: the list loads once.
         if deck == nil, returning || serverList.phase == .idle { serverList.load() }
         deckArea.isHidden = deck == nil
