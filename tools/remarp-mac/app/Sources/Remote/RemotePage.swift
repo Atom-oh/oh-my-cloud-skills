@@ -2,6 +2,8 @@
 /// card (position, notes with ↓ marks, the next slide, elapsed time), go to the first slide and a
 /// black screen. Self-contained: no file or script is loaded from anywhere else. Note text is
 /// placed with textContent, never as markup.
+/// The platform generator combines the Butter base with Remarp's Astryx light overrides
+/// in platform/scripts/theme-entry.ts. Keep its complete token block in sync with the web remote.
 enum RemotePage {
     static let html = #"""
 <!doctype html>

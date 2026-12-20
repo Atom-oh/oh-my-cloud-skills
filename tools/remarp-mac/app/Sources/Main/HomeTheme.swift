@@ -152,7 +152,6 @@ final class HomeActionButton: NSButton {
         self.destructive = destructive
         super.init(frame: .zero)
         self.title = title
-        applyTint()
     }
     required init?(coder: NSCoder) { fatalError("HomeActionButton is built in code") }
 
@@ -160,10 +159,14 @@ final class HomeActionButton: NSButton {
         didSet { if oldValue != isEnabled { applyTint() } }
     }
 
-    private func applyTint() {
+    // Configure the title after HomeView assigns the button's final control size.
+    func applyTint() {
         let tint = destructive ? HomeTheme.textError : HomeTheme.surface
         contentTintColor = isEnabled ? tint : nil
-        attributedTitle = NSAttributedString(string: title, attributes: isEnabled ? [.foregroundColor: tint] : [:])
+        let titleFont = font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize(for: controlSize))
+        var attributes: [NSAttributedString.Key: Any] = [.font: titleFont]
+        if isEnabled { attributes[.foregroundColor] = tint }
+        attributedTitle = NSAttributedString(string: title, attributes: attributes)
     }
 
     override func draw(_ dirtyRect: NSRect) {

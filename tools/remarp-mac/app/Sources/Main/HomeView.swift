@@ -148,6 +148,7 @@ import AppKit
             control.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
             control.imagePosition = .imageLeading
         }
+        (control as? HomeActionButton)?.applyTint()
         control.toolTip = tip
     }
 
