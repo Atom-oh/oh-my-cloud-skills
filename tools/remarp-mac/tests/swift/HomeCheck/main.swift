@@ -54,7 +54,7 @@ MainActor.assumeIsolated {
         try? png.write(to: evidence.appendingPathComponent(name + ".png"))
         let inside: [NSView] = [home.importButton, home.folderButton, home.urlButton, home.recentList, home.serverList,
                                 home.openRecentButton, home.publishButton, home.openServerButton,
-                                home.renameRecentButton, home.renameServerButton]
+                                home.renameRecentButton, home.renameServerButton, home.deleteServerButton]
         let clipped = inside.filter { view in
             let frame = home.convert(view.bounds, from: view)
             return view.window == nil || frame.minX < home.bounds.minX - 0.5 || frame.maxX > home.bounds.maxX + 0.5
@@ -176,8 +176,109 @@ MainActor.assumeIsolated {
     home.serverList.table.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
     check(home.openServerButton.isEnabled, "a chosen server deck can be downloaded and opened")
     check(home.renameServerButton.isEnabled
-          && home.serverList.menuTitles(for: home.serverList.rows[1]).map(\.title) == ["가져와서 열기", "이름 변경…"],
-          "a chosen server deck can be renamed, also from its context menu")
+          && home.serverList.menuTitles(for: home.serverList.rows[1]).map(\.title) == ["가져와서 열기", "이름 변경…", "삭제…"],
+          "a chosen server deck can be renamed and deleted, also from its context menu")
+    // 삭제…: the button and the context menu ask to delete the chosen own deck; nothing deletes
+    // without the confirmation, whose 취소 is the default.
+    check(home.deleteServerButton.isEnabled && home.deleteServerButton.accessibilityLabel() == "선택한 게시 자료 삭제"
+          && home.deleteServerButton.toolTip?.contains("원본과 작업본은 그대로") == true,
+          "the chosen own deck can be deleted by a labelled button")
+    var deletedServer: [PublishDirectory.Deck] = []
+    controller.onDeleteServerDeck = { deletedServer.append($0) }
+    home.deleteServerButton.performClick(nil)
+    home.serverList.menuNeedsUpdate(home.serverList.rowMenu)
+    if let deleteItem = home.serverList.rowMenu.items.firstIndex(where: { $0.title == "삭제…" }) {
+        home.serverList.rowMenu.performActionForItem(at: deleteItem)
+    }
+    check(deletedServer.count == 2 && deletedServer.allSatisfy { $0 == home.selectedServerDeck },
+          "삭제… from the button and from the context menu asks about exactly the selected deck (\(deletedServer.map(\.slug)))")
+    home.setPlatformBusy(true)
+    check(!home.deleteServerButton.isEnabled && home.serverList.menuTitles(for: home.serverList.rows[1]).last?.enabled == false,
+          "삭제… waits while a platform request runs, so a second click does nothing")
+    home.setPlatformBusy(false)
+    let notOwned = PublishDirectory.Deck(slug: "shared", customer: nil, title: "공동 편집 자료", headRev: 1, owned: false, editable: true, takenDown: nil)
+    let ownedFetch = controller.serverList.fetch
+    controller.serverList.fetch = { return [notOwned] }
+    controller.serverList.load()
+    waitFor { home.serverList.rows.count == 1 }
+    home.serverList.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+    check(!home.deleteServerButton.isEnabled && !home.serverList.menuTitles(for: home.serverList.rows[0]).map(\.title).contains("삭제…"),
+          "a deck the user does not own offers no 삭제…")
+    controller.serverList.fetch = ownedFetch
+    controller.serverList.load()
+    waitFor { home.serverList.rows.count == 4 }
+    home.serverList.table.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+    controller.onDeleteServerDeck = nil
+    let shown = home.selectedServerDeck!
+    let shownTarget = try! PublishTarget(slug: shown.slug, customer: shown.customer)
+    let confirm = Dialogs.deletionAlert(ServerDeckDeletion.title(shown.title),
+                                        ServerDeckDeletion.explanation(title: shown.title,
+                                                                       address: shownTarget.address(URL(string: "https://platform.example.com")!).absoluteString,
+                                                                       audience: HomeAudience.label(shown), revision: shown.headRev),
+                                        ok: "삭제")
+    // The confirmation as AppKit draws it, kept with the home snapshots.
+    confirm.layout()
+    if let content = confirm.window.contentView, let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) {
+        content.cacheDisplay(in: content.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: evidence.appendingPathComponent("home-delete-confirm.png"))
+        log["home-delete-confirm"] = ["width": content.bounds.width, "height": content.bounds.height,
+                                      "buttons": confirm.buttons.map(\.title)] as [String: Any]
+    }
+    check(confirm.buttons.map(\.title) == ["취소", "삭제"] && confirm.buttons[0].keyEquivalent == "\r"
+          && confirm.buttons[1].keyEquivalent.isEmpty && confirm.buttons[1].hasDestructiveAction && confirm.alertStyle == .critical,
+          "the deletion confirmation makes 취소 the default and 삭제 destructive with no key")
+    // Real Return and Escape key events in the running confirmation cancel it: 삭제… goes from the
+    // button through the app's own confirmation (ServerDeckDeletionPrompt), and no deletion is
+    // requested. A timeout ends the modal loop so a regression fails instead of hanging.
+    final class ModalProbe { var shown: [String] = []; var timedOut = false; var posted = false }
+    var removals = 0
+    let savedRemove = controller.serverList.removeDeck
+    controller.serverList.removeDeck = { _, _ in removals += 1 }
+    controller.onDeleteServerDeck = { deck in
+        if ServerDeckDeletionPrompt.confirm(deck, baseURL: URL(string: "https://platform.example.com")!) {
+            Task { try? await controller.serverList.delete(deck) }
+        }
+    }
+    for (name, code, text) in [("Return", 36, "\r"), ("Escape", 53, "\u{1b}")] {
+        let probe = ModalProbe()
+        // Polls until the confirmation is up, then posts the key once: only the timeout fails.
+        let exercise = Timer(timeInterval: 0.1, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                guard !probe.posted, let window = NSApp.modalWindow else { return }
+                probe.posted = true
+                probe.shown = window.contentView.map { (root: NSView) -> [String] in
+                    var titles: [String] = []
+                    func visit(_ view: NSView) {
+                        if let button = view as? NSButton, !button.title.isEmpty { titles.append(button.title) }
+                        view.subviews.forEach(visit)
+                    }
+                    visit(root)
+                    return titles
+                } ?? []
+                let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                             timestamp: ProcessInfo.processInfo.systemUptime,
+                                             windowNumber: window.windowNumber, context: nil,
+                                             characters: text, charactersIgnoringModifiers: text,
+                                             isARepeat: false, keyCode: UInt16(code))!
+                NSApp.postEvent(event, atStart: false)
+            }
+        }
+        let timeout = Timer(timeInterval: 3, repeats: false) { _ in
+            MainActor.assumeIsolated { probe.timedOut = true; NSApp.abortModal() }
+        }
+        RunLoop.main.add(exercise, forMode: .modalPanel)
+        RunLoop.main.add(timeout, forMode: .modalPanel)
+        home.deleteServerButton.performClick(nil)
+        timeout.invalidate()
+        exercise.invalidate()
+        settle()
+        check(probe.shown.contains("취소") && probe.shown.contains("삭제") && !probe.timedOut && removals == 0
+              && Dialogs.lastDeletion?.title == ServerDeckDeletion.title(home.selectedServerDeck!.title),
+              "a real \(name) key cancels the running deletion confirmation and requests no deletion (\(probe.shown), timed out: \(probe.timedOut), requests: \(removals))")
+    }
+    controller.serverList.removeDeck = savedRemove
+    controller.onDeleteServerDeck = nil
+
     var renamedServer: PublishDirectory.Deck?
     controller.onRenameServerDeck = { renamedServer = $0 }
     controller.window?.makeFirstResponder(home.serverList.table)
@@ -196,6 +297,28 @@ MainActor.assumeIsolated {
     check(home.isNarrow && abs((controller.window?.frame.width ?? 0) - minimum.width) <= 1,
           "the smallest window stacks the home and keeps its width (\(Int(home.bounds.width)) pt)")
     capture("home-signed-in-narrow")
+    // In the stacked layout, scroll to the server card's buttons: 삭제… and its neighbours are whole
+    // on screen and are what a click there reaches.
+    home.serverList.table.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+    settle()
+    home.deleteServerButton.scrollToVisible(home.deleteServerButton.bounds)
+    settle()
+    if let content = controller.window?.contentView {
+        for button in [home.deleteServerButton, home.renameServerButton, home.openServerButton] {
+            // Since macOS 14 a view does not clip to its own bounds, so visibleRect can be larger than
+            // them: the button is whole when the part its clipping ancestors leave visible holds them.
+            let visible = button.visibleRect
+            let whole = visible.insetBy(dx: -0.5, dy: -0.5).contains(button.bounds)
+            let center = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+            let hit = content.hitTest(content.superview?.convert(center, from: nil) ?? center)
+            let reached = hit === button || hit?.isDescendant(of: button) == true
+            check(whole && reached && button.isEnabled,
+                  "narrow: ‘\(button.title)’ is whole after scrolling and receives a click at its centre (visible \(visible), bounds \(button.bounds), hit \(reached ? "the button" : hit.map { String(describing: type(of: $0)) } ?? "nil"))")
+        }
+        log["home-narrow-delete-button"] = ["visible": NSStringFromRect(home.deleteServerButton.visibleRect),
+                                            "bounds": NSStringFromRect(home.deleteServerButton.bounds)]
+    }
+    capture("home-narrow-delete-button")
     size(1280, 820)
 
     // Dark mode elsewhere: the home stays in its light theme.

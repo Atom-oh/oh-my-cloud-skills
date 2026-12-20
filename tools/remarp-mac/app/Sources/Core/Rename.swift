@@ -56,6 +56,20 @@ enum ServerDeckTitle {
     }
 }
 
+/// What the deletion confirmation of a published deck says (DELETE /api/v1/decks/{slug}).
+enum ServerDeckDeletion {
+    static func title(_ deckTitle: String) -> String { "‘\(deckTitle)’ 게시본을 삭제할까요?" }
+
+    /// The deck named by its title, full address, audience and version; that it cannot be undone
+    /// and its address cannot be published again; and that nothing on this Mac is removed.
+    static func explanation(title: String, address: String, audience: String, revision: Int) -> String {
+        "제목: \(title)\n주소: \(address)\n공개 범위: \(audience)\n게시 버전: v\(revision)\n\n" +
+            "서버에서 이 게시본을 삭제합니다. 모든 버전이 함께 내려가고, 이 주소로 보던 사람은 더 이상 볼 수 없습니다. 삭제는 되돌릴 수 없습니다.\n" +
+            "같은 주소는 다시 쓸 수 없습니다. 다시 게시하려면 새 주소를 정해야 합니다.\n" +
+            "이 Mac의 원본 파일과 작업본은 지우지 않고 그대로 둡니다."
+    }
+}
+
 enum RenameRules {
     /// Empty, a line break or control character, or longer than `limit` characters. Characters
     /// are counted as Unicode scalars and controls are category Cc, as the core counts them, so a
