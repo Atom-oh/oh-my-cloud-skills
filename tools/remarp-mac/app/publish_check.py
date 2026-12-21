@@ -48,6 +48,14 @@ SLOPE = 2.0
 DECK_WARNING = 0.25
 # A category at or below this share of its weight keeps the deck from GOOD, whatever the total.
 WEAK_CATEGORY = 0.4
+# A category at or below this share of what is shown on screen (structure, text, images) has
+# failed outright, and the deck cannot score above REVIEW - 1.
+FAILED_CATEGORY = 0.2
+SCREEN = ("structure", "density", "assets")
+# A deck that renders blank or broken: the score is held at FATAL_CAP whatever else passes.
+FATAL = {"blank_page": "빈 화면", "blank_deck": "대부분 빈 슬라이드", "missing_script": "없는 스크립트",
+         "missing_style": "없는 스타일시트"}
+FATAL_CAP = 30
 # Plain defects, not estimates: any one of them keeps the deck from GOOD.
 DEFECTS = {"empty_slide": "빈 슬라이드", "broken_image": "깨진 이미지", "placeholder": "임시 문구",
            "rrn": "주민등록번호", "thin_deck": "적은 슬라이드 수", "sparse_deck": "적은 내용"}
@@ -69,6 +77,7 @@ THIN_DECK = 3
 
 TEXT_SUFFIXES = {".html", ".htm", ".js", ".mjs", ".css", ".json", ".md", ".txt", ".svg", ".csv",
                  ".yaml", ".yml", ".xml"}
+# The framework folders are scanned for secrets only: they are shared code, not slide text.
 FRAMEWORK_DIRS = ("common/", "_fw/")
 SCAN_FILE_LIMIT = 4 << 20
 SCAN_TOTAL_LIMIT = 48 << 20
@@ -79,10 +88,14 @@ IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".bmp", ".t
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param",
         "source", "track", "wbr"}
 HIDDEN = {"script", "style", "template", "noscript", "head", "title"}
+# Text inside these runs on with its neighbours, so a value split by `<b>` is still one value.
+INLINE = {"a", "abbr", "b", "bdi", "bdo", "cite", "code", "data", "dfn", "em", "font", "i", "kbd", "mark", "q",
+          "s", "samp", "small", "span", "strong", "sub", "sup", "time", "u", "var", "wbr"}
 MEDIA = {"img", "canvas", "svg", "video", "iframe", "object", "embed", "picture", "audio"}
 HEADINGS = {"h1", "h2", "h3"}
 PANEL_CLASSES = {"tab-content", "tab-panel", "tab-pane"}
 CODE = {"pre", "code"}
+CSS_URL = re.compile(r"url\(\s*['\"]?([^'\")]+?)['\"]?\s*\)")
 GENERIC_TITLE = re.compile(r"^(슬라이드|slide|page|페이지)\s*\d+$", re.I)
 
 PLACEHOLDERS = tuple(re.compile(p) for p in (
@@ -98,15 +111,20 @@ PLACEHOLDERS = tuple(re.compile(p) for p in (
 PLACEHOLDER_VALUE = re.compile(r"(?i:example|sample|your[_-]|placeholder|dummy|changeme|password$)|<[^>]*>|x{3,}|"
                                r"[xX]{4,}$|\*{3,}|\.\.\.|^0+$|^1234")
 
+# `\b` is not used at the edges: Hangul is a word character, so `{key}입니다` has no boundary.
 RAW_SECRETS = (
-    ("aws_access_key", "AWS 액세스 키", re.compile(r"\b(?:AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}\b")),
+    ("aws_access_key", "AWS 액세스 키", re.compile(r"(?<![A-Za-z0-9])(?:AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}(?![A-Za-z0-9])")),
     ("aws_secret_key", "AWS 비밀 액세스 키",
      re.compile(r"(?i)aws_?secret_?access_?key\W{0,4}[:=]\s*['\"]?([A-Za-z0-9/+=]{40})(?![A-Za-z0-9/+=])")),
     ("private_key", "개인 키", re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----")),
-    ("github_token", "GitHub 토큰", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{36,}\b")),
-    ("slack_token", "Slack 토큰", re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}\b")),
-    ("ai_api_key", "AI API 키", re.compile(r"\bsk-(?:ant-)?[A-Za-z0-9_-]{32,}\b")),
+    ("github_token", "GitHub 토큰", re.compile(r"(?<![A-Za-z0-9_])gh[pousr]_[A-Za-z0-9]{36,}")),
+    ("slack_token", "Slack 토큰", re.compile(r"(?<![A-Za-z0-9_-])xox[abprs]-[A-Za-z0-9-]{10,}")),
+    ("ai_api_key", "AI API 키", re.compile(r"(?<![A-Za-z0-9_-])sk-(?:ant-)?[A-Za-z0-9_-]{32,}")),
 )
+# A cheap literal that every match contains, so a large file without it skips the pattern.
+SECRET_HINTS = {"aws_access_key": ("AKIA", "ASIA", "ABIA", "ACCA"), "aws_secret_key": ("ecret", "ECRET"),
+                "private_key": ("PRIVATE KEY",), "github_token": ("ghp_", "gho_", "ghu_", "ghs_", "ghr_"),
+                "slack_token": ("xox",), "ai_api_key": ("sk-",)}
 # `암호` is left out: in Korean slides it usually means a cipher (`대칭 암호: AES-256`).
 PASSWORD_RULE = re.compile(r"(?i)(?:password|passwd|pwd|비밀번호|패스워드)\s*[:=：]\s*['\"]?([^\s'\"<>,;]{4,})")
 RRN = re.compile(r"(?<![\d-])\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])-[1-4]\d{6}(?![\d-])")
@@ -129,8 +147,26 @@ def mask(value, prefix=""):
 
 
 def mask_email(value):
+    """`h***@•••.kr`: the domain can carry anything, so only a short alphabetic top level stays."""
     local, _, domain = value.partition("@")
-    return f"{local[:1]}***@{domain}"
+    tld = domain.rsplit(".", 1)[-1]
+    return f"{local[:1]}***@•••." + (tld if re.fullmatch(r"[A-Za-z]{2,6}", tld) else "•••")
+
+
+# A file name shown in a finding must not carry the value it points at.
+SAFE_NAME = re.compile(r"[A-Za-z0-9._/ -]{1,80}")
+
+
+def place(name):
+    """The file a finding names, or only its extension when the name could hold sensitive text."""
+    suffix = Path(name).suffix.lower()
+    runs = re.findall(r"[A-Za-z0-9]+", name)
+    keylike = any(len(r) >= 16 or (len(r) >= 10 and re.search(r"\d", r) and re.search(r"[A-Za-z]", r)) for r in runs)
+    risky = (not SAFE_NAME.fullmatch(name) or keylike or re.search(r"\d{6,}", name)
+             or any(p.search(name) for _, _, p in RAW_SECRETS) or EMAIL.search(name) or PHONE.search(name))
+    if not risky:
+        return name
+    return "이름을 가린 파일" + (f"({suffix})" if re.fullmatch(r"\.[a-z0-9]{1,5}", suffix) else "")
 
 
 def mask_phone(value):
@@ -163,6 +199,12 @@ class Slide:
         return " ".join(" ".join(self.text).split())
 
     @property
+    def prose_text(self):
+        """Text outside code: a TODO in a code sample is the sample, not an unfinished slide."""
+        parts = self.prose + [t for p in self.panels for t in p[0]]
+        return " ".join(" ".join(parts).split())
+
+    @property
     def items(self):
         """List items on screen at once: those outside tab panels and the largest panel's."""
         return self.bullets + max((p[2] for p in self.panels), default=0)
@@ -186,8 +228,15 @@ class Page(HTMLParser):
         self.slides = []
         self.current = None
         self.slide_depth = None
-        self.readable = []  # all visible and note text, for the sensitive-data scan
+        # All visible and note text, for the sensitive-data scan. Block edges add a line break;
+        # inline tags add nothing, so `AKIA…<b>…</b>` stays one value. Joined with "".
+        self.readable = []
         self.images = []  # (src, alt or None) outside slides
+        self.visible = 0  # characters a viewer could see without scripts: text outside hidden and notes
+        self.visible_media = 0
+        self.scripts = []  # `<script src>` values
+        self.inline_script = False
+        self.styles = []  # `<link rel="stylesheet" href>` values
         self.heading_depth = None
         self.heading_text = []
         self.panel = None
@@ -212,11 +261,18 @@ class Page(HTMLParser):
             flags["hidden"] = True
         if tag == "aside" and "notes" in classes:
             flags["notes"] = True
+        if tag not in INLINE:
+            self.readable.append("\n")
         for key in ("alt", "title", "aria-label"):
             if attrs.get(key):
-                self.readable.append(attrs[key])
+                self.readable.append(f"\n{attrs[key]}\n")
         if tag == "meta" and (attrs.get("name") or "").lower() in ("description", "author", "rp:description", "rp:footer"):
-            self.readable.append(attrs.get("content") or "")
+            self.readable.append(f"\n{attrs.get('content') or ''}\n")
+        # Scripts and stylesheets load whether or not their element is hidden.
+        if tag == "script" and attrs.get("src") is not None:
+            self.scripts.append(attrs.get("src") or "")
+        if tag == "link" and "stylesheet" in (attrs.get("rel") or "").lower().split() and attrs.get("href"):
+            self.styles.append(attrs["href"])
         if opens_slide:
             self.current = Slide(self.file)
             self.slides.append(self.current)
@@ -236,11 +292,17 @@ class Page(HTMLParser):
         if not self._hidden() and not flags.get("hidden"):
             style = attrs.get("style") or ""
             if tag in MEDIA or "url(" in style:
+                self.visible_media += 1
                 if target is not None:
                     target.media += 1
+            images = target.images if target is not None else self.images
             if tag == "img":
-                entry = (attrs.get("src") or "", attrs.get("alt"))
-                (target.images if target is not None else self.images).append(entry)
+                srcset = (attrs.get("srcset") or "").strip().split(" ")[0].rstrip(",")
+                # An `<img>` with no source at all shows as broken, as does an empty `src`.
+                images.append((attrs.get("src") or attrs.get("data-src") or srcset or "", attrs.get("alt")))
+            # Inline backgrounds are images too; they need no `alt`.
+            for ref in CSS_URL.findall(style):
+                images.append((ref, ""))
             if tag == "li" and target is not None:
                 if self.panel is not None:
                     self.panel[2] += 1
@@ -261,6 +323,8 @@ class Page(HTMLParser):
     def handle_endtag(self, tag):
         if tag in VOID:
             return
+        if tag not in INLINE:
+            self.readable.append("\n")
         for depth in range(len(self.stack) - 1, -1, -1):
             if self.stack[depth][0] == tag:
                 del self.stack[depth:]
@@ -281,13 +345,16 @@ class Page(HTMLParser):
             self.panel, self.panel_depth, self.panel_container, self.outer_panels = None, None, False, []
 
     def handle_data(self, data):
+        tag = self.stack[-1][0] if self.stack else ""
+        if tag in ("script", "style"):
+            if tag == "script" and data.strip():
+                self.inline_script = True
+            return
         if not data.strip():
+            self.readable.append(" ")
             return
         in_notes = self._in_notes()
         hidden = self._hidden()
-        tag = self.stack[-1][0] if self.stack else ""
-        if tag in ("script", "style"):
-            return
         self.readable.append(data)
         # Notes count even under a hidden ancestor: they ship with the page either way.
         if in_notes:
@@ -296,6 +363,7 @@ class Page(HTMLParser):
             return
         if hidden:
             return
+        self.visible += len(data.strip())
         if self.current is not None:
             self.current.text.append(data)
             code = any(tag in CODE for tag, _ in self.stack)
@@ -373,21 +441,26 @@ def share_rule(findings, rule, category, indices, total, message):
 
 def looks_like_secret(value):
     """A password value, not prose or a reference: no Hangul, no `${…}`, `{{…}}`, `$NAME` or URL,
-    and a digit, a symbol or mixed case."""
+    not a length rule such as `12-16`, and a digit, a symbol or mixed case."""
     if re.search(r"[\uac00-\ud7a3\u3131-\u318e]", value) or re.match(r"\$|%\(|\{\{|[/~.]", value) or "://" in value:
+        return False
+    if re.fullmatch(r"\d{1,3}(?:\s*[-~–]\s*\d{1,3})?\+?", value):
         return False
     return bool(re.search(r"\d|[^\w]", value) or (re.search(r"[a-z]", value) and re.search(r"[A-Z]", value)))
 
 
-def scan_sensitive(findings, readable, raw_files, public_notes=()):
-    """Secrets in every text file and the published notes; personal data and passwords in the
-    readable text (published notes included). Values are masked."""
+def scan_sensitive(findings, text, raw_files, public_notes=()):
+    """Secrets in every text file, the page text and the published notes; personal data and
+    passwords in the page text (published notes included). Values are masked, and the raw values
+    are returned so the caller can make sure no finding repeats them."""
     seen = {}
 
-    def note(rule, label, severity, shown, where, value=None):
+    def note(rule, label, severity, shown, where, value, only_new=False):
         # Distinct values stay distinct even when their masked shapes match; the value stays here.
-        key = (rule, value if value is not None else shown)
+        key = (rule, value)
         if key in seen:
+            if only_new:
+                return
             item, places = seen[key]
             item["count"] += 1
             if where not in places:
@@ -400,14 +473,21 @@ def scan_sensitive(findings, readable, raw_files, public_notes=()):
         seen[key] = (item, [where])
         findings.items.append(item)
 
-    for name, text in raw_files + [("노트", "\n".join(public_notes))]:
+    notes_text = "\n".join(public_notes)
+    # The page text last: a value split by inline tags is found there, and one already found in a
+    # file is not counted again.
+    sources = [(place(name), raw, False) for name, raw in raw_files] + [("노트", notes_text, False), ("본문", text, True)]
+    for where, body, only_new in sources:
         for rule, label, pattern in RAW_SECRETS:
-            for match in pattern.finditer(text):
+            if not any(hint in body for hint in SECRET_HINTS[rule]):
+                continue
+            for match in pattern.finditer(body):
                 value = match.group(match.lastindex or 0)
                 if PLACEHOLDER_VALUE.search(value) or "EXAMPLE" in value:
                     continue
-                note(rule, label, "critical", mask(value, value[:4] if rule == "aws_access_key" else ""), name, value)
-    text = "\n".join(readable)
+                note(rule, label, "critical", mask(value, value[:4] if rule == "aws_access_key" else ""), where, value,
+                     only_new)
+    text = text + "\n" + notes_text
     for match in PASSWORD_RULE.finditer(text):
         value = match.group(1)
         if PLACEHOLDER_VALUE.search(value) or re.fullmatch(r"[*•●·xX]+", value) or not looks_like_secret(value):
@@ -426,16 +506,58 @@ def scan_sensitive(findings, readable, raw_files, public_notes=()):
         note("email", "이메일 주소", "warning", mask_email(match.group(0)), "본문", match.group(0).lower())
     for match in PRIVATE_IP.finditer(text):
         note("private_ip", "내부 IP 주소", "warning", match.group(1).split(".", 1)[0] + ".*.*.*", "본문", match.group(1))
-    for name, raw in raw_files + [("노트", "\n".join(public_notes))]:
-        for match in ACCOUNT_ARN.finditer(raw):
+    for where, body, only_new in sources:
+        if "arn:aws" not in body:
+            continue
+        for match in ACCOUNT_ARN.finditer(body):
             if match.group(1) not in EXAMPLE_ACCOUNTS:
-                note("account_id", "AWS 계정 ID", "warning", match.group(1)[:4] + "********", name, match.group(1))
+                note("account_id", "AWS 계정 ID", "warning", match.group(1)[:4] + "********", where, match.group(1),
+                     only_new)
+    return {value for _, value in seen}
+
+
+def scrub(result, values):
+    """Last line of defence: no finding or cap may repeat a matched value or eight characters of
+    it, whatever route (a file name, a domain, a title) carried it there."""
+    pieces = set()
+    for value in values:
+        value = str(value).lower()
+        if len(value) <= 8:
+            pieces.add(value)
+        else:
+            pieces.update(value[i:i + 8] for i in range(len(value) - 7))
+    if not pieces:
+        return result
+
+    def leaks(text):
+        text = str(text).lower()
+        return any(piece in text for piece in pieces)
+    for item in result["findings"]:
+        if leaks(item["message"]):
+            item["message"] = f"{NAMES[item['category']]} 항목 · 세부 내용은 민감 정보 보호를 위해 가렸습니다"
+    result["caps"] = [c if not leaks(c) else "세부 내용은 민감 정보 보호를 위해 가렸습니다" for c in result["caps"]]
+    return result
+
+
+class CheckError(ValueError):
+    """A message written for the user, safe to show as it is."""
+
+
+def run_request(request):
+    """`check` for the command line: any other error becomes a message that names only its type,
+    so no file content, path or matched value can reach the confirmation through an error."""
+    try:
+        return check(request)
+    except CheckError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - reported without its text
+        raise CheckError(f"점검 도중 오류가 발생했습니다 ({type(exc).__name__}).") from None
 
 
 def check(request):
-    folder = Path(request["folder"])
-    if not folder.is_dir():
-        raise ValueError("게시할 폴더를 찾을 수 없습니다.")
+    folder = Path(str(request.get("folder") or "")) if isinstance(request, dict) else Path("")
+    if not str(folder) or not folder.is_dir():
+        raise CheckError("게시할 폴더를 찾을 수 없습니다.")
     app_slides = request.get("slides")
     # An empty list says as little about the notes as no list at all.
     app_slides = app_slides if isinstance(app_slides, list) and app_slides else None
@@ -449,6 +571,7 @@ def check(request):
 
     slides, readable, loose_images = [], [], []
     raw_files = []
+    parsed = {}  # page name -> Page
     for name in html_order(files):
         text = read_text(files[name], budget)
         if text is None:
@@ -461,25 +584,74 @@ def check(request):
         except Exception:  # noqa: BLE001 - a page the parser cannot read is reported, not fatal
             skipped.append(name)
             continue
+        parsed[name] = page
         slides.extend(page.slides)
         # Every readable text of the page, notes and text outside slides included, once.
         readable.extend(page.readable)
+        readable.append("\n")
         loose_images.extend((name, src, alt) for src, alt in page.images)
         raw_files.append((name, text))
     pages = {name for name, _ in raw_files} | set(skipped)
     for name, path in files.items():
-        if name in pages or name.startswith(FRAMEWORK_DIRS) or Path(name).suffix.lower() not in TEXT_SUFFIXES:
+        if name in pages or Path(name).suffix.lower() not in TEXT_SUFFIXES:
             continue
         text = read_text(path, budget)
         if text is None:
             skipped.append(name)
             continue
         raw_files.append((name, text))
-    readable.extend(public_notes)
+        # A stylesheet's own images break like an `<img>` does; the framework's are its own.
+        if name.endswith(".css") and not name.startswith(FRAMEWORK_DIRS):
+            loose_images.extend((name, ref, "") for ref in CSS_URL.findall(text)
+                                if Path(ref.split("?")[0]).suffix.lower() in IMAGE_SUFFIXES | {".svg"})
 
-    # Without slide elements in the bundle, fall back to the app's own slide texts.
+    # --- rendering: what a viewer gets before anything else is judged ---
+    entry = parsed.get("index.html")
+    blank = False
+    if "index.html" not in files:
+        blank = True
+        findings.add("blank_page", "structure", "critical", "시작 페이지(index.html)가 없어 화면이 열리지 않습니다.")
+    elif entry is not None and not entry.visible and not entry.visible_media:
+        scripted = entry.inline_script or bool(entry.scripts)
+        if not scripted:
+            blank = True
+            findings.add("blank_page", "structure", "critical",
+                         "시작 페이지에 보이는 내용이 없어 화면이 비어 보입니다 (글자·이미지·스크립트 없음).")
+        else:
+            # Only a script draws this page: what it draws cannot be seen without running it.
+            blank = True
+            findings.add("script_only", "structure", "warning",
+                         "시작 페이지에 정적 내용이 없고 스크립트로만 그려져 화면 내용을 확인하지 못했습니다 (구성·텍스트 분량 점수 없음).")
+    missing_scripts, missing_styles = set(), set()
+    for name, page in parsed.items():
+        for ref in page.scripts:
+            target = resolve(name, ref)
+            if target in ("remote", None):
+                continue
+            if target == "root" or target not in files:
+                missing_scripts.add(ref if target == "root" else target)
+        for ref in page.styles:
+            target = resolve(name, ref)
+            if target in ("remote", None):
+                continue
+            if target == "root" or target not in files:
+                missing_styles.add(ref if target == "root" else target)
+    if missing_scripts:
+        findings.add("missing_script", "assets", "critical",
+                     f"번들에 없는 스크립트 {len(missing_scripts)}개 (슬라이드가 표시되지 않거나 동작하지 않음)",
+                     count=len(missing_scripts))
+    if missing_styles:
+        findings.add("missing_style", "assets", "critical",
+                     f"번들에 없는 스타일시트 {len(missing_styles)}개 (화면 배치가 깨짐)", count=len(missing_styles))
+
+    # Without slide elements in the bundle, fall back to the app's own slide texts: never for a
+    # page that shows nothing, since the editor's text is not what the viewer gets.
     from_app = False
-    if not slides and app_slides and any(str(s.get("text") or "").strip() for s in app_slides):
+    app_texts = [str(s.get("text") or "") for s in app_slides or []]
+    if not slides and app_slides and any(t.strip() for t in app_texts):
+        # Their text is scanned either way: a script can put it on screen.
+        readable.extend(["\n", "\n".join(app_texts), "\n"])
+    if not slides and not blank and app_slides and any(t.strip() for t in app_texts):
         from_app = True
         for row in app_slides:
             slide = Slide("index.html")
@@ -491,14 +663,22 @@ def check(request):
     aligned = app_slides is not None and len(app_slides) == total
 
     # --- structure ---
-    if total == 0:
+    if total == 0 or (blank and not slides):
         measured.discard("structure")
         measured.discard("density")
-        findings.add("no_slides", "structure", "info",
-                     "슬라이드 구조를 읽지 못해 구성·텍스트 분량 검사를 건너뛰었습니다 (점수 상한 적용).")
+        if not blank:
+            findings.add("no_slides", "structure", "info",
+                         "슬라이드 구조를 읽지 못해 구성·텍스트 분량 검사를 건너뛰었습니다 (해당 점수 없음).")
+        if any(f["severity"] == "critical" for f in findings.items if f["category"] == "structure"):
+            measured.add("structure")  # a blank page is measured: it failed
     else:
         empty = [i for i, s in enumerate(slides) if not s.plain and not s.media]
-        share_rule(findings, "empty_slide", "structure", empty, total, "빈 슬라이드 {n}장 (텍스트와 이미지가 없음)")
+        if len(empty) * 2 >= total:
+            findings.add("blank_deck", "structure", "critical",
+                         f"슬라이드 {total}장 중 {len(empty)}장이 비어 있어 화면이 거의 비어 보입니다.",
+                         slide_numbers(empty), None, len(empty))
+        else:
+            share_rule(findings, "empty_slide", "structure", empty, total, "빈 슬라이드 {n}장 (텍스트와 이미지가 없음)")
 
         def titled(i, s):
             if s.title:
@@ -559,7 +739,9 @@ def check(request):
     for file, src, alt, index in image_rows:
         target = resolve(file, src)
         where = index if index is not None else -1
-        if target == "remote":
+        if not src.strip():
+            broken.add(where)  # no source at all: the browser shows a broken image
+        elif target == "remote":
             remote.add(where)
         elif target == "root":
             rooted.add(where)
@@ -569,8 +751,8 @@ def check(request):
             no_alt.add(where)
     if broken:
         findings.add("broken_image", "assets", "warning",
-                     f"번들에 없는 이미지를 가리키는 슬라이드 {len(broken)}곳", slide_numbers(sorted(i for i in broken if i >= 0)),
-                     None, len(broken))
+                     f"번들에 없거나 주소가 빈 이미지가 있는 곳 {len(broken)}곳", slide_numbers(sorted(i for i in broken if i >= 0)),
+                     len(broken) / max(total, 1), len(broken))
     if remote:
         findings.add("remote_image", "assets", "warning",
                      f"외부 주소 이미지를 쓰는 슬라이드 {len(remote)}곳 (네트워크·차단 시 깨짐)",
@@ -591,16 +773,18 @@ def check(request):
         findings.add("large_bundle", "assets", "warning", f"게시 용량이 {bundle / (1 << 20):.0f} MB입니다 (느린 로딩).")
 
     # --- sensitive ---
-    scan_sensitive(findings, readable, raw_files, public_notes)
+    values = scan_sensitive(findings, "".join(readable), raw_files, public_notes)
+    if skipped:
+        # A key in an unread file is still published: no points for a scan that did not happen.
+        measured.discard("sensitive")
+        findings.add("unscanned", "sensitive", "warning",
+                     f"크기 제한으로 검사하지 못한 파일 {len(skipped)}개 (민감 정보 점수 없음)", count=len(skipped))
 
     # --- polish ---
-    marked = [i for i, s in enumerate(slides) if any(p.search(s.plain) or p.search(s.title) for p in PLACEHOLDERS)]
+    marked = [i for i, s in enumerate(slides) if any(p.search(s.prose_text) or p.search(s.title) for p in PLACEHOLDERS)]
     share_rule(findings, "placeholder", "polish", marked, max(total, 1), "임시 문구(TODO, TBD, lorem ipsum 등)가 남은 슬라이드 {n}장")
-    if skipped:
-        # A key in an unread file is still published, so the category is not a pass.
-        findings.add("unscanned", "sensitive", "warning", f"크기 제한으로 검사하지 못한 파일 {len(skipped)}개")
 
-    return score(findings, measured, total, from_app)
+    return scrub(score(findings, measured, total, from_app), values)
 
 
 def deduction(item):
@@ -630,20 +814,35 @@ def score(findings, measured, total, from_app):
         earned += value
         possible += weight
     coverage = possible / 100
-    value = round(100 * earned / possible) if possible else 0
+    # A category that was not checked earns nothing: the score is never scaled up to hide it.
+    value = round(earned)
     partial = coverage < 1
     caps = []
+    ceiling = 100
     if coverage < COVERAGE_FOR_GOOD:
         caps.append("검사하지 못한 항목이 많아 양호 등급을 줄 수 없습니다.")
+        ceiling = GOOD - 1
     weak = [c["name"] for c in categories if c["measured"] and c["score"] <= c["max"] * WEAK_CATEGORY]
     if weak:
         caps.append(f"배점의 {WEAK_CATEGORY:.0%} 이하인 항목이 있어 양호 등급을 줄 수 없습니다: {', '.join(weak)}")
+        ceiling = min(ceiling, GOOD - 1)
     defects = sorted({DEFECTS[f["rule"]] for f in findings.items if f["rule"] in DEFECTS})
     if defects:
         caps.append(f"다음 결함이 있어 양호 등급을 줄 수 없습니다: {', '.join(defects)}")
-    if caps:
-        value = min(value, GOOD - 1)
+        ceiling = min(ceiling, GOOD - 1)
+    failed = [c["name"] for c in categories if c["id"] in SCREEN and c["measured"] and c["score"] <= c["max"] * FAILED_CATEGORY]
+    if failed:
+        caps.append(f"화면에 보이는 항목이 사실상 실패해 {REVIEW - 1}점 이하로 제한합니다: {', '.join(failed)}")
+        ceiling = min(ceiling, REVIEW - 1)
     critical = sum(1 for f in findings.items if f["severity"] == "critical")
+    if critical:
+        caps.append(f"위험 항목이 있어 {REVIEW - 1}점 이하로 제한합니다.")
+        ceiling = min(ceiling, REVIEW - 1)
+    fatal = sorted({FATAL[f["rule"]] for f in findings.items if f["rule"] in FATAL})
+    if fatal:
+        caps.append(f"화면이 비거나 깨져 보일 수 있어 {FATAL_CAP}점 이하로 제한합니다: {', '.join(fatal)}")
+        ceiling = min(ceiling, FATAL_CAP)
+    value = min(value, ceiling)
     warnings = sum(1 for f in findings.items if f["severity"] == "warning")
     if critical:
         grade, label = "risk", "위험"

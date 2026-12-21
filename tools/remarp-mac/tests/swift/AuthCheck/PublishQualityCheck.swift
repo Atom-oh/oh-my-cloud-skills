@@ -52,6 +52,17 @@ func checkPublishQuality() async throws {
           "findings never carry the matched key")
     check(risk.findings.contains { $0.rule == "missing_notes" && $0.slides == [6] }, "the missing note names its slide")
 
+    // A bundle that shows nothing is risk and held at the blank-screen cap, whatever the editor holds.
+    let (blankRoot, blank) = try deck("blank", Array(repeating: list, count: 6), notes: Array(repeating: note, count: 6))
+    try Data().write(to: blankRoot.appendingPathComponent("index.html"))
+    let blankOutcome = await PublishCheck.run(folder: blankRoot, draft: blank)
+    guard case .scored(let empty) = blankOutcome else {
+        check(false, "the core scores a blank audience folder: \(blankOutcome)")
+        return
+    }
+    check(empty.grade == "risk" && empty.score <= 30 && empty.findings.contains { $0.rule == "blank_page" },
+          "a blank bundle is risk at 30 or less (\(empty.score))")
+
     // The request: presenter notes for every deck, the authored notes only when they ship.
     let markdown = PublishCheck.request(folder: cleanRoot, draft: clean, presenter: clean.slides)
     check(markdown["public_notes"] == nil && (markdown["slides"] as? [[String: Any]])?.count == 6,
@@ -93,9 +104,16 @@ func checkPublishQuality() async throws {
     // A failing or malformed core reply shows a notice and publishing continues.
     let previousRunner = PublishCheck.runner
     defer { PublishCheck.runner = previousRunner }
-    PublishCheck.runner = { _ in throw CoreError.failed("시간 초과") }
+    PublishCheck.runner = { _ in throw CoreError.failed("시간 초과: 20초 안에 끝나지 않았습니다.") }
     let failed = await PublishCheck.run(folder: cleanRoot, draft: clean)
-    check(failed == .failed("시간 초과"), "a core error becomes a failed outcome")
+    check(failed == .failed("점검이 제한 시간(20초) 안에 끝나지 않았습니다."), "a core error becomes a failed outcome")
+    // An error's own text can quote a file name or a Python line: the card shows a fixed sentence.
+    PublishCheck.runner = { _ in throw CoreError.failed("Python 실행 실패 (exit 1): \(key).js") }
+    let quoted = await PublishCheck.run(folder: cleanRoot, draft: clean)
+    let quotedCard = PublishQualityCard(quoted, width: 340)
+    check(quoted == .failed("점검에 필요한 Python을 실행하지 못했습니다.")
+          && !quotedCard.lines.joined().contains(String(key.dropFirst(4))),
+          "a failure reason never repeats the error's text")
     let failedAlert = PublishConfirmation.confirmation(choice, address: address, draft: clean, count: 1, retry: false, check: failed)
     check(failedAlert.informativeText.contains("자동 점검을 실행하지 못했습니다") && failedAlert.messageText == plain.messageText
           && (failedAlert.accessoryView as? PublishActions)?.publish.isEnabled == true,

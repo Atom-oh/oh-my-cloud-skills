@@ -72,8 +72,8 @@ enum PublishCheckOutcome: Equatable {
 
 @MainActor enum PublishCheck {
     /// Replaced by the checks to observe or fail the core call.
-    /// Runs on the core's serial queue, so other core requests wait for it (at most 20 s). Publishing
-    /// already holds edits back while it runs, and the agent queue would wait behind a long assist.
+    /// Runs on the core's own check queue, beside the library calls, so it can start while the
+    /// destination sheet is open.
     static var runner: ([String: Any]) async throws -> Any = { try await CoreBridge.call("publish_check", $0) }
 
     /// The deck's own notes ship in the bundle (the confirmation warns about the same decks).
@@ -101,8 +101,17 @@ enum PublishCheckOutcome: Equatable {
             guard let quality = PublishQuality(reply) else { return .failed("점검 결과를 읽지 못했습니다.") }
             return .scored(quality)
         } catch {
-            return .failed((error as? CoreError)?.localizedDescription ?? error.localizedDescription)
+            return .failed(reason((error as? CoreError)?.localizedDescription ?? error.localizedDescription))
         }
+    }
+
+    /// The failure shown in the card: one of a few fixed sentences, never the error's own text,
+    /// which could quote a file name, a path or a Python message.
+    static func reason(_ message: String) -> String {
+        if message.hasPrefix("시간 초과") { return "점검이 제한 시간(20초) 안에 끝나지 않았습니다." }
+        if message == "게시할 폴더를 찾을 수 없습니다." { return message }
+        if message.hasPrefix("Python") || message.contains("python3") { return "점검에 필요한 Python을 실행하지 못했습니다." }
+        return "점검 도중 오류가 발생했습니다."
     }
 
     /// The paragraph that leads the confirmation's text.

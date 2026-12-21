@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 from pathlib import Path
@@ -170,9 +171,9 @@ class Check(unittest.TestCase):
         result = self.run_check(self.good_deck(), files={"deck.js": f"const key = '{FAKE_KEY}';"})
         self.assertIn("aws_access_key", self.rules(result))
 
-    def test_framework_files_are_not_scanned(self):
-        result = self.run_check(self.good_deck(), files={"common/x.js": f"'{FAKE_KEY}'"})
-        self.assertNotIn("aws_access_key", self.rules(result))
+    def test_framework_folders_are_scanned_for_secrets(self):
+        result = self.run_check(self.good_deck(), files={"common/data.js": f"'{FAKE_KEY}'"})
+        self.assertIn("aws_access_key", self.rules(result))
 
     def test_documentation_examples_are_not_findings(self):
         # Documentation shapes, split so the repository's own secret scan sees no assignment.
@@ -348,12 +349,17 @@ class Check(unittest.TestCase):
         result = self.run_check(self.good_deck(), notes=notes, public_notes=notes)
         self.assertIn("account_id", self.rules(result))
 
-    def test_unscanned_files_are_a_warning(self):
+    def test_unscanned_files_earn_no_sensitive_points(self):
         with mock.patch.object(publish_check, "SCAN_FILE_LIMIT", 100_000):
-            result = self.run_check(self.good_deck(), files={"deck.js": "// " + "a" * 200_000})
+            result = self.run_check(self.good_deck(), files={"deck.js": "// " + "a" * 200_000 + f"\n'{FAKE_KEY}'"})
         row = next(f for f in result["findings"] if f["rule"] == "unscanned")
         self.assertEqual(row["severity"], "warning")
-        self.assertLess(next(c for c in result["categories"] if c["id"] == "sensitive")["score"], 20)
+        sensitive = next(c for c in result["categories"] if c["id"] == "sensitive")
+        self.assertFalse(sensitive["measured"])
+        self.assertIsNone(sensitive["score"])
+        self.assertLessEqual(result["score"], 80)  # not scaled back up to 100
+        self.assertNotEqual(result["grade"], "good")
+        self.assertTrue(result["partial"])
 
     def test_notes_under_a_hidden_ancestor_count(self):
         body = BODY + f'<div hidden><aside class="notes">{NOTE}</aside></div>'
@@ -411,6 +417,171 @@ class Check(unittest.TestCase):
         self.assertNotIn(values["slack_token"], dumped)
         self.assertNotIn(values["ai_api_key"][7:], dumped)
         self.assertEqual(result["grade"], "risk")
+
+    # --- C1: no matched value, nor eight characters of it, reaches the output ---
+    def assertNoTrace(self, value, blob):
+        value, blob = value.lower(), blob.lower()
+        pieces = [value[i:i + 8] for i in range(len(value) - 7)] or [value]
+        self.assertFalse([p for p in pieces if p in blob], "a piece of the matched value reached the output")
+
+    def test_value_in_a_file_name_is_not_shown(self):
+        result = self.run_check(self.good_deck(), files={f"{FAKE_KEY}.js": f"var k = '{FAKE_KEY}';"})
+        row = next(f for f in result["findings"] if f["rule"] == "aws_access_key")
+        self.assertIn("이름을 가린 파일(.js)", row["message"])
+        self.assertNoTrace(FAKE_KEY, json.dumps(result, ensure_ascii=False))
+
+    def test_value_in_a_folder_name_is_not_shown(self):
+        result = self.run_check(self.good_deck(), files={f"{FAKE_KEY}/data.json": f'"{FAKE_KEY}"'})
+        self.assertNoTrace(FAKE_KEY, json.dumps(result, ensure_ascii=False))
+
+    def test_value_in_an_email_domain_is_not_shown(self):
+        address = "hong@" + FAKE_KEY.lower() + ".kr"
+        result = self.run_check(page(slide("연락", f"<p>{address} 문의</p>"), *(slide(f"요점 {i}") for i in range(5))))
+        row = next(f for f in result["findings"] if f["rule"] == "email")
+        self.assertEqual(row["message"].split(" · ")[1].split(" ")[0], "h***@•••.kr")
+        self.assertNoTrace(FAKE_KEY, json.dumps(result, ensure_ascii=False))
+
+    def test_plain_file_names_stay_readable(self):
+        self.assertEqual(publish_check.place("blocks/deck-overview.js"), "blocks/deck-overview.js")
+        self.assertEqual(publish_check.place("img/" + "Q7ZR" * 3 + "9.png"), "이름을 가린 파일(.png)")
+        self.assertEqual(publish_check.place("홍길동_010-3141-5926.html"), "이름을 가린 파일(.html)")
+
+    def test_scrub_replaces_any_message_that_repeats_a_value(self):
+        value = "Zq7Yw3Tx" + "Pl9Kd2"
+        result = {"findings": [{"category": "sensitive", "message": f"비밀번호 의심 · ({value[2:12]}.js)"},
+                               {"category": "polish", "message": "제목이 긴 슬라이드 1장"}], "caps": []}
+        publish_check.scrub(result, {value})
+        self.assertNotIn(value[2:12], result["findings"][0]["message"])
+        self.assertEqual(result["findings"][1]["message"], "제목이 긴 슬라이드 1장")
+
+    def test_errors_name_only_their_type(self):
+        with mock.patch.object(publish_check, "check", side_effect=ValueError(f"bad {FAKE_KEY}")):
+            with self.assertRaises(publish_check.CheckError) as caught:
+                publish_check.run_request({"folder": str(self.folder)})
+        self.assertNoTrace(FAKE_KEY, str(caught.exception))
+        self.assertIn("ValueError", str(caught.exception))
+
+    # --- C2: a deck that renders blank or broken is risk and scores low ---
+    def test_blank_page_with_app_rows_is_risk(self):
+        rows = [{"title": f"요점 {i}", "notes": NOTE, "text": "편집기에는 내용이 있습니다 " * 4} for i in range(8)]
+        result = self.run_check("", slides=rows)
+        self.assertIn("blank_page", self.rules(result))
+        self.assertEqual(result["grade"], "risk")
+        self.assertLessEqual(result["score"], publish_check.FATAL_CAP)
+        self.assertFalse(result["slides_from_app"])
+
+    def test_missing_index_is_risk(self):
+        (self.folder / "deck.html").write_text(self.good_deck(), encoding="utf-8")
+        result = publish_check.check({"folder": str(self.folder), "slides": [{"title": "", "notes": NOTE, "text": ""}] * 6})
+        self.assertIn("blank_page", self.rules(result))
+        self.assertLessEqual(result["score"], publish_check.FATAL_CAP)
+
+    def test_missing_script_is_risk(self):
+        head = '<script src="common/slide-framework.js"></script>'
+        result = self.run_check(page(*(slide(f"요점 {i}") for i in range(6)), head=head))
+        self.assertIn("missing_script", self.rules(result))
+        self.assertEqual(result["grade"], "risk")
+        self.assertLessEqual(result["score"], publish_check.FATAL_CAP)
+
+    def test_present_script_and_stylesheet_are_fine(self):
+        head = '<link rel="stylesheet" href="./common/theme.css"><script src="./common/slide-framework.js"></script>'
+        result = self.run_check(page(*(slide(f"요점 {i}") for i in range(6)), head=head),
+                                files={"common/theme.css": "body{}", "common/slide-framework.js": "1;"})
+        self.assertEqual(result["score"], 100, result["findings"])
+
+    def test_missing_stylesheet_is_risk(self):
+        head = '<link rel="stylesheet" href="common/theme.css">'
+        result = self.run_check(page(*(slide(f"요점 {i}") for i in range(6)), head=head))
+        self.assertIn("missing_style", self.rules(result))
+        self.assertLessEqual(result["score"], publish_check.FATAL_CAP)
+
+    def test_script_only_page_earns_no_structure_points(self):
+        rows = [{"title": "", "notes": NOTE, "text": "스크립트가 그리는 본문 " * 4} for _ in range(6)]
+        result = self.run_check("<html><body><script src='app.js'></script></body></html>", slides=rows,
+                                files={"app.js": "document.body.textContent = '안녕';"})
+        self.assertIn("script_only", self.rules(result))
+        self.assertIsNone(next(c for c in result["categories"] if c["id"] == "structure")["score"])
+        self.assertLessEqual(result["score"], 60)
+        self.assertNotEqual(result["grade"], "good")
+
+    def test_mostly_empty_slides_are_a_blank_deck(self):
+        html = page(*(['<section class="slide"></section>'] * 6), *(slide(f"요점 {i}") for i in range(4)))
+        result = self.run_check(html)
+        self.assertIn("blank_deck", self.rules(result))
+        self.assertEqual(result["grade"], "risk")
+        self.assertLessEqual(result["score"], publish_check.FATAL_CAP)
+
+    # --- warnings of the independent review ---
+    def test_key_right_before_hangul(self):
+        result = self.run_check(page(slide("키", f"<p>키는 {FAKE_KEY}입니다</p>"), *(slide(f"요점 {i}") for i in range(5))))
+        self.assertIn("aws_access_key", self.rules(result))
+
+    def test_key_split_by_inline_tags(self):
+        body = f"<p>{FAKE_KEY[:8]}<b>{FAKE_KEY[8:14]}</b><span>{FAKE_KEY[14:]}</span></p>"
+        result = self.run_check(page(slide("키", body), *(slide(f"요점 {i}") for i in range(5))))
+        row = next(f for f in result["findings"] if f["rule"] == "aws_access_key")
+        self.assertEqual(row["count"], 1)
+
+    def test_words_in_separate_blocks_do_not_join(self):
+        body = f"<p>{FAKE_KEY[:8]}</p><p>{FAKE_KEY[8:]}</p>"
+        result = self.run_check(page(slide("목록", body), *(slide(f"요점 {i}") for i in range(5))))
+        self.assertNotIn("aws_access_key", self.rules(result))
+
+    def test_length_rule_is_not_a_password(self):
+        body = "<p>Password: 12-16 characters required</p><p>비밀번호: 8+ 자리</p>"
+        result = self.run_check(page(slide("정책", body), *(slide(f"요점 {i}") for i in range(5))))
+        self.assertNotIn("password", self.rules(result))
+
+    def test_app_text_of_a_slideless_page_is_scanned(self):
+        rows = [{"title": "", "notes": NOTE, "text": "접속 " + "pass" + "word: Qw3rty!9z"}] + \
+               [{"title": "", "notes": NOTE, "text": "본문"}] * 5
+        result = self.run_check("<html><body><script src='a.js'></script></body></html>", slides=rows,
+                                files={"a.js": "1;"})
+        self.assertIn("password", self.rules(result))
+
+    def test_empty_and_missing_image_sources_are_broken(self):
+        bodies = [BODY + '<img src="" alt="a">', BODY + '<img alt="a">', BODY + '<div style="background:url(img/gone.png)"></div>']
+        result = self.run_check(page(*(slide(f"그림 {i}", b) for i, b in enumerate(bodies)), *(slide(f"요점 {i}") for i in range(3))))
+        row = next(f for f in result["findings"] if f["rule"] == "broken_image")
+        self.assertEqual(row["slides"], [1, 2, 3])
+
+    def test_stylesheet_images_are_checked(self):
+        head = '<link rel="stylesheet" href="deck.css">'
+        result = self.run_check(page(*(slide(f"요점 {i}") for i in range(6)), head=head),
+                                files={"deck.css": ".hero { background: url('img/hero.png'); }"})
+        self.assertIn("broken_image", self.rules(result))
+
+    def test_every_image_broken_cannot_reach_review(self):
+        html = page(*(slide(f"그림 {i}", BODY + f'<img src="img/{i}.png" alt="a">') for i in range(10)))
+        result = self.run_check(html)
+        self.assertLess(result["score"], publish_check.REVIEW)
+        self.assertEqual(result["grade"], "fix")
+
+    def test_every_slide_a_wall_cannot_reach_review(self):
+        html = page(*(slide(f"글 {i}", "<p>" + "가" * 1100 + "</p>") for i in range(6)))
+        result = self.run_check(html)
+        self.assertLess(result["score"], publish_check.REVIEW)
+
+    def test_any_critical_stays_below_review(self):
+        result = self.run_check(self.good_deck(), files={"deck.js": f"'{FAKE_KEY}'"})
+        self.assertEqual(result["grade"], "risk")
+        self.assertLess(result["score"], publish_check.REVIEW)
+
+    def test_unmeasured_notes_are_not_scaled_up(self):
+        result = self.run_check(self.good_deck(), notes=False)
+        self.assertEqual(result["score"], 85)
+
+    def test_todo_inside_code_is_content(self):
+        body = BODY + "<pre><code># TODO: 이 주석을 찾아 봅니다</code></pre>"
+        result = self.run_check(page(slide("주석 찾기", body), *(slide(f"요점 {i}") for i in range(5))))
+        self.assertNotIn("placeholder", self.rules(result))
+
+    def test_large_text_files_are_checked_quickly(self):
+        lines = "var a = 'lorem';\n" * 60000
+        files = {f"lib{i}.js": lines for i in range(8)}  # about 8 MB of script without secrets
+        start = time.monotonic()
+        self.run_check(self.good_deck(), files=files)
+        self.assertLess(time.monotonic() - start, 2.0)
 
     def test_placeholder_text_blocks_good(self):
         html = page(slide("요약", "<p>TODO: 수치 확인</p>"), *(slide(f"요점 {i}") for i in range(5)))
@@ -496,6 +667,40 @@ class Command(unittest.TestCase):
         result = self.call({"folder": str(V1)})
         self.assertGreater(result["slides"], 0)
         self.assertTrue(next(c for c in result["categories"] if c["id"] == "notes")["measured"])
+
+    def test_masked_value_never_reaches_stdout_or_stderr(self):
+        public = self.root / "public"
+        public.mkdir()
+        (public / "index.html").write_text(page(*(slide(f"요점 {i}") for i in range(6))), encoding="utf-8")
+        (public / f"{FAKE_KEY}.js").write_text(f"var k = '{FAKE_KEY}';", encoding="utf-8")
+        proc = subprocess.run([sys.executable, "-B", str(APP / "compile.py"), "publish-check"],
+                              input=json.dumps({"folder": str(public)}), capture_output=True, text=True, timeout=120)
+        blob = proc.stdout + proc.stderr
+        self.assertIn("aws_access_key", proc.stdout)
+        self.assertFalse([FAKE_KEY[i:i + 8] for i in range(len(FAKE_KEY) - 7) if FAKE_KEY[i:i + 8] in blob])
+
+    def test_built_deck_without_its_scripts_is_risk(self):
+        source, output = self.root / "source", self.root / "output"
+        source.mkdir()
+        output.mkdir()
+        shutil.copy(EXAMPLE, source / "deck.md")
+        proc = subprocess.run([sys.executable, "-B", str(APP / "compile.py"), "build", str(source), str(output), "deck.md"],
+                              capture_output=True, text=True, timeout=120)
+        self.assertEqual(proc.returncode, 0, proc.stderr[-800:])
+        reply = json.loads(proc.stdout.strip().splitlines()[-1])
+        public = self.root / "public"
+        public.mkdir()
+        shutil.copy(output / reply["html"], public / "index.html")
+        shutil.copytree(output / "common", public / "common")
+        slides = [{"title": s["title"], "notes": s["notes"] or "노트", "text": ""} for s in reply["slides"]]
+        intact = self.call({"folder": str(public), "slides": slides})
+        self.assertFalse({"missing_script", "missing_style", "blank_page"} & {f["rule"] for f in intact["findings"]})
+        for script in (public / "common").glob("*.js"):
+            script.unlink()
+        broken = self.call({"folder": str(public), "slides": slides})
+        self.assertIn("missing_script", {f["rule"] for f in broken["findings"]})
+        self.assertEqual(broken["grade"], "risk")
+        self.assertLessEqual(broken["score"], 30)
 
     def test_bad_request_fails(self):
         proc = subprocess.run([sys.executable, "-B", str(APP / "compile.py"), "publish-check"],

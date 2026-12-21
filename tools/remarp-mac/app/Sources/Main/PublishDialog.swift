@@ -199,6 +199,10 @@ extension MainWindowController {
             self?.notesPane.box.isEditing == false && self?.inspector.busy == false
         }
         defer { setActivity(nil) }
+        // Start the pre-publish check now, while the destination sheet is open: edits stay blocked
+        // while publishing, so the folder it reads is the one the snapshot reads later.
+        let early = Task { await PublishCheck.run(folder: folder, draft: draft) }
+        defer { early.cancel() }
         do {
             let publisher = try Publisher(account, transport: transport, current: current)
             var previous = try? JSONDecoder().decode(PublishTarget.self, from: Data(contentsOf: preference))
@@ -213,9 +217,9 @@ extension MainWindowController {
                 let record = try Publication.load(state, revision: choice.revision)
                 let retry = choice.revision.map { record.hasPendingRequest(at: $0) } ?? false
                 guard current(), !Task.isCancelled else { return }
-                // Score the folder the snapshot was just read from; edits stay blocked while publishing.
+                // The check started with publishing; wait for what is left of it.
                 setActivity("게시 전 자동 점검 중…")
-                let check = await PublishCheck.run(folder: folder, draft: draft)
+                let check = await early.value
                 setActivity(nil)
                 guard current(), !Task.isCancelled else { return }
                 let alert = PublishConfirmation.confirmation(choice, address: address, draft: draft, count: snapshot.count,

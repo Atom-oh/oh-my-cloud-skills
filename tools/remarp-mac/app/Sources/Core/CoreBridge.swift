@@ -14,6 +14,9 @@ enum CoreBridge {
     /// AI CLI calls (`agent`, `animate`) can take minutes; they run beside the library calls,
     /// not in front of them.
     private static let agentQueue = DispatchQueue(label: "remarp.core.agents", qos: .userInitiated, attributes: .concurrent)
+    /// The pre-publish check reads the audience folder for up to 20 s while the destination sheet
+    /// is open; it runs beside the library calls that sheet and the rest of the app make.
+    private static let checkQueue = DispatchQueue(label: "remarp.core.check", qos: .userInitiated)
 
     static func call(_ op: String, _ args: [String: Any]) async throws -> Any {
         var request = args
@@ -21,7 +24,9 @@ enum CoreBridge {
         let body = try JSONSerialization.data(withJSONObject: request)
         let text = String(decoding: body, as: UTF8.self)
         return try await withCheckedThrowingContinuation { continuation in
-            (op == "agent" || op == "animate" || op == "presentationAssist" ? agentQueue : queue).async {
+            let lane = op == "agent" || op == "animate" || op == "presentationAssist" ? agentQueue
+                : op == "publish_check" ? checkQueue : queue
+            lane.async {
                 guard let raw = remarp_call(text) else {
                     continuation.resume(throwing: CoreError.failed("코어가 응답하지 않았습니다.")); return
                 }
