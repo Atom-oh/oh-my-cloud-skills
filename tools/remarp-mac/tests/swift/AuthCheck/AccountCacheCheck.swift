@@ -144,6 +144,13 @@ func checkHomeAccountCache() async throws {
     betaStatus = 200
     try await browse(session, list)
 
+    // A sign-in started and cancelled while signed out (before a restore) leaves the stored lists.
+    let idle = HomeServerList()
+    idle.accountCache = accounts
+    idle.accountChanged(.signingIn)
+    idle.accountChanged(.signedOut)
+    check(accounts.accountCount == 1, "cancelling a sign-in that started signed out keeps a restorable account's lists")
+
     // A relaunch of the same account: nothing shows before the restore confirms the account,
     // then the stored lists show before any request of the new launch.
     (session, list) = launch()

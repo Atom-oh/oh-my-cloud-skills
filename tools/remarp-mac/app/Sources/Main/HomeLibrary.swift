@@ -174,6 +174,10 @@ enum HomeAudience: Int, CaseIterable {
     /// The store of the account that owns the rows. It opens only when the session reports that
     /// account signed in, and closes with every reset.
     private(set) var store: HomeAccountStore?
+    /// The last account the session reported signed in, kept across a sign-in in progress: only
+    /// that account's going away (sign-out, expiry) removes the stored lists. Cancelling a sign-in
+    /// that started while signed out leaves a restorable session's lists alone.
+    private var cacheOwner: String?
     /// The slug of the deck being deleted, so a second request for any deck waits.
     private(set) var deleting: String?
 
@@ -320,6 +324,7 @@ enum HomeAudience: Int, CaseIterable {
                 let started = ProcessInfo.processInfo.systemUptime
                 let opened = accountCache.open(claims.sub, grants: next)
                 store = opened
+                cacheOwner = claims.sub
                 drafts = opened.drafts() ?? []
                 let count = drafts.count
                 HomeMetrics.log.info("account.cache drafts=\(count) ms=\(HomeMetrics.milliseconds(since: started))")
@@ -331,7 +336,10 @@ enum HomeAudience: Int, CaseIterable {
             reset(.signingIn)
         case .signedOut:
             reset(.signedOut)
-            accountCache?.removeAll()
+            if cacheOwner != nil {
+                cacheOwner = nil
+                accountCache?.removeAll()
+            }
         }
         onChange?()
         return false
