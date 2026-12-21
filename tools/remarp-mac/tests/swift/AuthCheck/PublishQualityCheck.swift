@@ -11,7 +11,8 @@ func checkPublishQuality() async throws {
     NoteOverrides.store = UserDefaults(suiteName: "remarp.publish-quality-check.\(UUID().uuidString)")!
     defer { NoteOverrides.store = previousNotes }
     let note = "이 장에서는 핵심 개념을 한 문장으로 소개하고 다음 장으로 넘어갑니다."
-    let list = "<ul><li>첫째 요점을 짧게 적습니다</li><li>둘째 요점도 짧게 적습니다</li></ul>"
+    // Enough text per slide (over 40 characters) that the deck is not reported as nearly empty.
+    let list = "<ul><li>첫째 요점을 짧게 적습니다</li><li>둘째 요점도 짧게 적습니다</li><li>셋째 요점으로 마무리합니다</li></ul>"
 
     func deck(_ name: String, _ bodies: [String], notes: [String], editable: Bool = true) throws -> (URL, Deck) {
         let root = work.appendingPathComponent(name).appendingPathComponent("public")
