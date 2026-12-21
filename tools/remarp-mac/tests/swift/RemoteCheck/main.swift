@@ -71,7 +71,7 @@ func check(_ ok: Bool, _ what: String) {
         for _ in 0..<100 where !ready() { try? await Task.sleep(nanoseconds: 50_000_000) }
     }
     var deniedAccess = false
-    gallery.loadViewer = { item in
+    gallery.loadViewer = { item, _ in
         if deniedAccess { throw AccountError.server(403) }
         let viewer = try await PublicationViewer.stage(item, entry: "index.html")
         try FileManager.default.createDirectory(at: viewer.directory, withIntermediateDirectories: true)

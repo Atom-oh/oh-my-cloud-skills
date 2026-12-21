@@ -1113,7 +1113,7 @@ import WebKit
             self.cancelPublication()
             let gallery = self.sidebar.gallery
             if request.denied { gallery.denyAccess(to: request.selection) }
-            gallery.presentationError.stringValue = "발표를 시작할 수 없습니다. 로그인 상태와 접근 권한을 확인한 후 다시 시도하세요."
+            gallery.presentationError.stringValue = request.transferMessage ?? "발표를 시작할 수 없습니다. 로그인 상태와 접근 권한을 확인한 후 다시 시도하세요."
             gallery.presentationError.isHidden = false
         }
         request.onReady = { [weak self, weak request] show in

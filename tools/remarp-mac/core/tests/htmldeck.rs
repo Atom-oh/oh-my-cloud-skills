@@ -361,3 +361,19 @@ fn published_block_index_keeps_order_notes_and_nested_assets() {
     assert!(lib.reload(deck["id"].as_str().unwrap()).is_err());
     assert_eq!(lib.open(deck["id"].as_str().unwrap()).unwrap(), reopened);
 }
+
+#[test]
+fn cover_follows_only_the_first_block_and_its_static_artwork() {
+    use remarp_core::build::cover_references;
+    let index = r#"<a class="block-card" href="parts/one.html">One</a>
+        <a class="block-card" href="parts/two.html">Two</a>"#;
+    assert_eq!(cover_references("index.html", index, true).unwrap(), ["parts/one.html"]);
+    let page = r#"<link rel="stylesheet" href="../css/theme.css">
+        <div class="slide active"><img src="hero.png"><video src="clip.mp4"></video>
+        <img src="https://other.example/img.png"><iframe src="other.html"></iframe></div>
+        <div class="slide"><img src="later.png"></div><script src="deck.js"></script>"#;
+    let mut paths = cover_references("parts/one.html", page, false).unwrap();
+    paths.sort();
+    assert_eq!(paths, ["css/theme.css", "parts/deck.js", "parts/hero.png"]);
+    assert_eq!(cover_references("css/theme.css", "body{background:url(../bg.webp)}", false).unwrap(), ["bg.webp"]);
+}

@@ -898,7 +898,9 @@ func checkCatalogEditor() async throws {
     try await openSelection()
     guard let reopened = main.deck else { check(false, "reopening the copy succeeds"); return }
     let copies = try await main.store.recent().filter { $0.origin == deck.origin }
-    check(reopened.id == deck.id && copies.count == 1 && NoteOverrides.slides(of: reopened).first?.notes == "My private script"
+    check(reopened.id == deck.id, "the catalog resumes the same working-copy ID")
+    check(copies.count == 1, "one verified origin has one working copy (found \(copies.count))")
+    check(NoteOverrides.slides(of: reopened).first?.notes == "My private script"
           && reopened.slides.first?.notes == "First slide note", "the presenter receives the saved local script on reopening")
     check(network.requests(to: "/api/v1/decks/reader/files").count == 2 && network.requests(to: "/deck.html").count == 1
           && web.calls.count == 1, "reopening checks permissions and reuses verified bytes without signing in again")
@@ -922,4 +924,117 @@ func checkCatalogEditor() async throws {
     check(main.deck.map { NoteOverrides.text(for: $0, at: 0) } == "My private script",
           "the local copy keeps its script after logout")
     main.closeDeck()
+}
+
+@MainActor
+func checkCatalogTransfers() async throws {
+    let network = FakeTransport(), web = FakeWeb()
+    let account = makeSession(network, web, FakeStore())
+    let target = try PublishTarget(slug: "cover", customer: "acme")
+    let root = target.address(sessionBase)
+    let item = HomePublication(target: target, title: "Cover", root: root, viewer: root.appendingPathComponent("index.html"))
+    var objects = [
+        "index.html": Data(#"<a class="block-card" href="first.html">First</a><a class="block-card" href="second.html">Second</a>"#.utf8),
+        "first.html": Data(#"<div class="slide"><img src="hero.png"><video src="movie.mp4"></video></div><div class="slide"><img src="later.png"></div>"#.utf8),
+        "second.html": Data("Another block".utf8), "hero.png": Data("Hero".utf8),
+        "later.png": Data("Later".utf8), "movie.mp4": Data("Movie".utf8),
+    ]
+    var manifests = 0, details = 0
+    var objectRequests = [String]()
+    var objectStatus = 200
+    var denyRenewal = false, changeRevision = false
+    network.handler = platform { request in
+        guard let url = request.url else { throw Unreachable() }
+        if url.path == "/oauth2/token" { return (200, homeToken("reader")) }
+        if url.host == "test.s3.amazonaws.com" {
+            let path = String(url.path.dropFirst())
+            objectRequests.append(path)
+            check(request.value(forHTTPHeaderField: "X-Remarp-Token") == nil, "renewed objects omit API credentials")
+            if objectStatus != 200 || url.query == "link=1" { return (objectStatus == 200 ? 403 : objectStatus, Data()) }
+            guard let data = objects[path] else { throw Unreachable() }
+            return (200, data)
+        }
+        if url.path == "/api/v1/decks/cover" {
+            details += 1
+            if denyRenewal && objectRequests.count == 1 { return (403, Data()) }
+            let revision = changeRevision && objectRequests.count == 1 ? 2 : 1
+            return (200, try JSONSerialization.data(withJSONObject: ["customer": "acme", "slug": "cover",
+                "entry": "index.html", "headRev": revision]))
+        }
+        guard url.path == "/api/v1/decks/cover/files" else { throw Unreachable() }
+        manifests += 1
+        let files: [[String: Any]] = objects.map { path, data in
+            ["path": path, "sha256": sha256Hex(data), "size": data.count,
+             "url": "https://test.s3.amazonaws.com/\(path)?link=\(manifests)"]
+        }
+        return (200, try JSONSerialization.data(withJSONObject: ["rev": url.query == "rev=2" ? 2 : 1, "files": files]))
+    }
+    approve(web)
+    try await account.signIn()
+    let publisher = try Publisher(account, transport: network, current: { true })
+    let server = try await CoreBridge.call("viewer_root", [:]) as? [String: String]
+    guard let cache = server?["root"] else { throw Unreachable() }
+    func staged() throws -> Set<String> { Set(try FileManager.default.contentsOfDirectory(atPath: cache)) }
+    let before = try staged()
+    var preview: PublicationViewer? = try await publisher.viewer(item, cover: true)
+    check(preview != nil && manifests == 2 && details == 2 && objectRequests == ["index.html", "index.html", "first.html", "hero.png"],
+          "one renewed link and only the first block and first-slide artwork are fetched for the cover")
+    preview = nil
+    check(try staged() == before, "releasing the preview removes its files")
+    objectRequests = []
+    objects["hero.png"] = Data(repeating: 0, count: 5 << 20)
+    do {
+        _ = try await publisher.viewer(item, cover: true)
+        check(false, "the preview refuses an oversized asset")
+    } catch Publisher.TransferError.coverLimit {
+        check(try staged() == before && !objectRequests.contains("hero.png"), "cover limits apply before the GET and clean partial files")
+    }
+    objectRequests = []
+    do {
+        let full = try await publisher.viewer(item, cover: false)
+        check(Set(objectRequests) == Set(objects.keys) && FileManager.default.fileExists(atPath: full.directory.appendingPathComponent("movie.mp4").path),
+              "direct playback keeps the complete publication outside the cover budget")
+    }
+    objectRequests = []
+    objectStatus = 404
+    let attempts = manifests
+    do {
+        _ = try await publisher.viewer(item, cover: false)
+        check(false, "a missing object cannot start playback")
+    } catch Publisher.TransferError.objectUnavailable {
+        check(manifests == attempts + 2 && objectRequests.count == 2, "one retry per transfer and a file-specific error after two 404s")
+    }
+    objectRequests = []
+    objectStatus = 403
+    denyRenewal = true
+    do {
+        _ = try await publisher.viewer(item, cover: true)
+        check(false, "revoked read permission cannot renew the file")
+    } catch AccountError.server(403) {
+        check(objectRequests.count == 1 && web.calls.count == 1, "API denial stops renewal without a password prompt")
+    }
+    denyRenewal = false
+    changeRevision = true
+    objectRequests = []
+    do {
+        _ = try await publisher.viewer(item, cover: true)
+        check(false, "a different revision cannot supply the replacement object")
+    } catch Publisher.TransferError.changed {
+        check(objectRequests.count == 1, "a revision change stops before mixing files")
+    }
+    changeRevision = false
+    objectStatus = 200
+    network.holdWhen = { $0.url?.path == "/first.html" }
+    let cancelled = Task { try await publisher.viewer(item, cover: true) }
+    await waitUntil { network.pending != nil }
+    check(network.pending != nil, "cover cancellation interrupts a partially staged preview")
+    cancelled.cancel()
+    network.holdWhen = nil
+    network.pending?.resume()
+    do {
+        _ = try await cancelled.value
+        check(false, "cancelled cover unexpectedly succeeded")
+    } catch is CancellationError {
+        check(try staged() == before, "failed and cancelled viewers release partial snapshots")
+    }
 }

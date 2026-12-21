@@ -14,7 +14,7 @@ import WebKit
     var onPresent: (() -> Void)?
     var onPlaybackChange: (() -> Void)?
     var onInvalidatePresentation: (() -> Void)?
-    var loadViewer: (@MainActor (HomePublication) async throws -> PublicationViewer)?
+    var loadViewer: (@MainActor (HomePublication, Bool) async throws -> PublicationViewer)?
     let openButton = NSButton(title: "열기", target: nil, action: nil)
     let closeButton = NSButton(title: "닫기", target: nil, action: nil)
     let recentsButton = NSButton(title: "최근 항목", target: nil, action: nil)
@@ -253,12 +253,14 @@ import WebKit
                 if let capture { cover = try await capture(item) }
                 else if item.target.customer != nil {
                     guard let loadViewer else { throw AccountError.notSignedIn }
-                    let viewer = try await loadViewer(item)
+                    let viewer = try await loadViewer(item, true)
                     defer { withExtendedLifetime(viewer) {} }
                     cover = try await HomeCoverRenderer.capture(viewer.item)
                 } else {
                     cover = try await HomeCoverRenderer.capture(item)
                 }
+            } catch Publisher.TransferError.coverLimit {
+                cover = HomeCover(image: nil, author: nil)
             } catch AccountError.server(let status) where status == 403 || status == 404 {
                 cover = HomeCover(image: nil, author: nil, gated: true)
             } catch {

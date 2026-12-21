@@ -97,7 +97,10 @@ import AppKit
                 if reuseWorkingCopy {
                     // The verified source path includes server, account, audience, revision and
                     // snapshot slot. Older clients could create several copies of the same source.
-                    let origin = url.resolvingSymlinksInPath().path
+                    // Use the importer's canonical spelling. Foundation can shorten
+                    // /private/var to /var on macOS, breaking raw origin equality.
+                    guard let origin = try await CoreBridge.call("canonical_origin", ["path": url.path]) as? String,
+                          canDisplay() else { return }
                     let copies = try await main.store.recent().filter { $0.origin == origin }
                     guard canDisplay() else { return }
                     if let latest = copies.first {

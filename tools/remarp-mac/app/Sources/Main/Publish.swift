@@ -749,22 +749,71 @@ struct Publication: Codable {
         return (entry, manifest)
     }
 
-    private func transfer(_ manifest: Manifest, to root: URL) async throws {
-        for row in manifest.files {
+    enum TransferError: LocalizedError {
+        case coverLimit, objectUnavailable, changed
+        var errorDescription: String? {
+            switch self {
+            case .coverLimit: return "미리보기 용량을 초과했습니다."
+            case .objectUnavailable: return "게시 파일을 받지 못했습니다. 잠시 후 다시 시도하세요."
+            case .changed: return "내려받는 동안 게시본이 바뀌었습니다. 목록을 새로고침하세요."
+            }
+        }
+    }
+
+    /// Only a detail or manifest response determines access. A signed object link can
+    /// expire independently. Renew once per transfer and never mix revisions or bytes.
+    private func transfer(_ manifest: Manifest, entry: String, to root: URL, cover: Bool = false,
+                          renew: () async throws -> (String, Manifest)) async throws {
+        var files = Dictionary(uniqueKeysWithValues: manifest.files.map { ($0.path, $0) })
+        var pending = cover ? [entry] : manifest.files.map(\.path)
+        var seen = Set<String>()
+        var remaining = 8 << 20
+        var renewed = false
+        var index = 0
+        while index < pending.count {
+            let path = pending[index]
+            index += 1
+            guard seen.insert(path).inserted, let file = files[path] else { continue }
+            if cover {
+                guard seen.count <= 32, file.size <= 4 << 20, file.size <= remaining else {
+                    throw TransferError.coverLimit
+                }
+                remaining -= file.size
+            }
             try checkSession()
-            let (data, response) = try await transport.send(URLRequest(url: row.url))
+            var (data, response) = try await transport.send(URLRequest(url: file.url))
             try checkSession()
-            guard response.statusCode == 200 else { throw AccountError.server(response.statusCode) }
-            try await row.verifyAndWrite(data, to: root)
+            if !renewed && [403, 404].contains(response.statusCode) {
+                renewed = true
+                let (nextEntry, next) = try await renew()
+                guard nextEntry == entry, next.rev == manifest.rev, next.files.count == files.count,
+                      next.files.allSatisfy({ files[$0.path]?.sha256 == $0.sha256 && files[$0.path]?.size == $0.size }) else {
+                    throw TransferError.changed
+                }
+                files = Dictionary(uniqueKeysWithValues: next.files.map { ($0.path, $0) })
+                guard let fresh = files[path] else { throw TransferError.changed }
+                try checkSession()
+                (data, response) = try await transport.send(URLRequest(url: fresh.url))
+                try checkSession()
+            }
+            guard response.statusCode == 200 else { throw TransferError.objectUnavailable }
+            try await file.verifyAndWrite(data, to: root)
+            if cover && ["htm", "html", "css"].contains((path as NSString).pathExtension.lowercased()) {
+                let request: [String: Any] = ["path": path, "text": String(decoding: data, as: UTF8.self), "index": path == entry]
+                let references = try await CoreBridge.call("cover_references", request) as? [String] ?? []
+                pending.append(contentsOf: references.filter { files[$0] != nil && !seen.contains($0) })
+            }
         }
         try checkSession()
     }
 
-    /// Customer covers and direct shows live only for the lifetime of the viewer.
-    func viewer(_ item: HomePublication) async throws -> PublicationViewer {
+    /// Keep the cover budget independent of direct playback and working-copy imports.
+    func viewer(_ item: HomePublication, cover: Bool) async throws -> PublicationViewer {
         let (entry, manifest) = try await snapshot(item.target, catalog: item, ownedRevision: nil)
         let viewer = try await PublicationViewer.stage(item, entry: entry)
-        try await transfer(manifest, to: viewer.directory)
+        try await transfer(manifest, entry: entry, to: viewer.directory, cover: cover) {
+            try await snapshot(item.target, catalog: item, ownedRevision: nil)
+        }
         return viewer
     }
 
@@ -793,7 +842,9 @@ struct Publication: Codable {
         let root = directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try manager.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? manager.removeItem(at: root) }
-        try await transfer(manifest, to: root)
+        try await transfer(manifest, entry: entry, to: root) {
+            try await snapshot(target, catalog: catalog, ownedRevision: ownedRevision)
+        }
         while true {
             do {
                 try manager.moveItem(at: root, to: destination.root)

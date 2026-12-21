@@ -34,6 +34,14 @@ final class PublicationViewer {
     let item: HomePublication
     let directory: URL
     private let staging: URL
+    @MainActor private static var sessionDirectory: URL?
+
+    /// The server allocates a private, leased directory for this process alone.
+    @MainActor static func finishSession() {
+        guard let sessionDirectory else { return }
+        try? FileManager.default.removeItem(at: sessionDirectory)
+        self.sessionDirectory = nil
+    }
 
     private init(item: HomePublication, directory: URL, staging: URL) {
         self.item = item
@@ -43,14 +51,14 @@ final class PublicationViewer {
 
     deinit { try? FileManager.default.removeItem(at: staging) }
 
-    static func stage(_ item: HomePublication, entry: String) async throws -> PublicationViewer {
+    @MainActor static func stage(_ item: HomePublication, entry: String) async throws -> PublicationViewer {
         guard let server = try await CoreBridge.call("viewer_root", [:]) as? [String: String],
               let path = server["root"], let address = server["base"], let base = URL(string: address) else {
             throw CoreError.failed("로컬 재생 서버를 시작하지 못했습니다.")
         }
         let manager = FileManager.default
         let library = URL(fileURLWithPath: path, isDirectory: true)
-        try manager.createDirectory(at: library, withIntermediateDirectories: true)
+        sessionDirectory = library
         func identifier() -> String { UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "") }
         let id = identifier(), generation = identifier()
         let staging = library.appendingPathComponent(id, isDirectory: true)

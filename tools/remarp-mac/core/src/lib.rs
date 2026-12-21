@@ -49,6 +49,10 @@ fn dispatch(request: &Value) -> Result<Value, String> {
     match request["op"].as_str().unwrap_or("") {
         "ping" => Ok(json!("pong")),
         "recent" => library::Library::from_env().recent(),
+        "canonical_origin" => {
+            let path = std::fs::canonicalize(text("path")).map_err(|_| "작업본 원본을 찾을 수 없습니다.")?;
+            Ok(json!(path.to_string_lossy()))
+        }
         "import" => library::Library::from_env().import_path(std::path::Path::new(&text("path"))),
         "rebuild" => library::Library::from_env().rebuild(request),
         "open" => library::Library::from_env().open(&text("id")),
@@ -61,8 +65,13 @@ fn dispatch(request: &Value) -> Result<Value, String> {
         "read_html" => htmldeck::read_html(&text("text")),
         "commit_probe" => library::Library::from_env().commit_probe(&text("id"), &text("generation"), &request["slides"], &request["texts"]),
         "discard_probe" => library::Library::from_env().discard_probe(&text("id"), &text("generation")),
+        "cover_references" => Ok(json!(build::cover_references(&text("path"), &text("text"), request["index"] == true)?)),
+        "clean_viewers" => {
+            library::Library::from_env().clean_viewers();
+            Ok(Value::Null)
+        }
         "viewer_root" => {
-            let server = server::shared(library::Library::from_env().root)?;
+            let server = library::Library::from_env().viewer_server()?;
             Ok(json!({"root": server.root, "base": server.base}))
         }
         "serve" => Ok(json!(server::shared(library::Library::from_env().root)?.base)),

@@ -6,6 +6,7 @@ import WebKit
 @MainActor final class HomePresentation: NSObject, WKNavigationDelegate {
     let selection: HomePublication
     private(set) var denied = false
+    private(set) var transferMessage: String?
     private var viewer: PublicationViewer?
     private var loading: Task<Void, Never>?
     private var item: HomePublication { viewer?.item ?? selection }
@@ -18,7 +19,7 @@ import WebKit
 
     init(_ item: HomePublication) { selection = item }
 
-    func prepare(loadViewer: (@MainActor (HomePublication) async throws -> PublicationViewer)?,
+    func prepare(loadViewer: (@MainActor (HomePublication, Bool) async throws -> PublicationViewer)?,
                  finish: @escaping () -> Void) {
         guard selection.target.customer != nil else {
             prepare(store: .nonPersistent(), finish: finish)
@@ -28,12 +29,13 @@ import WebKit
         let selected = selection
         loading = Task { [weak self] in
             do {
-                let snapshot = try await loadViewer(selected)
+                let snapshot = try await loadViewer(selected, false)
                 guard let self, !Task.isCancelled else { return }
                 self.viewer = snapshot
                 self.prepare(store: .nonPersistent(), finish: finish)
             } catch {
                 guard let self, !Task.isCancelled else { return }
+                self.transferMessage = (error as? Publisher.TransferError)?.localizedDescription
                 let failure = error as? AccountError
                 self.denied = failure == .server(403) || failure == .server(404)
                 self.onFailure?()

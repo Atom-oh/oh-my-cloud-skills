@@ -54,6 +54,7 @@ import AppKit
 
     /// One session for the app; restoring never blocks launch or alerts.
     private func startAccount(_ controller: MainWindowController) {
+        Task { _ = try? await CoreBridge.call("clean_viewers", [:]) }
         let session = AccountSession(baseURL: Settings.platformBaseURL, transport: PlatformNetwork.session(),
                                      web: SystemWebAuthenticator(), store: LocalSessionStore())
         account = session
@@ -91,8 +92,8 @@ import AppKit
             try await Publisher(session, transport: network, current: { true }).browseCatalogs(append: append)
         }
         controller.checkViewerSession = { session.expireIfNeeded() }
-        controller.sidebar.gallery.loadViewer = { publication in
-            try await Publisher(session, transport: network, current: { true }).viewer(publication)
+        controller.sidebar.gallery.loadViewer = { publication, cover in
+            try await Publisher(session, transport: network, current: { true }).viewer(publication, cover: cover)
         }
         controller.sidebar.gallery.onOpen = { [weak self, weak controller] publication in
             session.expireIfNeeded()
@@ -183,7 +184,8 @@ import AppKit
                     default: break
                     }
                 }
-                let reason = (error as? CoreError)?.localizedDescription ?? AccountMenu.failureMessage(error)
+                let reason = (error as? Publisher.TransferError)?.localizedDescription ??
+                    (error as? CoreError)?.localizedDescription ?? AccountMenu.failureMessage(error)
                 Dialogs.alert("플랫폼 요청을 완료하지 못했습니다", reason, style: .warning)
             }
         }
@@ -315,7 +317,10 @@ import AppKit
     }
 
     /// Ending the session releases the display-sleep assertion and closes the remote's sockets.
-    func applicationWillTerminate(_ notification: Notification) { main?.session?.stop() }
+    func applicationWillTerminate(_ notification: Notification) {
+        main?.session?.stop()
+        PublicationViewer.finishSession()
+    }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 

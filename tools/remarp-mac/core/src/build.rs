@@ -354,6 +354,56 @@ pub(crate) fn resource_files_with_blocks(output: &Path, source: &Path, html: &st
     Ok(files)
 }
 
+/// A cover needs one block, the first slide's static artwork and shared styles/runtime.
+/// Return relative names only. The caller resolves them against the verified manifest.
+pub fn cover_references(path: &str, text: &str, allow_block: bool) -> Result<Vec<String>, String> {
+    use crate::htmledit::{tokenize, Kind};
+
+    let mut links = Vec::new();
+    let mut first_block = None;
+    let mut index = false;
+    if path.to_ascii_lowercase().ends_with(".css") {
+        links = css_urls(text);
+    } else {
+        let sections = text.contains("data-rp-web-slides") || text.contains("data-rp-format");
+        let mut slides = 0;
+        let mut end = text.len();
+        for token in tokenize(text)? {
+            let Kind::Start { name, .. } = token.kind else { continue };
+            let attrs = html_attributes(&text[token.start..token.end]);
+            let class = |value| attrs.get("class").is_some_and(|s| s.split_whitespace().any(|c| c == value));
+            if class("slide") || (name == "section" && sections) {
+                slides += 1;
+                if slides == 2 { end = token.start; }
+            }
+            if allow_block && name == "a" && first_block.is_none() && (class("block-card") || class("block-link")) {
+                first_block = attrs.get("href").cloned();
+            }
+            if name == "script" && slides >= 2 {
+                links.extend(attrs.get("src").cloned());
+            }
+        }
+        if let Some(block) = first_block.filter(|_| slides == 0) {
+            index = true;
+            links = vec![block];
+        } else {
+            links.extend(html_references(&text[..end], true)?.0);
+        }
+    }
+    let mut paths = Vec::new();
+    for link in links {
+        let raw = link.trim().split(['?', '#']).next().unwrap_or("");
+        if raw.is_empty() || raw.starts_with('/') || raw.contains(':') { continue; }
+        let relative = join_normalized(path, &percent_decode(raw));
+        let ext = relative.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+        if safe(&relative).is_ok() && (matches!(ext.as_str(), "css" | "js" | "mjs" | "svg" | "png" | "jpg" | "jpeg" |
+            "gif" | "webp" | "avif" | "woff" | "woff2" | "ttf" | "otf") || (index && matches!(ext.as_str(), "html" | "htm"))) {
+            paths.push(relative);
+        }
+    }
+    Ok(paths)
+}
+
 /// Files a fetched page refers to: local references (relative to the page, or root-relative)
 /// and remote ones (another origin), with the same scanners as the bundle build.
 pub fn page_references(html: &str) -> (Vec<String>, Vec<String>) {

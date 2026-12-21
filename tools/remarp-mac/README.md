@@ -1309,7 +1309,13 @@ Opening a catalog row, previewing a customer cover or presenting a customer deck
 GET /api/v1/decks/{slug} against the selected audience and entry, then requests
 GET /api/v1/decks/{slug}/files?rev=N for the current head revision. Only the API receives
 the ID token. The app verifies each signed object by size and SHA-256. Customer previews
-and direct presentations use temporary loopback files. Opening creates or resumes a
+and direct presentations use temporary loopback files. Each preview follows only the first
+block and static first-slide assets, up to 32 files, 4 MiB each and 8 MiB total. Dynamic
+artwork may be missing. Larger covers fall back to a placeholder. Opening and direct
+playback still request the full publication. A 403 or 404 from object storage triggers
+one fresh API permission and version check per transfer. A denied API request stops it.
+The app removes temporary viewer files on release and reclaims abandoned viewer sessions
+on the next launch. Opening creates or resumes a
 working copy independently of workspace editing and publishing permissions.
 
 The publish sheet reads canPublish and decks from GET /api/v1/workspace. Each row supplies
