@@ -158,7 +158,8 @@ final class FakeTransport: HTTPTransport {
     var delay: ((URLRequest) -> UInt64)?
     private(set) var maxInFlight = 0
     private var inFlight = 0
-    // Customer catalogs arrive concurrently, off the main actor.
+    // Customer catalog requests overlap: their task-group children run on the main actor but
+    // interleave at each await, so in-flight counts change between suspensions.
     private let lock = NSLock()
     private func locked<T>(_ work: () throws -> T) rethrows -> T {
         lock.lock()

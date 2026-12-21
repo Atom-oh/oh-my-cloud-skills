@@ -412,8 +412,11 @@ import WebKit
                 } else if self.refreshingSelection {
                     self.clearCatalog()
                 }
-                // The stored public rows stay visible after a failed refresh; say so.
+                // The stored public rows stay visible after a failed refresh; say so. A sign-out or
+                // selection refresh above may have emptied the rows since `stale` was taken.
                 self.status.stringValue = stale && !self.rows.isEmpty ? Self.staleSnapshotStatus : "목록을 불러오지 못했습니다. 새로고침하세요."
+                // Covers of the rows still shown finish, and the visible-done metric is recorded.
+                self.schedule()
             }
         }
     }

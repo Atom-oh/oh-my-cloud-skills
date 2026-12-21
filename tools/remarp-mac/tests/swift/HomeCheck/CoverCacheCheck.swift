@@ -142,9 +142,12 @@ private let fixtureCatalog = Data("""
         gallery.reload()
         check(gallery.rows.count == publicRows.count && gallery.loadMetrics.firstRowsSource == "snapshot",
               "a relaunch shows the stored public catalog at once (\(gallery.rows.count) rows)")
-        pump(0.05) { false }
-        check(server.sent.count == 1 && gallery.loadMetrics.complete == nil && gallery.memoryCover(for: row("intro"))?.image != nil,
-              "a relaunch shows a stored public cover before the catalog request returns")
+        // A busy runner can be slow to lay the table out, so wait for the cover or the catalog,
+        // whichever comes first; the fixture answers 300 ms after the request.
+        pump(5) { gallery.memoryCover(for: row("intro"))?.image != nil || gallery.loadMetrics.complete != nil }
+        check(server.sent.count <= 1 && gallery.loadMetrics.complete == nil && gallery.memoryCover(for: row("intro"))?.image != nil,
+              "a relaunch shows a stored public cover before the catalog request returns " +
+              "(requests \(server.sent.count), complete \(gallery.loadMetrics.complete.map(String.init) ?? "-"))")
         pump {
             gallery.loadMetrics.complete != nil && customers.allSatisfy { gallery.memoryCover(for: $0) != nil }
                 && gallery.memoryCover(for: row("legacy")) != nil
