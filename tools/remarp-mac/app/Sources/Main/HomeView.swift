@@ -479,11 +479,11 @@ import AppKit
     }
 
     /// A long step (a URL check, a download) in progress; nil clears it.
-    func setActivity(_ text: String?) {
+    func setActivity(_ text: String?, announce: Bool = true) {
         activityLabel.stringValue = text ?? ""
         activityRow.isHidden = text == nil
         if text == nil { activitySpinner.stopAnimation(nil) } else { activitySpinner.startAnimation(nil) }
-        if let text, window != nil, !isHidden {
+        if let text, announce, window != nil, !isHidden {
             NSAccessibility.post(element: activityLabel, notification: .announcementRequested,
                                  userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
         }

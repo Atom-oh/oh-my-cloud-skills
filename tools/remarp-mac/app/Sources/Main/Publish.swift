@@ -74,7 +74,8 @@ struct AudienceFile {
     let data: Data
     let hash: String
 
-    static func snapshot(_ root: URL) throws -> [AudienceFile] {
+    /// `keepingData: false` walks and hashes the same files but keeps no contents: for a digest.
+    static func snapshot(_ root: URL, keepingData: Bool = true) throws -> [AudienceFile] {
         guard try root.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == false else {
             throw CoreError.failed("로컬 public 폴더에는 심볼릭 링크를 사용할 수 없습니다.")
         }
@@ -110,7 +111,7 @@ struct AudienceFile {
                     let data = try Data(contentsOf: url)
                     guard data.count == size else { throw CoreError.failed("로컬 파일이 변경되었습니다. 다시 시도하세요.\npublic/\(path)") }
                     remaining -= size
-                    files.append(AudienceFile(path: path, data: data, hash: sha256Hex(data)))
+                    files.append(AudienceFile(path: path, data: keepingData ? data : Data(), hash: sha256Hex(data)))
                 }
             }
         }

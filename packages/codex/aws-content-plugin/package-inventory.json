@@ -8,7 +8,7 @@
       "executable": false
     },
     "CLAUDE.md": {
-      "sha256": "51d152bd29f06b42e2b9b0f8b9dbbc08d3e86a9d6ff7a7e2147c6e9a8ccd4710",
+      "sha256": "b1c2a49e35c3e0d3aff296d3059724d0cbb125d9d456833f4857a060d7dd7a09",
       "executable": false
     },
     "agents/architecture-diagram-agent.md": {
@@ -17575,6 +17575,14 @@
       "sha256": "aa3c1c0ed1cc25241b44e491c04a787a59abcd73bc8a7a09a5dde243959ec093",
       "executable": false
     },
+    "skills/remarp-publish/SKILL.md": {
+      "sha256": "83d74e4685a84424c4f465bf41b27eb340e45bb1a65cf411041fa5ce1fdf9a54",
+      "executable": false
+    },
+    "skills/remarp-publish/scripts/remarp_publish.py": {
+      "sha256": "3567a2c4b6ded51fc8206ab579c5ef10c38a8aaa6cc7275ccb2b980bd77fc4c2",
+      "executable": true
+    },
     "skills/sketch-diagram/SKILL.md": {
       "sha256": "63cdb6b54c32474ec10b6758b0e001d2503218713ac07867af86b7f8eab6b10e",
       "executable": false
@@ -17675,6 +17683,10 @@
       "sha256": "4694ce6094b4c7660563e078772daf7b5c9bcb128159cc0dc0f138de33eae1a7",
       "executable": false
     },
+    ".codex-plugin/skills/remarp-publish/SKILL.md": {
+      "sha256": "0ce9b81e0bd427a70587a465c14526822f6ed8566ca7595ef8f75147b48cc292",
+      "executable": false
+    },
     ".codex-plugin/skills/sketch-diagram/SKILL.md": {
       "sha256": "2537be1cd0266fc6509fa2b58654911e57c82ff3c65b68f8e31055f9faf0fa04",
       "executable": false
@@ -17684,7 +17696,7 @@
       "executable": false
     },
     ".codex-plugin/inventory.json": {
-      "sha256": "c741c90fcfd8df281717de50cf4dd6276c249a4e124c1e56fddd24d8e50e8abc",
+      "sha256": "25902d8682112ce18d30a9290adf361b0e5a51d3405e39a290f9d1b5fd45b0ac",
       "executable": false
     },
     ".codex-plugin/runtime.md": {

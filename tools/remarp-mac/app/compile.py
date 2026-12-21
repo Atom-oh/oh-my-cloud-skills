@@ -20,6 +20,9 @@
         and print the v1 reply ({"html", "slides", "title"}, notes moved out of the page) with
         "assets" ({"images/<name>": base64}), "notice" and "document_text" ({slide id: {"text",
         "image"}}): a PDF page's extracted text, kept private for the editor (see pdf_texts).
+    compile.py publish-check       (stdin: {"folder": path, "slides": [{title, notes, text}], "public_notes": [str]})
+        Score the audience folder before publishing (app/publish_check.py) and print the score,
+        categories and masked findings. Its errors name only their type, never file content.
 
 Everything the compiler prints goes to stderr; stdout carries only the JSON reply. A failure
 prints {"error": str} and exits 1.
@@ -243,6 +246,9 @@ def main(argv):
         elif argv == ["v1"]:
             from rebuild import v1
             reply = v1(json.load(sys.stdin))
+        elif argv == ["publish-check"]:
+            from publish_check import run_request
+            reply = run_request(json.load(sys.stdin))
         elif argv == ["document"]:
             reply = document(json.load(sys.stdin))
         elif argv == ["rebuild"]:
@@ -258,7 +264,7 @@ def main(argv):
             reply = {"body": body, "notes": notes, "stray": stray_notes(compiler, source)}
         else:
             raise ValueError("사용법: compile.py build <source> <output> [<entry.md>] | discover <folder> | "
-                             "references <folder> <name.md>... | splice-notes | split-notes | v1 | rebuild | document")
+                             "references <folder> <name.md>... | splice-notes | split-notes | v1 | rebuild | document | publish-check")
     print(json.dumps(reply, ensure_ascii=False))
 
 
