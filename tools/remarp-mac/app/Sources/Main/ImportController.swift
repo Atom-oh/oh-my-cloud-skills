@@ -4,6 +4,7 @@ import AppKit
 /// at launch. It also keeps the sidebar thumbnails and the recent menus current.
 @MainActor final class ImportController {
     let main: MainWindowController
+    let downloadSupport: URL
     let renderer = ThumbnailRenderer()
     private var thumbnails: ThumbnailJob?
     /// A URL check is running; editing is locked and another open waits for it.
@@ -28,8 +29,10 @@ import AppKit
         await work()
     }
 
-    init(main: MainWindowController) {
+    init(main: MainWindowController,
+         downloadSupport: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]) {
         self.main = main
+        self.downloadSupport = downloadSupport
         main.onImport = { [weak self] in Task { await self?.runImportPanel() } }
         main.onImportFolder = { [weak self] in Task { await self?.runImportPanel(folders: true) } }
         main.onHome = { [weak self] in Task { await self?.goHome() } }

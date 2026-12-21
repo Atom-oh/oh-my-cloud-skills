@@ -25,15 +25,14 @@ extension ImportController {
 
     func openOwned(_ deck: PublishDirectory.Deck, account: AccountSession, transport: HTTPTransport) async throws {
         try await openServerCopy(account, transport: transport) { publisher in
-            try await publisher.download(deck)
+            try await publisher.download(deck, support: downloadSupport)
         }
     }
 
-    func openPublication(_ item: HomePublication, account: AccountSession, transport: HTTPTransport,
-                         support: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]) async throws {
+    func openPublication(_ item: HomePublication, account: AccountSession, transport: HTTPTransport) async throws {
         guard main.deck == nil, main.isShowingEmptyState, main.sidebar.gallery.selected == item else { return }
         try await openServerCopy(account, transport: transport, selection: item) { publisher in
-            try await publisher.download(item, support: support)
+            try await publisher.download(item, support: downloadSupport)
         }
     }
 

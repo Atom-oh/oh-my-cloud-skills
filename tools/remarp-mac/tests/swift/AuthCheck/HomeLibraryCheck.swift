@@ -836,7 +836,9 @@ func checkCatalogEditor() async throws {
     let previousNotes = NoteOverrides.store, previousDeck = Settings.lastDeckID
     let previousAnswer = Dialogs.answer
     NoteOverrides.store = freshDefaults()
-    Dialogs.answer = { message in check(false, "unexpected editor dialog: \(message)"); return false }
+    var alerts = [String]()
+    Dialogs.answer = { message in alerts.append(message); return false }
+    var denied = false
     defer {
         NoteOverrides.store = previousNotes
         Settings.lastDeckID = previousDeck
@@ -868,6 +870,7 @@ func checkCatalogEditor() async throws {
             return (200, try JSONSerialization.data(withJSONObject: ["customer": "acme", "slug": "reader",
                 "ownerSub": "someone-else", "headRev": 1, "entry": "deck.html", "editable": false]))
         case "/api/v1/decks/reader/files":
+            if denied { return (403, Data()) }
             return (200, try JSONSerialization.data(withJSONObject: ["rev": 1, "files": files]))
         default: throw Unreachable()
         }
@@ -875,19 +878,39 @@ func checkCatalogEditor() async throws {
     approve(web)
     try await account.signIn()
     let main = MainWindowController(rememberLayout: false)
-    let opener = ImportController(main: main)
+    let opener = ImportController(main: main, downloadSupport: copyRoot)
+    let delegate = AppDelegate()
+    defer { withExtendedLifetime(delegate) {} }
+    delegate.attach(opener)
+    delegate.bindAccount(main, session: account, network: network)
     let gallery = main.sidebar.gallery
     main.serverList.fetch = { PublishDirectory(canPublish: false, decks: []) }
     gallery.fetch = { append in append([item]); return true }
     gallery.render = { _ in HomeCover(image: nil, author: nil) }
     main.show(nil)
     main.setAccount(account.state)
-    @MainActor func openSelection() async throws {
+    @MainActor func selectRow() async {
         await waitUntil { gallery.rows == [item] }
         gallery.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
-        try await opener.openPublication(item, account: account, transport: network, support: copyRoot)
+        check(gallery.selected == item && main.deck == nil && main.session == nil, "selection alone previews the server deck")
     }
-    try await openSelection()
+    @MainActor func openSelection(useReturn: Bool) async {
+        if useReturn {
+            guard let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                             windowNumber: main.window!.windowNumber, context: nil, characters: "\r",
+                                             charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36) else {
+                check(false, "Return key event was created")
+                return
+            }
+            gallery.table.keyDown(with: key)
+        } else {
+            gallery.openButton.performClick(nil)
+        }
+        check(main.home.busy, "AppDelegate reserved the platform request")
+        await waitUntil { !main.home.busy }
+    }
+    await selectRow()
+    await openSelection(useReturn: false)
     guard let deck = main.deck else { check(false, "the reader opens an editor copy"); return }
     check(deck.isPage && deck.slides.count == 2 && deck.slides.first?.notes == "First slide note"
           && main.session == nil && deck.remote == nil, "Open loads the page and authored notes without starting playback")
@@ -895,7 +918,8 @@ func checkCatalogEditor() async throws {
           "nested assets survive the editor import")
     main.editNote(0, "My private script")
     guard await opener.goHome() else { check(false, "the editor saves before leaving"); return }
-    try await openSelection()
+    await selectRow()
+    await openSelection(useReturn: true)
     guard let reopened = main.deck else { check(false, "reopening the copy succeeds"); return }
     let copies = try await main.store.recent().filter { $0.origin == deck.origin }
     check(reopened.id == deck.id, "the catalog resumes the same working-copy ID")
@@ -904,22 +928,26 @@ func checkCatalogEditor() async throws {
           && reopened.slides.first?.notes == "First slide note", "the presenter receives the saved local script on reopening")
     check(network.requests(to: "/api/v1/decks/reader/files").count == 2 && network.requests(to: "/deck.html").count == 1
           && web.calls.count == 1, "reopening checks permissions and reuses verified bytes without signing in again")
+    check(alerts.isEmpty, "Open and Return use the production AppDelegate path without additional prompts")
     main.closeDeck()
-    account.onChange = { [weak main] state in main?.setAccount(state) }
+    await selectRow()
+    denied = true
+    await openSelection(useReturn: false)
+    await openSelection(useReturn: true)
+    check(alerts == ["발표자료를 열 수 없습니다", "발표자료를 열 수 없습니다"] &&
+          main.deck == nil && main.session == nil && web.calls.count == 1 && network.requests(to: "/deck.html").count == 1,
+          "Open and Return both stop at API denial despite a local copy, without password, object fetch or playback")
+    denied = false
     network.holdWhen = { $0.url?.path == "/api/v1/decks/reader/files" }
-    let late = Task { try await openSelection() }
+    let late = Task { await openSelection(useReturn: false) }
     await waitUntil { network.pending != nil }
     network.holdWhen = nil
     check(network.pending != nil, "the server open waits for a fresh manifest")
     _ = await account.signOut()
     network.pending?.resume()
-    do {
-        try await late.value
-        check(false, "a late manifest must be refused after logout")
-    } catch AccountError.notSignedIn {
-        check(main.deck == nil && gallery.rows.isEmpty && network.requests(to: "/deck.html").count == 1,
-              "a late grant cannot reopen a cached working copy after logout")
-    }
+    await late.value
+    check(main.deck == nil && gallery.rows.isEmpty && network.requests(to: "/deck.html").count == 1 && alerts.count == 2,
+          "a late grant cannot reopen a cached working copy after logout")
     check(await opener.openRecent(id: deck.id), "the explicit local copy remains available offline")
     check(main.deck.map { NoteOverrides.text(for: $0, at: 0) } == "My private script",
           "the local copy keeps its script after logout")

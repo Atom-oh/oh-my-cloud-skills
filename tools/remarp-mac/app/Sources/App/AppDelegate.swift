@@ -16,12 +16,16 @@ import AppKit
     /// One no-redirect session for the relay's platform requests, kept for the app's life.
     private lazy var relayNetwork = PlatformNetwork.session()
 
+    func attach(_ importer: ImportController) {
+        main = importer.main
+        opener = importer
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         ForeignSlides.probe = { await ForeignProbe.slides(at: $0) }
         NSApp.mainMenu = MainMenu.build()
         let controller = MainWindowController()
-        main = controller
-        opener = ImportController(main: controller)
+        attach(ImportController(main: controller))
         controller.setRecent([])
         controller.showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -57,6 +61,12 @@ import AppKit
         Task { _ = try? await CoreBridge.call("clean_viewers", [:]) }
         let session = AccountSession(baseURL: Settings.platformBaseURL, transport: PlatformNetwork.session(),
                                      web: SystemWebAuthenticator(), store: LocalSessionStore())
+        bindAccount(controller, session: session, network: PlatformNetwork.session())
+        Task { await session.restore() }
+    }
+
+    /// Both launch and the native regression harness use the same platform actions.
+    func bindAccount(_ controller: MainWindowController, session: AccountSession, network: HTTPTransport) {
         account = session
         session.onChange = { [weak controller] state in controller?.setAccount(state) }
         controller.onSignIn = {
@@ -71,7 +81,6 @@ import AppKit
             }
         }
         controller.hasStoredSession = { session.hasStoredSession }
-        let network = PlatformNetwork.session()
         // 내 발표자료 is the home's server card: go home first (outside any platform request, which
         // would refuse 홈으로), then sign in if needed.
         controller.onMyDecks = { [weak self] in
@@ -124,7 +133,6 @@ import AppKit
                 }
             }
         }
-        Task { await session.restore() }
     }
 
     /// What a platform request does once signed in. `library` (내 발표자료) only signs in and
