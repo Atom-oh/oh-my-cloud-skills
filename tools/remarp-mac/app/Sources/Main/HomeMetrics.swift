@@ -14,8 +14,8 @@ enum HomeMetrics {
     }
 }
 
-/// One catalog load of the gallery, from `reload()` until its visible covers are ready.
-/// Times are milliseconds since the load started.
+/// One catalog load of the gallery, from `reload()` until the catalog request has finished and its
+/// visible covers are ready (`visibleDone`). Times are milliseconds since the load started.
 struct HomeLoadMetrics {
     enum Source: String { case memory, disk, render }
     var started: TimeInterval?

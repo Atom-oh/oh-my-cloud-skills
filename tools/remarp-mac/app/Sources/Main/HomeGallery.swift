@@ -398,6 +398,7 @@ import WebKit
                 if !complete {
                     self.status.stringValue = keptSnapshot ? Self.staleSnapshotStatus : "일부 목록을 불러오지 못했습니다. 새로고침하세요."
                 } else { self.updateCount() }
+                self.schedule()
             } catch {
                 guard let self, self.epoch == current else { return }
                 let stale = self.provisionalPublic && !self.rows.isEmpty
@@ -745,10 +746,11 @@ import WebKit
         HomeMetrics.log.info("gallery.complete rows=\(count) ms=\(elapsed)")
     }
 
-    /// Every visible row (and the selection) has a cover for the first time in this load.
+    /// The catalog request has finished and every visible row (and the selection) has a cover,
+    /// for the first time in this load.
     private func markVisibleDone(_ candidates: [HomePublication]) {
-        guard let started = loadMetrics.started, loadMetrics.firstRows != nil, loadMetrics.visibleDone == nil,
-              !candidates.isEmpty else { return }
+        guard let started = loadMetrics.started, loadMetrics.firstRows != nil, loadMetrics.complete != nil,
+              loadMetrics.visibleDone == nil, !candidates.isEmpty else { return }
         let elapsed = HomeMetrics.milliseconds(since: started)
         let shown = Set(candidates.map(\.identity))
         loadMetrics.visibleDone = elapsed

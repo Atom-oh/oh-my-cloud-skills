@@ -116,9 +116,11 @@ private let fixtureCatalog = Data("""
         list.accountChanged(.signedIn(IdClaims(sub: sub, name: "Fixture", email: "", groups: [],
                                               exp: Date().addingTimeInterval(3600))))
     }
-    @MainActor func load() {
+    // Covers already in memory can finish before a later batch arrives, so a caller may name
+    // the cover it waits for as well.
+    @MainActor func load(until ready: () -> Bool = { true }) {
         gallery.reload()
-        pump { gallery.loadMetrics.visibleDone != nil && gallery.loadMetrics.complete != nil }
+        pump { gallery.loadMetrics.visibleDone != nil && gallery.loadMetrics.complete != nil && ready() }
     }
     @MainActor func record(_ name: String) {
         let line = metricLine(name, gallery.loadMetrics)
@@ -143,7 +145,10 @@ private let fixtureCatalog = Data("""
         pump(0.05) { false }
         check(server.sent.count == 1 && gallery.loadMetrics.complete == nil && gallery.memoryCover(for: row("intro"))?.image != nil,
               "a relaunch shows a stored public cover before the catalog request returns")
-        pump { gallery.loadMetrics.visibleDone != nil && gallery.loadMetrics.complete != nil }
+        pump {
+            gallery.loadMetrics.complete != nil && customers.allSatisfy { gallery.memoryCover(for: $0) != nil }
+                && gallery.memoryCover(for: row("legacy")) != nil
+        }
         check(gallery.table.rows(in: gallery.table.visibleRect).length >= publicRows.count + customers.count,
               "every fixture row is visible in the check window")
         check(server.sent == [server.etag], "the relaunch revalidates the catalog with If-None-Match (\(server.sent))")
@@ -188,7 +193,7 @@ private let fixtureCatalog = Data("""
     signIn("second")
     check(gallery.memoryCover(for: customers[0]) == nil && gallery.memoryCover(for: customers[1]) == nil,
           "an account switch drops the previous account's customer covers at once")
-    load()
+    load { gallery.memoryCover(for: row("legacy")) != nil }
     check(!gallery.rows.contains { $0.target.customer != nil } && gallery.memoryCover(for: customers[0]) == nil
           && gallery.memoryCoverCount == publicRows.count, "another account never sees the previous customer covers")
     check(renders["intro"] == 1 && renders["docs"] == 1 && renders["legacy"] == 2,
@@ -202,7 +207,7 @@ private let fixtureCatalog = Data("""
     server.body = Data(String(decoding: original, as: UTF8.self)
         .replacingOccurrences(of: "2026-12-01T00:00:00Z", with: "2026-12-20T00:00:00Z").utf8)
     let previousTag = server.sent.last ?? nil
-    load()
+    load { gallery.memoryCover(for: row("intro"))?.version == "2026-12-20T00:00:00Z" }
     check(server.sent.last == previousTag && renders["intro"] == 2 && renders["ocean"] == 1,
           "a changed updatedAt renders that cover again and only that one (\(renders))")
     check(gallery.rows.first { $0.target.slug == "intro" }?.updatedAt == "2026-12-20T00:00:00Z"
@@ -210,7 +215,7 @@ private let fixtureCatalog = Data("""
           "the new version replaces the shown cover and is stored under its own key")
     // Back to the published catalog for the relaunch: the earlier version is still on disk.
     server.body = original
-    load()
+    load { gallery.memoryCover(for: row("intro"))?.version == "2026-12-01T00:00:00Z" }
     check(renders["intro"] == 2 && gallery.memoryCover(for: row("intro"))?.version == "2026-12-01T00:00:00Z",
           "returning to an earlier version uses its stored cover")
     check(gallery.catalogSnapshot?.load()?.stored.etag == server.etag, "the stored catalog follows the latest 200 response")
