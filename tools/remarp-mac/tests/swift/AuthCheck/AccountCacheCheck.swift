@@ -116,9 +116,10 @@ func checkHomeAccountCache() async throws {
     check(!stored!.covers.store(HomeCover(image: nil, author: nil, gated: true), for: acmeRow) && stored!.covers.cover(for: acmeRow) == nil,
           "a denied customer cover is removed, never stored")
     _ = stored!.covers.store(HomeCover(image: coverImage(), author: nil), for: acmeRow)
-    check(HomeCoverCache.key(acmeRow) == nil && stored!.covers.key(for: HomePublication(
-        target: try PublishTarget(slug: "open", customer: nil), title: "open",
-        root: sessionBase, viewer: sessionBase.appendingPathComponent("open/index.html"))) == nil,
+    var publicRow = HomePublication(target: try PublishTarget(slug: "open", customer: nil), title: "open",
+                                    root: sessionBase, viewer: sessionBase.appendingPathComponent("open/index.html"))
+    publicRow.updatedAt = "2026-12-01T00:00:00Z"
+    check(HomeCoverCache.key(acmeRow) == nil && stored!.covers.key(for: publicRow) == nil && HomeCoverCache.key(publicRow) != nil,
           "the shared cache refuses customer rows and an account's cache refuses public rows")
     check(ownerOnly(root.appendingPathComponent("HomeAccounts")), "account folders are 0700 and their files 0600")
     check(!stored!.folder.path.contains("u-1") && stored!.folder == accounts.folder(for: "u-1"),

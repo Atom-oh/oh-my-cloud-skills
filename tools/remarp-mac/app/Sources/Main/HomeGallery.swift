@@ -400,7 +400,7 @@ import WebKit
                     let replaced = Set(batch.compactMap(\.target.customer)).intersection(self.provisionalCustomers)
                     if !replaced.isEmpty {
                         self.provisionalCustomers.subtract(replaced)
-                        self.rows.removeAll { $0.target.customer.map(replaced.contains) == true }
+                        self.rows.removeAll { $0.target.customer.map { replaced.contains($0) } == true }
                     }
                     if self.refreshingSelection {
                         replacement.append(contentsOf: batch)
@@ -471,7 +471,7 @@ import WebKit
         guard !provisionalCustomers.isEmpty else { return }
         let left = provisionalCustomers
         provisionalCustomers.removeAll()
-        rows.removeAll { $0.target.customer.map(left.contains) == true }
+        rows.removeAll { $0.target.customer.map { left.contains($0) } == true }
         for name in left.sorted() { rows.append(contentsOf: accountStore?.customerRows(name) ?? []) }
         rebuild()
     }
