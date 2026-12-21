@@ -431,9 +431,10 @@ checks are reported as not measured.
 | 마무리 (10) | `TODO`, `TBD`, `FIXME`, `XXX`, lorem ipsum and Korean input placeholders. Titles over 60 characters |
 
 Documentation examples are not findings: `AKIA…EXAMPLE` keys, `example.com` and similar
-domains, `YOUR_…` and `<…>` values, `123456789012`-style example accounts, and `1234`
-or `0000` phone numbers. Findings show a masked shape (for example `AKIA…(20자)`,
-`h***@domain`, `010-****-**26`) and never the matched value. The same value found again is
+domains, `YOUR_…` and `<…>` values, `${…}`, `$NAME`, path and URL password references,
+`123456789012`-style example accounts, and phone numbers that contain `0000` or `1234`, end in
+`5678` or repeat one digit seven times. Findings show a masked shape (for example `AKIA…(20자)`,
+`h***@domain`, `010-****-**26`, `•••(9자)` for a password) and never the matched value. The same value found again is
 counted once.
 
 Scoring is fixed so the same folder always gets the same score:

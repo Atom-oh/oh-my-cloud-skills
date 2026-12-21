@@ -273,6 +273,26 @@ class Check(unittest.TestCase):
         result = self.run_check(page(slide("설정", body), *(slide(f"요점 {i}") for i in range(5))))
         self.assertNotIn("password", self.rules(result))
 
+    def test_password_shape_reveals_no_characters_and_distinct_values_stay_apart(self):
+        first, second = "Tq9" + "vLm2zz1", "Tq9" + "vLm2zz2"
+        body = f"<p>비밀번호: {first} · 비밀번호: {second}</p>"
+        result = self.run_check(page(slide("접속", body), *(slide(f"요점 {i}") for i in range(5))))
+        rows = [f for f in result["findings"] if f["rule"] == "password"]
+        self.assertEqual(len(rows), 2)
+        self.assertNotIn("Tq9", json.dumps(result, ensure_ascii=False))
+
+    def test_cipher_and_path_terms_are_not_passwords(self):
+        body = "<p>대칭 암호: AES-256 · pwd: /home/ec2-user</p>"
+        result = self.run_check(page(slide("암호화", body), *(slide(f"요점 {i}") for i in range(5))))
+        self.assertNotIn("password", self.rules(result))
+
+    def test_keys_in_published_notes_are_found(self):
+        key = "AKIA" + "Q7ZR" * 4
+        notes = [f"{NOTE} {key}"] + [NOTE] * 5
+        result = self.run_check(self.good_deck(), notes=notes, public_notes=notes)
+        self.assertIn("aws_access_key", self.rules(result))
+        self.assertNotIn(key, json.dumps(result, ensure_ascii=False))
+
     def test_placeholder_text_blocks_good(self):
         html = page(slide("요약", "<p>TODO: 수치 확인</p>"), *(slide(f"요점 {i}") for i in range(5)))
         result = self.run_check(html)

@@ -106,7 +106,8 @@ RAW_SECRETS = (
     ("slack_token", "Slack 토큰", re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}\b")),
     ("ai_api_key", "AI API 키", re.compile(r"\bsk-(?:ant-)?[A-Za-z0-9_-]{32,}\b")),
 )
-PASSWORD_RULE = re.compile(r"(?i)(?:password|passwd|pwd|비밀번호|패스워드|암호)\s*[:=：]\s*['\"]?([^\s'\"<>,;]{4,})")
+# `암호` is left out: in Korean slides it usually means a cipher (`대칭 암호: AES-256`).
+PASSWORD_RULE = re.compile(r"(?i)(?:password|passwd|pwd|비밀번호|패스워드)\s*[:=：]\s*['\"]?([^\s'\"<>,;]{4,})")
 RRN = re.compile(r"(?<![\d-])\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])-[1-4]\d{6}(?![\d-])")
 PHONE = re.compile(r"(?<![\d-])(?:01[016789]|0(?:2|[3-6][1-5]))[-. ]\d{3,4}[-. ]\d{4}(?![\d-])")
 EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})\b")
@@ -357,13 +358,14 @@ def share_rule(findings, rule, category, indices, total, message):
 def looks_like_secret(value):
     """A password value, not prose or a reference: no Hangul, no `${…}`, `{{…}}`, `$NAME` or URL,
     and a digit, a symbol or mixed case."""
-    if re.search(r"[\uac00-\ud7a3\u3131-\u318e]", value) or re.match(r"\$|%\(|\{\{", value) or "://" in value:
+    if re.search(r"[\uac00-\ud7a3\u3131-\u318e]", value) or re.match(r"\$|%\(|\{\{|[/~.]", value) or "://" in value:
         return False
     return bool(re.search(r"\d|[^\w]", value) or (re.search(r"[a-z]", value) and re.search(r"[A-Z]", value)))
 
 
-def scan_sensitive(findings, readable, raw_files):
-    """Secrets in every text file; personal data in the readable text. Values are masked."""
+def scan_sensitive(findings, readable, raw_files, public_notes=()):
+    """Secrets in every text file and the published notes; personal data and passwords in the
+    readable text (published notes included). Values are masked."""
     seen = {}
 
     def note(rule, label, severity, shown, where, value=None):
@@ -377,7 +379,7 @@ def scan_sensitive(findings, readable, raw_files):
         seen[key] = item
         findings.items.append(item)
 
-    for name, text in raw_files:
+    for name, text in raw_files + [("노트", "\n".join(public_notes))]:
         for rule, label, pattern in RAW_SECRETS:
             for match in pattern.finditer(text):
                 value = match.group(match.lastindex or 0)
@@ -389,7 +391,7 @@ def scan_sensitive(findings, readable, raw_files):
         value = match.group(1)
         if PLACEHOLDER_VALUE.search(value) or re.fullmatch(r"[*•●·xX]+", value) or not looks_like_secret(value):
             continue
-        note("password", "비밀번호", "critical", mask(value), "본문")
+        note("password", "비밀번호", "critical", f"•••({len(value)}자)", "본문", value)
     for match in RRN.finditer(text):
         note("rrn", "주민등록번호", "warning", "******-*******", "본문", match.group(0))
     for match in PHONE.finditer(text):
@@ -556,7 +558,7 @@ def check(request):
         findings.add("large_bundle", "assets", "warning", f"게시 용량이 {bundle / (1 << 20):.0f} MB입니다 (느린 로딩).")
 
     # --- sensitive ---
-    scan_sensitive(findings, readable, raw_files)
+    scan_sensitive(findings, readable, raw_files, public_notes)
 
     # --- polish ---
     marked = [i for i, s in enumerate(slides) if any(p.search(s.plain) or p.search(s.title) for p in PLACEHOLDERS)]
