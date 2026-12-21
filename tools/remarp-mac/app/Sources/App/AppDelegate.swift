@@ -103,7 +103,6 @@ import AppKit
                 Dialogs.alert("발표자료를 열 수 없습니다", "로그인 상태를 확인하고 자료를 다시 선택하세요.", style: .warning)
                 return
             }
-            controller.beginCatalogOpen()
             self?.usePlatform(session, network, .openPublication(publication))
         }
         controller.serverList.fetch = {
@@ -141,6 +140,7 @@ import AppKit
 
     private func usePlatform(_ session: AccountSession, _ network: HTTPTransport, _ action: PlatformAction) {
         guard let main, let opener, publishing == nil, main.session == nil else { return }
+        if case .openPublication = action { main.beginCatalogOpen() }
         let original = main.deck
         let generation = session.generation
         publishing = Task {

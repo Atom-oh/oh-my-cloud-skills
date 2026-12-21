@@ -76,6 +76,7 @@ pub fn block_package(path: &Path, text: &str) -> Result<Option<(Files, Value)>, 
         return Ok(None);
     }
     let mut blocks = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for token in tokenize(text)? {
         if !matches!(token.kind, Kind::Start { ref name, .. } if name == "a") {
             continue;
@@ -84,14 +85,19 @@ pub fn block_package(path: &Path, text: &str) -> Result<Option<(Files, Value)>, 
         if !attrs.get("class").is_some_and(|classes| classes.split_whitespace().any(|c| c == "block-card" || c == "block-link")) {
             continue;
         }
-        let href = attrs.get("href").ok_or("블록 주소가 없습니다.")?;
+        let Some(href) = attrs.get("href") else { continue };
+        // Other HTML decks also use card links. Leave those to the ordinary probe
+        // unless the anchors form a compiler-style index of local HTML files.
+        if href.starts_with('/') || href.contains(':') || !href.ends_with(".html") {
+            return Ok(None);
+        }
         let link = href.strip_prefix("./").unwrap_or(href);
         let name = build::percent_decode(link);
         build::safe(&name)?;
-        if !name.ends_with(".html") || name == "index.html" || name.contains(['?', '#', '%']) {
+        if name == "index.html" || name.contains(['?', '#', '%']) {
             return Err("블록 HTML 주소를 확인하세요.".into());
         }
-        blocks.push(link.to_string());
+        if seen.insert(name) { blocks.push(link.to_string()); }
     }
     if blocks.is_empty() { return Ok(None); }
     let folder = path.parent().ok_or("폴더를 찾을 수 없습니다.")?;

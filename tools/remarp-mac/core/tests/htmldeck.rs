@@ -340,7 +340,8 @@ fn published_block_index_keeps_order_notes_and_nested_assets() {
     fs::write(root.join("assets/chart.png"), b"chart").unwrap();
     let index = root.join("index.html");
     fs::write(&index, r#"<a class="block-card" href="second.html">Two</a>
-        <div class="block-card"><a href="./first.html" class="block-link">One</a></div>"#).unwrap();
+        <div class="block-card"><a href="./first.html" class="block-link">One</a></div>
+        <a class="block-card" href="first.html">Duplicate</a>"#).unwrap();
     for name in ["first", "second"] {
         fs::write(root.join(format!("{name}.html")), format!(r#"<html><head></head>
             <body><div class="slide" data-remarp-id="s1"><h1>{name}</h1><img src="assets/chart.png"></div>
@@ -376,4 +377,13 @@ fn cover_follows_only_the_first_block_and_its_static_artwork() {
     paths.sort();
     assert_eq!(paths, ["css/theme.css", "parts/deck.js", "parts/hero.png"]);
     assert_eq!(cover_references("css/theme.css", "body{background:url(../bg.webp)}", false).unwrap(), ["bg.webp"]);
+}
+
+#[test]
+fn foreign_card_links_still_use_the_page_probe() {
+    let page = foreign_page("foreign-card-link", "");
+    let html = read(&page).replace("</body>", r#"<a class="block-card" href="https://example.com">Site</a></body>"#);
+    fs::write(&page, html).unwrap();
+    let deck = library("foreign-card").import_path(&page).unwrap();
+    assert!(deck["probe"].is_object());
 }
