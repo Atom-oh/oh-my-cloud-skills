@@ -63,6 +63,7 @@ fn dispatch(request: &Value) -> Result<Value, String> {
         "delete" => library::Library::from_env().delete(&text("id")),
         "rename" => library::Library::from_env().rename(&text("id"), &text("name")),
         "read_html" => htmldeck::read_html(&text("text")),
+        "publish_check" => library::Library::from_env().publish_check(request),
         "commit_probe" => library::Library::from_env().commit_probe(&text("id"), &text("generation"), &request["slides"], &request["texts"]),
         "discard_probe" => library::Library::from_env().discard_probe(&text("id"), &text("generation")),
         "cover_references" => Ok(json!(build::cover_references(&text("path"), &text("text"), request["index"] == true)?)),

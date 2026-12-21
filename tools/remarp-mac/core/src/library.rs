@@ -190,6 +190,25 @@ impl Library {
         serde_json::from_str(&python::run(&all, stdin, COMPILE_TIMEOUT)?).map_err(|_| "컴파일 도구의 응답을 읽지 못했습니다.".into())
     }
 
+    /// The pre-publish check of an audience folder (`app/publish_check.py`): a static score and
+    /// findings, with matched sensitive values masked. Only the folder path, the slide titles,
+    /// notes and texts and the notes that ship in the bundle reach the script, on stdin.
+    pub fn publish_check(&self, request: &Value) -> Result<Value, String> {
+        let folder = request["folder"].as_str().unwrap_or("");
+        if folder.is_empty() || !Path::new(folder).is_dir() {
+            return Err("게시할 폴더를 찾을 수 없습니다.".into());
+        }
+        // No `slides` (null) means the notes are unknown, not that every note is missing.
+        let slides = request["slides"].as_array().map_or(Value::Null, |rows| rows.iter().map(|s| json!({
+            "title": s["title"].as_str().unwrap_or(""),
+            "notes": s["notes"].as_str().unwrap_or(""),
+            "text": s["text"].as_str().unwrap_or(""),
+        })).collect());
+        let public_notes: Vec<&str> = request["public_notes"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        let input = json!({"folder": folder, "slides": slides, "public_notes": public_notes});
+        self.python(&["publish-check"], Some(&input.to_string()))
+    }
+
     /// The private sources of an `.md` file or a block project folder.
     fn initial_source(&self, path: &Path) -> Result<Value, String> {
         let folder = if path.is_dir() { path.to_path_buf() } else { path.parent().ok_or("폴더를 찾을 수 없습니다.")?.to_path_buf() };

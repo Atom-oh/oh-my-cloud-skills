@@ -243,6 +243,9 @@ def main(argv):
         elif argv == ["v1"]:
             from rebuild import v1
             reply = v1(json.load(sys.stdin))
+        elif argv == ["publish-check"]:
+            from publish_check import check
+            reply = check(json.load(sys.stdin))
         elif argv == ["document"]:
             reply = document(json.load(sys.stdin))
         elif argv == ["rebuild"]:
@@ -258,7 +261,7 @@ def main(argv):
             reply = {"body": body, "notes": notes, "stray": stray_notes(compiler, source)}
         else:
             raise ValueError("사용법: compile.py build <source> <output> [<entry.md>] | discover <folder> | "
-                             "references <folder> <name.md>... | splice-notes | split-notes | v1 | rebuild | document")
+                             "references <folder> <name.md>... | splice-notes | split-notes | v1 | rebuild | document | publish-check")
     print(json.dumps(reply, ensure_ascii=False))
 
 

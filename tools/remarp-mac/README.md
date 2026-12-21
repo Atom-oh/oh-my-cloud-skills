@@ -394,6 +394,61 @@ the home stacks its actions and lists and scrolls; it never widens the window. W
 request (a download or a publish) or an open runs, the home's import, open and publish buttons
 wait.
 
+### Pre-publish check
+
+After you choose a destination and before the final confirmation, publishing scores the
+working copy's `public/` folder, which is the folder whose files are uploaded. The status bar
+shows 게시 전 자동 점검 중…. The confirmation's text then starts with
+`게시 전 자동 점검 N점 (등급) · 경고 M건`. A card above the address shows the score and up to four
+findings with their slide numbers. A critical finding turns the confirmation into a critical alert.
+The score never changes the confirmation's title or buttons, and it never blocks publishing.
+If the check fails, times out or Python is missing, the card says 게시 전 자동 점검을 실행하지
+못했습니다 and you can publish as before.
+
+The check (`app/publish_check.py`, run as `compile.py publish-check` through the core's
+`publish_check` op) uses only the Python standard library. It is static and deterministic:
+it does not render the deck, use the network or call an AI model. It reads the bundle's HTML
+pages (outside `common/` and `_fw/`), the other text files, and the slide titles and speaker
+notes the app holds. The app's notes include private note edits made on this Mac. The authored
+notes are scanned for sensitive data only when they ship inside the bundle, which is the same
+case the confirmation warns about. This is not the content-review-agent gate. It cannot judge
+accuracy, terminology, language or message clarity, and its text-density rules estimate
+overflow from character counts.
+
+Slides are the outermost elements with the class `slide` (Remarp builds and format v1). A
+page without them uses the slide texts the app found. If neither exists, the structure and text
+checks are reported as not measured.
+
+| Category (points) | Findings |
+|---|---|
+| 구성 (20) | empty slide (no text and no image, canvas, SVG or media), slide without an `h1`–`h3` title, fewer than 3 slides, average under 40 characters per slide with no images |
+| 텍스트 분량 (20) | over 450 or over 800 characters shown at once, more than 10 list items. Code counts half, and only the largest tab panel (`.tab-content`, `.tab-panel`, `role="tabpanel"`) counts |
+| 발표자 노트 (15) | slide without notes, notes under 20 characters (v1 `<aside class="notes">` included) |
+| 이미지·리소스 (15) | image missing from the bundle, remote image, image without `alt` (an empty `alt` is decorative and allowed), image over 5 MB, bundle over 60 MB |
+| 민감 정보 (20) | critical: AWS access or secret key, private key block, GitHub, Slack or AI API token, password value. Warning: resident registration number, phone number, email, private IPv4 address (CIDR notation excluded), AWS account ID in an ARN |
+| 마무리 (10) | `TODO`, `TBD`, `FIXME`, `XXX`, lorem ipsum and Korean input placeholders. Titles over 60 characters |
+
+Documentation examples are not findings: `AKIA…EXAMPLE` keys, `example.com` and similar
+domains, `YOUR_…` and `<…>` values, `123456789012`-style example accounts, and `1234`
+or `0000` phone numbers. Findings show a masked shape (for example `AKIA…(20자)`,
+`h***@domain`, `010-****-**26`) and never the matched value. The same value found again is
+counted once.
+
+Scoring is fixed so the same folder always gets the same score:
+
+- A per-slide rule costs `weight × min(1, 0.15 + 2 × share of slides)`. The per-slide rules
+  are empty slides, missing titles, text density, list items, missing or short notes, images
+  without `alt`, placeholders and long titles.
+- Any other warning costs a quarter of its category's weight. Informational notes cost nothing.
+- A critical finding sets its category to 0.
+- Categories that could not be measured are left out, and the total is scaled to 100.
+- The bands are 양호 at 85 or more, 검토 권장 at 70–84 and 수정 권장 below 70. Any critical
+  finding makes the grade 위험 whatever the score.
+- The score stops at 84 when less than 70% of the weight was measured, when any category is at
+  40% of its weight or less, or when the deck has an empty slide, a broken image, placeholder
+  text, a resident registration number, fewer than 3 slides or almost no content. So a clean
+  total cannot hide one wiped-out category.
+
 ## Present from a URL
 
 URL 열기 (⇧⌘O, the toolbar or the home) presents a deck that was built with the
@@ -840,7 +895,8 @@ forwards, not against a compromised page origin.
   with a random path, so ES modules have a real origin. Swift calls it with one JSON request
   per call through `core/include/remarp_core.h`.
 - `app/compile.py` — the only Python. It wraps the plugin's Remarp compiler and runs for a
-  moment on each import and save; no Python process stays running.
+  moment on each import and save, and before each publish (`publish-check`); no Python process
+  stays running.
 - `app/presenter.js` — injected into presentation views: stage mode, rich notes, the step cue
   and the pen bridge. Deck HTML never gets a way to call native code.
 
@@ -863,7 +919,7 @@ notarization requires separate Apple credentials.
 
 ```bash
 cd tools/remarp-mac
-python3 -B -m unittest discover -s tests          # compile.py
+python3 -B -m unittest discover -s tests          # compile.py, publish_check.py
 cargo test --manifest-path core/Cargo.toml         # the Rust core
 scripts/check.sh                                    # WebKit and core checks, screenshots
 ```

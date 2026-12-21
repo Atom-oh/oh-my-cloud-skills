@@ -6,9 +6,11 @@ import SwiftUI
 @MainActor final class PublishActions: NSView {
     let address: NSTextField
     let publish: NSButton
+    /// The pre-publish check's score card, above the address; nil when no check ran.
+    let quality: PublishQualityCard?
     private(set) var confirmed = false
 
-    init(url: URL, title: String) {
+    init(url: URL, title: String, check: PublishCheckOutcome? = nil) {
         let width: CGFloat = 340
         let label = NSTextField(wrappingLabelWithString: url.absoluteString)
         label.lineBreakMode = .byCharWrapping
@@ -20,12 +22,15 @@ import SwiftUI
         let height = Self.addressHeight(label, width: width)
         address = label
         publish = NSButton(title: title, target: nil, action: nil)
-        super.init(frame: NSRect(x: 0, y: 0, width: width, height: height + 48))
+        quality = check.map { PublishQualityCard($0, width: width) }
+        let card = quality.map { $0.frame.height + 12 } ?? 0
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: height + 48 + card))
         address.frame = NSRect(x: 0, y: 48, width: width, height: height)
         publish.frame = NSRect(x: 0, y: 4, width: width, height: 34)
+        quality?.setFrameOrigin(NSPoint(x: 0, y: 48 + height + 12))
         publish.target = self
         publish.action = #selector(confirm)
-        for control in [address as NSView, publish] {
+        for control in [quality, address as NSView, publish].compactMap({ $0 }) {
             control.autoresizingMask = .width
             addSubview(control)
         }
@@ -69,12 +74,15 @@ import SwiftUI
         "같은 계정으로 파일 ▸ 초안 게시를 다시 열고 위 주소의 기존 덱과 현재 버전을 확인해 재시도하세요."
     }
 
-    private static func alert(_ title: String, _ message: String, address: URL, button: String, exposesNotes: Bool) -> NSAlert {
+    private static func alert(_ title: String, _ message: String, address: URL, button: String, exposesNotes: Bool,
+                              check: PublishCheckOutcome? = nil) -> NSAlert {
         let alert = NSAlert()
-        alert.alertStyle = exposesNotes ? .critical : .warning
+        var critical = exposesNotes
+        if case .scored(let quality) = check, quality.critical > 0 { critical = true }
+        alert.alertStyle = critical ? .critical : .warning
         alert.messageText = title
         alert.informativeText = message
-        alert.accessoryView = PublishActions(url: address, title: button)
+        alert.accessoryView = PublishActions(url: address, title: button, check: check)
         alert.addButton(withTitle: "취소")
         alert.layout()
         alert.window.layoutIfNeeded()
@@ -153,21 +161,24 @@ import SwiftUI
         return "\(mapping)\(effect) 폴더는 목록 분류이며 주소와 공개 범위는 폴더와 관계없이 같습니다.\(details)\n\n"
     }
 
+    /// `check`, when given, puts the pre-publish score in the text and as a card above the address.
+    /// It changes neither the title nor the buttons: a low score warns and never blocks.
     static func confirmation(_ choice: PublishChoice, address: URL, draft: Deck, count: Int, retry: Bool,
-                             baseURL: URL? = nil) -> NSAlert {
+                             baseURL: URL? = nil, check: PublishCheckOutcome? = nil) -> NSAlert {
         let target = choice.target
         let scope = target.customer == nil ? "전체 공개" : "고객 전용"
         let action = retry ? "이전 요청 재확인" : choice.existing == nil ? "새 게시" : "기존 덱 갱신"
-        let warning = draft.editable && !draft.isRemarpHTML && !draft.isForeignPage ? "" : "⚠️ 열람자가 내장 발표자 노트를 볼 수 있습니다. 원본 HTML 스크립트도 포함됩니다.\n\n"
+        let warning = PublishCheck.exposesNotes(draft) ? "⚠️ 열람자가 내장 발표자 노트를 볼 수 있습니다. 원본 HTML 스크립트도 포함됩니다.\n\n" : ""
         let audience = target.customer == nil ? choice.scope : target.scope + " (고객 비밀번호 보유자 열람)"
         let remote = choice.existing.map { "기존 덱 · \($0.title) (현재 버전 \($0.headRev))\n" } ?? ""
         let recovery = retry ? "이전 요청이 이미 반영되었는지 확인합니다. 파일이 변경되었다면 새 버전으로 게시합니다.\n\n" : ""
-        let message = "\(warning)\(audience)\n\n\(classification(choice, baseURL: baseURL))\(recovery)\(remote)게시할 초안 · \(draft.title)\n파일 \(count)개"
+        let score = check.map(PublishCheck.summary) ?? ""
+        let message = "\(warning)\(score)\(audience)\n\n\(classification(choice, baseURL: baseURL))\(recovery)\(remote)게시할 초안 · \(draft.title)\n파일 \(count)개"
         let button = scope + (retry ? " 재시도" : " 게시")
         let title = warning.isEmpty ? "\(scope) · \(action)" : "\(scope) · 발표자 노트 노출 주의\n\(action)"
         let label = warning.isEmpty ? "확인한 주소로 " + button : "노트 노출 가능 · " + button
         return alert(title, message, address: address, button: label,
-                     exposesNotes: !warning.isEmpty)
+                     exposesNotes: !warning.isEmpty, check: check)
     }
 }
 
@@ -202,8 +213,12 @@ extension MainWindowController {
                 let record = try Publication.load(state, revision: choice.revision)
                 let retry = choice.revision.map { record.hasPendingRequest(at: $0) } ?? false
                 guard current(), !Task.isCancelled else { return }
+                // Score the folder the snapshot was just read from; edits stay blocked while publishing.
+                setActivity("게시 전 자동 점검 중…")
+                let check = await PublishCheck.run(folder: folder, draft: draft)
+                guard current(), !Task.isCancelled else { return }
                 let alert = PublishConfirmation.confirmation(choice, address: address, draft: draft, count: snapshot.count,
-                                                             retry: retry, baseURL: account.baseURL)
+                                                             retry: retry, baseURL: account.baseURL, check: check)
                 guard Dialogs.answer?(alert.messageText) ?? (PublishConfirmation.present(alert) == .alertSecondButtonReturn) else { return }
                 if let name = choice.newFolder {
                     // Only now, after the final confirmation. The same name again returns the same

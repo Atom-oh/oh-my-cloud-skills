@@ -75,7 +75,9 @@ fi
 cp "$icon" "$dest/Contents/Resources/AppIcon.icns"
 # document_html.py renders PPTX and PDF imports into v1 pages; assist_api.py is the optional AI SDK
 # bridge (its SDK is installed in the user's Python, never bundled or needed to import a document).
-cp app/rebuild.py app/compile.py app/document_html.py app/assist_api.py app/techniques.py app/presenter.js app/compat.js \
+# publish_check.py scores the audience folder before the publish confirmation.
+cp app/rebuild.py app/compile.py app/document_html.py app/assist_api.py app/techniques.py app/publish_check.py \
+   app/presenter.js app/compat.js \
    "$dest/Contents/Resources/app/"
 vendor="$dest/Contents/Resources/vendor"
 compiler="../../plugins/aws-content-plugin/skills/reactive-presentation"
@@ -126,7 +128,17 @@ reply = json.load(open(sys.argv[1]))
 assert "_fw/4.0/remarp.js" in reply["html"] and "Bundle smoke text" not in reply["html"], "document page"
 assert len(reply["assets"]) == 1 and [t["text"] for t in reply["document_text"].values()] == ["Bundle smoke text"], "document assets"' \
     "$smoke/document.json" || { echo "bundle check: the document renderer does not run from the bundle" >&2; exit 1; }
-echo "bundle check: scene modules, AWS icons, archify icon stems, technique contracts and the document renderer resolve from the bundle"
+# The pre-publish check scores the bundled build's output from the bundle.
+mkdir -p "$smoke/public"
+cp -R "$smoke/out/common" "$smoke/public/common"
+cp "$smoke/out/$(python3 -B -c 'import json, sys; print(json.load(open(sys.argv[1]))["html"])' "$smoke/reply.json")" "$smoke/public/index.html"
+python3 -B -c 'import json, sys; print(json.dumps({"folder": sys.argv[1], "slides": None}))' "$smoke/public" |
+    python3 -B "$dest/Contents/Resources/app/compile.py" publish-check > "$smoke/check.json"
+python3 -B -c 'import json, sys
+reply = json.load(open(sys.argv[1]))
+assert reply["max"] == 100 and reply["slides"] > 0 and 0 <= reply["score"] <= 100, "publish check"' \
+    "$smoke/check.json" || { echo "bundle check: the publish check does not run from the bundle" >&2; exit 1; }
+echo "bundle check: scene modules, AWS icons, archify icon stems, technique contracts, the document renderer and the publish check resolve from the bundle"
 rm -rf "$smoke"
 codesign --force --sign - "$dest"
 codesign --verify --strict "$dest"
