@@ -27,6 +27,13 @@ import WebKit
     private(set) var session: PresentationController? {
         didSet { updateDeckActions() }
     }
+    private enum PhoneTarget: Equatable {
+        case deck(String, URL?)
+        case publication(HomePublication.Identity, UUID)
+    }
+    private var pairing: (target: PhoneTarget, phone: PhoneRemote)?
+    var pendingPhone: PhoneRemote? { pairing?.phone }
+    var relayConfig: (() -> RelayHost.Config?)?
     private var publication: HomePresentation?
     var presentingPublication: Bool { publication != nil }
     var checkViewerSession: (() -> Void)?
@@ -235,7 +242,11 @@ import WebKit
         home.attach(gallery)
         gallery.onPlaybackChange = { [weak self] in self?.updateDeckActions() }
         gallery.onPresent = { [weak self] in self?.presentPublication(nil) }
-        gallery.onInvalidatePresentation = { [weak self] in self?.cancelPublication() }
+        gallery.onInvalidatePresentation = { [weak self] in
+            guard let self else { return }
+            if self.deck == nil { self.pendingPhone?.end() }
+            self.cancelPublication()
+        }
         serverList.onResetCatalog = { [weak gallery] in gallery?.reset() }
         serverList.onReloadCatalog = { [weak self] in
             guard let self, self.isShowingEmptyState else { return }
@@ -311,6 +322,7 @@ import WebKit
         status.assist.isHidden = deck?.supportsPresentationAssist != true
         let returning = self.deck != nil && deck == nil
         self.deck = deck
+        if pairing?.target != phoneTarget { pendingPhone?.end() }
         home.isHidden = deck != nil
         sidebar.showHomeBackground(deck == nil)
         // Back on the home, or an account signed in while a deck was shown: the list loads once.
@@ -1085,6 +1097,69 @@ import WebKit
         guard let view = sender as? NSView else { return }
         toolbar.recentMenu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.bounds.height + 4), in: view)
     }
+
+    private var phoneTarget: PhoneTarget? {
+        if let deck { return .deck(deck.id, deck.remote) }
+        return sidebar.gallery.selected.map { .publication($0.identity, sidebar.gallery.selectionID) }
+    }
+
+    var canConnectPhone: Bool { session != nil || canPlay }
+
+    /// Reopen the chosen mode. A new pairing always starts with the relay.
+    func connectPhone(_ sender: Any?) {
+        if let phone = session?.remote ?? pendingPhone, phone.link.running {
+            phone.showPanel()
+        } else {
+            connectRelay()
+        }
+    }
+
+    func connectRelay() {
+        checkViewerSession?()
+        guard canConnectPhone else { return }
+        guard let config = relayConfig?() else {
+            if Dialogs.alert("인터넷 중계에는 Mac 로그인이 필요합니다",
+                             "Mac에서 로그인한 뒤 휴대폰 연결을 다시 누르세요. 휴대폰은 다른 Wi‑Fi나 모바일 데이터에서도 로그인 없이 QR 코드로 연결됩니다. 같은 Wi‑Fi라면 재생 ▸ 휴대폰 연결 (같은 네트워크)을 선택하세요.",
+                             ok: "플랫폼에 로그인…", cancel: "취소",
+                             level: session == nil ? nil : NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 2)) {
+                onSignIn?()
+            }
+            return
+        }
+        showPhone(.relay(config))
+    }
+
+    func showPhone(_ mode: PhoneRemote.Mode) {
+        checkViewerSession?()
+        if let session {
+            session.showRemote(mode, checkAccount: checkViewerSession)
+            return
+        }
+        guard canPlay, let target = phoneTarget else { return }
+        if let pairing, pairing.target == target, pairing.phone.link.running,
+           (pairing.phone.relay != nil) == mode.isRelay {
+            pairing.phone.showPanel()
+            return
+        }
+        pendingPhone?.end()
+        if deck == nil { homeActions += 1 }
+        let phone = PhoneRemote(mode: mode)
+        pairing = (target, phone)
+        phone.checkAccount = checkViewerSession
+        phone.onStatus = { [weak self] status in self?.updatePhoneLabel(status) }
+        phone.onEnd = { [weak self, weak phone] in
+            guard let self, self.pendingPhone === phone else { return }
+            self.pairing = nil
+            self.updatePhoneLabel("휴대폰 연결")
+        }
+        phone.start()
+        phone.showPanel()
+    }
+
+    private func updatePhoneLabel(_ label: String) {
+        toolbar.toolbar.items.first { $0.itemIdentifier == .phone }?.label = label
+    }
+
     private var canPlay: Bool {
         if deck == nil { return canPresentPublication }
         return session == nil && !startingPresentation
@@ -1092,7 +1167,7 @@ import WebKit
 
     private var canPresentPublication: Bool {
         guard case .signedIn(let claims) = accountState, serverList.account == claims.sub else { return false }
-        return isShowingEmptyState && sidebar.gallery.selected != nil &&
+        return isShowingEmptyState && sidebar.gallery.selected != nil && !sidebar.gallery.refreshingSelection &&
             window?.attachedSheet == nil && !home.busy && platformBusy?() != true &&
             session == nil && !startingPresentation && !presentingPublication
     }
@@ -1122,7 +1197,7 @@ import WebKit
             guard self.publication === request else { return }
             let gallery = self.sidebar.gallery
             guard self.isShowingEmptyState, self.window?.isVisible == true,
-                  gallery.selected == request.selection, self.session == nil else {
+                  !gallery.refreshingSelection, gallery.selected?.identity == request.selection.identity, self.session == nil else {
                 self.cancelPublication()
                 return
             }
@@ -1143,6 +1218,7 @@ import WebKit
 
     private func cancelPublication() {
         guard let request = publication else { return }
+        pendingPhone?.end()
         if let session {
             session.stop()
             return
@@ -1154,11 +1230,25 @@ import WebKit
         setActivity(nil)
     }
 
-    func windowWillClose(_ notification: Notification) { cancelPublication() }
+    func windowWillClose(_ notification: Notification) {
+        pendingPhone?.end()
+        cancelPublication()
+    }
 
     private func beginPresentation(_ show: PresentationController, from slide: Int) {
         show.presenterEnabled = toolbar.presenterEnabled
         show.startSlide = slide
+        show.onOpenPhone = { [weak self] in self?.connectPhone(nil) }
+        if let pairing {
+            self.pairing = nil
+            updatePhoneLabel("휴대폰 연결")
+            let phone = pairing.phone
+            if pairing.target == phoneTarget, phone.link.running, phone.relay?.expireIfNeeded() != true {
+                show.adopt(phone)
+            } else {
+                phone.end()
+            }
+        }
         session = show
         picker.update()
         window?.orderOut(nil)
@@ -1181,10 +1271,15 @@ import WebKit
         startingPresentation = true
         notesPane.box.save()
         Task {
-            defer { startingPresentation = false }
+            defer {
+                startingPresentation = false
+                if session == nil { pendingPhone?.end() }
+            }
             guard await saveIfNeeded(), let deck = self.deck else { return }
             do {
                 let address = try await store.address(for: deck)
+                guard self.deck == deck else { return }
+                if pendingPhone != nil { checkViewerSession?() }
                 let session = PresentationController(entry: deck.entry, address: address, slides: NoteOverrides.slides(of: deck)) { [weak self] in
                     guard let self = self else { return }
                     self.session = nil
@@ -1244,6 +1339,16 @@ import WebKit
 
     func setAccount(_ state: AccountSession.State) {
         assistEpoch += 1
+        // A token refresh for the same owner and grants keeps the current phone.
+        switch (accountState, state) {
+        case (.signedIn(let old), .signedIn(let new)) where old.sub == new.sub && Set(old.groups) == Set(new.groups):
+            break
+        case (.signedOut, .signedOut):
+            break
+        default:
+            pendingPhone?.end()
+            session?.remote?.end()
+        }
         accountState = state
         // Another account, signing in or signing out clears the server list first; a new account's
         // list loads at once while the home shows, otherwise when the home is next shown.
@@ -1274,7 +1379,7 @@ import WebKit
         case .home: return canGoHome
         case .publishDeck: return deck != nil && deck?.remote == nil && session == nil && !startingPresentation
         case .editor: return deck?.editable == true
-        case .present: return canPlay
+        case .phone, .present: return canPlay
         case .reload: return deck != nil && session == nil
         default: return true
         }

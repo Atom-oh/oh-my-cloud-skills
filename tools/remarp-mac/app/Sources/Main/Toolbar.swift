@@ -10,12 +10,13 @@ extension NSToolbarItem.Identifier {
     static let reload = Self("remarp.reload")
     static let editor = Self("remarp.editor")
     static let presenterMode = Self("remarp.presenterMode")
+    static let phone = Self("remarp.phone")
     static let present = Self("remarp.present")
 }
 
 /// The unified toolbar. Its items send `DeckActions` down the responder chain.
 @MainActor final class MainToolbar: NSObject, NSToolbarDelegate {
-    static let deckActions: Set<NSToolbarItem.Identifier> = [.present, .publishDeck, .myDecks, .reload, .editor, .home]
+    static let deckActions: Set<NSToolbarItem.Identifier> = [.phone, .present, .publishDeck, .myDecks, .reload, .editor, .home]
     let toolbar = NSToolbar(identifier: "remarp.main")
     let recentMenu = NSMenu(title: "최근 작업본")
     let presenterMode = NSPopUpButton()
@@ -37,7 +38,7 @@ extension NSToolbarItem.Identifier {
     @objc private func modeChanged() { UserDefaults.standard.set(!presenterEnabled, forKey: "presenterOff") }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.toggleSidebar, .home, .importDeck, .myDecks, .publishDeck, .openURL, .recent, .reload, .flexibleSpace, .editor, .presenterMode, .present]
+        [.toggleSidebar, .home, .importDeck, .myDecks, .publishDeck, .openURL, .recent, .reload, .flexibleSpace, .editor, .presenterMode, .phone, .present]
     }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         toolbarDefaultItemIdentifiers(toolbar) + [.space]
@@ -73,6 +74,11 @@ extension NSToolbarItem.Identifier {
             let item = NSToolbarItem(itemIdentifier: id)
             item.label = "발표 방식"
             item.view = presenterMode
+            return item
+        case .phone:
+            let item = button(id, "휴대폰 연결", "iphone", #selector(DeckActions.connectPhone(_:)),
+                              "발표 전에 QR 코드로 연결합니다. 다른 네트워크에서는 Mac에서 플랫폼 로그인이 필요합니다.")
+            item.visibilityPriority = .high
             return item
         case .present:
             let item = button(id, "발표 시작", "play.fill", #selector(DeckActions.present(_:)), "선택한 서버 자료 또는 현재 슬라이드부터 발표 (⌥⌘P). 처음부터는 ⇧⌥⌘P")

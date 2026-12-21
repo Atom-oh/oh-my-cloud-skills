@@ -557,7 +557,7 @@ func pause(_ seconds: TimeInterval) async { try? await Task.sleep(nanoseconds: U
     var deck = RemoteState()
     deck.deck = "중계 점검"; deck.index = 2; deck.total = 9; deck.title = "둘째 장"
     deck.notes = "비밀 노트: 중계 서버는 이 문장을 볼 수 없습니다"; deck.nextIndex = 3; deck.nextTitle = "셋째 장"
-    host.broadcast(deck)
+    host.broadcast(.waiting)
 
     guard var phone = Phone(first, port: mock.port) else { check(false, "the fake phone reads the QR code"); return }
     check(await until({ host.listedDevices.count == 1 }), "the relay's joined adds the paired device")
@@ -566,7 +566,11 @@ func pause(_ seconds: TimeInterval) async { try? await Task.sleep(nanoseconds: U
     phone.hello()
     check(await until({ host.connectedDevices.count == 1 && !phone.states().isEmpty }), "the sealed hello connects the phone")
     check(host.connectedDevices.first?.name == "iPhone" && host.connectedDevices.first?.address == "인터넷", "the panel names it")
-    let card = phone.states().first
+    check(phone.states().allSatisfy { $0["total"] as? Int == 0 && $0["notes"] as? String == "" &&
+          $0["deck"] as? String == "" && $0["nextThumb"] == nil }, "the waiting card has no presentation content")
+    host.broadcast(deck)
+    check(await until({ phone.states().last?["total"] as? Int == 9 }), "Play delivers the deck to the same paired phone")
+    let card = phone.states().last
     check(card?["notes"] as? String == deck.notes && card?["title"] as? String == "둘째 장" && card?["total"] as? Int == 9,
           "the phone decrypts the state card, notes included")
     let relayed = mock.hostText.filter { $0.contains("\"op\":\"data\"") }
@@ -628,7 +632,7 @@ func pause(_ seconds: TimeInterval) async { try? await Task.sleep(nanoseconds: U
     withThumb.elapsed = 99
     host.broadcast(withThumb)
     await pause(0.3)
-    check(phone.thumbs().count == 4 && phone.states().count == 2, "an unchanged card and picture are not sent again")
+    check(phone.thumbs().count == 4 && phone.states().count == 3, "an unchanged card and picture are not sent again")
 
     // Ping and pong.
     let pings = mock.ops("ping").count
@@ -804,6 +808,7 @@ func pause(_ seconds: TimeInterval) async { try? await Task.sleep(nanoseconds: U
         panel.show(devices: host.listedDevices)
         check(panel.address.stringValue == "https://remote.example.test/" && panel.qr.image != nil
               && panel.title.contains("인터넷"), "the panel shows the QR code but not the key in its address field")
+        panel.qr.image = nil // Export only the public address and device status.
         panel.orderFront(nil)
         await pause(0.3)
         if let view = panel.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
@@ -897,7 +902,7 @@ func pause(_ seconds: TimeInterval) async { try? await Task.sleep(nanoseconds: U
           "a command arriving after the remote was turned off is read and refused, then ended closes the socket; nothing runs")
     mock.holdData = []
     check(await until({ mock.deletes == [mock.sid] }), "and deletes the relay session")
-    check(!host.running && host.listedDevices.isEmpty && host.inviteURL == nil, "keys and devices are forgotten")
+    check(!host.running && host.session == nil && host.listedDevices.isEmpty && host.inviteURL == nil, "keys and devices are forgotten")
     let total = commands.count
     phone.command("next")
     await pause(0.3)

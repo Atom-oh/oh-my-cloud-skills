@@ -859,6 +859,11 @@ func checkCatalogEditor() async throws {
         guard let url = request.url else { throw Unreachable() }
         if url.path == "/oauth2/token" { return (200, tokenResponse(exp: Date().timeIntervalSince1970 + 900, refresh: "fake")) }
         if url.path == "/oauth2/revoke" { return (200, Data()) }
+        if url.path == "/api/v1/remote/sessions" {
+            check(request.httpMethod == "POST" && request.value(forHTTPHeaderField: "X-Remarp-Token") != nil,
+                  "a relay request uses the current account")
+            return (503, Data())
+        }
         check(request.httpMethod == "GET", "opening and editing never publish")
         if url.host == "test.s3.amazonaws.com", let bytes = objects[String(url.path.dropFirst())] {
             check(request.value(forHTTPHeaderField: "X-Remarp-Token") == nil, "assets never receive platform credentials")
@@ -890,8 +895,12 @@ func checkCatalogEditor() async throws {
     main.show(nil)
     main.setAccount(account.state)
     @MainActor func selectRow() async {
-        await waitUntil { gallery.rows == [item] }
-        gallery.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        await waitUntil { gallery.rows == [item] && !gallery.refreshingSelection }
+        guard let row = gallery.tableRow(for: item.identity) else {
+            check(false, "reader is visible under its customer")
+            return
+        }
+        gallery.table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
         check(gallery.selected == item && main.deck == nil && main.session == nil, "selection alone previews the server deck")
     }
     @MainActor func openSelection(useReturn: Bool) async {
@@ -910,6 +919,14 @@ func checkCatalogEditor() async throws {
         await waitUntil { !main.home.busy }
     }
     await selectRow()
+    let actions = [#selector(AppDelegate.showPhoneRelay(_:)), #selector(AppDelegate.showPhoneRemote(_:))]
+    check(actions.allSatisfy { delegate.validateMenuItem(NSMenuItem(title: "", action: $0, keyEquivalent: "")) },
+          "selection enables both phone menu actions before playback")
+    main.connectPhone(nil)
+    await waitUntil { !network.requests(to: "/api/v1/remote/sessions").isEmpty }
+    check(main.pendingPhone?.relay != nil && main.pendingPhone?.server == nil &&
+          network.requests(to: "/api/v1/remote/sessions").count == 1, "the toolbar default asks the signed-in platform for a relay")
+    main.pendingPhone?.end()
     await openSelection(useReturn: false)
     guard let deck = main.deck else { check(false, "the reader opens an editor copy"); return }
     check(deck.isPage && deck.slides.count == 2 && deck.slides.first?.notes == "First slide note"

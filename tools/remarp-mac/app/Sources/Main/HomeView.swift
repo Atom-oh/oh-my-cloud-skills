@@ -562,7 +562,11 @@ import AppKit
     /// Follow `list`: its changes redraw the server card.
     func bind(_ list: HomeServerList) {
         server = list
-        list.onChange = { [weak self] in self?.reloadServer() }
+        gallery?.serverList = list
+        list.onChange = { [weak self] in
+            self?.gallery?.rebuild()
+            self?.reloadServer()
+        }
         reloadServer()
     }
 

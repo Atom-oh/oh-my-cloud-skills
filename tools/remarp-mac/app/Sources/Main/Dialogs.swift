@@ -137,7 +137,7 @@ private final class FieldWatcher: NSObject, NSTextFieldDelegate {
     /// An informational alert, or a question with `ok` and `cancel` buttons. True when OK.
     @discardableResult
     static func alert(_ title: String, _ message: String = "", ok: String = "확인", cancel: String? = nil,
-                      style: NSAlert.Style = .informational) -> Bool {
+                      style: NSAlert.Style = .informational, level: NSWindow.Level? = nil) -> Bool {
         if let answer = answer { return answer(title) }
         let a = NSAlert()
         a.alertStyle = style
@@ -145,6 +145,7 @@ private final class FieldWatcher: NSObject, NSTextFieldDelegate {
         a.informativeText = message
         a.addButton(withTitle: ok)
         if let cancel = cancel { a.addButton(withTitle: cancel) }
+        if let level { a.window.level = level }
         return a.runModal() == .alertFirstButtonReturn
     }
 

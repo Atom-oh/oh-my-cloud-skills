@@ -12,9 +12,6 @@ import AppKit
     #if canImport(Sparkle)
     private var updates: AppUpdates?
     #endif
-    private var account: AccountSession?
-    /// One no-redirect session for the relay's platform requests, kept for the app's life.
-    private lazy var relayNetwork = PlatformNetwork.session()
 
     func attach(_ importer: ImportController) {
         main = importer.main
@@ -67,7 +64,20 @@ import AppKit
 
     /// Both launch and the native regression harness use the same platform actions.
     func bindAccount(_ controller: MainWindowController, session: AccountSession, network: HTTPTransport) {
-        account = session
+        controller.relayConfig = {
+            guard case .signedIn(let owner) = session.state else { return nil }
+            let generation = session.generation
+            @MainActor func verifyOwner() throws {
+                guard session.generation == generation, case .signedIn(let current) = session.state,
+                      current.sub == owner.sub else { throw URLError(.cancelled) }
+            }
+            return RelayHost.Config(base: session.baseURL, token: { fresh in
+                try verifyOwner()
+                let token = fresh ? try await session.refresh() : try await session.idToken()
+                try verifyOwner()
+                return token
+            }, send: { try await network.send($0) })
+        }
         session.onChange = { [weak controller] state in controller?.setAccount(state) }
         controller.onSignIn = {
             Task {
@@ -301,31 +311,20 @@ import AppKit
         }
     }
 
-    /// 재생 ▸ 휴대폰 리모컨…: only while presenting; the session owns the remote.
-    @objc func showPhoneRemote(_ sender: Any?) { main?.session?.showRemote() }
-
-    /// 재생 ▸ 휴대폰 리모컨 (인터넷 중계)…: never on by itself; needs a platform sign-in.
-    @objc func showPhoneRelay(_ sender: Any?) {
-        guard let account = account, case .signedIn = account.state else { return }
-        let network = relayNetwork
-        let config = RelayHost.Config(base: account.baseURL, token: { fresh in
-            fresh ? try await account.refresh() : try await account.idToken()
-        }, send: { try await network.send($0) })
-        main?.session?.showRemote(relay: config)
-    }
+    @objc func showPhoneRemote(_ sender: Any?) { main?.showPhone(.local(.lan)) }
+    @objc func showPhoneRelay(_ sender: Any?) { main?.connectRelay() }
 
     @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
-        case #selector(showPhoneRemote(_:)): return main?.session != nil
-        case #selector(showPhoneRelay(_:)):
-            guard main?.session != nil, let account = account, case .signedIn = account.state else { return false }
-            return true
+        case #selector(showPhoneRemote(_:)), #selector(showPhoneRelay(_:)):
+            return main?.canConnectPhone == true
         default: return true
         }
     }
 
     /// Ending the session releases the display-sleep assertion and closes the remote's sockets.
     func applicationWillTerminate(_ notification: Notification) {
+        main?.pendingPhone?.end()
         main?.session?.stop()
         PublicationViewer.finishSession()
     }

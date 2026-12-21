@@ -482,6 +482,21 @@ class PhonePageTest(unittest.TestCase):
         self.page.wait_for_timeout(200)
         return self.commands()[before:]
 
+    def test_wait_for_play_and_clear_private_content_on_end(self):
+        self.state(total=0, paused=True, title="발표 시작 대기", nextIndex=-1)
+        self.assertEqual(self.page.inner_text("#title"), "발표 시작 대기")
+        self.assertEqual(self.page.locator("button:enabled").count(), 0)
+        self.assertEqual(self.swipe("#card", 100, 0), [])
+        self.state(notes="private notes", nextThumb=1)
+        self.page.tap("#go")
+        self.assertEqual(self.commands(), ["next"])
+        self.assertIn("private notes", self.notes()["text"])
+        self.page.evaluate("window.__ws.onclose({code: 4000})")
+        self.state(notes="late private notes")
+        self.assertEqual(self.notes()["text"], "")
+        self.assertIsNone(self.page.locator("#thumb").get_attribute("src"))
+        self.assertEqual(self.page.locator("button:enabled").count(), 0)
+
     def test_buttons_say_down_and_send_the_same_commands(self):
         self.assertEqual(self.page.inner_text("#go"), "↓ 다음 단계")
         self.assertEqual(self.page.inner_text("#prev"), "↑ 이전")

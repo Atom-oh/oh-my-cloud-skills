@@ -25,14 +25,34 @@ import WebKit
     var onLibrary: (() -> Void)?
     private let scroll = NSScrollView()
     private(set) var rows: [HomePublication] = []
-    private var covers: [Int: HomeCover] = [:]
+    enum Entry: Equatable {
+        case heading(HomeRow)
+        case publication(HomePublication)
+
+        var item: HomePublication? {
+            if case .publication(let item) = self { return item }
+            return nil
+        }
+
+        var heading: HomeRow? {
+            if case .heading(let row) = self { return row }
+            return nil
+        }
+    }
+
+    weak var serverList: HomeServerList?
+    private(set) var entries: [Entry] = []
+    private var collapsed = Set<HomeGroup>()
+    private var covers: [HomePublication.Identity: HomeCover] = [:]
+    private var renderingIdentity: HomePublication.Identity?
     private var loading: Task<Void, Never>?
     private var rendering: Task<Void, Never>?
     private var epoch = 0
     private(set) var selectionID = UUID()
-    private var selectedViewer: URL?
+    private var selectedIdentity: HomePublication.Identity?
     private var renderID: UUID?
-    private var removingRow = false
+    private var rebuilding = false
+    private(set) var refreshingSelection = false
     var fetch: (@MainActor (@escaping ([HomePublication]) -> Void) async throws -> Bool)?
     var render: (@MainActor (HomePublication) async throws -> HomeCover)?
     var cachedCount: Int { covers.count }
@@ -40,11 +60,16 @@ import WebKit
     var busy = false {
         didSet {
             updatePlayback()
-            openButton.isEnabled = !busy
-            retryButton.isEnabled = !busy
         }
     }
-    var selected: HomePublication? { rows.indices.contains(table.selectedRow) ? rows[table.selectedRow] : nil }
+    private func entry(at row: Int) -> Entry? {
+        entries.indices.contains(row) ? entries[row] : nil
+    }
+    var selected: HomePublication? { entry(at: table.selectedRow)?.item }
+
+    func tableRow(for identity: HomePublication.Identity) -> Int? {
+        entries.firstIndex { $0.item?.identity == identity }
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -65,7 +90,15 @@ import WebKit
         table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         table.dataSource = self
         table.delegate = self
-        table.onActivate = { [weak self] _ in self?.open() }
+        // A disclosure click must not select the heading and cancel an unrelated pairing.
+        table.onHeadingClick = { [weak self] row in self?.disclose(row) ?? false }
+        table.onActivate = { [weak self] row in
+            guard let self else { return }
+            if !self.disclose(row) { self.open() }
+        }
+        table.onDisclosure = { [weak self] row, expand in
+            self?.disclose(row, expand: expand) ?? false
+        }
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
@@ -141,18 +174,33 @@ import WebKit
     override func layout() {
         super.layout()
         let height = max(100, ((table.bounds.width - 28) * 9 / 16).rounded() + 56)
-        if abs(table.rowHeight - height) > 1 { table.rowHeight = height }
+        if abs(table.rowHeight - height) > 1 {
+            table.rowHeight = height
+            table.noteHeightOfRows(withIndexesChanged: IndexSet(entries.indices))
+        }
         schedule()
     }
 
     func reset() {
+        collapsed.removeAll()
+        clearCatalog()
+    }
+
+    private func cancelRequests() {
         epoch += 1
-        selectedViewer = nil
-        selectionID = UUID()
-        onInvalidatePresentation?()
         loading?.cancel()
         rendering?.cancel()
         renderID = nil
+        renderingIdentity = nil
+    }
+
+    private func clearCatalog() {
+        cancelRequests()
+        refreshingSelection = false
+        selectedIdentity = nil
+        selectionID = UUID()
+        onInvalidatePresentation?()
+        entries.removeAll()
         rows.removeAll()
         covers.removeAll()
         table.deselectAll(nil)
@@ -162,19 +210,39 @@ import WebKit
     }
 
     func reload() {
-        reset()
-        guard let fetch else { return }
+        guard let fetch else { clearCatalog(); return }
+        // A customer can arrive several batches after the public catalog. Keep the selected
+        // row until the replacement is complete, but never launch from the old listing.
+        if selected != nil {
+            cancelRequests()
+            refreshingSelection = true
+            updatePlayback()
+        } else {
+            clearCatalog()
+        }
         status.stringValue = "목록 불러오는 중…"
         let current = epoch
         loading = Task { [weak self] in
             do {
+                var replacement: [HomePublication] = []
                 let complete = try await fetch { [weak self] batch in
                     guard let self, self.epoch == current, !batch.isEmpty else { return }
-                    let first = self.rows.count
-                    self.rows.append(contentsOf: batch)
-                    self.table.insertRows(at: IndexSet(integersIn: first..<self.rows.count), withAnimation: [])
+                    if self.refreshingSelection {
+                        replacement.append(contentsOf: batch)
+                    } else {
+                        self.rows.append(contentsOf: batch)
+                        self.rebuild()
+                    }
                 }
                 guard let self, self.epoch == current else { return }
+                if self.refreshingSelection {
+                    self.refreshingSelection = false
+                    self.rows = replacement
+                    self.covers.removeAll()
+                    self.rebuild()
+                    self.showSelection()
+                    self.schedule()
+                }
                 if !complete { self.status.stringValue = "일부 목록을 불러오지 못했습니다. 새로고침하세요." }
                 else { self.status.stringValue = self.rows.isEmpty ? "열람 가능한 자료가 없습니다." : "\(self.rows.count)개 · 선택하면 미리보기" }
             } catch {
@@ -183,6 +251,7 @@ import WebKit
                     self.reset()
                     return
                 }
+                if self.refreshingSelection { self.clearCatalog() }
                 self.status.stringValue = "목록을 불러오지 못했습니다. 새로고침하세요."
             }
         }
@@ -195,58 +264,147 @@ import WebKit
     func rename(_ deck: PublishDirectory.Deck, to name: String) {
         guard let row = index(of: deck) else { return }
         rows[row].title = name
-        refreshCell(row)
-        if table.selectedRow == row { showSelection() }
+        rebuild()
     }
 
     func remove(_ deck: PublishDirectory.Deck) {
         guard let row = index(of: deck) else { return }
-        // AppKit sends selection notifications synchronously while deselecting and removing
-        // a row. Suspend capture until both the model and the table use the new indices.
-        removingRow = true
-        rendering?.cancel()
-        renderID = nil
-        if table.selectedRow == row { table.deselectAll(nil) }
-        rows.remove(at: row)
-        var remaining: [Int: HomeCover] = [:]
-        for (index, cover) in covers where index != row {
-            remaining[index > row ? index - 1 : index] = cover
-        }
-        covers = remaining
-        table.removeRows(at: IndexSet(integer: row), withAnimation: [])
-        removingRow = false
+        covers[rows.remove(at: row).identity] = nil
+        rebuild()
         status.stringValue = rows.isEmpty ? "열람 가능한 자료가 없습니다." : "\(rows.count)개 · 선택하면 미리보기"
-        showSelection()
-        schedule()
     }
 
-    private func refreshCell(_ index: Int) {
-        let cell = table.view(atColumn: 0, row: index, makeIfNecessary: false) as? HomeCoverCell
-        cell?.configure(rows[index], cover: covers[index])
+    /// Only the catalog supplies publications. Older catalogs can borrow a classification
+    /// from an owned public deck, never from a customer with the same slug.
+    private func groupedEntries() -> [Entry] {
+        var topics: [String: String] = [:]
+        var owned: [String: PublishFolder] = [:]
+        for topic in serverList?.topics ?? [] { topics[topic.id] = topic.name }
+        for deck in serverList?.decks ?? [] where deck.customer == nil {
+            owned[deck.slug] = PublishFolder(deck)
+        }
+        let groups = Dictionary(grouping: rows) { item -> PublishFolder in
+            if let customer = item.target.customer { return .customer(customer) }
+            if let id = item.folderID {
+                if topics[id] == nil { topics[id] = item.folderName }
+                return .topic(id)
+            }
+            return owned[item.target.slug] ?? .everyone
+        }
+        func label(_ folder: PublishFolder) -> String {
+            switch folder {
+            case .everyone: return PublishChoice.unfiled
+            case .topic(let id): return topics[id] ?? id
+            default: return folder.name
+            }
+        }
+        let folders = groups.keys.sorted {
+            let order = label($0).localizedStandardCompare(label($1))
+            return order == .orderedSame ? $0.name < $1.name : order == .orderedAscending
+        }
+        var result: [Entry] = []
+        func heading(_ group: HomeGroup, _ title: String, _ count: Int, level: Int) -> Bool {
+            let open = !collapsed.contains(group)
+            let row = HomeRow.heading(group, title, count: count, level: level, open: open, epoch: epoch)
+            result.append(.heading(row))
+            return open
+        }
+        func append(_ folder: PublishFolder, level: Int) {
+            guard let items = groups[folder], heading(.folder(folder), label(folder), items.count, level: level) else { return }
+            result.append(contentsOf: items.map(Entry.publication))
+        }
+        let count = rows.filter { $0.target.customer == nil }.count
+        if count > 0, heading(.everyone, HomeAudience.everyone.title, count, level: 0) {
+            for folder in folders where folder.isPublic && folder != .everyone { append(folder, level: 1) }
+            append(.everyone, level: 1)
+        }
+        for folder in folders where !folder.isPublic { append(folder, level: 0) }
+        return result
     }
 
-    func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
+    /// AppKit may send synchronous selection changes during reload. Restore identity before
+    /// updating the preview or dispatching another capture.
+    func rebuild() {
+        let next = groupedEntries()
+        guard next != entries else { return }
+        let group = entry(at: table.selectedRow)?.heading?.group
+        rebuilding = true
+        entries = next
+        if let renderingIdentity, tableRow(for: renderingIdentity) == nil {
+            rendering?.cancel()
+            renderID = nil
+            self.renderingIdentity = nil
+        }
+        table.reloadData()
+        let previousRow = selectedIdentity.flatMap { tableRow(for: $0) } ?? group.flatMap { group in
+            entries.firstIndex { $0.heading?.group == group }
+        }
+        if let row = previousRow {
+            table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        } else {
+            table.deselectAll(nil)
+        }
+        rebuilding = false
+        if selectedIdentity != selected?.identity { selectionChanged() }
+        else {
+            showSelection()
+            schedule()
+        }
+    }
+
+    private func disclose(_ row: Int, expand: Bool? = nil) -> Bool {
+        guard let heading = entry(at: row)?.heading, let group = heading.group else { return false }
+        if expand == heading.expanded { return true }
+        if heading.expanded { collapsed.insert(group) } else { collapsed.remove(group) }
+        rebuild()
+        return true
+    }
+
+    private func refreshCell(_ identity: HomePublication.Identity) {
+        guard let row = tableRow(for: identity), let item = entries[row].item else { return }
+        let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false) as? HomeCoverCell
+        cell?.configure(item, cover: covers[identity])
+    }
+
+    func numberOfRows(in tableView: NSTableView) -> Int { entries.count }
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { HomeRowView() }
+    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        entry(at: row)?.heading == nil ? tableView.rowHeight : 34
+    }
 
     func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
-        guard rows.indices.contains(row) else { return nil }
-        let cell = tableView.makeView(withIdentifier: HomeCoverCell.id, owner: self) as? HomeCoverCell ?? HomeCoverCell()
-        cell.configure(rows[row], cover: covers[row])
-        schedule()
-        return cell
+        guard let entry = entry(at: row) else { return nil }
+        switch entry {
+        case .heading(let heading):
+            let cell = tableView.makeView(withIdentifier: .init("homeRow"), owner: self) as? HomeRowCell ?? HomeRowCell()
+            cell.show(heading)
+            cell.setAccessibilityElement(true)
+            let action = heading.expanded ? "접기" : "펼치기"
+            cell.setAccessibilityCustomActions([NSAccessibilityCustomAction(name: action) { [weak self] in
+                guard let self, let index = self.entries.firstIndex(of: entry) else { return false }
+                return self.disclose(index)
+            }])
+            return cell
+        case .publication(let item):
+            let cell = tableView.makeView(withIdentifier: HomeCoverCell.id, owner: self) as? HomeCoverCell ?? HomeCoverCell()
+            cell.configure(item, cover: covers[item.identity])
+            schedule()
+            return cell
+        }
     }
 
     /// Render one visible row at a time, giving the selection priority. Keep a bounded set in
     /// memory only. The epoch also rejects a late WebKit reply after returning to the same user.
     private func schedule() {
-        guard !removingRow, renderID == nil, !rows.isEmpty else { return }
+        guard !refreshingSelection, !rebuilding, renderID == nil, !entries.isEmpty else { return }
         let visible = table.rows(in: table.visibleRect)
-        let candidates = [table.selectedRow] + Array(visible.location..<NSMaxRange(visible))
-        guard let index = candidates.first(where: { rows.indices.contains($0) && covers[$0] == nil }) else { return }
+        let indices = [table.selectedRow] + Array(visible.location..<NSMaxRange(visible))
+        let candidates = indices.compactMap { entry(at: $0)?.item }
+        guard let item = candidates.first(where: { covers[$0.identity] == nil }) else { return }
         let request = UUID()
         renderID = request
         let current = epoch
-        let item = rows[index]
+        renderingIdentity = item.identity
         let capture = render
         let loadViewer = self.loadViewer
         rendering = Task { [weak self] in
@@ -271,32 +429,36 @@ import WebKit
             // The epoch binds this job to its account/grants. A replacement job for the
             // same viewer or the same row must also win over a late, cancelled capture.
             guard let self, self.epoch == current, self.renderID == request, !Task.isCancelled else { return }
-            guard self.rows.indices.contains(index), self.rows[index].viewer == item.viewer else {
-                self.renderID = nil
-                self.schedule()
-                return
+            self.renderingIdentity = nil
+            self.covers[item.identity] = cover
+            if self.covers.count > 40 {
+                let visible = self.table.rows(in: self.table.visibleRect)
+                let keep = Set((visible.location..<NSMaxRange(visible)).compactMap { self.entry(at: $0)?.item?.identity })
+                if let old = self.covers.keys.first(where: { $0 != self.selectedIdentity && !keep.contains($0) }) {
+                    self.covers[old] = nil
+                }
             }
-            self.covers[index] = cover
-            if self.covers.count > 40, let old = self.covers.keys.first(where: { !candidates.contains($0) }) {
-                self.covers[old] = nil
-            }
-            self.refreshCell(index)
-            if self.table.selectedRow == index { self.showSelection() }
+            self.refreshCell(item.identity)
+            if self.selectedIdentity == item.identity { self.showSelection() }
             self.renderID = nil
             self.schedule()
         }
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
-        if selectedViewer != selected?.viewer {
-            selectedViewer = selected?.viewer
+        if !rebuilding { selectionChanged() }
+    }
+
+    private func selectionChanged() {
+        if selectedIdentity != selected?.identity {
+            selectedIdentity = selected?.identity
             selectionID = UUID()
             onInvalidatePresentation?()
         }
         presentationError.isHidden = true
-        if covers[table.selectedRow]?.retryable == true || covers[table.selectedRow]?.gated == true {
-            covers[table.selectedRow] = nil
-            refreshCell(table.selectedRow)
+        if let identity = selectedIdentity, let cover = covers[identity], cover.retryable || cover.gated {
+            covers[identity] = nil
+            refreshCell(identity)
         }
         showSelection()
         schedule()
@@ -307,13 +469,15 @@ import WebKit
     }
 
     private func updatePlayback() {
-        presentButton.isEnabled = !busy && selected != nil
+        presentButton.isEnabled = !busy && !refreshingSelection && selected != nil
+        openButton.isEnabled = presentButton.isEnabled
+        retryButton.isEnabled = presentButton.isEnabled
         onPlaybackChange?()
     }
 
     private func showSelection() {
         updatePlayback()
-        let cover = covers[table.selectedRow]
+        let cover = selectedIdentity.flatMap { covers[$0] }
         artwork.set(cover)
         title.stringValue = selected?.title ?? ""
         title.toolTip = selected?.title
@@ -340,16 +504,17 @@ import WebKit
         guard selected == item else { return }
         rendering?.cancel()
         renderID = nil
-        covers[table.selectedRow] = HomeCover(image: nil, author: nil, gated: true)
-        refreshCell(table.selectedRow)
+        renderingIdentity = nil
+        covers[item.identity] = HomeCover(image: nil, author: nil, gated: true)
+        refreshCell(item.identity)
         showSelection()
         schedule()
     }
 
     @objc private func retry() {
-        guard !busy, selected != nil else { return }
-        covers[table.selectedRow] = nil
-        refreshCell(table.selectedRow)
+        guard !busy, let item = selected else { return }
+        covers[item.identity] = nil
+        refreshCell(item.identity)
         showSelection()
         schedule()
     }
@@ -362,7 +527,7 @@ import WebKit
     }
 
     @objc private func open() {
-        guard !busy, let selected else { return }
+        guard !busy, !refreshingSelection, let selected else { return }
         onOpen?(selected)
     }
 }

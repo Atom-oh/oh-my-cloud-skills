@@ -7,6 +7,16 @@ The window has a sidebar of slide thumbnails, the slide on a stage at its own as
 speaker notes under it, and an editing inspector on the right that stays collapsed until you
 need it. It uses system fonts and colours and follows light and dark appearance.
 
+## 0.3.17 (19) release notes
+
+Home groups public decks first by topic, followed by independent customer folders.
+Collapse a folder to shorten the list. Select a cover and press Return to open a working copy.
+
+Click 휴대폰 연결 next to ▶ in the editor or on a selected server deck. Sign in on the Mac
+for the default internet relay, then scan the QR code on the phone. Press ▶ to share the
+presentation and notes with the paired phone. For local Wi-Fi use 재생 ▸ 휴대폰 연결
+(같은 네트워크)…. You can still start with ▶ and connect later.
+
 ## 0.3.16 (18) release notes
 
 Select a server deck on Home to preview its cover. Click 열기 or press Return to edit a
@@ -656,9 +666,18 @@ display by default.
 
 ### Phone remote
 
-재생 ▸ 휴대폰 리모컨… (or 휴대폰 리모컨… in the presenter window) turns on a remote for the
-current presentation. It starts off. A panel shows a QR code and the address. A phone on the
-same Wi‑Fi opens it in its browser; no app is installed. The phone shows large 이전 and 다음 buttons.
+Open a working copy or select a server cover and click 휴대폰 연결 beside ▶. The default
+internet relay requires platform sign-in on the Mac. After signing in, click 휴대폰 연결 again.
+Scan the QR code in the phone browser, even on mobile data. For local Wi‑Fi without platform
+sign-in, choose 재생 ▸ 휴대폰 연결 (같은 네트워크)…. The presenter window’s 휴대폰 리모컨…
+button reopens the current link or starts a new relay.
+
+Before Play, the phone shows a waiting card. 연결 유지하고 QR 숨기기 hides the panel while
+keeping the link. ▶ hides the QR code and starts sharing the presentation with the paired phones.
+Changing the target or account, cancelling preparation or closing the panel ends the pairing.
+You can also press ▶ directly and connect later.
+
+The phone shows large 이전 and 다음 buttons.
 Swipe down for the next step and up to reverse. Left and right swipes also work. On notes or a
 card long enough to scroll, a vertical swipe only scrolls them, even at the top or bottom; use the
 buttons or a left or right swipe there. The presenter card shows the slide number and
@@ -679,7 +698,7 @@ Tapping the time pauses the timer. 처음부터 goes to the first slide at its f
   it does for keys. Notes are the presenter's notes: the Markdown source, a built HTML deck's
   notes, or the edits kept on this Mac. Every deck the app presents works this way, including
   PDF, PPTX and URL decks.
-- The server listens only while the remote is on. It answers only peers whose address is on this Mac
+- In local mode the server listens only while the remote is on. It answers only peers whose address is on this Mac
   or in a private range (RFC 1918 private IPv4, IPv6 unique local `fc00::/7`, link-local and loopback, including
   IPv4-mapped forms), refuses connections over
   this Mac's cellular and VPN tunnel interfaces, and never relays anything outside it. Every
@@ -713,11 +732,8 @@ Tapping the time pauses the timer. 처음부터 goes to the first slide at its f
 
 #### Internet relay
 
-재생 ▸ 휴대폰 리모컨 (인터넷 중계)… connects the phone through the platform's relay instead,
-for a phone that is not on the Mac's network. It is never on by itself: the presenter chooses
-it for one presentation, and the item is available only while presenting and signed in to the
-platform (remarp ▸ 플랫폼에 로그인…). Choosing it turns a local remote off, and the other way round. The
-local mode above is unchanged.
+재생 ▸ 휴대폰 연결 (인터넷 중계)… starts the relay before or during a presentation.
+Switching modes ends the previous link and requires scanning the new QR code.
 
 - The Mac creates a relay session with its platform sign-in (`POST /api/v1/remote/sessions`)
   and opens one outgoing WSS connection. It opens no port and the local listener is not

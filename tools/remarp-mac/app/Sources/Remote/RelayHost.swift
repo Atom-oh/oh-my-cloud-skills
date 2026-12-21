@@ -16,7 +16,7 @@ import Foundation
         /// The platform API (`Settings.platformBaseURL`): https, or loopback http in checks.
         var base: URL
         /// The platform ID token; `true` asks for a refreshed one after a 401.
-        var token: (_ fresh: Bool) async throws -> String
+        var token: @MainActor (_ fresh: Bool) async throws -> String
         var send: (URLRequest) async throws -> (Data, HTTPURLResponse)
         var socket: (URL) -> URLSessionWebSocketTask = RelayHost.sockets()
         var now: () -> Date = { Date() }
@@ -39,7 +39,7 @@ import Foundation
         /// Seconds to wait for `ready` after the host op, and for `invited` after an invite.
         var answerTimeout: TimeInterval = 10
 
-        init(base: URL, token: @escaping (_ fresh: Bool) async throws -> String,
+        init(base: URL, token: @escaping @MainActor (_ fresh: Bool) async throws -> String,
              send: @escaping (URLRequest) async throws -> (Data, HTTPURLResponse)) {
             self.base = base; self.token = token; self.send = send
         }
@@ -256,12 +256,16 @@ import Foundation
         }
     }
 
+    @discardableResult
+    func expireIfNeeded() -> Bool {
+        guard running, let session, config.now() >= session.expiresAt else { return false }
+        terminal("인터넷 중계 세션이 만료되었습니다. 리모컨을 다시 켜세요.")
+        return true
+    }
+
     private func housekeep() {
-        guard running, let session = session else { return }
+        guard running, session != nil, !expireIfNeeded() else { return }
         let now = config.now()
-        if now >= session.expiresAt {
-            terminal("인터넷 중계 세션이 만료되었습니다. 리모컨을 다시 켜세요."); return
-        }
         if socket != nil, uptime - lastHeard > config.silence { lost(); return }
         // No ready in time: a new socket, with backoff, rather than a long silence.
         if phase == .connecting, socket != nil, uptime - loginSent > config.answerTimeout { lost(); return }
@@ -298,7 +302,6 @@ import Foundation
             closeSocket()
         }
         forget()
-        if let session = session { delete(session) }
         onChange?()
     }
 
@@ -308,14 +311,16 @@ import Foundation
         timer?.invalidate(); timer = nil
         closeSocket()
         forget()
-        if let session = session { delete(session) }
         onFail?(text)
         onChange?()
     }
 
     private func forget() {
+        if let session { delete(session) }
+        session = nil
         peers.removeAll(); order.removeAll(); pending = nil; outbox.removeAll()
         lastState = nil; lastCompared = nil
+        thumbnail = nil
     }
 
     private func closeSocket() {
@@ -340,6 +345,7 @@ import Foundation
     private func changed() { onChange?() }
 
     func handle(_ text: String) {
+        guard !expireIfNeeded() else { return }
         guard let object = RelayProtocol.object(text), let op = object["op"] as? String else { count("invalid"); return }
         guard running else {
             // Turned off: frames still arriving before the socket closes (a command the relay
@@ -576,7 +582,7 @@ import Foundation
 
     /// At most `rate` frames in any second (a sliding window, so no burst at a window edge).
     private func pump() {
-        guard phase == .ready else { outbox.removeAll(); return }
+        guard phase == .ready, !expireIfNeeded() else { outbox.removeAll(); return }
         let now = uptime
         sentTimes.removeAll { now - $0 >= 1 }
         while !outbox.isEmpty && sentTimes.count + inFlight < config.rate {
@@ -595,6 +601,7 @@ import Foundation
     }
 
     func broadcast(_ state: RemoteState) {
+        guard running, !expireIfNeeded() else { return }
         var compared = state
         compared.elapsed = 0
         // The phone runs the clock itself; a change of the elapsed seconds alone is not news.

@@ -10,6 +10,7 @@ import AppKit
     func importDeck(_ sender: Any?)
     func goHome(_ sender: Any?)
     func openRecentDeck(_ sender: Any?)
+    func connectPhone(_ sender: Any?)
     func present(_ sender: Any?)
     func presentPublication(_ sender: Any?)
     func presentFromStart(_ sender: Any?)
@@ -84,8 +85,8 @@ import AppKit
             item("처음부터 발표", #selector(DeckActions.presentFromStart(_:)), "p", [.command, .option, .shift]),
             item("발표자 화면 사용", #selector(DeckActions.togglePresenterView(_:))),
             .separator(),
-            item("휴대폰 리모컨…", #selector(AppDelegate.showPhoneRemote(_:))),
-            item("휴대폰 리모컨 (인터넷 중계)…", #selector(AppDelegate.showPhoneRelay(_:))),
+            item("휴대폰 연결 (인터넷 중계)…", #selector(AppDelegate.showPhoneRelay(_:))),
+            item("휴대폰 연결 (같은 네트워크)…", #selector(AppDelegate.showPhoneRemote(_:))),
         ]))
         let window = NSMenu(title: "윈도우")
         bar.addItem(submenu(window, [

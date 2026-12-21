@@ -595,6 +595,14 @@ MainActor.assumeIsolated {
     controller.showWindow(nil)
     // Synthetic catalog pages run in the same WebKit renderer as the sidebar. No platform IO.
     let gallery = controller.sidebar.gallery
+    @MainActor func selectPublication(_ index: Int) {
+        guard gallery.rows.indices.contains(index), let row = gallery.tableRow(for: gallery.rows[index].identity) else {
+            check(false, "catalog publication \(index) is visible")
+            return
+        }
+        gallery.table.scrollRowToVisible(row)
+        gallery.table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+    }
     let base = URL(string: "https://platform.example.com")!
     let publicRows = try! HomePublication.decode(Data(#"[{"slug":"ocean","title":"푸른 바다의 기록","entry":"index.html"},{"slug":"forest","title":"숲과 도시","entry":"index.html"}]"#.utf8), customer: nil, base: base)
     let privateRows = try! HomePublication.decode(Data(#"[{"slug":"brief","title":"고객 브리핑","entry":"index.html"}]"#.utf8), customer: "acme", base: base)
@@ -624,7 +632,12 @@ MainActor.assumeIsolated {
     controller.serverList.load()
     waitFor { gallery.rows.count == 3 }
     settle()
-    for _ in 0..<120 where rendered.count < 3 { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
+    for item in publicRows + privateRows {
+        if let row = gallery.tableRow(for: item.identity) { gallery.table.scrollRowToVisible(row) }
+        for _ in 0..<60 where rendered[item.target.slug] == nil {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        }
+    }
     check(rendered["ocean"]?.image != nil && rendered["ocean"]?.author == "김바다"
           && rendered["forest"]?.image != nil && rendered["forest"]?.author == nil
           && rendered["brief"] != nil && rendered["brief"]?.image == nil,
@@ -696,7 +709,37 @@ MainActor.assumeIsolated {
     settle()
     check(!home.isNarrow && abs(home.documentOverflow) <= 0.5, "restoring the original label restores both columns at 1024")
     capture("home-catalog")
-    @MainActor func clickCatalog(row: Int, artwork: Bool, record: String) {
+    @MainActor func clickGallery(at point: NSPoint, in window: NSWindow) {
+        // NSTableView tracks the press synchronously. Queue the release with a later timestamp.
+        let pressed = ProcessInfo.processInfo.systemUptime
+        for type in [NSEvent.EventType.leftMouseUp, .leftMouseDown] {
+            let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: pressed + (type == .leftMouseUp ? 0.05 : 0),
+                                          windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+            if type == .leftMouseUp { app.postEvent(event, atStart: true) }
+            else { app.sendEvent(event) }
+        }
+        settle()
+    }
+    gallery.table.scrollRowToVisible(0)
+    settle()
+    if let window = controller.window,
+       let heading = gallery.table.view(atColumn: 0, row: 0, makeIfNecessary: false) as? HomeRowCell {
+        check(heading.accessibilityLabel() == "전체 공개, 2개, 펼쳐짐"
+              && heading.accessibilityCustomActions()?.first?.name == "접기"
+              && heading.bounds.contains(heading.convert(heading.badge.bounds, from: heading.badge)),
+              "the public heading exposes its count, state and action in the narrow sidebar")
+        let point = heading.convert(NSPoint(x: heading.bounds.midX, y: heading.bounds.midY), to: nil)
+        clickGallery(at: point, in: window)
+        check(gallery.entries.compactMap({ $0.item }) == privateRows && gallery.selected == nil && opened.isEmpty,
+              "one click folds the public section without opening a publication")
+        _ = gallery.table.onDisclosure?(0, true)
+    } else { check(false, "public folder header is visible") }
+    @MainActor func clickCatalog(row index: Int, artwork: Bool, record: String) {
+        let item = publicRows[index]
+        guard let row = gallery.tableRow(for: item.identity) else {
+            check(false, "expected a visible publication")
+            return
+        }
         let beforeClick = opened.count
         gallery.table.scrollRowToVisible(row)
         settle()
@@ -714,16 +757,7 @@ MainActor.assumeIsolated {
         check(active && keyWindow, "\(record): active \(active), key \(keyWindow)")
         check(clicked == row && (hit === gallery.table || hit?.isDescendant(of: gallery.table) == true),
               "\(record): the click lands inside row \(row) (\(String(describing: hit)))")
-        // NSTableView tracks the press synchronously. Queue the release with a later timestamp.
-        let pressed = ProcessInfo.processInfo.systemUptime
-        for type in [NSEvent.EventType.leftMouseUp, .leftMouseDown] {
-            let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: pressed + (type == .leftMouseUp ? 0.05 : 0),
-                                          windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
-            if type == .leftMouseUp { app.postEvent(event, atStart: true) }
-            else { app.sendEvent(event) }
-        }
-        settle()
-        let item = publicRows[row]
+        clickGallery(at: point, in: window)
         let calls = opened.count - beforeClick
         log[record] = ["active": active, "keyWindow": keyWindow, "clicked": clicked,
                        "target": artwork ? "cover" : "title", "selected": gallery.table.selectedRow,
@@ -739,7 +773,8 @@ MainActor.assumeIsolated {
     @MainActor func capturePreview(_ name: String) {
         capture(name)
         checkSidebar(name)
-        if let cell = gallery.table.view(atColumn: 0, row: 0, makeIfNecessary: false) as? HomeCoverCell {
+        if let row = gallery.tableRow(for: publicRows[0].identity),
+           let cell = gallery.table.view(atColumn: 0, row: row, makeIfNecessary: false) as? HomeCoverCell {
             check(cell.artwork.bounds.width > 90 && cell.artwork.bounds.height > 45
                   && cell.bounds.contains(cell.audience.frame) && cell.bounds.contains(cell.title.frame),
                   "\(name): cover, title and audience fit the sidebar")
@@ -760,6 +795,11 @@ MainActor.assumeIsolated {
     capturePreview("home-cover-selected")
     let menuBar = MainMenu.build()
     let playback = menuBar.items.flatMap { $0.submenu?.items ?? [] }
+    let remotes = playback.filter {
+        $0.action == #selector(AppDelegate.showPhoneRelay(_:)) || $0.action == #selector(AppDelegate.showPhoneRemote(_:))
+    }
+    check(remotes.count == 2 && remotes.first?.action == #selector(AppDelegate.showPhoneRelay(_:)),
+          "the playback menu offers relay first and an explicit local link")
     let command = playback.first { $0.action == #selector(DeckActions.presentPublication(_:)) }
     let play = controller.toolbar.toolbar.items.first { $0.itemIdentifier == .present }
     let playCommands = playback.filter {
@@ -824,10 +864,10 @@ MainActor.assumeIsolated {
     let returnCalls = opened.count - beforeReturn
     check(gallery.selected == publicRows[1] && returnCalls == 1 && opened.last == publicRows[1]
           && controller.deck == nil, "Return requests an editor copy of the selected row (calls \(opened.count - beforeReturn))")
-    gallery.table.selectRowIndexes(IndexSet(integer: 2), byExtendingSelection: false)
+    selectPublication(2)
     check(gallery.artwork.image.image == nil && gallery.detail.stringValue.contains("acme"), "the gate has no preview")
     capture("home-cover-unavailable")
-    gallery.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+    selectPublication(0)
     let sample = PublishDirectory.Deck(slug: "ocean", customer: nil, title: "푸른 바다의 기록", headRev: 1,
                                        owned: true, editable: true, takenDown: nil)
     controller.serverList.onRenamePublication?(sample, "바다와 사람")
@@ -836,7 +876,7 @@ MainActor.assumeIsolated {
     controller.serverList.onDeletePublication?(sample)
     check(gallery.selected == nil && gallery.preview.isHidden && gallery.rows.count == 2,
           "deleting the selected publication clears its preview")
-    gallery.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+    selectPublication(0)
     gallery.fetch = { _ in true }
     controller.setAccount(.signedIn(other))
     check(gallery.rows.isEmpty && gallery.preview.isHidden && gallery.artwork.image.image == nil,
@@ -859,9 +899,9 @@ MainActor.assumeIsolated {
     }
     controller.serverList.load()
     waitFor { deletedRender != nil }
-    gallery.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+    selectPublication(0)
     controller.serverList.onDeletePublication?(sample)
-    gallery.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+    selectPublication(0)
     waitFor { nextRender != nil }
     deletedRender?.resume(returning: HomeCover(image: rendered["ocean"]?.image, author: "late"))
     settle()
@@ -873,6 +913,75 @@ MainActor.assumeIsolated {
           && gallery.selected?.target.slug == "forest"
           && gallery.artwork.image.image === rendered["forest"]?.image && gallery.detail.stringValue.contains("숲과 도시"),
           "deleting during capture cannot transfer an image or byline to the next row")
+    // The public topic uses the same id as a customer. Neither disclosure nor a
+    // delayed capture can cross that boundary, even when the visible indices change.
+    let filed = try! HomePublication.decode(Data(#"[{"slug":"ocean","title":"공개 자료","entry":"index.html","folderId":"acme","folderName":"클라우드"}]"#.utf8), customer: nil, base: base)
+    let coupang = try! HomePublication.decode(Data(#"[{"slug":"brief","title":"다른 고객","entry":"index.html","folderId":"acme"}]"#.utf8), customer: "coupang", base: base)
+    var delayedCover: CheckedContinuation<HomeCover, Never>?
+    gallery.fetch = { append in
+        append([publicRows[1]] + filed)
+        append(coupang + privateRows)
+        return true
+    }
+    gallery.render = { item in
+        if item == filed.first { return await withCheckedContinuation { delayedCover = $0 } }
+        return HomeCover(image: rendered["forest"]?.image, author: item.title)
+    }
+    controller.serverList.load()
+    waitFor { gallery.rows.count == 4 }
+    let headings = gallery.entries.compactMap { $0.heading }
+    check(headings.map(\.title) == ["전체 공개", "클라우드", "미분류", "acme", "coupang"]
+          && headings.map(\.badge) == ["2개", "1개", "1개", "1개", "1개"]
+          && coupang.first?.folderID == nil, "public topic and unfiled precede separate customer groups")
+    selectPublication(1)
+    waitFor { delayedCover != nil }
+    controller.showPhone(.local(.loopback))
+    let foldedPhone = controller.pendingPhone
+    let pendingSelection = gallery.selectionID
+    check(gallery.table.onDisclosure?(1, false) == true && gallery.selected == nil
+          && gallery.selectionID != pendingSelection && gallery.preview.isHidden && !gallery.presentButton.isEnabled,
+          "folding a selected topic invalidates its pending publication")
+    check(foldedPhone?.link.running == false && controller.pendingPhone == nil,
+          "hiding the selected topic stops its phone")
+    selectPublication(3)
+    waitFor { gallery.artwork.image.image != nil }
+    controller.showPhone(.local(.loopback))
+    let keptPhone = controller.pendingPhone
+    let keptSelection = gallery.selectionID
+    delayedCover?.resume(returning: HomeCover(image: rendered["ocean"]?.image, author: "late"))
+    settle()
+    check(delayedCover != nil && gallery.table.onDisclosure?(0, false) == true
+          && gallery.selected == privateRows.first && gallery.selectionID == keptSelection
+          && gallery.artwork.image.image === rendered["forest"]?.image && !gallery.detail.stringValue.contains("late"),
+          "a customer keeps the correct selection and image when preceding rows disappear")
+    check(gallery.table.onHeadingClick?(0) == true && gallery.table.onHeadingClick?(0) == true &&
+          keptPhone?.link.running == true && controller.pendingPhone === keptPhone && gallery.selectionID == keptSelection,
+          "clicking a different folder twice preserves the paired customer")
+    let beforeFolder = opened.count
+    gallery.table.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+    if let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                 windowNumber: controller.window!.windowNumber, context: nil, characters: "\r",
+                                 charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36) {
+        gallery.table.keyDown(with: key)
+    }
+    check(keptPhone?.link.running == false && controller.pendingPhone == nil,
+          "selecting a heading explicitly ends the customer pairing")
+    check(gallery.selected == nil && opened.count == beforeFolder && !gallery.openButton.isEnabled
+          && !gallery.presentButton.isEnabled && gallery.entries.compactMap({ $0.item }) == coupang,
+          "Return on a customer toggles only that customer and offers no publication actions")
+    controller.serverList.load()
+    waitFor { gallery.rows.count == 4 }
+    check(gallery.entries.compactMap({ $0.item }) == coupang, "refresh preserves independent disclosure")
+    check(gallery.table.onDisclosure?(0, true) == true
+          && gallery.entries.compactMap({ $0.item }) == [publicRows[1]] + coupang,
+          "expanding the parent keeps its topic folded")
+    _ = gallery.table.onDisclosure?(0, false)
+    controller.setAccount(.signedOut)
+    gallery.render = { item in HomeCover(image: nil, author: item.title) }
+    controller.setAccount(.signedIn(other))
+    waitFor { gallery.rows.count == 4 }
+    check(gallery.entries.compactMap({ $0.item }).count == 4 && gallery.selected == nil,
+          "sign-out clears all folder state before a new session")
     var late: CheckedContinuation<HomeCover, Never>?
     gallery.fetch = { append in append(publicRows); return true }
     gallery.render = { _ in await withCheckedContinuation { late = $0 } }
@@ -896,18 +1005,17 @@ MainActor.assumeIsolated {
     }
     controller.setAccount(.signedIn(owner))
     waitFor { gallery.rows.count == 55 && attempts[many[0].title] == 1 }
-    gallery.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+    selectPublication(0)
     waitFor { attempts[many[0].title] == 2 }
     check(gallery.artwork.image.image != nil && attempts[many[0].title] == 2, "reselecting a failed cover retries it")
     for index in many.indices {
-        gallery.table.scrollRowToVisible(index)
-        gallery.table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
+        selectPublication(index)
         waitFor { gallery.artwork.image.image != nil }
         check(gallery.cachedCount <= 40 && gallery.detail.stringValue.hasSuffix(many[index].title),
               "scrolling keeps the matching cover and bounds the cache at row \(index)")
     }
     gallery.table.scrollRowToVisible(0)
-    gallery.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+    selectPublication(0)
     waitFor { gallery.artwork.image.image != nil }
     check(gallery.detail.stringValue.hasSuffix(many[0].title) && attempts.count == many.count,
           "the first preview is correct after scrolling beyond the cache")
@@ -916,7 +1024,7 @@ MainActor.assumeIsolated {
     gallery.render = { _ in HomeCover(image: nil, author: nil) }
     controller.serverList.load()
     waitFor { gallery.rows.count == 2 && home.serverList.rows.count == 4 }
-    gallery.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+    selectPublication(0)
     let beforeEditing = opened.count
     controller.show(restored)
     check(gallery.isHidden && gallery.preview.isHidden && controller.sidebar.table.numberOfRows == 3,

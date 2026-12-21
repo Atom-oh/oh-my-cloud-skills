@@ -1,7 +1,7 @@
 import Foundation
 
-/// How phones reach a presentation: the local server (the default) or the internet relay
-/// (only when chosen). Both feed the same panel, device list, disconnect button and commands.
+/// How phones reach a presentation: the internet relay or an explicitly selected local server.
+/// Both feed the same panel, device list, disconnect button and commands.
 @MainActor protocol RemoteLink: AnyObject {
     var running: Bool { get }
     /// Devices a phone is using now; the presenter window counts these.

@@ -212,8 +212,9 @@ enum RemotePage {
     try { if (socket) socket.close(); } catch (e) {}
     var ws = new WebSocket('ws://' + location.host + '/ws/' + token);
     socket = ws;
-    ws.onopen = function () { retry = 0; failures = 0; lastMessage = Date.now(); dot('on'); banner(''); setEnabled(true); };
+    ws.onopen = function () { retry = 0; failures = 0; lastMessage = Date.now(); dot('on'); banner(''); setEnabled(!state || state.total !== 0); };
     ws.onmessage = function (event) {
+      if (finished || socket !== ws) return;
       lastMessage = Date.now();
       var m; try { m = JSON.parse(event.data); } catch (e) { return; }
       if (m.type === 'welcome' && m.key) {
@@ -249,6 +250,11 @@ enum RemotePage {
     finished = true; banner(text, true); dot('off'); setEnabled(false);
     var t = $('timer');
     t.setAttribute('aria-label', '경과 시간 ' + t.textContent + ', 연결 끊김');
+    state = null;
+    shownNotes = shownCard = null;
+    ['deck', 'title', 'cue', 'notes', 'nextTitle'].forEach(function (id) { $(id).textContent = ''; });
+    $('thumb').hidden = true;
+    $('thumb').removeAttribute('src');
     if (!keep) sessionStorage.removeItem('remarp-key');
   }
 
@@ -265,7 +271,7 @@ enum RemotePage {
   });
 
   function send(command) {
-    if (!socket || socket.readyState !== 1) return;
+    if (finished || !socket || socket.readyState !== 1 || (state && state.total === 0)) return;
     socket.send(JSON.stringify({ type: 'command', command: command }));
     if (navigator.vibrate) navigator.vibrate(12);
   }
@@ -279,7 +285,7 @@ enum RemotePage {
     if (state.paused) display += $('timer').disabled ? ' 정지됨' : ' 정지됨, 재개';
     if ($('timer').textContent !== display) $('timer').textContent = display;
     var label = (state.paused ? '일시정지됨 ' : '경과 시간 ') + text + (state.paused ? ', 눌러서 계속' : ', 눌러서 일시정지');
-    if ($('timer').disabled) label = '경과 시간 ' + display + ', 연결 끊김';
+    if ($('timer').disabled) label = socket && state.total === 0 ? '발표 시작 대기 중' : '경과 시간 ' + display + ', 연결 끊김';
     if ($('timer').getAttribute('aria-label') !== label) $('timer').setAttribute('aria-label', label);
   }
 
@@ -331,7 +337,7 @@ enum RemotePage {
     if (m.nextIndex >= 0) {
       $('nextTitle').textContent = (m.nextIndex + 1) + '. ' + (m.nextTitle || '제목 없음');
     } else {
-      $('nextTitle').textContent = '마지막 슬라이드입니다';
+      $('nextTitle').textContent = m.total ? '마지막 슬라이드입니다' : '';
     }
     var thumb = $('thumb');
     if (m.nextThumb !== undefined && m.nextThumb !== null && m.nextThumb === m.nextIndex) {
@@ -344,8 +350,7 @@ enum RemotePage {
     $('black').className = m.blackout ? 'on' : '';
     $('black').textContent = m.blackout ? '화면 다시 보이기' : '화면 가리기';
     $('timer').className = m.paused ? 'paused' : '';
-    $('go').disabled = $('prev').disabled = !socket;
-    tickTimer();
+    setEnabled(!!socket && m.total !== 0);
   }
 
   document.querySelectorAll('button[data-c]').forEach(function (b) {

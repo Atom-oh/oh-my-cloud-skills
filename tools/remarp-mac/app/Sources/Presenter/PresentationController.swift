@@ -64,7 +64,7 @@ class AudienceWindow: NSWindow {
     var presses = 0 // ↓/→ presses on this slide, when the deck does not report its step
     var finish: (() -> Void)?
     var ended = false
-    /// The phone remote, while it is on (재생 ▸ 휴대폰 리모컨…). Off by default.
+    /// The phone remote, while it is on (재생 ▸ 휴대폰 연결). Off by default.
     private(set) var remote: PhoneRemote?
     /// Keeps the display awake from start() until stop().
     private(set) var awake: DisplayAwake?
@@ -143,7 +143,7 @@ class AudienceWindow: NSWindow {
         let chrome = NSButton(title: "덱 메뉴 숨김 (⌘F)", target: self, action: #selector(toggleStage))
         let close = NSButton(title: "발표 종료", target: self, action: #selector(stop))
         let phone = NSButton(title: "휴대폰 리모컨…", target: self, action: #selector(openRemote))
-        phone.toolTip = "같은 Wi‑Fi의 휴대폰으로 슬라이드를 넘기고 노트를 봅니다"
+        phone.toolTip = "휴대폰 연결을 엽니다. 기본은 인터넷 중계이며 재생 메뉴에서 같은 네트워크를 선택할 수 있습니다."
         let black = NSButton(title: "화면 가리기 (B)", target: self, action: #selector(toggleBlackout))
         let smaller = NSButton(title: "A−", target: self, action: #selector(smallerNotes))
         let larger = NSButton(title: "A+", target: self, action: #selector(largerNotes))
@@ -615,28 +615,34 @@ class AudienceWindow: NSWindow {
 
     // MARK: Phone remote
 
-    /// Turn the phone remote on (it starts off) and show its QR code. Checks bind to loopback.
-    @objc func openRemote() { showRemote() }
-    func showRemote(bind: RemoteServer.Bind = .lan) { showRemote(.local(bind)) }
-    /// The internet relay instead (재생 ▸ 휴대폰 리모컨 (인터넷 중계)…): only when chosen, with a sign-in.
-    func showRemote(relay: RelayHost.Config) { showRemote(.relay(relay)) }
-    private func showRemote(_ mode: PhoneRemote.Mode) {
+    var onOpenPhone: (() -> Void)?
+    @objc func openRemote() { onOpenPhone?() }
+    func showRemote(bind: RemoteServer.Bind) { showRemote(.local(bind)) }
+
+    func showRemote(_ mode: PhoneRemote.Mode, checkAccount: (() -> Void)? = nil) {
         guard !ended else { return }
-        // One remote at a time: choosing the other kind turns the current one off,
-        // and so does choosing it again after it stopped by itself (a refused or expired relay session).
         if let current = remote, (current.relay != nil) != mode.isRelay || !current.link.running { current.end() }
         if remote == nil {
-            let made = PhoneRemote(session: self, mode: mode)
-            made.onEnd = { [weak self, weak made] in
-                guard let self = self, self.remote === made else { return }
-                self.remote = nil; self.remoteChanged()
-            }
-            remote = made
+            let made = PhoneRemote(mode: mode)
+            made.checkAccount = checkAccount
+            adopt(made)
             made.start()
             if nextIndex >= 0 { made.nextShown(nextIndex, in: next) }
         }
         remote?.showPanel()
     }
+
+    /// Transfer ownership without opening a new socket or changing any paired device keys.
+    func adopt(_ phone: PhoneRemote) {
+        phone.attach(to: self)
+        phone.onEnd = { [weak self, weak phone] in
+            guard let self, self.remote === phone else { return }
+            self.remote = nil
+            self.remoteChanged()
+        }
+        remote = phone
+    }
+
     /// A phone's command takes the same path as the key in the presenter window.
     func handle(_ command: RemoteProtocol.Command) {
         guard !ended else { return }
@@ -696,7 +702,7 @@ class AudienceWindow: NSWindow {
     /// Something on the card or the device list changed.
     func remoteChanged() {
         if let remote = remote, remote.link.running {
-            remote.update(remoteState())
+            if slideIndex >= 0 { remote.update(remoteState()) }
             let count = remote.link.connectedDevices.count
             remoteLabel.stringValue = count > 0 ? "휴대폰 \(count)대 연결됨" : "휴대폰 리모컨 켜짐"
         } else {

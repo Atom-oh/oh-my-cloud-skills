@@ -32,6 +32,14 @@ private final class HomeCommandBox: NSObject {
 /// A home table: Return or Enter opens the selected row, as a double click does.
 final class HomeTable: NSTableView {
     var onActivate: ((Int) -> Void)?
+    var onHeadingClick: ((Int) -> Bool)?
+
+    override func mouseDown(with event: NSEvent) {
+        let row = self.row(at: convert(event.locationInWindow, from: nil))
+        if onHeadingClick?(row) == true { return }
+        super.mouseDown(with: event)
+    }
+
     var onDisclosure: ((Int, Bool) -> Bool)?
     var onMove: (() -> Bool)?
     override func performKeyEquivalent(with event: NSEvent) -> Bool {

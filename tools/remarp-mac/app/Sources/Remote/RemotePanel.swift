@@ -33,10 +33,14 @@ import CoreImage
     static let localHelp = "휴대폰과 이 Mac이 같은 Wi‑Fi에 있어야 합니다. QR 코드를 본 사람은 누구나 연결할 수 있으니 청중에게 " +
         "보여 주지 마세요. 주소는 이번 발표에서만 쓸 수 있습니다. 발표를 끝내거나 이 창을 닫으면 리모컨이 꺼집니다. 처음 켜면 macOS가 로컬 네트워크나 수신 연결을 허용할지 물을 수 있습니다. " +
         "허용해야 휴대폰이 연결됩니다."
-    static let relayHelp = "휴대폰이 다른 네트워크에 있어도 됩니다. QR 코드를 다른 사람에게 보여 주지 마세요. QR 코드 하나로 " +
+    static let relayHelp = "Mac의 플랫폼 로그인으로 중계합니다. 휴대폰은 로그인 없이 다른 Wi‑Fi나 모바일 데이터로 연결할 수 있습니다. QR 코드를 다른 사람에게 보여 주지 마세요. QR 코드 하나로 " +
         "2분 안에 휴대폰 한 대만 연결할 수 있습니다. 노트와 미리보기는 휴대폰마다 다른 키로 암호화되어, 메시지를 전달만 하는 " +
         "중계 서버는 읽을 수 없습니다. 휴대폰은 연결할 때 일회용 초대 코드를 한 번 보내지만 키는 보내지 않습니다. " +
         "발표를 끝내거나 이 창을 닫으면 중계도 끝납니다."
+    private let hideQR = NSButton(title: "연결 유지하고 QR 숨기기", target: nil, action: nil)
+    var waiting = false {
+        didSet { hideQR.isHidden = !waiting }
+    }
     var onTurnOff: (() -> Void)?
 
     init() {
@@ -68,12 +72,16 @@ import CoreImage
         empty.textColor = .labelColor
         list.addArrangedSubview(empty)
         let off = NSButton(title: "리모컨 끄기", target: self, action: #selector(turnOff))
+        hideQR.target = self
+        hideQR.action = #selector(hideCode)
+        hideQR.isHidden = true
+        let actions = NSStackView(views: [hideQR, off])
         others.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
         others.textColor = .labelColor
         others.isSelectable = true
         others.isHidden = true
         // The problem, when there is one, comes before the help: it says what to do now.
-        let column = NSStackView(views: [heading, qr, address, others, status, help, devicesTitle, list, off])
+        let column = NSStackView(views: [heading, qr, address, others, status, help, devicesTitle, list, actions])
         column.orientation = .vertical; column.alignment = .centerX; column.spacing = 10
         column.edgeInsets = NSEdgeInsets(top: 16, left: 18, bottom: 16, right: 18)
         for view in [others, help, status, devicesTitle, list] as [NSView] {
@@ -92,6 +100,7 @@ import CoreImage
         setContentSize(NSSize(width: 360, height: column.fittingSize.height))
     }
 
+    @objc private func hideCode() { orderOut(nil) }
     @objc private func turnOff() { onTurnOff?() }
 
     /// Show the address to open, or why there is none. `shown` replaces the address text when
