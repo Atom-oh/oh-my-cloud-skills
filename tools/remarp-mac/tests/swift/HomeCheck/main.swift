@@ -30,6 +30,9 @@ MainActor.assumeIsolated {
     app.finishLaunching()
     NoteOverrides.store = MemoryNoteStore()
     let controller = MainWindowController(rememberLayout: false)
+    let disclosureSuite = "home-disclosure-" + UUID().uuidString
+    controller.sidebar.gallery.disclosureDefaults = UserDefaults(suiteName: disclosureSuite)!
+    defer { UserDefaults.standard.removePersistentDomain(forName: disclosureSuite) }
     check(controller.window?.frameAutosaveName == "" && controller.split.splitView.autosaveName == nil
           && controller.stageSplit.autosaveName == nil && controller.window?.isRestorable == false,
           "HomeCheck does not restore or save the window or split views")
@@ -732,7 +735,11 @@ MainActor.assumeIsolated {
         clickGallery(at: point, in: window)
         check(gallery.entries.compactMap({ $0.item }) == privateRows && gallery.selected == nil && opened.isEmpty,
               "one click folds the public section without opening a publication")
-        _ = gallery.table.onDisclosure?(0, true)
+        if let folded = gallery.table.view(atColumn: 0, row: 0, makeIfNecessary: true) as? HomeRowCell {
+            let arrow = folded.title.convert(NSPoint(x: 4, y: folded.title.bounds.midY), to: nil)
+            clickGallery(at: arrow, in: window)
+            check(gallery.entries.compactMap({ $0.item }).count == 3, "clicking the arrow expands the same header")
+        } else { check(false, "folded public header is visible") }
     } else { check(false, "public folder header is visible") }
     @MainActor func clickCatalog(row index: Int, artwork: Bool, record: String) {
         let item = publicRows[index]
@@ -980,8 +987,38 @@ MainActor.assumeIsolated {
     gallery.render = { item in HomeCover(image: nil, author: item.title) }
     controller.setAccount(.signedIn(other))
     waitFor { gallery.rows.count == 4 }
-    check(gallery.entries.compactMap({ $0.item }).count == 4 && gallery.selected == nil,
-          "sign-out clears all folder state before a new session")
+    check(gallery.entries.compactMap({ $0.item }) == coupang && gallery.selected == nil,
+          "the same account restores its folder choices without restoring the previous selection")
+
+    captureWindow("home-restored-folders")
+
+    // A recreated sidebar reads its own defaults instance and a fresh catalog in a different order.
+    let recreated = HomeGallery()
+    let accounts = HomeServerList()
+    recreated.serverList = accounts
+    recreated.disclosureDefaults = UserDefaults(suiteName: disclosureSuite)!
+    let hana = try! HomePublication.decode(Data(#"[{"slug":"demo","title":"자료","entry":"index.html"}]"#.utf8),
+                                           customer: "hana", base: base)
+    recreated.fetch = { append in append(hana + coupang + filed + privateRows); return true }
+    recreated.render = { _ in HomeCover(image: nil, author: nil) }
+    @MainActor func restoreFolders(_ account: IdClaims) {
+        recreated.reset()
+        accounts.accountChanged(.signedIn(account))
+        recreated.reload()
+        waitFor { recreated.rows.count == 4 }
+    }
+    restoreFolders(other)
+    check(recreated.entries.compactMap({ $0.item }) == coupang + hana && recreated.selected == nil,
+          "a recreated sidebar restores public and acme independently and opens new customers")
+    if let index = recreated.entries.firstIndex(where: { $0.heading?.title == "coupang" }) {
+        _ = recreated.table.onHeadingClick?(index)
+    }
+    check(recreated.entries.compactMap({ $0.item }) == hana, "folding coupang keeps hana open")
+    restoreFolders(owner)
+    check(recreated.entries.compactMap({ $0.item }).count == 4, "another account has independent folder choices")
+    restoreFolders(other)
+    check(recreated.entries.compactMap({ $0.item }) == hana, "switching back restores only this account’s preferences")
+    _ = gallery.table.onDisclosure?(0, true)
     var late: CheckedContinuation<HomeCover, Never>?
     gallery.fetch = { append in append(publicRows); return true }
     gallery.render = { _ in await withCheckedContinuation { late = $0 } }

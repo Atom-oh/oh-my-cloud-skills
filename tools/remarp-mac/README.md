@@ -10,7 +10,9 @@ need it. It uses system fonts and colours and follows light and dark appearance.
 ## 0.3.17 (19) release notes
 
 Home groups public decks first by topic, followed by independent customer folders.
-Collapse a folder to shorten the list. Select a cover and press Return to open a working copy.
+Click a heading or its arrow to collapse or expand it. The sidebar remembers these choices
+for each account after you quit and reopen the app. Select a cover and press Return to open
+a working copy.
 
 Click 휴대폰 연결 next to ▶ in the editor or on a selected server deck. Sign in on the Mac
 for the default internet relay, then scan the QR code on the phone. Press ▶ to share the

@@ -159,7 +159,7 @@ enum RemotePage {
 <header>
   <span id="dot" aria-hidden="true"></span>
   <span id="deck">연결 중…</span>
-  <button id="timer" type="button" aria-label="경과 시간 00:00, 눌러서 일시정지">00:00</button>
+  <button disabled id="timer" type="button" aria-label="경과 시간 00:00, 눌러서 일시정지">00:00</button>
 </header>
 <div id="banner" role="alert" hidden></div>
 <main id="card">
@@ -174,12 +174,12 @@ enum RemotePage {
 <p id="hint" role="status" hidden></p>
 <footer>
   <div class="aux">
-    <button type="button" data-c="first">처음부터</button>
-    <button type="button" id="black" data-c="blackout">화면 가리기</button>
+    <button disabled type="button" data-c="first">처음부터</button>
+    <button disabled type="button" id="black" data-c="blackout">화면 가리기</button>
   </div>
   <div class="nav">
-    <button type="button" id="prev" data-c="prev">↑ 이전</button>
-    <button type="button" id="go" data-c="next">↓ 다음 단계</button>
+    <button disabled type="button" id="prev" data-c="prev">↑ 이전</button>
+    <button disabled type="button" id="go" data-c="next">↓ 다음 단계</button>
   </div>
 </footer>
 <video id="wake" muted playsinline loop preload="auto" src="data:video/mp4;base64,AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAANCbW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAD6AAAQAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAm10cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAD6AAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAABAAAAAQAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAA+gAAAAAAABAAAAAAHlbWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAABAAAABAABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRlb0hhbmRsZXIAAAABkG1pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAAVBzdGJsAAAAuHN0c2QAAAAAAAAAAQAAAKhhdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAABAAEABIAAAASAAAAAAAAAABFExhdmM2My4xLjEwMiBsaWJ4MjY0AAAAAAAAAAAAAAAAGP//AAAALmF2Y0MBQsAK/+EAFmdCwArZHsBEAAADAAQAAAMAEDxImSABAAVoy4PLIAAAABBwYXNwAAAAAQAAAAEAAAAUYnRydAAAAAAAAAWOAAAAAAAAABhzdHRzAAAAAAAAAAEAAAAIAAAgAAAAABRzdHNzAAAAAAAAAAEAAAABAAAAHHN0c2MAAAAAAAAAAQAAAAEAAAAIAAAAAQAAADRzdHN6AAAAAAAAAAAAAAAIAAAChgAAAAoAAAAKAAAACQAAAAkAAAAJAAAACQAAAAkAAAAUc3RjbwAAAAAAAAABAAADcgAAAGF1ZHRhAAAAWW1ldGEAAAAAAAAAIWhkbHIAAAAAAAAAAG1kaXJhcHBsAAAAAAAAAAAAAAAALGlsc3QAAAAkqXRvbwAAABxkYXRhAAAAAQAAAABMYXZmNjMuMS4xMDIAAAAIZnJlZQAAAs9tZGF0AAACcAYF//9s3EXpvebZSLeWLNgg2SPu73gyNjQgLSBjb3JlIDE2NSByMzIyMiBiMzU2MDVhIC0gSC4yNjQvTVBFRy00IEFWQyBjb2RlYyAtIENvcHlsZWZ0IDIwMDMtMjAyNSAtIGh0dHA6Ly93d3cudmlkZW9sYW4ub3JnL3gyNjQuaHRtbCAtIG9wdGlvbnM6IGNhYmFjPTAgcmVmPTMgZGVibG9jaz0xOjA6MCBhbmFseXNlPTB4MToweDExMSBtZT1oZXggc3VibWU9NyBwc3k9MSBwc3lfcmQ9MS4wMDowLjAwIG1peGVkX3JlZj0xIG1lX3JhbmdlPTE2IGNocm9tYV9tZT0xIHRyZWxsaXM9MSA4eDhkY3Q9MCBjcW09MCBkZWFkem9uZT0yMSwxMSBmYXN0X3Bza2lwPTEgY2hyb21hX3FwX29mZnNldD0tMiB0aHJlYWRzPTEgbG9va2FoZWFkX3RocmVhZHM9MSBzbGljZWRfdGhyZWFkcz0wIG5yPTAgZGVjaW1hdGU9MSBpbnRlcmxhY2VkPTAgYmx1cmF5X2NvbXBhdD0wIGNvbnN0cmFpbmVkX2ludHJhPTAgYmZyYW1lcz0wIHdlaWdodHA9MCBrZXlpbnQ9MjUwIGtleWludF9taW49MiBzY2VuZWN1dD00MCBpbnRyYV9yZWZyZXNoPTAgcmNfbG9va2FoZWFkPTQwIHJjPWNyZiBtYnRyZWU9MSBjcmY9MjMuMCBxY29tcD0wLjYwIHFwbWluPTAgcXBtYXg9NjkgcXBzdGVwPTQgaXBfcmF0aW89MS40MCBhcT0xOjEuMDAAgAAAAA5liIQFf///D0UAAULfgAAAAAZBmjgK+oAAAAAGQZpUAr6gAAAABUGaYBX1AAAABUGagBT1AAAABUGaoBT1AAAABUGawBT1AAAABUGa4BL1"></video>
@@ -201,7 +201,10 @@ enum RemotePage {
     b.hidden = !text; b.textContent = text || ''; b.className = bad ? 'bad' : '';
   }
   function dot(kind) { $('dot').className = kind || ''; }
+  var enabled = false;
   function setEnabled(on) {
+    if (!on || !enabled) sx = null;
+    enabled = on;
     document.querySelectorAll('button').forEach(function (b) { b.disabled = !on; });
     tickTimer();
   }
@@ -209,10 +212,15 @@ enum RemotePage {
   function connect() {
     if (finished) return;
     clearTimeout(timer);
+    setEnabled(false);
     try { if (socket) socket.close(); } catch (e) {}
     var ws = new WebSocket('ws://' + location.host + '/ws/' + token);
     socket = ws;
-    ws.onopen = function () { retry = 0; failures = 0; lastMessage = Date.now(); dot('on'); banner(''); setEnabled(!state || state.total !== 0); };
+    ws.onopen = function () {
+      if (finished || socket !== ws) return;
+      retry = 0; failures = 0; lastMessage = Date.now();
+      dot('on'); banner('');
+    };
     ws.onmessage = function (event) {
       if (finished || socket !== ws) return;
       lastMessage = Date.now();
@@ -271,7 +279,7 @@ enum RemotePage {
   });
 
   function send(command) {
-    if (finished || !socket || socket.readyState !== 1 || (state && state.total === 0)) return;
+    if (!enabled || finished || !socket || socket.readyState !== 1) return;
     socket.send(JSON.stringify({ type: 'command', command: command }));
     if (navigator.vibrate) navigator.vibrate(12);
   }
@@ -350,7 +358,8 @@ enum RemotePage {
     $('black').className = m.blackout ? 'on' : '';
     $('black').textContent = m.blackout ? '화면 다시 보이기' : '화면 가리기';
     $('timer').className = m.paused ? 'paused' : '';
-    setEnabled(!!socket && m.total !== 0);
+    setEnabled(Number.isSafeInteger(m.total) && m.total > 0 &&
+      Number.isSafeInteger(m.index) && m.index >= 0 && m.index < m.total);
   }
 
   document.querySelectorAll('button[data-c]').forEach(function (b) {
@@ -371,9 +380,10 @@ enum RemotePage {
   }
   var sx = null, sy = null, tops = [];
   $('card').addEventListener('touchstart', function (e) {
-    if (e.touches.length !== 1) { sx = null; return; }
+    if (!enabled || e.touches.length !== 1) { sx = null; return; }
     sx = e.touches[0].clientX; sy = e.touches[0].clientY; tops = scrollers(e.target);
   }, { passive: true });
+  $('card').addEventListener('touchcancel', function () { sx = null; }, { passive: true });
   $('card').addEventListener('touchend', function (e) {
     if (sx === null) return;
     var t = e.changedTouches[0], dx = t.clientX - sx, dy = t.clientY - sy;

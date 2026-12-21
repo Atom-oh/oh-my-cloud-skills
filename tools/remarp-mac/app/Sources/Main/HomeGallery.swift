@@ -42,7 +42,13 @@ import WebKit
 
     weak var serverList: HomeServerList?
     private(set) var entries: [Entry] = []
-    private var collapsed = Set<HomeGroup>()
+    // Keep only stable disclosure IDs. A preference never restores a publication, cover or link.
+    var disclosureDefaults = UserDefaults.standard
+    private var collapsed = Set<String>()
+    private var disclosureKey: String? {
+        guard let account = serverList?.account else { return nil }
+        return "galleryCollapsed." + sha256Hex(Settings.platformBaseURL.absoluteString + "\n" + account)
+    }
     private var covers: [HomePublication.Identity: HomeCover] = [:]
     private var renderingIdentity: HomePublication.Identity?
     private var loading: Task<Void, Never>?
@@ -211,6 +217,9 @@ import WebKit
 
     func reload() {
         guard let fetch else { clearCatalog(); return }
+        if let disclosureKey {
+            collapsed = Set(disclosureDefaults.stringArray(forKey: disclosureKey) ?? [])
+        }
         // A customer can arrive several batches after the public catalog. Keep the selected
         // row until the replacement is complete, but never launch from the old listing.
         if selected != nil {
@@ -304,7 +313,7 @@ import WebKit
         }
         var result: [Entry] = []
         func heading(_ group: HomeGroup, _ title: String, _ count: Int, level: Int) -> Bool {
-            let open = !collapsed.contains(group)
+            let open = !collapsed.contains(sha256Hex(group.id))
             let row = HomeRow.heading(group, title, count: count, level: level, open: open, epoch: epoch)
             result.append(.heading(row))
             return open
@@ -355,7 +364,9 @@ import WebKit
     private func disclose(_ row: Int, expand: Bool? = nil) -> Bool {
         guard let heading = entry(at: row)?.heading, let group = heading.group else { return false }
         if expand == heading.expanded { return true }
-        if heading.expanded { collapsed.insert(group) } else { collapsed.remove(group) }
+        let id = sha256Hex(group.id)
+        if heading.expanded { collapsed.insert(id) } else { collapsed.remove(id) }
+        if let disclosureKey { disclosureDefaults.set(collapsed.sorted(), forKey: disclosureKey) }
         rebuild()
         return true
     }
