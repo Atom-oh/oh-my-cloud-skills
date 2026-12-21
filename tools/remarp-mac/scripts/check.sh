@@ -58,16 +58,6 @@ swift_check() { # name output sources... -- args...
         if [[ "$rc" == 0 ]]; then
             "$out" --read-folders "$suite" >>"$work/$name.log" 2>&1 || rc=$?
         fi
-        # The disk caches across a relaunch: two processes share one cache folder.
-        if [[ "$rc" == 0 ]]; then
-            result HomeCheckFolders PASS
-            name=HomeCheckCovers
-            local covers="$work/home-covers" metrics="${REMARP_EVIDENCE:+$REMARP_EVIDENCE/home}"
-            "$out" --covers cold "$covers" ${metrics:+"$metrics"} >"$work/$name.log" 2>&1 || rc=$?
-            if [[ "$rc" == 0 ]]; then
-                "$out" --covers warm "$covers" ${metrics:+"$metrics"} >>"$work/$name.log" 2>&1 || rc=$?
-            fi
-        fi
     fi
     if [[ "$rc" -gt 128 ]]; then
         # Killed by a signal (a crash): report it and run no further app checks, so one crash
@@ -87,7 +77,7 @@ swift_check() { # name output sources... -- args...
         grep -E '^(ok  |RehearsalCheck SKIP)' "$work/$name.log" || true
     fi
     # Diagnostic lines a check prints for the CI log (where rendered text was found, ...).
-    grep -hE '^     (rendered box|slide switch|home metric)' "$work/$name.log" 2>/dev/null || true
+    grep -hE '^     (rendered box|slide switch)' "$work/$name.log" 2>/dev/null || true
     case "$rc" in
         0) result "$name" PASS ;;
         3) result "$name" SKIP "$(tail -1 "$work/$name.log")" ;;
@@ -96,6 +86,36 @@ swift_check() { # name output sources... -- args...
             cat "$work/$name.log"
             ;;
     esac
+}
+
+# The home's disk caches across a relaunch, independent of the HomeCheck result: two processes of
+# the HomeCheck binary share one cache folder. Its "home metric" lines are fixture timings.
+home_covers_check() {
+    local out="$work/HomeCheck.app/Contents/MacOS/home-check" log="$work/HomeCheckCovers.log" rc=0
+    local covers="$work/home-covers" metrics="${REMARP_EVIDENCE:+$REMARP_EVIDENCE/home}"
+    if [[ ! -x "$out" ]]; then
+        result HomeCheckCovers FAIL "HomeCheck did not compile"
+        return
+    fi
+    CFFIXED_USER_HOME="$work/home-preferences" REMARP_LIBRARY="$work/home-library" \
+        "$out" --covers cold "$covers" ${metrics:+"$metrics"} >"$log" 2>&1 || rc=$?
+    if [[ "$rc" == 0 ]]; then
+        CFFIXED_USER_HOME="$work/home-preferences" REMARP_LIBRARY="$work/home-library" \
+            "$out" --covers warm "$covers" ${metrics:+"$metrics"} >>"$log" 2>&1 || rc=$?
+    fi
+    grep -hE '^     home metric' "$log" 2>/dev/null || true
+    if [[ "$rc" -gt 128 ]]; then
+        result HomeCheckCovers FAIL "terminated by signal $((rc - 128))"
+        cat "$log"
+        echo "stopping: HomeCheckCovers crashed; no further checks run (logs: $work)"
+        exit 1
+    fi
+    if [[ "$rc" == 0 ]]; then
+        result HomeCheckCovers PASS
+    else
+        result HomeCheckCovers FAIL
+        cat "$log"
+    fi
 }
 
 # The phone remote in the app. The binary runs inside a bundle with a test-only identifier and a
@@ -230,6 +250,7 @@ mkdir -p "$work/HomeCheck.app/Contents/MacOS" "$work/home-preferences"
 cp tests/swift/HomeCheck/Info.plist "$work/HomeCheck.app/Contents/Info.plist"
 CFFIXED_USER_HOME="$work/home-preferences" REMARP_LIBRARY="$work/home-library" swift_check HomeCheck HomeCheck.app/Contents/MacOS/home-check "${app_sources[@]}" tests/swift/HomeCheck/main.swift tests/swift/HomeCheck/CoverCacheCheck.swift -- \
     "${REMARP_EVIDENCE:-$work/evidence}/home"
+home_covers_check
 
 swift_check RemoteProtocolCheck remote-protocol-check app/Sources/Remote/*.swift tests/swift/RemoteProtocolCheck/main.swift -- loopback
 phone_remote_check
