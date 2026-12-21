@@ -192,7 +192,7 @@ extension MainWindowController {
             let publisher = try Publisher(account, transport: transport, current: current)
             var previous = try? JSONDecoder().decode(PublishTarget.self, from: Data(contentsOf: preference))
             while current(), !Task.isCancelled, let window,
-                  let choice = await destination(window, publisher, previous) {
+                  let choice = await destination(window, publisher, account, previous) {
                 guard current(), !Task.isCancelled else { return }
                 var target = choice.target
                 let address = target.address(account.baseURL)
@@ -266,10 +266,10 @@ extension MainWindowController {
         }
     }
 
-    private func destination(_ parent: NSWindow, _ publisher: Publisher,
+    private func destination(_ parent: NSWindow, _ publisher: Publisher, _ account: AccountSession,
                              _ previous: PublishTarget?) async -> PublishChoice? {
         await platformSheet(parent) { finish in
-            PublishBrowser(publisher: publisher, previous: previous, finish: finish)
+            PublishBrowser(publisher: publisher, account: account, previous: previous, finish: finish)
         }
     }
 

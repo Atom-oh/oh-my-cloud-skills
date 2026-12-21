@@ -19,6 +19,7 @@ import SwiftUI
     @State private var visible = false
     @State private var copied = false
     @State private var active = true
+    @State private var focusEpoch = 0
 
     private var name: String { path.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var issue: String? { pathError ?? Customer.issue(name, in: customers ?? []) }
@@ -72,6 +73,7 @@ import SwiftUI
         .onDisappear { active = false; hide() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)) { _ in
             active = false
+            focusEpoch += 1
             hide()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -138,10 +140,6 @@ import SwiftUI
     private func passwordPanel(_ password: CustomerPassword) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("/" + password.name).bold()
-            if password.storageFailed {
-                Text("비밀번호가 변경됐지만 서버에 저장되지 않았습니다. 지금 복사한 뒤 목록에서 다시 재설정하세요.")
-                    .foregroundStyle(warning).fixedSize(horizontal: false, vertical: true)
-            }
             if let value = password.value {
                 HStack {
                     Text(verbatim: visible ? value : "••••••••")
@@ -165,17 +163,8 @@ import SwiftUI
     }
 
     private func copy(_ value: String) {
-        let board = NSPasteboard.general
-        board.clearContents()
-        let item = NSPasteboardItem()
-        item.setString(value, forType: .string)
-        item.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
-        guard board.writeObjects([item]) else { notice = "복사하지 못했습니다."; return }
-        copied = true
-        let revision = board.changeCount
-        DispatchQueue.main.asyncAfter(deadline: .now() + 60) {
-            if board.changeCount == revision { board.clearContents() }
-        }
+        copied = CustomerClipboard.copy(value)
+        if !copied { notice = "복사하지 못했습니다." }
     }
 
     private func hide() {
@@ -196,8 +185,9 @@ import SwiftUI
         case .reload: break
         case .view(let customer):
             do {
+                let epoch = focusEpoch
                 let reply = try await publisher.customerPassword(customer)
-                guard active, !Task.isCancelled else { return }
+                guard active, epoch == focusEpoch, !Task.isCancelled else { return }
                 if reply.value != nil {
                     result = reply
                     visible = true
@@ -214,8 +204,12 @@ import SwiftUI
             do {
                 let reply = try await publisher.generatePassword(customer, create: create)
                 if create { path = "" }
-                if active && !Task.isCancelled { result = reply }
-                if reply.storageFailed { notice = "서버 저장 실패 · /\(customer) 비밀번호를 다시 재설정하세요." }
+                if active && !Task.isCancelled && reply.value != nil { result = reply }
+                if reply.storageFailed {
+                    notice = "/\(customer)의 새 비밀번호를 서버에 저장하지 못했습니다. 목록에서 다시 재설정하세요."
+                } else if !active {
+                    notice = "/\(customer)의 비밀번호가 변경되었습니다. 목록에서 확인하세요."
+                }
             } catch {
                 switch publisher.lastErrorCode {
                 case "reserved": pathError = "예약된 경로입니다. 다른 경로를 입력하세요."
@@ -240,5 +234,31 @@ import SwiftUI
         }
         if error as? AccountError == .server(404) { return "고객을 찾을 수 없습니다. 새로고침하세요." }
         return AccountMenu.failureMessage(error)
+    }
+}
+
+/// Keep only the pasteboard revision. A later copy, including one by another app, wins.
+@MainActor enum CustomerClipboard {
+    private static var revision: Int?
+
+    static func copy(_ value: String, to board: NSPasteboard = .general) -> Bool {
+        let item = NSPasteboardItem()
+        guard item.setString(value, forType: .string),
+              item.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+        else { return false }
+        board.clearContents()
+        guard board.writeObjects([item]) else { return false }
+        let copied = board.changeCount
+        revision = copied
+        DispatchQueue.main.asyncAfter(deadline: .now() + 60) {
+            if revision == copied { clear(board) }
+        }
+        return true
+    }
+
+    static func clear(_ board: NSPasteboard = .general) {
+        guard let copied = revision else { return }
+        revision = nil
+        if board.changeCount == copied { board.clearContents() }
     }
 }

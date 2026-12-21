@@ -1,10 +1,20 @@
-import Foundation
+import AppKit
 
 @MainActor
 func checkCustomers() async throws {
     let network = FakeTransport(), web = FakeWeb()
     let session = makeSession(network, web, FakeStore())
     let generated = UUID().uuidString
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    check(CustomerClipboard.copy(generated, to: board), "explicit password copy")
+    CustomerClipboard.clear(board)
+    check(board.string(forType: .string) == nil, "clear an unchanged copy")
+    check(CustomerClipboard.copy(generated, to: board), "copy again")
+    board.clearContents()
+    board.setString("next", forType: .string)
+    CustomerClipboard.clear(board)
+    check(board.string(forType: .string) == "next", "preserve a subsequent copy")
     var admin = false
     var status = 200
     var code = ""

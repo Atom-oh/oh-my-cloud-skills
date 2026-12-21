@@ -68,7 +68,10 @@ import AppKit
     /// Both launch and the native regression harness use the same platform actions.
     func bindAccount(_ controller: MainWindowController, session: AccountSession, network: HTTPTransport) {
         account = session
-        session.onChange = { [weak controller] state in controller?.setAccount(state) }
+        session.onChange = { [weak controller] state in
+            if case .signedOut = state { CustomerClipboard.clear() }
+            controller?.setAccount(state)
+        }
         controller.onSignIn = {
             Task {
                 do {
@@ -331,6 +334,7 @@ import AppKit
 
     /// Ending the session releases the display-sleep assertion and closes the remote's sockets.
     func applicationWillTerminate(_ notification: Notification) {
+        CustomerClipboard.clear()
         main?.session?.stop()
         PublicationViewer.finishSession()
     }

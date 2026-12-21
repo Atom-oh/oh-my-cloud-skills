@@ -3,6 +3,7 @@ import SwiftUI
 
 @MainActor struct PublishBrowser: View {
     let publisher: Publisher
+    let account: AccountSession
     let previous: PublishTarget?
     let finish: (PublishChoice?) -> Void
 
