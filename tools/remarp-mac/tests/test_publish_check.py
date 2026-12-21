@@ -707,6 +707,30 @@ class Check(unittest.TestCase):
                                  files={"ok.png": PNG})
         self.assertNotIn("broken_image", self.rules(healthy))
 
+    def test_a_compressed_pixel_bomb_is_not_inflated(self):
+        import struct
+        import zlib
+
+        def chunk(kind, data):
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff)
+        bomb = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 10, 10, 8, 2, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress(b"\x00" * (64 << 20), 1)) + chunk(b"IEND", b""))
+        path = self.folder / "bomb.png"
+        path.write_bytes(bomb)
+        inflate = zlib.decompressobj
+
+        class Counting:
+            def __init__(self):
+                self.inner, self.limits = inflate(), []
+
+            def decompress(self, data, limit=0):
+                self.limits.append(limit)
+                return self.inner.decompress(data, limit)
+        made = []
+        with mock.patch.object(publish_check.zlib, "decompressobj", lambda: made.append(Counting()) or made[-1]):
+            self.assertFalse(publish_check.image_ok(path))
+        self.assertEqual(made[0].limits, [10 * (10 * 3 + 1) + 1])
+
     def test_images_the_browser_could_not_show_are_broken(self):
         result = self.run_check(self.good_deck(), render={"measured": True, "total": 6, "visible": 6, "broken_images": 3})
         self.assertIn("broken_image", self.rules(result))

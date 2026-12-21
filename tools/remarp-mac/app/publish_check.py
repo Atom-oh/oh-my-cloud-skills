@@ -487,13 +487,22 @@ def image_ok(path):
     return True
 
 
+INFLATE_LIMIT = 64 << 20
+
+
 def png_decodes(data):
-    """The IDAT stream inflates to exactly the bytes the IHDR's size, depth and color type need."""
+    """The IDAT stream inflates to exactly the bytes the IHDR's size, depth and color type need.
+    Never inflates more than that plus one byte; an image whose pixels need more than
+    INFLATE_LIMIT is not decoded here (its header was checked)."""
     try:
         width, height, depth, color, _, _, interlace = struct.unpack(">IIBBBBB", data[16:29])
         channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}.get(color)
-        if not width or not height or channels is None:
+        if not width or not height or channels is None or depth not in (1, 2, 4, 8, 16):
             return False
+        row = (width * channels * depth + 7) // 8
+        expected = height * (row + 1)
+        if interlace or expected > INFLATE_LIMIT:
+            expected = None  # Adam7 rows are laid out differently; a huge image is not inflated
         stream, offset = [], 8
         while offset + 8 <= len(data):
             length, kind = struct.unpack(">I4s", data[offset:offset + 8])
@@ -504,13 +513,13 @@ def png_decodes(data):
             offset += 12 + length
         if not stream:
             return False
-        pixels = zlib.decompress(b"".join(stream))
+        inflater = zlib.decompressobj()
+        pixels = inflater.decompress(b"".join(stream), (expected or 1 << 16) + 1)
     except (struct.error, zlib.error, ValueError):
         return False
-    if interlace:
+    if expected is None:
         return len(pixels) > 0
-    row = (width * channels * depth + 7) // 8
-    return len(pixels) == height * (row + 1)
+    return len(pixels) == expected
 
 
 def slide_numbers(indices, limit=8):
