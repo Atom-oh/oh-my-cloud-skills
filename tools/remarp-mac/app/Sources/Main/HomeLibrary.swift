@@ -169,6 +169,11 @@ enum HomeAudience: Int, CaseIterable {
     var onDeletePublication: ((PublishDirectory.Deck) -> Void)?
     var onResetCatalog: (() -> Void)?
     private var grants = Set<String>()
+    /// Private lists on disk, per account (installed at launch); nil keeps them in memory only.
+    var accountCache: HomeAccountCache?
+    /// The store of the account that owns the rows. It opens only when the session reports that
+    /// account signed in, and closes with every reset.
+    private(set) var store: HomeAccountStore?
     /// The slug of the deck being deleted, so a second request for any deck waits.
     private(set) var deleting: String?
 
@@ -308,12 +313,25 @@ enum HomeAudience: Int, CaseIterable {
             grants = next
             reset(.idle)
             account = claims.sub
+            // The session confirmed this account: its stored lists show while the server is asked
+            // again. Opening removes other accounts' folders and, after a grant change, this
+            // account's customer entries.
+            if let accountCache {
+                let started = ProcessInfo.processInfo.systemUptime
+                let opened = accountCache.open(claims.sub, grants: next)
+                store = opened
+                drafts = opened.drafts() ?? []
+                let count = drafts.count
+                HomeMetrics.log.info("account.cache drafts=\(count) ms=\(HomeMetrics.milliseconds(since: started))")
+            }
             onChange?()
             return true
         case .signingIn:
+            // A sign-in in progress keeps the stored lists: it may be cancelled back to the same account.
             reset(.signingIn)
         case .signedOut:
             reset(.signedOut)
+            accountCache?.removeAll()
         }
         onChange?()
         return false
@@ -332,6 +350,7 @@ enum HomeAudience: Int, CaseIterable {
         readingWorkspace = false
         folderLookup = .unsupported
         account = nil
+        store = nil
         refreshing = false
         phase = next
     }
@@ -361,6 +380,7 @@ enum HomeAudience: Int, CaseIterable {
                 self.drafts = (listing.drafts ?? []).sorted {
                     $0.updatedAt == $1.updatedAt ? $0.slug < $1.slug : $0.updatedAt > $1.updatedAt
                 }
+                self.store?.saveDrafts(self.drafts)
                 self.phase = .loaded
                 if listing.canPublish || listing.isAdmin, let fetchFolders = self.fetchFolders {
                     // The owned rows are usable immediately, even if the optional folder service stalls.
@@ -383,6 +403,11 @@ enum HomeAudience: Int, CaseIterable {
                 }
             case .failure(let error):
                 self.drafts = []
+                // The server refused this account's list: the stored one goes too. Other
+                // failures keep it for the next launch.
+                if error as? AccountError == .server(401) || error as? AccountError == .server(403) {
+                    self.store?.removeDrafts()
+                }
                 self.phase = Self.describe(error)
             }
             self.refreshing = false

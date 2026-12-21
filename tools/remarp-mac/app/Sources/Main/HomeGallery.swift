@@ -81,15 +81,28 @@ import WebKit
     private var renderID: UUID?
     private var rebuilding = false
     private(set) var refreshingSelection = false
-    typealias Fetch = @MainActor (@escaping ([HomePublication]) -> Void, ([String]) -> Void) async throws -> Bool
+    /// Deliver rows as they arrive, and report what the customer side learned
+    /// (`Publisher.browseCatalogs`); the `.directory` event names the finished customer list.
+    typealias Fetch = @MainActor (@escaping ([HomePublication]) -> Void, (Publisher.CustomerCatalogEvent) -> Void) async throws -> Bool
     var fetch: Fetch?
     var render: (@MainActor (HomePublication) async throws -> HomeCover)?
     /// Public covers on disk. Nil (no disk) unless the app installs one at launch.
     var coverCache: HomeCoverCache?
+    /// The signed-in account's stored lists and customer covers; it follows the server list's
+    /// account, so a reset for another account or a sign-out closes it at the same time.
+    private var accountStore: HomeAccountStore? { serverList?.account == nil ? nil : serverList?.store }
+    /// The disk cache a row's cover belongs to: the shared one for a public row, the account's own
+    /// for a customer row.
+    private func diskCache(for item: HomePublication) -> HomeCoverCache? {
+        item.target.customer == nil ? coverCache : accountStore?.covers
+    }
     /// The last public catalog, shown at once while the network revalidates it.
     var catalogSnapshot: HomeCatalogSnapshot?
     /// The visible public rows came from `catalogSnapshot`; the first network public batch replaces them.
     private var provisionalPublic = false
+    /// Customers whose visible rows came from the account's store; that customer's network batch
+    /// replaces them, and the finished load settles the rest from the store.
+    private var provisionalCustomers = Set<String>()
     /// Rows whose image-less disk entry must not answer, after a retry or a reselection.
     private var forceRender = Set<HomePublication.Identity>()
     var memoryCoverCount: Int { covers.count }
@@ -288,6 +301,7 @@ import WebKit
         epoch += 1
         // Snapshot rows belong to the cancelled load; the next batch is never their replacement.
         provisionalPublic = false
+        provisionalCustomers.removeAll()
         loading?.cancel()
         rendering?.cancel()
         renderID = nil
@@ -305,6 +319,7 @@ import WebKit
         entries.removeAll()
         rows.removeAll()
         provisionalPublic = false
+        provisionalCustomers.removeAll()
         forceRender.removeAll()
         // Account-bound covers go. A finished public cover of a known version is the same
         // for every account; the next catalog drops it if that version changed.
@@ -339,15 +354,26 @@ import WebKit
         }
         startMetrics()
         status.stringValue = "목록 불러오는 중…"
-        // Show the last public catalog at once. The network public batch replaces these rows.
-        if !refreshingSelection, let seeded = catalogSnapshot?.publications(), !seeded.isEmpty {
-            provisionalPublic = true
-            adopt(seeded)
-            rows = seeded
-            rebuild()
-            markFirstRows("snapshot")
-            schedule()
-            status.stringValue = "목록 불러오는 중…"
+        // Show the last public catalog and, signed in, the account's stored customer catalogs at
+        // once. The network batches replace these rows.
+        if !refreshingSelection {
+            let publicRows = catalogSnapshot?.publications() ?? []
+            let stored = accountStore?.customerCatalogs() ?? []
+            let seeded = publicRows + stored.flatMap(\.rows)
+            if !seeded.isEmpty {
+                provisionalPublic = !publicRows.isEmpty
+                provisionalCustomers = Set(stored.map(\.name))
+                if !stored.isEmpty {
+                    let customers = stored.count, count = seeded.count - publicRows.count
+                    HomeMetrics.log.info("account.cache customers=\(customers) rows=\(count)")
+                }
+                adopt(seeded)
+                rows = seeded
+                rebuild()
+                markFirstRows("snapshot")
+                schedule()
+                status.stringValue = "목록 불러오는 중…"
+            }
         }
         let current = epoch
         loading = Task { [weak self] in
@@ -370,6 +396,12 @@ import WebKit
                         }
                     }
                     guard !batch.isEmpty else { return }
+                    // A customer's own batch replaces the rows the store gave for that customer.
+                    let replaced = Set(batch.compactMap(\.target.customer)).intersection(self.provisionalCustomers)
+                    if !replaced.isEmpty {
+                        self.provisionalCustomers.subtract(replaced)
+                        self.rows.removeAll { $0.target.customer.map(replaced.contains) == true }
+                    }
                     if self.refreshingSelection {
                         replacement.append(contentsOf: batch)
                     } else {
@@ -379,10 +411,16 @@ import WebKit
                         self.markFirstRows("network")
                         self.schedule()
                     }
-                }, { names = $0 })
+                }, { [weak self] event in
+                    guard let self, self.epoch == current else { return }
+                    if case .directory(let list) = event { names = list }
+                    // Only this load, for the account that still owns the list, changes its store.
+                    self.accountStore?.apply(event)
+                })
                 guard let self, self.epoch == current else { return }
                 keptSnapshot = keptSnapshot || self.provisionalPublic
                 self.provisionalPublic = false
+                self.settleStoredCustomers()
                 self.finishMetrics()
                 self.customerNames = names
                 if self.refreshingSelection {
@@ -406,7 +444,10 @@ import WebKit
                 guard let self, self.epoch == current else { return }
                 let stale = self.provisionalPublic && !self.rows.isEmpty
                 self.provisionalPublic = false
+                self.settleStoredCustomers()
                 self.finishMetrics()
+                // The server refused the customer lists after a token refresh: the stored ones go.
+                if error as? AccountError == .server(401) { self.accountStore?.removeCustomers(reason: "unauthorized") }
                 if error as? AccountError == .server(401) || error as? AccountError == .notSignedIn {
                     self.reset()
                 } else if self.refreshingSelection {
@@ -423,6 +464,18 @@ import WebKit
 
     static let staleSnapshotStatus = "마지막으로 받은 공개 목록입니다. 최신 목록을 불러오지 못했습니다. 새로고침하세요."
 
+    /// Stored customers that sent no batch in this load: show what the store now holds for them.
+    /// A refusal, an empty catalog or an unlisted customer has changed the store; a transient
+    /// failure has not, so those rows stay until a later load.
+    private func settleStoredCustomers() {
+        guard !provisionalCustomers.isEmpty else { return }
+        let left = provisionalCustomers
+        provisionalCustomers.removeAll()
+        rows.removeAll { $0.target.customer.map(left.contains) == true }
+        for name in left.sorted() { rows.append(contentsOf: accountStore?.customerRows(name) ?? []) }
+        rebuild()
+    }
+
     private func index(of deck: PublishDirectory.Deck) -> Int? {
         rows.firstIndex { $0.target.slug == deck.slug && $0.target.customer == deck.customer }
     }
@@ -437,7 +490,7 @@ import WebKit
         guard let row = index(of: deck) else { return }
         let item = rows.remove(at: row)
         covers[item.identity] = nil
-        coverCache?.remove(item)
+        diskCache(for: item)?.remove(item)
         rebuild()
         updateCount()
     }
@@ -637,7 +690,7 @@ import WebKit
         let candidates = indices.compactMap { entry(at: $0)?.item }
         var next: HomePublication?
         for item in candidates where covers[item.identity] == nil {
-            if let cached = coverCache?.cover(for: item, negatives: !forceRender.contains(item.identity)) {
+            if let cached = diskCache(for: item)?.cover(for: item, negatives: !forceRender.contains(item.identity)) {
                 keep(cached, for: item, source: .disk)
                 continue
             }
@@ -685,8 +738,12 @@ import WebKit
             HomeMetrics.log.info("cover source=render kind=\(kind, privacy: .public) outcome=\(outcome, privacy: .public) ms=\(elapsed) slug=\(slug, privacy: .private)")
             self.renderingIdentity = nil
             self.forceRender.remove(item.identity)
-            // Only the catalog's own public row decides persistence, never the capture path.
+            // Only the catalog's own row decides persistence, never the capture path: a public row
+            // goes to the shared cache, a customer row to the signed-in account's own, where a
+            // denial removes the entry rather than storing it.
             if item.target.customer == nil { self.coverCache?.store(cover, for: item) }
+            else if cover.gated { self.accountStore?.covers.remove(item) }
+            else { self.accountStore?.covers.store(cover, for: item) }
             self.keep(cover, for: item, source: .render)
             self.renderID = nil
             self.schedule()
@@ -704,8 +761,8 @@ import WebKit
             loadMetrics.found.insert(item.identity)
         }
         if source == .disk {
-            let outcome = cover.image == nil ? "none" : "image"
-            HomeMetrics.log.debug("cover source=disk kind=public outcome=\(outcome, privacy: .public)")
+            let outcome = cover.image == nil ? "none" : "image", kind = item.target.customer == nil ? "public" : "customer"
+            HomeMetrics.log.debug("cover source=disk kind=\(kind, privacy: .public) outcome=\(outcome, privacy: .public)")
         }
         if covers.count > 40 {
             let visible = table.rows(in: table.visibleRect)
@@ -783,7 +840,7 @@ import WebKit
         if let identity = selectedIdentity, let cover = covers[identity], cover.retryable || cover.gated {
             covers[identity] = nil
             forceRender.insert(identity)
-            if let selected { coverCache?.remove(selected) }
+            if let selected { diskCache(for: selected)?.remove(selected) }
             refreshCell(identity)
         }
         showSelection()
@@ -840,7 +897,7 @@ import WebKit
         renderID = nil
         renderingIdentity = nil
         covers[item.identity] = HomeCover(image: nil, author: nil, gated: true)
-        coverCache?.remove(item)
+        diskCache(for: item)?.remove(item)
         refreshCell(item.identity)
         showSelection()
         schedule()
@@ -850,7 +907,7 @@ import WebKit
         guard !busy, let item = selected else { return }
         covers[item.identity] = nil
         forceRender.insert(item.identity)
-        coverCache?.remove(item)
+        diskCache(for: item)?.remove(item)
         refreshCell(item.identity)
         showSelection()
         schedule()

@@ -1,32 +1,58 @@
 // The home's disk caches across a relaunch, run as two processes by scripts/check.sh:
 //   home-check --covers cold <cache dir> [evidence dir]   renders, stores and checks the rules
 //   home-check --covers warm <cache dir> [evidence dir]   a new process: snapshot rows and disk covers
-// Network and rendering are synthetic (fixed delays), so the timings it prints are fixture
+// The shared public cache and the signed-in account's own (customer catalogs and covers) are both
+// checked. Network and rendering are synthetic: the catalog answers only when the check releases it,
+// so "shown before the network answers" never depends on a delay. The timings it prints are fixture
 // timings that compare the two launches, not field measurements.
 import AppKit
 
-/// The public catalog with a strong ETag of its body, answering after a fixed delay.
+/// The public catalog with a strong ETag of its body. While `holding`, a request waits until
+/// `release()`; otherwise it answers on the next turn.
 final class CatalogFixture: HTTPTransport {
     private let lock = NSLock()
     private var current: Data
     private var validators: [String?] = []
-    let delay: UInt64 = 300_000_000
+    private var holding = false
+    private var held: [CheckedContinuation<Void, Never>] = []
 
     init(_ body: Data) { current = body }
 
+    private func locked<T>(_ work: () -> T) -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return work()
+    }
     var body: Data {
-        get { lock.lock(); defer { lock.unlock() }; return current }
-        set { lock.lock(); current = newValue; lock.unlock() }
+        get { locked { current } }
+        set { locked { current = newValue } }
     }
     var etag: String { "\"" + String(sha256Hex(body).prefix(16)) + "\"" }
-    var sent: [String?] { lock.lock(); defer { lock.unlock() }; return validators }
+    var sent: [String?] { locked { validators } }
+    /// Requests waiting for `release()`.
+    var waiting: Int { locked { held.count } }
+
+    func hold() { locked { holding = true } }
+    func release() {
+        let waiters: [CheckedContinuation<Void, Never>] = locked {
+            holding = false
+            defer { held = [] }
+            return held
+        }
+        for waiter in waiters { waiter.resume() }
+    }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let validator = request.value(forHTTPHeaderField: "If-None-Match")
-        lock.lock()
-        validators.append(validator)
-        lock.unlock()
-        try await Task.sleep(nanoseconds: delay)
+        locked { validators.append(validator) }
+        await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
+            let wait: Bool = locked {
+                if holding { held.append(waiter) }
+                return holding
+            }
+            if !wait { waiter.resume() }
+        }
+        await Task.yield()
         let tag = etag
         let status = validator == tag ? 304 : 200
         let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil,
@@ -75,11 +101,13 @@ private let fixtureCatalog = Data("""
 @MainActor func checkCoverCache(phase: String, directory: URL, evidence: URL?) {
     NSApplication.shared.setActivationPolicy(.prohibited)
     let warm = phase == "warm"
+    if !warm { try? FileManager.default.removeItem(at: directory) }
     let server = CatalogFixture(fixtureCatalog)
-    let customers = try! HomePublication.decode(Data(#"""
+    let customerBody = Data(#"""
         [{"slug":"brief","title":"고객 브리핑","entry":"index.html","updatedAt":"2026-12-06T00:00:00Z"},
          {"slug":"review","title":"고객 리뷰","entry":"index.html","updatedAt":"2026-12-07T00:00:00Z"}]
-        """#.utf8), customer: "acme", base: fixtureBase)
+        """#.utf8)
+    let customers = try! HomePublication.decode(customerBody, customer: "acme", base: fixtureBase)
     let frame = NSRect(x: 0, y: 0, width: 900, height: 1100)
     let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
@@ -87,6 +115,8 @@ private let fixtureCatalog = Data("""
     window.contentView = gallery
     gallery.layoutSubtreeIfNeeded()
     let list = HomeServerList()
+    let accounts = HomeAccountCache(base: fixtureBase, root: directory)
+    list.accountCache = accounts
     gallery.serverList = list
     let suite = "dev.remarp.check.covers." + UUID().uuidString
     gallery.disclosureDefaults = UserDefaults(suiteName: suite)!
@@ -103,17 +133,22 @@ private let fixtureCatalog = Data("""
         if item.target.slug == "docs" { return HomeCover(image: nil, author: nil) }
         return HomeCover(image: fixtureImage(CGFloat(name.count % 7) / 7), author: item.title)
     }
-    gallery.fetch = { append, names in
+    // The order and events of Publisher.browseCatalogs: the public catalog, then each customer's.
+    gallery.fetch = { append, events in
         append(try await Publisher.publicCatalog(base: fixtureBase, transport: server, snapshot: gallery.catalogSnapshot))
         if showCustomers {
+            events(.loaded("acme", customerBody))
             append(customers)
-            names(["acme"])
+            events(.directory(["acme"]))
+        } else {
+            events(.directory([]))
         }
         return true
     }
-    @MainActor func signIn(_ sub: String) {
+    /// The session reports `sub` signed in (a sign-in, or a restore at launch).
+    @MainActor func signIn(_ sub: String, groups: [String] = []) {
         gallery.reset()
-        list.accountChanged(.signedIn(IdClaims(sub: sub, name: "Fixture", email: "", groups: [],
+        list.accountChanged(.signedIn(IdClaims(sub: sub, name: "Fixture", email: "", groups: groups,
                                               exp: Date().addingTimeInterval(3600))))
     }
     // Covers already in memory can finish before a later batch arrives, so a caller may name
@@ -134,42 +169,69 @@ private let fixtureCatalog = Data("""
     }
     let publicRows = try! HomePublication.decode(fixtureCatalog, customer: nil, base: fixtureBase)
     func row(_ slug: String) -> HomePublication { publicRows.first { $0.target.slug == slug }! }
+    func customerRowsShown() -> Int { gallery.rows.filter { $0.target.customer != nil }.count }
+    let manager = FileManager.default
 
     signIn("first")
     if warm {
-        // A relaunch: the stored catalog is on screen before the network answers, and every
-        // public cover of a known version comes from the disk without a render.
+        // A relaunch of the same account: the stored public catalog, that account's stored customer
+        // catalog and every stored cover are on screen while the catalog request is still held.
+        server.hold()
         gallery.reload()
-        check(gallery.rows.count == publicRows.count && gallery.loadMetrics.firstRowsSource == "snapshot",
-              "a relaunch shows the stored public catalog at once (\(gallery.rows.count) rows)")
-        // A busy runner can be slow to lay the table out, so wait for the cover or the catalog,
-        // whichever comes first; the fixture answers 300 ms after the request.
-        pump(5) { gallery.memoryCover(for: row("intro"))?.image != nil || gallery.loadMetrics.complete != nil }
-        check(server.sent.count <= 1 && gallery.loadMetrics.complete == nil && gallery.memoryCover(for: row("intro"))?.image != nil,
-              "a relaunch shows a stored public cover before the catalog request returns " +
-              "(requests \(server.sent.count), complete \(gallery.loadMetrics.complete.map(String.init) ?? "-"))")
+        check(gallery.rows.count == publicRows.count + customers.count && customerRowsShown() == customers.count
+              && gallery.loadMetrics.firstRowsSource == "snapshot",
+              "a relaunch shows the stored public and customer catalogs at once (\(gallery.rows.count) rows)")
         pump {
-            gallery.loadMetrics.complete != nil && customers.allSatisfy { gallery.memoryCover(for: $0) != nil }
+            gallery.memoryCover(for: row("intro"))?.image != nil
+                && customers.allSatisfy { gallery.memoryCover(for: $0)?.image != nil }
+        }
+        check(server.waiting == 1 && gallery.loadMetrics.complete == nil && gallery.memoryCover(for: row("intro"))?.image != nil,
+              "a relaunch shows a stored public cover before the catalog request returns " +
+              "(waiting \(server.waiting), complete \(gallery.loadMetrics.complete.map(String.init) ?? "-"))")
+        check(customers.allSatisfy { gallery.memoryCover(for: $0)?.image != nil } && renders["acme/brief"] == nil
+              && renders["acme/review"] == nil, "a relaunch of the same account shows its customer covers from its own disk (\(renders))")
+        server.release()
+        pump {
+            gallery.loadMetrics.complete != nil && gallery.loadMetrics.visibleDone != nil
                 && gallery.memoryCover(for: row("legacy")) != nil
         }
         check(gallery.table.rows(in: gallery.table.visibleRect).length >= publicRows.count + customers.count,
               "every fixture row is visible in the check window")
+        check(gallery.rows.count == publicRows.count + customers.count && customerRowsShown() == customers.count,
+              "the network customer batch replaces the stored rows without duplicates (\(gallery.rows.count))")
         check(server.sent == [server.etag], "the relaunch revalidates the catalog with If-None-Match (\(server.sent))")
         let publicRenders = publicRows.filter { $0.updatedAt != nil }.map { renders[$0.target.slug] ?? 0 }
-        check(publicRenders.allSatisfy { $0 == 0 } && renders["legacy"] == 1,
-              "stored public covers do not render again; a row without updatedAt does (\(renders))")
-        check(renders["acme/brief"] == 1 && renders["acme/review"] == 1 && gallery.memoryCover(for: customers[0]) != nil,
-              "customer covers render again from memory-only state")
-        check(gallery.loadMetrics.covers[.disk] == 5 && gallery.memoryCover(for: row("docs"))?.image == nil
+        check(publicRenders.allSatisfy { $0 == 0 } && renders["legacy"] == 1 && renders["acme/brief"] == nil,
+              "stored covers do not render again; a row without updatedAt does (\(renders))")
+        check(gallery.loadMetrics.covers[.disk] == 5 + customers.count && gallery.memoryCover(for: row("docs"))?.image == nil
               && gallery.memoryCover(for: row("docs")) != nil, "the image-less result also answers from disk within its lifetime")
-        check(gallery.diskCoverCount == 6 && gallery.memoryCoverCount == publicRows.count + customers.count,
-              "disk keeps both stored versions of the republished deck; memory holds every visible row")
+        check(gallery.diskCoverCount == 6 && list.store?.covers.count == customers.count
+              && gallery.memoryCoverCount == publicRows.count + customers.count,
+              "disk keeps both stored versions of the republished deck and the account's customer covers; memory holds every visible row")
         record("warm")
+
+        // Another account signs in on this Mac: none of the first account's rows or covers show,
+        // even before its own catalog answers, and the first account's folder leaves the disk.
+        let first = accounts.folder(for: "first")
+        showCustomers = false
+        server.hold()
+        signIn("intruder")
+        gallery.reload()
+        check(customerRowsShown() == 0 && customers.allSatisfy { gallery.memoryCover(for: $0) == nil }
+              && list.store?.customerCatalogs().isEmpty == true && !manager.fileExists(atPath: first.path),
+              "a different account never sees the other account's stored customer catalog or covers")
+        server.release()
+        pump { gallery.loadMetrics.complete != nil }
+        check(customerRowsShown() == 0 && renders["acme/brief"] == nil, "the other account's own load shows no customer rows")
+        // Signing out removes every stored private list of the base.
+        list.accountChanged(.signedOut)
+        gallery.reset()
+        check(accounts.accountCount == 0 && !manager.fileExists(atPath: accounts.directory.path),
+              "signing out removes the stored private lists")
         return
     }
 
     // First launch: nothing stored yet.
-    try? FileManager.default.removeItem(at: directory)
     load()
     check(gallery.table.rows(in: gallery.table.visibleRect).length >= publicRows.count + customers.count,
           "every fixture row is visible in the check window")
@@ -177,25 +239,36 @@ private let fixtureCatalog = Data("""
           "a first launch asks for the catalog without a validator (\(server.sent))")
     check(gallery.catalogSnapshot?.load()?.stored.etag == server.etag, "the public catalog is kept with its ETag")
     check(gallery.memoryCoverCount == publicRows.count + customers.count && gallery.diskCoverCount == 5,
-          "memory holds every visible cover; disk holds only public covers of a known version (\(gallery.diskCoverCount))")
+          "memory holds every visible cover; the shared disk cache holds only public covers of a known version (\(gallery.diskCoverCount))")
     check(HomeCoverCache.key(customers[0]) == nil && cache.cover(for: customers[0]) == nil
-          && HomeCoverCache.key(row("legacy")) == nil, "customer rows and rows without updatedAt never reach the disk")
-    let manager = FileManager.default
+          && HomeCoverCache.key(row("legacy")) == nil, "customer rows and rows without updatedAt never reach the shared cache")
+    check(list.store?.covers.count == customers.count && list.store?.customerRows("acme")?.count == customers.count,
+          "the signed-in account keeps its customer catalog and covers in its own folder")
     let stored = ((try? manager.contentsOfDirectory(atPath: cache.directory.path)) ?? []).filter { $0.hasSuffix(".json") }
     let modes = stored.compactMap { (try? manager.attributesOfItem(atPath: cache.directory.appendingPathComponent($0).path))?[.posixPermissions] as? Int }
     let folder = (try? manager.attributesOfItem(atPath: cache.directory.path))?[.posixPermissions] as? Int
     check(!modes.isEmpty && modes.allSatisfy { $0 == 0o600 } && folder == 0o700, "cover files are 0600 in a 0700 folder")
+    let privateFiles = (manager.enumerator(atPath: accounts.directory.path)?.allObjects as? [String]) ?? []
+    let privateModes = privateFiles.compactMap { path -> Bool? in
+        let url = accounts.directory.appendingPathComponent(path)
+        let isFolder = (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
+        return ((try? manager.attributesOfItem(atPath: url.path))?[.posixPermissions] as? Int) == (isFolder ? 0o700 : 0o600)
+    }
+    check(!privateModes.isEmpty && privateModes.allSatisfy { $0 }
+          && (try? manager.attributesOfItem(atPath: accounts.directory.path))?[.posixPermissions] as? Int == 0o700,
+          "the account's files are 0600 in 0700 folders")
     record("cold")
 
     // An opened deck resets the gallery for the same account; signing in as another account
-    // resets it too. Public covers of a known version stay, account-bound ones go.
+    // resets it too. Public covers of a known version stay in memory, account-bound ones go.
     gallery.reset()
     check(gallery.memoryCoverCount == 5 && gallery.memoryCover(for: customers[0]) == nil
           && gallery.memoryCover(for: row("legacy")) == nil, "a reset keeps only versioned public covers")
     showCustomers = false
     signIn("second")
-    check(gallery.memoryCover(for: customers[0]) == nil && gallery.memoryCover(for: customers[1]) == nil,
-          "an account switch drops the previous account's customer covers at once")
+    check(gallery.memoryCover(for: customers[0]) == nil && gallery.memoryCover(for: customers[1]) == nil
+          && !manager.fileExists(atPath: accounts.folder(for: "first").path),
+          "an account switch drops the previous account's customer covers at once, in memory and on disk")
     load { gallery.memoryCover(for: row("legacy")) != nil }
     check(!gallery.rows.contains { $0.target.customer != nil } && gallery.memoryCover(for: customers[0]) == nil
           && gallery.memoryCoverCount == publicRows.count, "another account never sees the previous customer covers")
@@ -222,6 +295,28 @@ private let fixtureCatalog = Data("""
     check(renders["intro"] == 2 && gallery.memoryCover(for: row("intro"))?.version == "2026-12-01T00:00:00Z",
           "returning to an earlier version uses its stored cover")
     check(gallery.catalogSnapshot?.load()?.stored.etag == server.etag, "the stored catalog follows the latest 200 response")
+
+    // The first account again, with its customer: the account's lists are stored for the relaunch.
+    showCustomers = true
+    signIn("first")
+    load { customers.allSatisfy { gallery.memoryCover(for: $0)?.image != nil } }
+    check(list.store?.covers.count == customers.count && list.store?.customerRows("acme")?.count == customers.count,
+          "the first account's customer catalog and covers are stored again")
+    // A grant change of the same account removes its stored customer entries before anything shows.
+    signIn("first", groups: ["admins"])
+    check(list.store?.customerCatalogs().isEmpty == true && list.store?.covers.count == 0,
+          "a grant change removes the stored customer catalog and covers")
+    server.hold()
+    gallery.reload()
+    check(customerRowsShown() == 0 && customers.allSatisfy { gallery.memoryCover(for: $0) == nil },
+          "after a grant change no stored customer row shows before the network answers")
+    server.release()
+    pump { gallery.loadMetrics.complete != nil && customers.allSatisfy { gallery.memoryCover(for: $0)?.image != nil } }
+    // Back to the original grants (another change, so the entries go once more) and store them for the relaunch.
+    signIn("first")
+    load { customers.allSatisfy { gallery.memoryCover(for: $0)?.image != nil } }
+    check(list.store?.covers.count == customers.count && list.store?.customerRows("acme")?.count == customers.count
+          && accounts.accountCount == 1, "only the first account's lists are stored for the relaunch")
 
     checkCoverCacheRules(directory.appendingPathComponent("rules", isDirectory: true))
     checkThumbnailPrune(directory.appendingPathComponent("thumbnails", isDirectory: true))

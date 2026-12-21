@@ -60,10 +60,14 @@ import os
         let session = AccountSession(baseURL: Settings.platformBaseURL, transport: PlatformNetwork.session(),
                                      web: SystemWebAuthenticator(), store: LocalSessionStore())
         bindAccount(controller, session: session, network: PlatformNetwork.session())
-        // Public covers and the public catalog persist across launches; nothing account-bound does.
+        // Public covers and the public catalog persist across launches. The signed-in account's
+        // 내 초안 list, customer catalogs and customer covers persist in that account's own folder
+        // and show only once the restored session reports the same account (HomeServerList).
         let gallery = controller.sidebar.gallery
         gallery.coverCache = HomeCoverCache(base: session.baseURL)
         gallery.catalogSnapshot = HomeCatalogSnapshot(base: session.baseURL)
+        let accounts = HomeAccountCache(base: session.baseURL)
+        controller.serverList.accountCache = accounts
         gallery.coverCache?.prune()
         if let thumbnails = opener?.renderer.cache {
             Task.detached(priority: .background) { ThumbnailRenderer.prune(thumbnails) }
@@ -77,6 +81,9 @@ import os
             await session.restore()
             HomeMetrics.signposter.endInterval("account.restore", interval)
             HomeMetrics.log.info("account.restore ms=\(HomeMetrics.milliseconds(since: started))")
+            // No session to restore (signed out elsewhere, expired or rejected): nobody owns the
+            // stored private lists any more. A transient failure keeps the stored session and them.
+            if case .signedOut = session.state, !session.hasStoredSession { accounts.removeAll() }
         }
     }
 

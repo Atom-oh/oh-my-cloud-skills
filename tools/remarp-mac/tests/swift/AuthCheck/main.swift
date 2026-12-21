@@ -1428,6 +1428,7 @@ Task { @MainActor in
     do { try await checkHomeServerRename() } catch { check(false, "home server rename failed \(error)") }
     do { try await checkHomeServerDelete() } catch { check(false, "home server delete failed \(error)") }
     do { try await checkPublishQuality() } catch { check(false, "publish quality failed \(error)") }
+    do { try await checkHomeAccountCache() } catch { check(false, "home account cache failed \(error)") }
     sessionChecksDone = true
 }
 let sessionDeadline = Date().addingTimeInterval(150)
