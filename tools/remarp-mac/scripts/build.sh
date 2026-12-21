@@ -64,9 +64,10 @@ fi
 if [[ "$channel" == personal ]]; then
     plutil -replace SUFeedURL -string "$personal_feed" "$dest/Contents/Info.plist"
 fi
-# App icon: drawn by scripts/make-icon.swift, rebuilt only when that script changes.
+# Rebuild the icon when either source image or the iconset generator changes.
 icon="$PWD/build/AppIcon.icns"
-if [[ ! -f "$icon" || scripts/make-icon.swift -nt "$icon" ]]; then
+if [[ ! -f "$icon" || scripts/make-icon.swift -nt "$icon" ||
+      app/Resources/AppIcon.png -nt "$icon" || app/Resources/AppIcon-small.png -nt "$icon" ]]; then
     iconset="$(mktemp -d)/AppIcon.iconset"
     swift scripts/make-icon.swift "$iconset"
     iconutil -c icns "$iconset" -o "$icon"
