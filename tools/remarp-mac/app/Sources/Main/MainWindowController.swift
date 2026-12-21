@@ -232,6 +232,7 @@ import WebKit
     private func wireHome() {
         let gallery = sidebar.gallery
         home.attach(gallery)
+        gallery.onPlaybackChange = { [weak self] in self?.updateDeckActions() }
         gallery.onPresent = { [weak self] in self?.presentPublication(nil) }
         gallery.onInvalidatePresentation = { [weak self] in self?.cancelPublication() }
         serverList.onResetCatalog = { [weak gallery] in gallery?.reset() }
@@ -1083,6 +1084,11 @@ import WebKit
         guard let view = sender as? NSView else { return }
         toolbar.recentMenu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.bounds.height + 4), in: view)
     }
+    private var canPlay: Bool {
+        if deck == nil { return canPresentPublication }
+        return session == nil && !startingPresentation
+    }
+
     private var canPresentPublication: Bool {
         guard case .signedIn(let claims) = accountState, serverList.account == claims.sub else { return false }
         return isShowingEmptyState && sidebar.gallery.selected != nil && sidebar.gallery.gate == nil &&
@@ -1182,7 +1188,11 @@ import WebKit
     /// Edits are saved first, the main window hides while the session runs, and the note size
     /// chosen in the presenter window carries back.
     private func startPresenting(from slide: Int) {
-        guard deck != nil, session == nil, !startingPresentation else { return }
+        if deck == nil {
+            presentPublication(nil)
+            return
+        }
+        guard canPlay else { return }
         startingPresentation = true
         notesPane.box.save()
         Task {
@@ -1279,7 +1289,7 @@ import WebKit
         case .home: return canGoHome
         case .publishDeck: return deck != nil && deck?.remote == nil && session == nil && !startingPresentation
         case .editor: return deck?.editable == true
-        case .present: return deck != nil && session == nil && !startingPresentation
+        case .present: return canPlay
         case .reload: return deck != nil && session == nil
         default: return true
         }
@@ -1304,7 +1314,7 @@ import WebKit
             return false
         case #selector(importDeck(_:)), #selector(openURL(_:)): return !presentingPublication
         case #selector(presentPublication(_:)): return canPresentPublication
-        case #selector(present(_:)), #selector(presentFromStart(_:)): return deck != nil
+        case #selector(present(_:)), #selector(presentFromStart(_:)): return canPlay
         case #selector(reloadDeck(_:)): return deck != nil && session == nil
         case #selector(toggleEditor(_:)): return deck?.editable == true
         case #selector(saveSlide(_:)): return hasUnsavedEdits

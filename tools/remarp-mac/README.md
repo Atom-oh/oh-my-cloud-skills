@@ -9,7 +9,7 @@ need it. It uses system fonts and colours and follows light and dark appearance.
 
 ## 0.3.15 (17) release notes
 
-Sign in, select a deck in 서버 발표자료 and choose 앱에서 발표 (⌥⌘Return) to present it
+Sign in, select a deck in 서버 발표자료 and click ▶ 발표 시작 (⌥⌘P) or 앱에서 발표 (⌥⌘Return) to present it
 directly from Home. Customer decks use the viewer’s authentication page. Esc returns to the
 selected preview. Return still opens the deck in your browser.
 

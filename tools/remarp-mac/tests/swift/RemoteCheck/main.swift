@@ -49,7 +49,7 @@ func check(_ ok: Bool, _ what: String) {
               && !gallery.retryButton.isHidden, "a fresh customer selection requires authentication and hides the previous preview")
     }
     @MainActor func authorize() async {
-        gallery.retryButton.performClick(nil)
+        if gallery.gate == nil { gallery.retryButton.performClick(nil) }
         await waitFor { gallery.gate?.web.isLoading == false }
         guard let gate = gallery.gate else { check(false, "the official viewer is visible"); return }
         for _ in 0..<40 {
@@ -78,10 +78,15 @@ func check(_ ok: Bool, _ what: String) {
     check(!controller.startingPresentation && !controller.home.busy && controller.session == nil,
           "cancelling authentication releases the presentation reservation")
     await waitFor { controller.window?.attachedSheet == nil }
+    controller.refreshDeckActions()
+    guard let play = controller.toolbar.toolbar.items.first(where: { $0.itemIdentifier == .present }),
+          let action = play.action, play.isEnabled, NSApp.sendAction(action, to: play.target, from: play) else {
+        check(false, "toolbar Play dispatches the selected server deck")
+        return
+    }
+    check(controller.startingPresentation && gallery.gate != nil && !play.isEnabled,
+          "toolbar Play immediately reserves the show and opens customer authentication")
     await authorize()
-    await waitFor { controller.window?.attachedSheet == nil }
-    gallery.presentButton.performClick(nil)
-    controller.presentPublication(nil)
     await waitFor { controller.session != nil || !controller.startingPresentation }
     if let show = controller.session {
         check(controller.deck == nil && show.address == customer.viewer && show.entry == customer.viewer &&
@@ -137,7 +142,7 @@ func check(_ ok: Bool, _ what: String) {
     check(controller.session == nil && !gallery.presentationError.isHidden && gallery.openButton.isEnabled,
           "a block outside the publication fails on Home with the browser action available")
     gallery.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
-    controller.presentPublication(nil)
+    controller.presentFromStart(nil)
     await waitFor { !controller.startingPresentation }
     if let show = controller.session {
         let counts = try? await show.player.evaluateJavaScript("__remarpApi().totalSlides")

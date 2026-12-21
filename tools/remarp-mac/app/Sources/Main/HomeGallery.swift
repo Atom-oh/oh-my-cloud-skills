@@ -12,6 +12,7 @@ import WebKit
     let presentationError = HomeTheme.label("", font: HomeTheme.captionFont, color: HomeTheme.textError, wraps: true)
     let presentButton = NSButton(title: "앱에서 발표", target: nil, action: nil)
     var onPresent: (() -> Void)?
+    var onPlaybackChange: (() -> Void)?
     var onInvalidatePresentation: (() -> Void)?
     var viewerStore: WKWebsiteDataStore? {
         guard let access, access.customer == selected?.target.customer else { return nil }
@@ -41,7 +42,7 @@ import WebKit
     var onOpen: ((HomePublication) -> Void)?
     var busy = false {
         didSet {
-            presentButton.isEnabled = !busy && selected != nil && gate == nil
+            updatePlayback()
             openButton.isEnabled = !busy
             retryButton.isEnabled = !busy
         }
@@ -92,6 +93,8 @@ import WebKit
         }
         presentButton.target = self
         presentButton.action = #selector(presentSelection)
+        presentButton.image = NSImage(systemSymbolName: "play.fill", accessibilityDescription: nil)
+        presentButton.imagePosition = .imageLeading
         presentButton.bezelColor = HomeTheme.accent
         presentButton.toolTip = "선택한 서버 자료를 앱에서 발표 (⌥⌘↩)"
         presentButton.setAccessibilityHelp("선택한 자료를 처음부터 발표합니다. 단축키 Option Command Return")
@@ -294,8 +297,13 @@ import WebKit
         }
     }
 
-    private func showSelection() {
+    private func updatePlayback() {
         presentButton.isEnabled = !busy && selected != nil && gate == nil
+        onPlaybackChange?()
+    }
+
+    private func showSelection() {
+        updatePlayback()
         let cover = covers[table.selectedRow]
         artwork.set(cover)
         title.stringValue = selected?.title ?? ""
@@ -354,7 +362,7 @@ import WebKit
         let current = epoch
         let sheet = HomeCustomerGate(item: item)
         gate = sheet
-        presentButton.isEnabled = false
+        updatePlayback()
         sheet.present(in: parent) { [weak self] store in
             guard let self, current == self.epoch else { return }
             self.gate = nil

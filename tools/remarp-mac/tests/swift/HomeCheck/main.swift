@@ -761,17 +761,25 @@ MainActor.assumeIsolated {
     let menuBar = MainMenu.build()
     let playback = menuBar.items.flatMap { $0.submenu?.items ?? [] }
     let command = playback.first { $0.action == #selector(DeckActions.presentPublication(_:)) }
+    let play = controller.toolbar.toolbar.items.first { $0.itemIdentifier == .present }
+    let playCommands = playback.filter {
+        $0.action == #selector(DeckActions.present(_:)) || $0.action == #selector(DeckActions.presentFromStart(_:))
+    }
+    check(play?.isEnabled == true && playCommands.count == 2 && playCommands.allSatisfy { controller.validateMenuItem($0) },
+          "toolbar and playback commands accept the selected server viewer")
     let shortcuts = playback.filter { $0.keyEquivalent == "\r" && $0.keyEquivalentModifierMask == [.command, .option] }
     check(command != nil && shortcuts.count == 1 && shortcuts.first === command &&
           controller.validateMenuItem(command!) && gallery.presentButton.isEnabled,
           "one presentation shortcut targets the selected catalog viewer")
     home.setBusy(true)
-    check(!gallery.presentButton.isEnabled && command.map { !controller.validateMenuItem($0) } == true,
+    check(play?.isEnabled == false && playCommands.allSatisfy { !controller.validateMenuItem($0) } &&
+          !gallery.presentButton.isEnabled && command.map { !controller.validateMenuItem($0) } == true,
           "busy disables both presentation entry points")
     home.setBusy(false)
     gallery.closeButton.performClick(nil)
     settle()
-    check(!gallery.presentButton.isEnabled && command.map { !controller.validateMenuItem($0) } == true,
+    check(play?.isEnabled == false && playCommands.allSatisfy { !controller.validateMenuItem($0) } &&
+          !gallery.presentButton.isEnabled && command.map { !controller.validateMenuItem($0) } == true,
           "closing the preview disables catalog presentation")
     check(gallery.preview.isHidden && abs(home.documentOverflow) <= 0.5, "closing the preview restores the 1024 clip width")
     clickCatalog(row: 0, artwork: true, record: "catalogReopen")

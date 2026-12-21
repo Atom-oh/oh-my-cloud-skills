@@ -150,7 +150,11 @@ MainActor.assumeIsolated {
         main.showSlide(1) // ▶ starts from the slide on the stage
         try? await Task.sleep(nanoseconds: 500_000_000)
         main.toolbar.presenterMode.selectItem(at: 0)
-        main.present(nil)
+        guard let play = main.toolbar.toolbar.items.first(where: { $0.itemIdentifier == .present }),
+              let action = play.action, play.isEnabled, NSApp.sendAction(action, to: play.target, from: play) else {
+            check(false, "toolbar Play dispatches the open local deck")
+            exit(1)
+        }
         for _ in 0..<50 where main.session == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
         try? await Task.sleep(nanoseconds: 3_000_000_000)
         guard let s = main.session else { check(false, "the session starts"); exit(1) }
