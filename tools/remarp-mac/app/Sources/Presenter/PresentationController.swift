@@ -3,10 +3,21 @@ import WebKit
 import CoreGraphics
 import Darwin
 
-final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } }
+class AudienceWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
+
+    /// AppKit can still report a visible window on an inactive desktop. Only query our window.
+    /// Missing WindowServer information is inconclusive, so leave a visible window alone.
+    var reportedOnScreen: Bool? {
+        guard let id = CGWindowID(exactly: windowNumber) else { return nil }
+        let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]]
+        return info?.first?[kCGWindowIsOnscreen as String] as? Bool
+    }
+}
 
 @MainActor final class PresentationController: NSObject, NSWindowDelegate {
-    let audience = AudienceWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
+    let audience: AudienceWindow
+    private var audienceCheck: Task<Void, Never>?
     let presenter = makeWindow("발표자", 860, 620)
     let player = DeckView(presenting: true), next = DeckView(presenting: true)
     let current = PenPad(), box = NotesBox(), time = label("00:00:00", 26), position = label("")
@@ -51,7 +62,8 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
     var usesNativePen = false, framesBusy = false, nativeColor = 0
     var nativeInk: InkModel?, inkView: InkView?, inkTimer: Timer?, inkTick = 0
     var cueHeld: Date?
-    init(entry: URL, address: URL, slides: [Slide], finish: @escaping () -> Void) {
+    init(entry: URL, address: URL, slides: [Slide], audience suppliedWindow: AudienceWindow? = nil, finish: @escaping () -> Void) {
+        audience = suppliedWindow ?? AudienceWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
         self.entry = entry; self.address = address; self.slides = slides; self.finish = finish
         super.init()
         audience.isReleasedWhenClosed = false
@@ -280,7 +292,6 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(visibilityChanged(_:)),
             name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
         arrange()
-        if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self = self else { return event }
             return self.handlesKey(event) ? nil : event
@@ -320,27 +331,25 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
         scheduleAudienceCheck()
     }
 
-    /// Let WindowServer finish ordering the windows. Coalesce activation and Space changes.
+    /// Coalesce changes and let WindowServer settle. A failed first order gets one retry.
     private func scheduleAudienceCheck() {
-        NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(restoreAudience), object: nil)
+        audienceCheck?.cancel()
         guard !ended, player.window === audience else { return }
-        perform(#selector(restoreAudience), with: nil, afterDelay: 0.3, inModes: [.common])
-    }
-
-    /// AppKit can still consider a window visible while it is off the active desktop.
-    /// Query only our audience window. Leave the presenter or notes editor key.
-    @objc private func restoreAudience() {
-        guard !ended, !NSApp.isHidden, player.window === audience else { return }
-        if audience.isVisible && audience.occlusionState.contains(.visible) {
-            let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(audience.windowNumber))
-                as? [[String: Any]]
-            guard let window = info?.first, window[kCGWindowIsOnscreen as String] as? Bool != true else { return }
+        audienceCheck = Task { @MainActor [weak self] in
+            for _ in 0..<2 {
+                do { try await Task.sleep(nanoseconds: 300_000_000) } catch { return }
+                guard !Task.isCancelled, let self, !self.ended, !NSApp.isHidden,
+                      self.player.window === self.audience else { return }
+                guard !self.audience.isVisible || self.audience.reportedOnScreen == false else { return }
+                // Keep the current app and its key window (including a notes editor) in focus.
+                self.audience.orderFrontRegardless()
+            }
         }
-        audience.orderFrontRegardless()
     }
 
     @objc func arrange() {
         guard !ended else { return }
+        audienceCheck?.cancel()
         let screens = NSScreen.screens
         guard let first = screens.first else { presenter.orderOut(nil); return }
         presenter.orderOut(nil)
@@ -622,7 +631,7 @@ final class AudienceWindow: NSWindow { override var canBecomeKey: Bool { true } 
         if let monitor = monitor { NSEvent.removeMonitor(monitor) }
         NotificationCenter.default.removeObserver(self)
         NSWorkspace.shared.notificationCenter.removeObserver(self)
-        NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(restoreAudience), object: nil)
+        audienceCheck?.cancel()
         presenter.orderOut(nil); audience.orderOut(nil)
         player.stopLoading(); next.stopLoading()
         try? lease?.close(); lease = nil

@@ -11,7 +11,8 @@ need it. It uses system fonts and colours and follows light and dark appearance.
 
 Remarp checks the audience window after presentation starts, when you return to the app,
 and when macOS changes Spaces. If the window has disappeared, Remarp brings it forward
-on the selected display. Switch back to Remarp with ⌘Tab to trigger the check.
+on the selected display and checks once more after the first recovery attempt. Switch back
+to Remarp with ⌘Tab to trigger the check.
 
 ## 0.3.13 (15) release notes
 
@@ -819,6 +820,8 @@ scripts/check.sh                                    # WebKit and core checks, sc
 - RehearsalCheck exercises the live rehearsal preview and P on one display, or presenter
   focus and screen exchange on extended displays. It checks audience recovery at startup,
   on activation and after simulated Space changes, including late events after stop.
+  A test window simulates an off-screen WindowServer report while AppKit still sees the
+  window. The log identifies which physical display configuration was skipped.
 - CoreCheck: the core bridge and the deck store.
 - PresenterCheck: presenter mode in WebKit (stage mode, notes, step cue, pen). Set
   `REMARP_EXTRA_DECK` to a real deck to run it on that deck too (PresenterDeck).
