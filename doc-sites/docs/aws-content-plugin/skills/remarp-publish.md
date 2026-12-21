@@ -11,7 +11,7 @@ Ask in plain words, for example "fix the date on slide 3 of the EKS deck and pub
 
 ## Install the CLI {#install-the-cli}
 
-The skill looks for `remarp` on `PATH`, in `~/.local/bin/` and in its own managed copy. When none is found it asks before installing a sparse copy of the public client in `~/.local/share/remarp-cli/` and linking `~/.local/bin/remarp`. A later update is a fast-forward of that copy; the skill reports when one is available. It needs `git` and Python 3.9 or later.
+The skill looks for `remarp` on `PATH`, in `~/.local/bin/` and in its own managed copy. When none is found it asks before installing a sparse copy of the public client in `~/.local/share/remarp-cli/` and linking `~/.local/bin/remarp`. A later update fetches the latest version into that copy and checks it out, refusing if the copy was edited; the skill reports when one is available. It needs `git` and Python 3.9 or later.
 
 ## Sign in {#sign-in}
 
@@ -35,7 +35,7 @@ The first sign-in of a new account asks you to choose a new password there. The 
 
 ## Safety {#safety}
 
-A customer deck keeps its customer. The skill does not create customers, change editors or handle customer passwords. It does not add `--overwrite`, `--allow-common-changes` or `--refresh-viewer` without asking you first. If someone published the deck after your pull, or the shared `common/` files would change, nothing is published and the skill asks how to continue. A substantive rewrite needs a content-review PASS before publishing; small fixes such as a typo or a date are exempt.
+A customer deck keeps its customer. The skill does not create customers, change editors or handle customer passwords. It does not add `--overwrite`, `--allow-common-changes` or `--refresh-viewer` without asking you first. If someone published the deck after your pull, or the shared `common/` files would change, nothing is published and the skill asks how to continue. Every publish needs a content-review PASS for the whole deck first, even for a typo, because the platform keeps no earlier review of the slides you did not change. After fixes, only the parts that failed are reviewed again.
 
 Before publishing, the skill asks whether the deck is maintained in the Remarp Mac app. A Mac-managed deck should normally get its next change from its Mac project, because the app rejects a server version published by another client.
 

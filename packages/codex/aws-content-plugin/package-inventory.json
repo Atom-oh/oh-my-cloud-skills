@@ -17576,11 +17576,11 @@
       "executable": false
     },
     "skills/remarp-publish/SKILL.md": {
-      "sha256": "1cc6ec95dc9cde32837ed5e1c70afa9e3565f5e74dac0da6b64964d48e95eeb9",
+      "sha256": "83d74e4685a84424c4f465bf41b27eb340e45bb1a65cf411041fa5ce1fdf9a54",
       "executable": false
     },
     "skills/remarp-publish/scripts/remarp_publish.py": {
-      "sha256": "d53aa59312fa8b5229a49dfabf07799ef0e2d72b54f171eaf3bf658f7aebbe4e",
+      "sha256": "3567a2c4b6ded51fc8206ab579c5ef10c38a8aaa6cc7275ccb2b980bd77fc4c2",
       "executable": true
     },
     "skills/sketch-diagram/SKILL.md": {

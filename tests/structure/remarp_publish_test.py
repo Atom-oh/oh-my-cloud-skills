@@ -266,9 +266,23 @@ def e2e(tmp: Path, src: Path):
                                             'expiresAt': int(time.time()) + 3600, 'username': 'tester@example.test'}}))
     r = run(['doctor', '--json'], env)
     check(json.loads(r.stdout)['signed_in'] is True, 'e2e: doctor signed in', r.stdout + r.stderr)
-    r = run(['decks', '--match', '운영 전략', '--json'], env)
-    rows = json.loads(r.stdout)['decks'] if r.returncode == 0 else []
-    check([d['slug'] for d in rows] == ['aws-demo'], 'e2e: decks finds by title', r.stdout + r.stderr)
+    r = run(['decks', '--match', 'EKS 운영 전략 데모', '--json'], env)
+    got = json.loads(r.stdout) if r.returncode == 0 else {}
+    check(got.get('match') == 'exact' and [d['slug'] for d in got['decks']] == ['aws-demo'],
+          'e2e: decks finds by full title', r.stdout + r.stderr)
+    r = run(['decks', '--match', 'aws-demo'], env)
+    check(r.stdout.startswith('EXACT MATCH') and 'aws-demo' in r.stdout, 'e2e: decks exact slug', r.stdout)
+    # A slug that is not a deck never resolves to a longer one, even when it is the only candidate.
+    for partial in ('aws', '운영 전략'):
+        r = run(['decks', '--match', partial, '--json'], env)
+        got = json.loads(r.stdout) if r.returncode == 0 else {}
+        check(got.get('match') == 'similar' and [d['slug'] for d in got['decks']] == ['aws-demo'],
+              'e2e: decks %r is a candidate, not a match' % partial, r.stdout + r.stderr)
+    r = run(['decks', '--match', 'aws'], env)
+    check(r.stdout.startswith('NO EXACT MATCH') and 'let the user choose' in r.stdout, 'e2e: decks similar banner',
+          r.stdout)
+    r = run(['decks', '--match', 'nothing-like-it', '--json'], env)
+    check(r.returncode == 0 and json.loads(r.stdout).get('match') == 'none', 'e2e: decks no match', r.stdout)
 
     work = tmp / 'work'
     r = run(['prepare', 'aws-demo', '--workdir', str(work)], env)

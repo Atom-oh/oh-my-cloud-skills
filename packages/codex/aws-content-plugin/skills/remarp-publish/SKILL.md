@@ -41,7 +41,8 @@ python3 "$H" doctor --fetch
 - `cli: NOT FOUND` → ask the user before installing, then `python3 "$H" install`. It makes a
   sparse clone of the public CLI in `~/.local/share/remarp-cli/` and links `~/.local/bin/remarp`;
   it never overwrites an existing `remarp` there. `update available: yes` → offer
-  `python3 "$H" install --update` (a fast-forward of the same clone).
+  `python3 "$H" install --update`: it fetches the latest `main` into the same clone and checks it
+  out (detached at `FETCH_HEAD`), refusing if someone edited the clone.
 - `signed in ...: no` → tell the user to run `<cli path from doctor> login` in their own
   Terminal window (a first sign-in asks them for a new password there), then rerun `doctor`.
   Do not continue until it says `yes`. If `whoami said:` names a network or HTTP error rather
@@ -57,8 +58,12 @@ or nothing.
 python3 "$H" decks --match "<slug or title words>"    # omit --match to list everything editable
 ```
 
-Take the slug from a URL's last path segment. One editable match → use it. Several → show
-slug, title, customer and rev, and ask. `[read-only]` → the user is not an editor; stop.
+Take the slug from a URL's last path segment (and check that a `/<customer>/` prefix matches the
+deck's customer). Use a deck only on `EXACT MATCH`: the slug exactly, or the full title. On
+`NO EXACT MATCH` show the listed candidates with slug, title, customer and rev and let the user
+choose, even when only one is listed — a URL for `sales` must not become `sales-archive`. On
+`NO MATCH` list all decks and ask. Several exact matches → ask. `[read-only]` → the user is not
+an editor; stop.
 A customer deck is served at `/<customer>/<slug>/` behind the customer password; that does
 not change the workflow.
 
@@ -111,10 +116,21 @@ port 8766. Check the edit landed, nothing else moved,
 no overflow and no console errors. Remarp decks also run `check_deck.py` (no FAIL). If no
 browser is available, say that the visual check was skipped.
 
-Quality gate (plugin rule): a substantive revision — new or removed slides, rewritten
-sections, restructuring — needs a content-review-agent PASS (`review content at <deck>`)
-before publishing. Minor touch-ups (typos, numbers, dates, a link, one sentence) are exempt;
-say which applied.
+Quality gate (required for every publish, no exemption): run content-review-agent on the whole
+deck — `review content at <session>/deck`, report saved in `review/`, never in `deck/` — and
+publish only on PASS (Critical 0, Warning ≤3,
+score ≥85; ≥77/90 when Visual Testing is unavailable). The plugin's rule lets a minor touch-up
+skip *re-review* only when a valid PASS for the deliverable already exists; it requires that PASS
+whenever deployment is declared, and publishing is deployment. The platform keeps no review
+record for a deck, so no PASS covers its unchanged slides; a review of only the changed slides
+cannot make the deck PASS. The first review in this session is therefore always the full deck.
+Narrower re-reviews are allowed only inside the review loop, as content-review-agent's batch
+rule allows: after fixes, re-review just the block files (`NN-block.html`) that were REVIEW/FAIL
+plus any merged page (`index.html`) that changed with them, provided nothing else changed since
+its PASS; a single-file deck is re-reviewed whole.
+REVIEW/FAIL → fix and re-review, at most 3 times. A finding the requested edit did not cause
+(it is in `baseline/` too) widens the change beyond the request: ask before fixing it. Without
+a PASS, do not publish; report the findings and let the user decide how to fix them.
 
 ### Step 6 — Pre-publish summary and confirmation
 
@@ -138,7 +154,7 @@ Then show one summary and wait for an explicit yes:
 Deck: <title> (<slug>), customer: <name or public>, based on rev <n>
 Changes: <files and a one-line description of each edit>
 Checks: preview <ok/skipped>, check_deck <result>, publish_check <score/grade or skipped>,
-        content-review <PASS score / exempt: minor touch-up>
+        content-review <PASS, score/scale, scope of each review run>
 Will run: remarp publish <session>/deck   [+ only the flags the user approved]
 Publish now?
 ```

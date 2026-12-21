@@ -301,10 +301,18 @@ def cmd_decks(args: argparse.Namespace) -> int:
         print('error: %s' % e, file=sys.stderr)
         return 1
     decks = [d for d in ws.get('decks') or [] if isinstance(d, dict)]
+    match = 'all'
     if args.match:
+        # A slug counts only when it is exactly the slug; a title when it equals the title apart from case
+        # and spacing. Anything else is a candidate the user must choose, even when it is the only one.
+        raw = args.match.strip().lower()
         q = _norm(args.match)
-        exact = [d for d in decks if _norm(d.get('slug')) == q or _norm(d.get('title')) == q]
-        decks = exact or [d for d in decks if q in _norm(d.get('slug')) or q in _norm(d.get('title'))]
+        exact = [d for d in decks if (d.get('slug') or '').lower() == raw or (q and _norm(d.get('title')) == q)]
+        if exact:
+            decks, match = exact, 'exact'
+        else:
+            decks = [d for d in decks if q and (q in _norm(d.get('slug')) or q in _norm(d.get('title')))]
+            match = 'similar' if decks else 'none'
     decks.sort(key=lambda d: (not d.get('editable'), d.get('customer') or '', d.get('slug') or ''))
     rows = []
     for d in decks:
@@ -315,7 +323,14 @@ def cmd_decks(args: argparse.Namespace) -> int:
                      'url': '%s%s/%s/' % (url, prefix, d.get('slug'))})
     lines = ['%-32s rev %-4s %-12s %s%s' % (r['slug'], r['headRev'], r['customer'] or '(public)', r['title'] or '',
                                             '' if r['editable'] else '  [read-only]') for r in rows]
-    emit({'base_url': url, 'decks': rows}, args.json, lines or ['(no matching decks)'])
+    if match == 'exact':
+        lines.insert(0, 'EXACT MATCH for %r:' % args.match)
+    elif match == 'similar':
+        lines.insert(0, 'NO EXACT MATCH for %r. Similar decks; show them and let the user choose '
+                        '(do not pick one, even if only one is listed):' % args.match)
+    elif match == 'none':
+        lines = ['NO MATCH for %r; list all decks (decks without --match) and ask the user' % args.match]
+    emit({'base_url': url, 'match': match, 'decks': rows}, args.json, lines or ['(no decks)'])
     return 0
 
 
