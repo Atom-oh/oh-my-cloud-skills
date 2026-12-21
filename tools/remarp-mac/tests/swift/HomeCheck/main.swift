@@ -264,6 +264,17 @@ MainActor.assumeIsolated {
     check(anonymous.tabFolders == [.all, .topic("claude"), .everyone] && anonymous.kinds.isHidden &&
           home.customers.isHidden && !controller.split.splitViewItems.contains(controller.sidebarItem),
           "signed out offers only public groups in the full-width home")
+    if let row = anonymous.tableRow(for: samples[0].identity) {
+        anonymous.table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        controller.showPhone(.local(.loopback))
+        let waiting = controller.pendingPhone
+        controller.setAccount(.signingIn)
+        controller.setAccount(.signedOut)
+        check(waiting?.link.running == true && controller.pendingPhone === waiting && anonymous.selected == samples[0],
+              "cancelled sign-in keeps the anonymous catalog pairing")
+        waiting?.end()
+        anonymous.table.deselectAll(nil)
+    }
     for width in [900, 1024, 1280] {
         size(CGFloat(width), width == 900 ? 600 : 760)
         captureWindow("home-public-\(width)", width: CGFloat(width))
@@ -860,12 +871,12 @@ MainActor.assumeIsolated {
     settle()
     check(!home.isNarrow && abs(home.documentOverflow) <= 0.5, "the catalog reclaims the management scrollbar width at 1024")
     capture("home-catalog")
-    @MainActor func clickGallery(at point: NSPoint, in window: NSWindow) {
+    @MainActor func clickGallery(at point: NSPoint, in window: NSWindow, count: Int = 1) {
         // NSTableView tracks the press synchronously. Queue the release with a later timestamp.
         let pressed = ProcessInfo.processInfo.systemUptime
         for type in [NSEvent.EventType.leftMouseUp, .leftMouseDown] {
             let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: pressed + (type == .leftMouseUp ? 0.05 : 0),
-                                          windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+                                          windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: count, pressure: 1)!
             if type == .leftMouseUp { app.postEvent(event, atStart: true) }
             else { app.sendEvent(event) }
         }
@@ -881,11 +892,15 @@ MainActor.assumeIsolated {
               "the public heading exposes its count, state and action in the narrow sidebar")
         let point = heading.convert(NSPoint(x: heading.bounds.midX, y: heading.bounds.midY), to: nil)
         clickGallery(at: point, in: window)
+        check(gallery.table.selectedRow == 0 && gallery.entries.compactMap({ $0.item }).count == 3,
+              "one heading click selects without folding")
+        clickGallery(at: point, in: window, count: 2)
         check(gallery.entries.compactMap({ $0.item }) == privateRows && gallery.selected == nil && opened.isEmpty,
-              "one click folds the public section without opening a publication")
+              "a double click folds the public section once without opening a publication")
         if let folded = gallery.table.view(atColumn: 0, row: 0, makeIfNecessary: true) as? HomeRowCell {
             let arrow = folded.title.convert(NSPoint(x: 4, y: folded.title.bounds.midY), to: nil)
             clickGallery(at: arrow, in: window)
+            clickGallery(at: arrow, in: window, count: 2)
             check(gallery.entries.compactMap({ $0.item }).count == 3, "clicking the arrow expands the same header")
         } else { check(false, "folded public header is visible") }
     } else { check(false, "public folder header is visible") }
@@ -1200,6 +1215,16 @@ MainActor.assumeIsolated {
     waitFor { gallery.artwork.image.image != nil }
     check(gallery.detail.stringValue.hasSuffix(many[0].title) && attempts.count == many.count,
           "the first preview is correct after scrolling beyond the cache")
+    let captures = attempts[many[0].title]
+    gallery.reload()
+    waitFor { !gallery.refreshingSelection && gallery.artwork.image.image != nil }
+    check(attempts[many[0].title] == captures, "refresh reuses an unchanged selected cover")
+    var revised = many
+    revised[0].revision = 2
+    gallery.fetch = { append, _ in append(revised); return true }
+    gallery.reload()
+    waitFor { !gallery.refreshingSelection && gallery.artwork.image.image != nil }
+    check(attempts[many[0].title] == (captures ?? 0) + 1, "refresh recaptures a changed revision at the same URL")
     log["catalogScroll"] = ["visited": attempts.count, "cached": gallery.cachedCount]
     gallery.fetch = { append, _ in append(publicRows); return true }
     gallery.render = { _ in HomeCover(image: nil, author: nil) }
@@ -1251,6 +1276,29 @@ MainActor.assumeIsolated {
     check(!controller.split.splitViewItems.contains(controller.sidebarItem), "going home removes the editor sidebar")
     checkCatalogWidth("returned")
     capture("home-after-deck")
+
+    for section in [HomeView.Section.recent, .manage] {
+        home.showSection(section)
+        let list = section == .recent ? home.recentList : home.serverList
+        list.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        let selected = list.selected?.id
+        controller.show(restored)
+        if section == .recent {
+            controller.sidebarItem.isCollapsed = true
+            let toolbar = controller.toolbar.toolbar
+            if let index = toolbar.items.firstIndex(where: { $0.itemIdentifier == .toggleSidebar }) {
+                toolbar.removeItem(at: index)
+            }
+        } else {
+            check(controller.sidebarItem.isCollapsed &&
+                  !controller.toolbar.toolbar.items.contains(where: { $0.itemIdentifier == .toggleSidebar }),
+                  "reopening keeps the collapsed sidebar and omitted toolbar toggle")
+        }
+        controller.closeDeck()
+        waitFor { !controller.serverList.refreshing }
+        check(home.section == section && selected != nil && list.selected?.id == selected,
+              "closing a deck restores the selected home row in \(section)")
+    }
 
     controller.setAccount(.signedOut)
     check(home.serverList.rows.isEmpty && !home.signInButton.isHidden, "signing out clears the list and offers sign-in again")

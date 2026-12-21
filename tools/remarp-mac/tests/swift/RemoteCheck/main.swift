@@ -287,6 +287,21 @@ func check(_ ok: Bool, _ what: String) {
         await waitFor { controller.stage.isReady }
         check(beforeEditor?.link.running == false && controller.pendingPhone == nil,
               "opening a working copy ends the catalog pairing before local notes can be shared")
+        controller.setAccount(.signedOut)
+        controller.showPhone(.local(.loopback))
+        let lan = controller.pendingPhone
+        controller.setAccount(.signingIn)
+        controller.setAccount(.signedOut)
+        check(lan?.link.running == true && controller.pendingPhone === lan,
+              "cancelled sign-in keeps a pending LAN pairing")
+        controller.presentFromStart(nil)
+        await waitFor { controller.session?.slideIndex == 0 }
+        controller.setAccount(.signingIn)
+        controller.setAccount(.signedOut)
+        check(lan?.link.running == true && controller.session?.remote === lan,
+              "cancelled sign-in keeps the live LAN remote")
+        controller.session?.stop()
+        controller.setAccount(account("two", groups: ["changed"]))
         let notes = controller.notesPane.box
         let edited = "수정한 발표 스크립트입니다.↓\n첫째와 둘째를 차례로 설명합니다."
         check(controller.session == nil && controller.stage.isReady && deck.slides.count == 2 &&

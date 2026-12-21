@@ -10,6 +10,12 @@ import SwiftUI
         case reload, view(String), create(String), reset(String)
     }
 
+    private struct Request: Equatable {
+        let action: Action?
+        let epoch: Int
+    }
+
+    @State private var grantEpoch = 0
     @State private var action: Action? = .reload
     @State private var customers: [Customer]?
     @State private var denied = false
@@ -77,7 +83,9 @@ import SwiftUI
         .background(Color(nsColor: HomeTheme.body))
         .tint(Color(nsColor: HomeTheme.accent))
         .environment(\.colorScheme, .light)
-        .task(id: action) { if let action { await run(action) } }
+        .task(id: Request(action: action, epoch: grantEpoch)) {
+            if let action { await run(action, epoch: grantEpoch) }
+        }
         .task(id: panel.result?.name) {
             guard panel.result != nil, !panel.requiresConfirmation else { return }
             do { try await Task.sleep(nanoseconds: 60_000_000_000) } catch { return }
@@ -87,10 +95,19 @@ import SwiftUI
         .onReceive(NotificationCenter.default.publisher(for: CustomerClipboard.cleared)) { _ in
             panel.copied = false
         }
-        .onReceive(NotificationCenter.default.publisher(for: Self.signedOut)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: Self.signedOut)) { change in
             panel = CustomerPasswordPanel()
-            customers = nil
-            supported = false
+            grantEpoch += 1
+            reset = nil
+            notice = nil
+            warningText = nil
+            if change.userInfo?["reload"] as? Bool == true {
+                action = .reload
+            } else {
+                action = nil
+                customers = nil
+                supported = false
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)) { _ in
             active = false
@@ -214,16 +231,17 @@ import SwiftUI
         action = next
     }
 
-    private func run(_ next: Action) async {
-        defer { action = nil }
+    private func run(_ next: Action, epoch: Int) async {
+        defer { if epoch == grantEpoch { action = nil } }
         switch next {
         case .reload: break
         case .view(let customer):
             guard !denied else { return }
             do {
-                let epoch = focusEpoch
+                let focus = focusEpoch
                 let reply = try await publisher.customerPassword(customer)
-                guard active, epoch == focusEpoch, !Task.isCancelled else {
+                guard epoch == grantEpoch, !Task.isCancelled else { return }
+                guard active, focus == focusEpoch else {
                     notice = "화면을 전환해 비밀번호를 숨겼습니다. 다시 보기를 누르세요."
                     return
                 }
@@ -236,14 +254,18 @@ import SwiftUI
                     }
                 }
             } catch AccountError.server(403) where publisher.lastErrorCode == "password_view_denied" {
+                guard epoch == grantEpoch else { return }
                 denyViewing()
-                await refreshList(keepingDenial: true)
-            } catch { notice = message(error) }
+                await refreshList(epoch: epoch, keepingDenial: true)
+            } catch {
+                if epoch == grantEpoch { notice = message(error) }
+            }
             return
         case .create(let customer), .reset(let customer):
             let create = next == .create(customer)
             do {
                 let reply = try await publisher.generatePassword(customer, create: create)
+                guard epoch == grantEpoch else { return }
                 if create { path = "" }
                 guard !Task.isCancelled else { return }
                 panel.show(reply, generated: true, denied: denied)
@@ -252,6 +274,7 @@ import SwiftUI
                     notice = "/\(customer)의 새 비밀번호가 적용됐지만 서버에 저장되지 않았습니다. 목록에서 다시 재설정하세요."
                 }
             } catch {
+                guard epoch == grantEpoch else { return }
                 let reason: String
                 let status = error as? AccountError
                 let pathFailure = status == .server(400) || status == .server(409)
@@ -270,12 +293,13 @@ import SwiftUI
                 }
             }
         }
-        await refreshList()
+        await refreshList(epoch: epoch)
     }
 
-    private func refreshList(keepingDenial: Bool = false) async {
+    private func refreshList(epoch: Int, keepingDenial: Bool = false) async {
         do {
             let listing = try await publisher.customerList()
+            guard epoch == grantEpoch, !Task.isCancelled else { return }
             customers = listing.customers
             supported = listing.supportsPasswords
             if listing.canViewPasswords == false {
@@ -284,8 +308,11 @@ import SwiftUI
                 denied = false
             }
         } catch {
-            customers = nil
-            supported = false
+            guard epoch == grantEpoch, !Task.isCancelled else { return }
+            if let status = error as? AccountError, [.server(401), .server(403), .notSignedIn].contains(status) {
+                customers = nil
+                supported = false
+            }
             let failure = "목록을 불러오지 못했습니다. " + message(error)
             if notice?.hasSuffix(failure) != true {
                 notice = [notice, failure].compactMap { $0 }.joined(separator: " ")

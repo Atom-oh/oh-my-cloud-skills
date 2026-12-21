@@ -15,6 +15,8 @@ struct HomePublication: Equatable {
     var identity: Identity { Identity(root: root, viewer: viewer) }
 
     // Display metadata only. It never participates in an address or authorization.
+    var revision: Int?
+    var updatedAt: String?
     var folderID: String?
     var folderName: String?
     var audience: String { target.customer.map { "고객 전용 · " + $0 } ?? "전체 공개" }
@@ -34,6 +36,8 @@ struct HomePublication: Equatable {
                   seen.insert(slug).inserted else { return nil }
             let address = parts.reduce(target.address(base)) { $0.appendingPathComponent($1) }
             var item = HomePublication(target: target, title: title.isEmpty ? slug : title, root: target.address(base), viewer: address)
+            item.revision = (row["headRev"] ?? row["revision"]) as? Int
+            item.updatedAt = row["updatedAt"] as? String
             if customer == nil, let id = row["folderId"] as? String, PublishDirectory.Folder.valid(id) {
                 item.folderID = id
                 if let name = row["folderName"] as? String {
