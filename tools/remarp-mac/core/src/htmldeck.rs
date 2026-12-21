@@ -68,7 +68,7 @@ pub fn html_slides(text: &str) -> Result<Value, String> {
 
 /// Compiler indexes contain links, not slides. Keep each block's runtime in its own
 /// document and flatten only the speaker metadata in the order used by the viewer.
-pub fn block_package(path: &Path, text: &str) -> Result<Option<(Files, Value)>, String> {
+pub fn block_package(path: &Path, text: &str, strict_paths: bool) -> Result<Option<(Files, Value)>, String> {
     use crate::build;
     use crate::htmledit::{tokenize, Kind};
 
@@ -93,9 +93,11 @@ pub fn block_package(path: &Path, text: &str) -> Result<Option<(Files, Value)>, 
         }
         let link = href.strip_prefix("./").unwrap_or(href);
         let name = build::percent_decode(link);
-        build::safe(&name)?;
-        if name == "index.html" || name.contains(['?', '#', '%']) {
-            return Err("블록 HTML 주소를 확인하세요.".into());
+        if build::safe(&name).is_err() || name == "index.html" || name.contains(['?', '#', '%']) {
+            // Card links alone do not identify a block index. Reject a bad reload,
+            // but let the ordinary probe inspect a new page without following the link.
+            if strict_paths { return Err("블록 HTML 주소를 확인하세요.".into()); }
+            return Ok(None);
         }
         if seen.insert(name) { blocks.push(link.to_string()); }
     }

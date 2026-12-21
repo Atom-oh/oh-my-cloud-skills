@@ -523,7 +523,8 @@ impl Library {
             }
             return result;
         }
-        if let Some((files, slides)) = htmldeck::block_package(path, &text)? {
+        let strict_paths = existing.as_ref().is_some_and(|(_, meta)| meta["kind"] == "remarp-html");
+        if let Some((files, slides)) = htmldeck::block_package(path, &text, strict_paths)? {
             let (folder, mut meta, fresh) = self.target(path, existing)?;
             meta["kind"] = json!("remarp-html");
             let result = self.commit_generation(&folder, meta, &files, None, slides);

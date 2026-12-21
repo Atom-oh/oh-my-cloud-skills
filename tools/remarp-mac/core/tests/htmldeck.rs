@@ -358,9 +358,11 @@ fn published_block_index_keeps_order_notes_and_nested_assets() {
     assert!(read(&page).contains("remarp-local-blocks"));
     assert_eq!(read(&page.parent().unwrap().join("assets/chart.png")), "chart");
     assert!(read(&page.parent().unwrap().join("first.html")).contains("Content-Security-Policy"));
-    fs::write(&index, r#"<a class="block-card" href="../missing.html">Bad</a>"#).unwrap();
-    assert!(lib.reload(deck["id"].as_str().unwrap()).is_err());
-    assert_eq!(lib.open(deck["id"].as_str().unwrap()).unwrap(), reopened);
+    for link in ["../other.html", "index.html", "100%.html", "%2e%2e/other.html"] {
+        fs::write(&index, format!(r#"<a class="block-card" href="{link}">Bad</a>"#)).unwrap();
+        assert!(lib.reload(deck["id"].as_str().unwrap()).is_err(), "{link}");
+        assert_eq!(lib.open(deck["id"].as_str().unwrap()).unwrap(), reopened);
+    }
 }
 
 #[test]
@@ -384,7 +386,7 @@ fn foreign_card_links_still_use_the_page_probe() {
     let page = foreign_page("foreign-card-link", "");
     let html = read(&page).replace("</body>", r#"<a class="block-card" href="https://example.com">Site</a></body>"#);
     fs::write(page.with_file_name("details.html"), "<h1>More information</h1>").unwrap();
-    for link in ["https://example.com", "details.html", "missing.html"] {
+    for link in ["https://example.com", "details.html", "missing.html", "../other.html", "index.html", "100%.html", "%2e%2e/other.html"] {
         fs::write(&page, html.replace("https://example.com", link)).unwrap();
         let deck = library("foreign-card").import_path(&page).unwrap();
         assert!(deck["probe"].is_object());
