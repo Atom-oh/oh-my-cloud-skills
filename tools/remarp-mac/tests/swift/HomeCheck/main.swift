@@ -17,6 +17,58 @@ func check(_ ok: Bool, _ what: String) {
     if !ok { failures += 1 }
 }
 
+// Run twice in separate test processes. Only a fresh defaults suite crosses the exit.
+@MainActor func checkRelaunch(write: Bool, suite: String) {
+    NSApplication.shared.setActivationPolicy(.prohibited)
+    let gallery = HomeGallery()
+    let list = HomeServerList()
+    gallery.serverList = list
+    gallery.disclosureDefaults = UserDefaults(suiteName: suite)!
+    defer {
+        if !write { gallery.disclosureDefaults.removePersistentDomain(forName: suite) }
+    }
+    let base = URL(string: "https://fixture.example.test/")!
+    let catalog = Data(#"[{"slug":"deck","title":"Fixture","entry":"index.html"}]"#.utf8)
+    let groups: [String?] = [nil, "coupang", "hana"]
+    let rows = groups.flatMap { try! HomePublication.decode(catalog, customer: $0, base: base) }
+    gallery.fetch = { append in append(write ? rows : Array(rows.reversed())); return true }
+    gallery.render = { _ in HomeCover(image: nil, author: nil) }
+    @MainActor func load(_ user: String) {
+        gallery.reset()
+        list.accountChanged(.signedIn(IdClaims(sub: user, name: "Fixture", email: "", groups: [],
+                                              exp: Date().addingTimeInterval(3600))))
+        gallery.reload()
+        for _ in 0..<60 where gallery.rows.count != 3 { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        check(gallery.rows.count == 3, "relaunch loads only the synthetic catalog")
+    }
+    guard rows.count == 3 else { check(false, "fixture contains three groups"); return }
+    load("first")
+    if write {
+        for title in ["전체 공개", "coupang"] {
+            guard let row = gallery.entries.firstIndex(where: { $0.heading?.title == title }) else {
+                check(false, "found \(title) for disclosure")
+                return
+            }
+            _ = gallery.table.onHeadingClick?(row)
+        }
+        check(gallery.disclosureDefaults.synchronize(), "flush the isolated defaults before exiting the fixture")
+    }
+    check(gallery.entries.compactMap { $0.item } == [rows[2]] && gallery.selected == nil,
+          "relaunch keeps public and coupang folded and hana expanded")
+    if !write {
+        load("second")
+        check(gallery.entries.compactMap { $0.item }.count == 3, "another account starts with all groups expanded")
+    }
+}
+
+if CommandLine.arguments.count == 3, ["--write-folders", "--read-folders"].contains(CommandLine.arguments[1]),
+   let id = UUID(uuidString: CommandLine.arguments[2]) {
+    MainActor.assumeIsolated {
+        checkRelaunch(write: CommandLine.arguments[1] == "--write-folders", suite: "dev.remarp.check.folders." + id.uuidString)
+    }
+    exit(failures == 0 ? 0 : 1)
+}
+
 guard CommandLine.arguments.count > 1 else {
     print("usage: home-check <evidence dir>")
     exit(2)

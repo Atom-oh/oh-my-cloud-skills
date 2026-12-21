@@ -49,6 +49,15 @@ swift_check() { # name output sources... -- args...
     # Exit 3 means the check decided not to run here; its last line says why.
     local rc=0
     "$out" "${args[@]}" >"$work/$name.log" 2>&1 || rc=$?
+    if [[ "$name" == HomeCheck && "$rc" == 0 ]]; then
+        local suite
+        suite="$(uuidgen)"
+        "$out" --write-folders "$suite" >>"$work/$name.log" 2>&1 || rc=$?
+        if [[ "$rc" == 0 ]]; then
+            "$out" --read-folders "$suite" >>"$work/$name.log" 2>&1 || rc=$?
+        fi
+        if [[ "$rc" == 0 ]]; then echo "HomeCheck separate-process folder restore PASS"; fi
+    fi
     if [[ "$rc" -gt 128 ]]; then
         # Killed by a signal (a crash): report it and run no further app checks, so one crash
         # does not repeat across the remaining windows and crash reports.
