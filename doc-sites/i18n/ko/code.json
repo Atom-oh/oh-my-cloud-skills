@@ -932,6 +932,24 @@
   "workflows.slide-fix.check": {
     "message": "수정한 슬라이드와 이슈 주석을 대조하세요. 문제가 해결됐는지와 주변 레이아웃이 유지되는지 확인하세요."
   },
+  "workflows.remarp-publish.output": {
+    "message": "다시 게시한 Remarp 자료"
+  },
+  "workflows.remarp-publish.title": {
+    "message": "게시된 덱 고쳐서 다시 올리기"
+  },
+  "workflows.remarp-publish.summary": {
+    "message": "게시된 덱을 받아 고치고, 확인을 받은 뒤 다음 버전으로 게시합니다."
+  },
+  "workflows.remarp-publish.prompt": {
+    "message": "presentation.atomai.click에 있는 EKS 덱 표지 날짜를 고쳐서 게시해줘. 디자인은 그대로 두고 게시 전에 바뀐 내용을 보여줘."
+  },
+  "workflows.remarp-publish.result": {
+    "message": "바뀐 파일과 검사 결과를 담은 게시 전 요약을 받고, 이어서 새 버전과 주소를 받습니다."
+  },
+  "workflows.remarp-publish.check": {
+    "message": "게시된 주소를 열어 바뀐 슬라이드를 이전 버전과 비교하세요. 고객 지정과 다른 부분이 그대로인지 확인하세요."
+  },
   "workflows.peer-review.output": {
     "message": "검증된 리뷰"
   },

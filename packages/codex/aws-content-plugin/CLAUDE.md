@@ -122,6 +122,7 @@ On a FAIL/REVIEW verdict, fix and re-review. Declare completion/deployment only 
 | `line-art-scene` | Stepped hand-drawn flow scene for reactive-presentation slides (moving camera, packet on real paths, callouts, side panel); modules copied into the deck by the Remarp build |
 | `gitbook` | GitBook structure guide, component patterns |
 | `slide-fix` | Issue annotation-based slide repair (reads `<!-- issue: -->`, fixes, rebuilds) |
+| `remarp-publish` | Pull, edit, preview, check and (after confirmation) republish a deck on the Remarp platform through the `remarp` CLI; installs the CLI as a sparse clone when missing |
 | `brochure` | Responsive brochure design system, golden example, self-check script |
 | `gh-home` | Personal profile / developer portfolio page design system — sidebar+timeline+project-card spine; reuses `brochure`'s self-check script |
 | `aws-light-fcd` | Native **PPTX** decks (PptxGenJS) — AWS Light theme, Pretendard, 11 layout builders + arch-diagram kit; shares the 811-icon library via `kit.icon()` |
