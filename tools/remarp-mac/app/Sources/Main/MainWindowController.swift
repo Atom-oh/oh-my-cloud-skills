@@ -335,7 +335,7 @@ import WebKit
         let returning = self.deck != nil && deck == nil
         self.deck = deck
         if pairing?.target != phoneTarget { pendingPhone?.end() }
-        home.isHidden = deck != nil
+        home.setEditing(deck != nil)
         if deck == nil {
             if split.splitViewItems.contains(sidebarItem) { split.removeSplitViewItem(sidebarItem) }
             if let index = toolbar.toolbar.items.firstIndex(where: { $0.itemIdentifier == .toggleSidebar }) {

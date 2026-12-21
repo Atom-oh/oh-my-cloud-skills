@@ -56,6 +56,14 @@ import AppKit
     let deleteServerButton = HomeActionButton(title: "삭제…", destructive: true)
 
     private let scroll = NSScrollView()
+    private var catalogWidth: NSLayoutConstraint?
+
+    func setEditing(_ editing: Bool) {
+        // The editor can shrink to 420 pt. The hidden catalog must not impose
+        // its controls’ fitting width on the stage or the inspector.
+        catalogWidth?.isActive = !editing
+        isHidden = editing
+    }
     private let column = HomeStack()
     private weak var gallery: HomeGallery?
 
@@ -350,6 +358,8 @@ import AppKit
         tall.priority = .init(250)
         // The single list always fits the live viewport. AppKit may add or remove a
         // legacy scrollbar after layout, so never cache a measured clip width.
+        let matchWidth = document.widthAnchor.constraint(equalTo: clip.widthAnchor)
+        catalogWidth = matchWidth
         let reach = column.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -inset)
         reach.priority = .init(500)
         NSLayoutConstraint.activate([
@@ -359,7 +369,7 @@ import AppKit
             scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
             document.topAnchor.constraint(equalTo: clip.topAnchor),
             document.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
-            document.widthAnchor.constraint(equalTo: clip.widthAnchor),
+            matchWidth,
             document.heightAnchor.constraint(greaterThanOrEqualTo: clip.heightAnchor),
             tall,
             column.topAnchor.constraint(equalTo: document.topAnchor, constant: inset),
