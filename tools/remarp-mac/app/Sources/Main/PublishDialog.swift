@@ -301,9 +301,13 @@ extension MainWindowController {
     /// measurement and the static check each have their own time limit, so this wait is bounded.
     private func waitForCheck(_ task: Task<CheckedBundle, Never>, since start: Date, again: Bool = false) async -> CheckedBundle {
         let label = again ? "파일이 바뀌어 게시 전 자동 점검을 다시 하는 중" : "게시 전 자동 점검 중"
+        // VoiceOver hears the first line only; the seconds then update silently.
         let ticker = Task { @MainActor [weak self] in
+            var first = true
             while !Task.isCancelled {
-                self?.setActivity("\(label)… \(Int(Date().timeIntervalSince(start)))초 (화면 확인과 파일 검사, 최대 \(PublishCheck.limit)초)")
+                self?.setActivity("\(label)… \(Int(Date().timeIntervalSince(start)))초 (화면 확인과 파일 검사, 최대 \(PublishCheck.limit)초)",
+                                  announce: first)
+                first = false
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
         }

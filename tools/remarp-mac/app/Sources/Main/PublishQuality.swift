@@ -128,7 +128,7 @@ struct CheckedBundle: Equatable {
     }
 
     nonisolated static func digest(of folder: URL) async -> String? {
-        try? await Task.detached { digest(try AudienceFile.snapshot(folder)) }.value
+        try? await Task.detached { digest(try AudienceFile.snapshot(folder, keepingData: false)) }.value
     }
 
     /// `run`, with the folder's digest read before and after it, through the upload snapshot's walk.

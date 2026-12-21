@@ -887,8 +887,11 @@ def check(request):
             rooted.add(where)
         elif target is not None and target not in files:
             broken.add(where)
-        elif target is not None and not decodes.setdefault(target, image_ok(files[target])):
-            broken.add(where)  # present but empty, not an image, or pixels that do not decode
+        elif target is not None:
+            if target not in decodes:  # one decode per file, however many slides show it
+                decodes[target] = image_ok(files[target])
+            if not decodes[target]:
+                broken.add(where)  # present but empty, not an image, or pixels that do not decode
         if alt is None:
             no_alt.add(where)
     if broken:
@@ -940,7 +943,12 @@ def check(request):
 
 
 def count_of(value):
-    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+    return value if is_count(value) else 0
+
+
+def is_count(value):
+    """A non-negative integer from JSON: `true` and `false` are not numbers here."""
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
 def judge_render(findings, render, app_count):
@@ -954,7 +962,8 @@ def judge_render(findings, render, app_count):
     # What should show: the runtime's own slide list, or the app's, whichever is longer.
     expected = max(count_of(render.get("total")), app_count, 1)
     visible = min(visible, expected)
-    hidden = sorted({i for i in render.get("hidden") or [] if count_of(i) == i and i < expected})
+    hidden = render.get("hidden")
+    hidden = sorted({i for i in hidden if is_count(i) and i < expected}) if isinstance(hidden, list) else []
     if visible == 0:
         findings.add("render_blank", "structure", "critical",
                      "브라우저로 열어 보니 화면에 보이는 슬라이드가 없습니다.")

@@ -415,9 +415,10 @@ import WebKit
     }
 
     /// Show a long-running step (a save, a URL check) in the status bar; nil clears it.
-    func setActivity(_ text: String?) {
+    /// `announce: false` updates the text without a VoiceOver announcement (a ticking counter).
+    func setActivity(_ text: String?, announce: Bool = true) {
         activity = text
-        home.setActivity(text)
+        home.setActivity(text, announce: announce)
         refreshStatus()
     }
 

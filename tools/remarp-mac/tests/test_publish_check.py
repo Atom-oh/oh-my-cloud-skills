@@ -666,9 +666,11 @@ class Check(unittest.TestCase):
 
     def test_unreadable_structure_is_capped(self):
         html = "<html><body><main><p>스크롤 문서</p></main></body></html>"
-        result = self.run_check(html, notes=False)
+        # The browser showed the page: the cap comes from the unread structure, not a blank screen.
+        result = self.run_check(html, notes=False, render={"measured": True, "total": 1, "visible": 1})
         self.assertTrue(result["partial"])
         self.assertIn("no_slides", self.rules(result))
+        self.assertFalse({"render_blank", "render_missing"} & self.rules(result))
         self.assertLessEqual(result["score"], publish_check.GOOD - 1)
         self.assertNotEqual(result["grade"], "good")
 
@@ -776,6 +778,20 @@ class Check(unittest.TestCase):
         self.assertIn("render_partial", self.rules(few))
         self.assertLess(few["score"], publish_check.GOOD)
         self.assertGreater(few["score"], publish_check.FATAL_CAP)
+
+    def test_render_hidden_numbers_ignore_booleans(self):
+        result = self.run_check(self.good_deck(10), render={"measured": True, "total": 10, "visible": 3,
+                                                            "hidden": [False, True, 5, "6", -1, 99]})
+        self.assertEqual(next(f for f in result["findings"] if f["rule"] == "render_missing")["slides"], [6])
+
+    def test_one_image_shown_on_many_slides_is_decoded_once(self):
+        html = page(*(slide(f"그림 {i}", BODY + '<img src="shared.png" alt="그림">') for i in range(8)))
+        calls = []
+        real = publish_check.image_ok
+        with mock.patch.object(publish_check, "image_ok", lambda path: calls.append(path) or real(path)):
+            result = self.run_check(html, files={"shared.png": PNG})
+        self.assertEqual(len(calls), 1)
+        self.assertNotIn("broken_image", self.rules(result))
 
     def test_script_errors_keep_the_deck_from_good(self):
         result = self.run_check(self.good_deck(), render={"measured": True, "total": 6, "visible": 6, "errors": 2})
