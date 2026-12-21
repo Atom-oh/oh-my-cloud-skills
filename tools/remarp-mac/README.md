@@ -394,6 +394,141 @@ the home stacks its actions and lists and scrolls; it never widens the window. W
 request (a download or a publish) or an open runs, the home's import, open and publish buttons
 wait.
 
+### Pre-publish check
+
+Publishing scores the working copy's `public/` folder, which is the folder whose files are
+uploaded. The check starts in the background as soon as you choose 게시, while the destination
+sheet is open, and runs beside the app's other core calls. If it is still running after you
+choose a destination, the status bar shows 게시 전 자동 점검 중… with its elapsed seconds and its
+usual limit, 보통 최대 35초 (the browser check's 15 seconds plus the static check's 20), until it
+ends. That is not a hard end-to-end deadline: reading the folder's digest around the check, and
+the one re-check below, come on top of it. The result is
+used only for the files it read: the folder's digest (every path and content hash, through the
+upload snapshot's own walk) is taken before and after the check and compared with the upload
+snapshot. If the folder changed, the check runs once more; if it still differs, the card
+reports the check as not run instead of showing a score for other files. The confirmation's text then starts with
+`게시 전 자동 점검 N점 (등급) · 경고 M건` (`… · 위험 K건 · 경고 M건` when a critical finding exists), after the speaker-notes exposure warning when that applies. A card above the address shows the score and up to four
+findings with their slide numbers. A critical finding turns the confirmation into a critical alert.
+The score never changes the confirmation's title or buttons, and it never blocks publishing.
+If the check fails, takes longer than 20 seconds or Python is missing, the card says 게시 전 자동 점검을 실행하지
+못했습니다 with one fixed reason (제한 시간, Python, 폴더, 점검 도중 오류, 점검 결과를 읽지 못함 for
+a malformed reply, or 파일이 바뀜 when the folder kept changing), never the error's own text, and
+you can publish as before.
+
+First the app opens `index.html` from the core's loopback server in a hidden 1280×720 browser
+window (`PublishRender`), as a viewer's browser would: no native message handler, no stored
+data, navigation kept inside the deck's folder. After the page loads and settles it walks every
+slide through the deck's own runtime (`deck.showSlide`) or the app's adapter for other HTML
+decks (`compat.js`, which also listed the draft's slides), and counts a slide as shown when it
+has a nonzero box and text or media in it that overlaps the viewport, is `visibility: visible`
+and has no fully transparent (`opacity: 0`) ancestor. This is a geometry and style reading, not
+pixel analysis: content clipped by an ancestor or drawn in the page's own colors still counts.
+Running fades are finished before each reading, since WebKit holds them in an unpainted window
+and they would read as transparent; a `.fragment` waiting for its click is not counted as
+transparent. A page with no runtime scrolls each `.slide` element into view (one left of or
+above the page stays out of it), or counts itself as one screen; a compiler index of block
+pages is measured block by block. It also counts uncaught script errors and rejected promises
+and, by slide, images that loaded but do not decode, as numbers only, never their text. A page
+that does not load, leaves its folder or does not finish within 15 seconds is not measured.
+Like a viewer's browser, this window fetches the remote scripts, images and fonts the deck
+names, before you confirm publishing. The pause after each slide shrinks with the deck's size,
+so a deck of several hundred slides is still walked within the limit.
+
+The check (`app/publish_check.py`, run as `compile.py publish-check` through the core's
+`publish_check` op) uses only the Python standard library and weighs that measurement with
+its own static reading. It does not use the network or call an AI model. It reads the bundle's HTML
+pages (outside `common/` and `_fw/`), the other text files (`.js`, `.json`, `.css` and the like,
+the framework folders `common/` and `_fw/` included) for secrets and AWS account IDs, and the
+slide titles and speaker notes the app holds. Personal data (phone, email, resident number,
+password, private IP) is looked for in the page text and the published notes only, not inside
+scripts or data files, where libraries carry author emails and sample addresses. The app's notes include private note edits made on this Mac. The authored
+notes are scanned for sensitive data only when they ship inside the bundle, which is the same
+case the confirmation warns about. This is not the content-review-agent gate. It cannot judge
+accuracy, terminology, language or message clarity, and its text-density rules estimate
+overflow from character counts.
+
+Slides are the outermost elements with the class `slide` (Remarp builds and format v1). Text
+inside a slide that is `hidden`, such as Remarp's `.rp-detail-store` detail bodies, is not
+counted (speaker notes under it still count, since they ship with the page); a slide's own `hidden` is ignored because decks hide the slides they do not show. A
+page without slide elements uses the slide texts the app found, but only when `index.html` shows
+something without scripts. If neither exists, the structure and text checks are reported as not
+measured and earn no points.
+
+Before anything else the check asks whether a viewer would see a deck at all. These are critical
+findings that hold the score at 30 or less:
+
+- `index.html` is missing, or shows no text, image, canvas, SVG or media and loads no script
+  (빈 화면). The editor's own slide texts never stand in for a blank page.
+- Half or more of the slides are empty (대부분 빈 슬라이드).
+- A local `<script src>` or `<link rel="stylesheet">` that is not in the bundle (없는 스크립트,
+  없는 스타일시트), or a local script that is there but empty or only whitespace (빈 스크립트
+  파일). Without the framework scripts a Remarp deck shows no slide. The app's own
+  build copies every referenced file into `public/` and refuses one that is missing, so this
+  finds bundles changed by hand. A site-root path (`/…`) is a warning, since it depends on where
+  the platform serves the deck. An empty local stylesheet (빈 스타일시트 파일) is a warning that
+  keeps the deck from 양호, not a critical finding: when it blanks the screen or hides slides,
+  the browser check below already holds the score at 30. Note that the browser check counts
+  slides that are laid out, not slides laid out correctly; with the deck's stylesheets emptied,
+  slides can stack on one page and still count as shown.
+- The browser showed no slide (브라우저 화면에 슬라이드 없음), or fewer than half of the slides
+  expected (표시되지 않는 슬라이드). Expected is the larger of the runtime's slide count and the
+  app's. Some, but not that many, missing is a warning that keeps the deck from 양호.
+
+A start page that draws everything from a script cannot be judged statically: it is a warning,
+and the structure and text categories earn no points. A start page too large to read
+(`entry_unscanned`) earns no structure, text, image or finishing points and never borrows the
+app's slides; neither does a page without scripts whose own text is under a fifth of the app's
+slide text (a lone `Loading…`). A browser check that did not run (`render_unmeasured`, with a
+fixed reason: 제한 시간 or 불러오지 못함) is a warning, marks the result partial and holds the
+score at 84: it is never counted as passed. An uncaught script error is a warning that also
+keeps the deck from 양호.
+
+| Category (points) | Findings |
+|---|---|
+| 구성 (20) | empty slide (no text and no image, canvas, SVG or media), slide without an `h1`–`h3` title, fewer than 3 slides, average under 40 characters per slide with no images |
+| 텍스트 분량 (20) | over 450 or over 800 characters shown at once, more than 10 list items. Code counts half, and only the largest tab panel (`.tab-content`, `.tab-panel`, `.tab-pane`, `role="tabpanel"`; panes inside a Bootstrap-style `.tab-content` are separate) counts |
+| 발표자 노트 (15) | slide without notes, notes under 20 characters (v1 `<aside class="notes">` included) |
+| 이미지·리소스 (15) | critical: missing or empty script or stylesheet (above). Warning: image missing from the bundle, with an empty or absent `src`, or that does not decode (an empty file, a header that is not the format's, PNG pixels that do not inflate to the stated size, a JPEG without a frame or end marker; the browser's images it could not show cover other formats and inline data). Each slide with a broken image counts once, from the files or the browser; when the browser's slide count differs from this check's, the larger of the two counts stands (inline `background: url(…)` and the deck's own stylesheets included), remote image, site-root path (`/img/…`, which breaks under the deck's own address), image without `alt` (an empty `alt` is decorative and allowed), image over 5 MB, bundle over 60 MB |
+| 민감 정보 (20) | critical: AWS access or secret key, private key block, GitHub, Slack or AI API token, password value. Warning: resident registration number, phone number, email, private IPv4 address (CIDR notation excluded), AWS account ID in an ARN. A text file over 4 MB (or past 48 MB in total), or one not reached within 8 seconds, is not scanned, and then the whole category earns no points |
+| 마무리 (10) | `TODO`, `TBD`, `FIXME`, `XXX`, lorem ipsum and Korean input placeholders outside code. Titles over 60 characters |
+
+Keys are found next to Korean text (`…키입니다`) and across inline tags (`AKIA…<b>…</b>`), not
+across separate blocks. Documentation examples are not findings: `AKIA…EXAMPLE` keys, values with `xxx` or ending in `XXXX`, `example.com` and similar
+domains, `YOUR_…` and `<…>` values, `${…}`, `$NAME`, path and URL password references, length
+rules such as `Password: 12-16`,
+`123456789012`-style example accounts, and phone numbers that contain `0000` or `1234`, end in
+`5678` or repeat one digit seven times. Findings show a masked shape (for example `AKIA…(20자)`,
+`h***@•••.kr`, `010-****-**26`, `10.*.*.*`, and only the length for passwords and tokens, such
+as `•••…(9자)`) and never the matched value. A file name that could carry a value (a long or
+mixed letter-and-digit run, six digits in a row, a key, phone or email shape, or characters
+outside plain ASCII) is shown as 이름을 가린 파일(.js). As a last step, any finding that still
+repeats eight characters of a matched value (or a whole shorter value) is replaced by a sentence
+that names only its category. The same value found again is counted once, with up to three of
+the files it was found in.
+
+Scoring is fixed so the same folder always gets the same score:
+
+- A per-slide rule costs `weight × min(1, 0.15 + 2 × share of slides)`. The per-slide rules
+  are empty slides, missing titles, text density, list items, missing or short notes, images
+  without `alt`, placeholders and long titles.
+- Any other warning costs a quarter of its category's weight. Informational notes cost nothing.
+- A critical finding sets its category to 0.
+- A category that could not be measured earns no points: the total is never scaled up to hide it.
+  With the app, notes are always measured; a folder checked on its own (`python3
+  app/publish_check.py <folder>`, without the app's notes or browser measurement) stays below 85.
+- The bands are 양호 at 85 or more, 검토 권장 at 70–84 and 수정 권장 below 70. Any critical
+  finding makes the grade 위험 whatever the score.
+- The score stops at 84 when less than 70% of the weight was measured, when any category is at
+  40% of its weight or less, when the browser check did not run, or when the deck has an empty
+  slide, a broken image, placeholder text, a script error, a slide the browser does not show, a
+  resident registration number, fewer than 3 slides or almost no content. So a clean
+  total cannot hide one wiped-out category.
+- The score stops at 69 when any finding is critical, or when what a viewer sees failing (empty
+  slides, overflowing text or too many list items, broken images) alone takes a category to 20%
+  of its weight or less. Missing titles or `alt` text cost points but do not trigger this cap.
+- The tightest of these limits is listed first; the card shows it.
+- The score stops at 30 when the deck renders blank or broken (the list above).
+
 ## Present from a URL
 
 URL 열기 (⇧⌘O, the toolbar or the home) presents a deck that was built with the
@@ -840,7 +975,8 @@ forwards, not against a compromised page origin.
   with a random path, so ES modules have a real origin. Swift calls it with one JSON request
   per call through `core/include/remarp_core.h`.
 - `app/compile.py` — the only Python. It wraps the plugin's Remarp compiler and runs for a
-  moment on each import and save; no Python process stays running.
+  moment on each import and save, and before each publish (`publish-check`); no Python process
+  stays running.
 - `app/presenter.js` — injected into presentation views: stage mode, rich notes, the step cue
   and the pen bridge. Deck HTML never gets a way to call native code.
 
@@ -863,7 +999,7 @@ notarization requires separate Apple credentials.
 
 ```bash
 cd tools/remarp-mac
-python3 -B -m unittest discover -s tests          # compile.py
+python3 -B -m unittest discover -s tests          # compile.py, publish_check.py
 cargo test --manifest-path core/Cargo.toml         # the Rust core
 scripts/check.sh                                    # WebKit and core checks, screenshots
 ```
@@ -908,6 +1044,16 @@ scripts/check.sh                                    # WebKit and core checks, sc
   over the same socket. It also checks opening and reloading URL decks.
 - NotesEditCheck: editing speaker notes in the notes pane and the presenter window, saved into
   the source or kept on this Mac.
+- PublishQualityCheck (run by AuthCheck): the pre-publish score through the real core and
+  `compile.py` on synthetic folders under the library, each opened in the offscreen browser (a
+  clean deck and a one-slide-at-a-time runtime in the good band, a failing or zero-byte runtime
+  and slides hidden by an attribute at 30 or less, fades through a transition or keyframes and
+  the Remarp runtime and theme with fragments all shown, a page moved out of view or fully
+  transparent and slides left of the page or transparent showing nothing, an image that does not
+  decode, broken images of two kinds counted once per slide, a block index,
+  a page stuck in a loop that times out as not measured, a seeded key masked and critical, a
+  blank bundle at 30 or less), the folder digest against the upload snapshot, the card above the
+  address, and failed checks that show a fixed reason and leave publishing available.
 - RemoteProtocolCheck covers the phone remote's handshake, frames, tokens, address policy,
   commands, broadcast, reconnect, disconnect, and the close codes for an ended presentation and
   a remote turned off, on loopback.

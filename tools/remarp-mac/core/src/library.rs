@@ -29,6 +29,8 @@ pub const ORIGIN_METADATA: &str = "원본 HTML의 파일 속성을 그대로 보
 pub const NO_ORIGIN: &str = "원본 위치가 기록되지 않은 작업본입니다. 원본 파일을 다시 가져오세요.";
 /// The longest working-copy name the app accepts, in characters.
 pub const NAME_LIMIT: usize = 120;
+/// How long the pre-publish check may take before the confirmation opens without a score.
+pub const PUBLISH_CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
 pub struct Library {
     pub root: PathBuf,
@@ -188,6 +190,41 @@ impl Library {
         let mut all = vec!["-B", script.as_str()];
         all.extend_from_slice(args);
         serde_json::from_str(&python::run(&all, stdin, COMPILE_TIMEOUT)?).map_err(|_| "컴파일 도구의 응답을 읽지 못했습니다.".into())
+    }
+
+    /// The pre-publish check of an audience folder (`app/publish_check.py`): a static score and
+    /// findings, with matched sensitive values masked. Only the folder path, the slide titles,
+    /// notes and texts and the notes that ship in the bundle reach the script, on stdin.
+    pub fn publish_check(&self, request: &Value) -> Result<Value, String> {
+        let folder = request["folder"].as_str().unwrap_or("");
+        if folder.is_empty() || !Path::new(folder).is_dir() {
+            return Err("게시할 폴더를 찾을 수 없습니다.".into());
+        }
+        // No `slides` (null) means the notes are unknown, not that every note is missing.
+        let slides = request["slides"].as_array().map_or(Value::Null, |rows| rows.iter().map(|s| json!({
+            "title": s["title"].as_str().unwrap_or(""),
+            "notes": s["notes"].as_str().unwrap_or(""),
+            "text": s["text"].as_str().unwrap_or(""),
+        })).collect());
+        let public_notes: Vec<&str> = request["public_notes"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        // The app's offscreen browser measurement: only its known fields, as numbers.
+        let render = &request["render"];
+        let count = |key: &str| render[key].as_u64().map_or(Value::Null, |n| json!(n));
+        let render = if render["measured"] == true {
+            let hidden: Vec<u64> = render["hidden"].as_array().into_iter().flatten().filter_map(Value::as_u64).take(8).collect();
+            let broken: Vec<u64> = render["broken_slides"].as_array().into_iter().flatten().filter_map(Value::as_u64).take(1000).collect();
+            json!({"measured": true, "total": count("total"), "visible": count("visible"), "errors": count("errors"),
+                   "broken_images": count("broken_images"), "hidden": hidden, "broken_slides": broken,
+                   "broken_outside": count("broken_outside")})
+        } else {
+            json!({"measured": false, "reason": render["reason"].as_str().filter(|r| ["timeout", "load"].contains(r))})
+        };
+        let input = json!({"folder": folder, "slides": slides, "public_notes": public_notes, "render": render});
+        // A short deadline of its own: the confirmation waits for this check, and a check that
+        // takes longer is reported as not run rather than holding publishing back.
+        let script = self.compile_py.to_string_lossy().into_owned();
+        let reply = python::run(&["-B", script.as_str(), "publish-check"], Some(&input.to_string()), PUBLISH_CHECK_TIMEOUT)?;
+        serde_json::from_str(&reply).map_err(|_| "점검 결과를 읽지 못했습니다.".into())
     }
 
     /// The private sources of an `.md` file or a block project folder.

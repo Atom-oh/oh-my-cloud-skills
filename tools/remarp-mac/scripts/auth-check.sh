@@ -1,6 +1,7 @@
 #!/bin/bash
 # Builds the Rust core and the app sources (minus main.swift) with every tests/swift/AuthCheck source,
-# then runs the sign-in core, publish browser (including topic folders) and home library checks.
+# then runs the sign-in core, publish browser (including topic folders), pre-publish score and home
+# library checks.
 # macOS only; exits non-zero when the check fails or does not compile.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -17,7 +18,9 @@ if ! xcrun swiftc -swift-version 5 -target "${arch}-apple-macosx13.0" \
     echo "AuthCheck FAIL compile"
     exit 1
 fi
-export REMARP_LIBRARY="$work/library" REMARP_COMPILE_PY="$PWD/app/compile.py"
+# The pre-publish check opens decks in an offscreen browser with the app's HTML deck adapter.
+export REMARP_LIBRARY="$work/library" REMARP_COMPILE_PY="$PWD/app/compile.py" REMARP_COMPAT_JS="$PWD/app/compat.js" \
+  REMARP_DECK_ASSETS="$PWD/../../plugins/aws-content-plugin/skills/reactive-presentation/assets"
 if "$work/auth-check"; then
     echo "AuthCheck PASS"
 else
