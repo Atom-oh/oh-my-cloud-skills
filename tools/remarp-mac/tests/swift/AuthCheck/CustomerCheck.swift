@@ -21,6 +21,8 @@ func checkCustomers() async throws {
     var legacy = false
     var allowed = true
     var create = false
+    var expectedInput: String?
+    var stored = generated
     var includePassword = true
     var oldServer = false
     network.handler = platform { request in
@@ -41,14 +43,22 @@ func checkCustomers() async throws {
         case "/api/v1/customers/acme/password":
             if !allowed { return (403, Data(#"{"code":"password_view_denied"}"#.utf8)) }
             response = legacy ? ["customer": "acme", "status": "reset_required", "reason": "out_of_sync"]
-                : ["customer": "acme", "status": "available", "password": generated, "updatedAt": "2026-01-01T00:00:00Z"]
+                : ["customer": "acme", "status": "available", "password": stored, "updatedAt": "2026-01-01T00:00:00Z"]
         case "/api/v1/admin/customers/acme":
-            let body = try JSONDecoder().decode([String: Bool].self, from: request.httpBody ?? Data())
-            check(request.httpMethod == "PUT" && body == (create ? ["generate": true, "create": true] : ["generate": true]),
-                  "create-only flag never sent on reset")
-            var result: [String: Any] = ["customer": "acme", "generated": true, "created": create, "code": code,
+            let body = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any]
+            check(request.httpMethod == "PUT" && body?.count == (create ? 2 : 1), "customer write shape")
+            check(create ? body?["create"] as? Bool == true : body?["create"] == nil, "create-only flag")
+            var result: [String: Any] = ["customer": "acme", "created": create, "code": code,
                                          "warnings": ["logo_not_cleared", "catalog_not_published"]]
-            if includePassword { result["password"] = generated }
+            if let expectedInput {
+                guard let submitted = body?["password"] as? String else { throw Unreachable() }
+                check(submitted.utf8.elementsEqual(expectedInput.utf8), "manual input preserved")
+                if status == 200 { stored = submitted }
+            } else {
+                check(body?["generate"] as? Bool == true, "server generation requested")
+                result["generated"] = true
+                if includePassword { result["password"] = generated }
+            }
             response = result
         default: throw Unreachable()
         }
@@ -80,7 +90,7 @@ func checkCustomers() async throws {
     legacy = true
     check(try await reader.customerPassword("acme").value == nil, "out of sync requires reset")
     do {
-        _ = try await reader.generatePassword("acme", create: false)
+        _ = try await reader.setPassword("acme", create: false, choice: .generate)
         check(false, "non-admin write rejected")
     } catch AccountError.server(403) {}
     allowed = false
@@ -96,12 +106,45 @@ func checkCustomers() async throws {
     let manager = makeSession(network, web, FakeStore())
     try await manager.signIn()
     let writer = try Publisher(manager, transport: network, current: { true })
+    legacy = false
+    let seed = String(generated.prefix(6))
+    let minimum = " " + seed + "e\u{301} "
+    let maximum = String(repeating: generated, count: 4).prefix(128)
+    check(CustomerPasswordChoice.issue(" " + seed + "x ") != nil, "trim before counting minimum")
+    check(CustomerPasswordChoice.issue(minimum) == nil, "minimum counts Unicode scalars")
+    check(CustomerPasswordChoice.issue(String(maximum) + " ") != nil, "maximum includes whitespace")
+    for (adding, input) in [(true, minimum), (false, String(maximum))] {
+        create = adding
+        expectedInput = input
+        let reply = try await writer.setPassword("acme", create: adding, choice: .manual(input))
+        check(reply.value == nil && !reply.storageFailed && reply.warningText != nil, "manual save without echo")
+        let fetched = try await reader.customerPassword("acme")
+        check(fetched.value?.utf8.elementsEqual(input.utf8) == true, "read back saved password from server")
+    }
+    for reason in ["weak_password", "password_too_long"] {
+        status = 400
+        code = reason
+        do {
+            _ = try await writer.setPassword("acme", create: false, choice: .manual(String(maximum)))
+            check(false, "reject invalid manual password")
+        } catch AccountError.server(400) {
+            check(writer.lastErrorCode == reason && CustomerPasswordChoice.message(for: writer.lastErrorCode) != nil,
+                  "manual error message")
+        }
+    }
+    status = 503
+    code = "password_not_stored"
+    let unstored = try await writer.setPassword("acme", create: false, choice: .manual(String(maximum)))
+    check(unstored.storageFailed && unstored.value == nil, "manual partial success without echo")
+    status = 200
+    code = ""
+    expectedInput = nil
     create = true
-    check(try await writer.generatePassword("acme", create: true).value == generated, "generated on create")
+    check(try await writer.setPassword("acme", create: true, choice: .generate).value == generated, "generated on create")
     create = false
     allowed = false
     let denied = try await writer.customerList()
-    let reset = try await writer.generatePassword("acme", create: false)
+    let reset = try await writer.setPassword("acme", create: false, choice: .generate)
     panel.show(reset, generated: true, denied: denied.canViewPasswords == false)
     panel.denyViewing()
     panel.dismissIfRecoverable()
@@ -112,7 +155,7 @@ func checkCustomers() async throws {
     panel = CustomerPasswordPanel()
     status = 503
     code = "password_not_stored"
-    let partial = try await writer.generatePassword("acme", create: false)
+    let partial = try await writer.setPassword("acme", create: false, choice: .generate)
     check(partial.storageFailed && partial.value == generated, "partial write permits recovery")
     panel.show(partial, generated: true, denied: false)
     panel.dismissIfRecoverable()
@@ -120,13 +163,13 @@ func checkCustomers() async throws {
     check(panel.requiresConfirmation && panel.result?.storageFailed == true && partial.warningText != nil,
           "unrecoverable response survives dismissal and list denial")
     includePassword = false
-    let missing = try await writer.generatePassword("acme", create: false)
+    let missing = try await writer.setPassword("acme", create: false, choice: .generate)
     check(missing.storageFailed && missing.value == nil, "storage failure without generated value")
     for (http, reason) in [(400, "reserved"), (409, "customer_exists"), (409, "deck_route"), (409, "route_taken"), (403, "forbidden")] {
         status = http
         code = reason
         do {
-            _ = try await writer.generatePassword("acme", create: false)
+            _ = try await writer.setPassword("acme", create: false, choice: .generate)
             check(false, "write failure rejected")
         } catch AccountError.server(let value) {
             check(value == http && writer.lastErrorCode == reason, "customer write error code")
