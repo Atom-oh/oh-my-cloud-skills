@@ -480,6 +480,15 @@ impl Library {
             }
             return result;
         }
+        if let Some((files, slides)) = htmldeck::block_package(path, &text)? {
+            let (folder, mut meta, fresh) = self.target(path, existing)?;
+            meta["kind"] = json!("remarp-html");
+            let result = self.commit_generation(&folder, meta, &files, None, slides);
+            if fresh && result.is_err() {
+                let _ = fs::remove_dir_all(&folder);
+            }
+            return result;
+        }
         if !htmldeck::is_remarp_html(&text) {
             return self.stage_probe(path, &text, existing);
         }

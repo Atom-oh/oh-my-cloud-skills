@@ -61,6 +61,10 @@ fn dispatch(request: &Value) -> Result<Value, String> {
         "read_html" => htmldeck::read_html(&text("text")),
         "commit_probe" => library::Library::from_env().commit_probe(&text("id"), &text("generation"), &request["slides"], &request["texts"]),
         "discard_probe" => library::Library::from_env().discard_probe(&text("id"), &text("generation")),
+        "viewer_root" => {
+            let server = server::shared(library::Library::from_env().root)?;
+            Ok(json!({"root": server.root, "base": server.base}))
+        }
         "serve" => Ok(json!(server::shared(library::Library::from_env().root)?.base)),
         "address" => Ok(json!(server::shared(library::Library::from_env().root)?.address(std::path::Path::new(&text("entry")))?)),
         "agent" => {

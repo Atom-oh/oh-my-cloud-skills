@@ -180,13 +180,15 @@ struct Publication: Codable {
         return result
     }
 
-    private func apiData(_ suffix: String, _ body: [String: Any]? = nil, method: String? = nil) async throws -> Data {
+    private func apiData(_ suffix: String, _ body: [String: Any]? = nil, method: String? = nil, revision: Int? = nil) async throws -> Data {
         lastErrorCode = nil
         try checkSession()
         var token = try await session.idToken()
         for attempt in 0...1 {
             try checkSession()
-            var request = URLRequest(url: session.baseURL.appendingPathComponent("api/v1/" + suffix))
+            var url = session.baseURL.appendingPathComponent("api/v1/" + suffix)
+            if let revision { url.append(queryItems: [URLQueryItem(name: "rev", value: String(revision))]) }
+            var request = URLRequest(url: url)
             request.setValue(token, forHTTPHeaderField: "X-Remarp-Token")
             if let body {
                 request.httpMethod = method ?? "POST"
@@ -713,19 +715,64 @@ struct Publication: Codable {
                   support: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]) async throws -> Download {
         guard deck.owned == true, deck.available, deck.headRev > 0 else { throw AuthError.malformed }
         let target = try PublishTarget(slug: deck.slug, customer: deck.customer)
+        return try await download(target, ownedRevision: deck.headRev, support: support)
+    }
+
+    /// Reading a published snapshot grants no permissions on the server original.
+    func download(_ item: HomePublication,
+                  support: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]) async throws -> Download {
+        try await download(item.target, catalog: item, support: support)
+    }
+
+    private func snapshot(_ target: PublishTarget, catalog: HomePublication?, ownedRevision: Int?) async throws -> (String, Manifest) {
         let path = "decks/" + target.slug
         let detail = try await api(path)
-        guard detail["ownerSub"] as? String == subject, detail["slug"] as? String == target.slug,
-              detail["takenDown"] as? Bool != true, detail["headRev"] as? Int == deck.headRev,
+        guard detail["slug"] as? String == target.slug, detail["takenDown"] as? Bool != true,
+              let revision = detail["headRev"] as? Int, revision > 0,
               detail["customer"] == nil || detail["customer"] is NSNull || detail["customer"] is String,
               detail["customer"] as? String == target.customer, let entry = detail["entry"] as? String else {
             throw CoreError.failed("게시본이나 접근 권한이 변경되었습니다. 목록에서 다시 선택하세요.")
         }
-        let listing = try await api(path + "/files")
-        let manifest = try JSONDecoder().decode(Manifest.self, from: JSONSerialization.data(withJSONObject: listing))
-        try manifest.validate(entry: entry, revision: deck.headRev)
+        if let catalog {
+            let root = target.address(session.baseURL)
+            guard catalog.root == root, root.appendingPathComponent(entry) == catalog.viewer else {
+                throw CoreError.failed("시작 페이지가 바뀌었습니다. 목록을 새로고침하세요.")
+            }
+        } else {
+            guard ownedRevision == revision, detail["ownerSub"] as? String == subject else {
+                throw CoreError.failed("게시본이나 접근 권한이 변경되었습니다. 목록에서 다시 선택하세요.")
+            }
+        }
+        let listing = try await apiData(path + "/files", revision: revision)
+        let manifest = try JSONDecoder().decode(Manifest.self, from: listing)
+        try manifest.validate(entry: entry, revision: revision)
+        return (entry, manifest)
+    }
+
+    private func transfer(_ manifest: Manifest, to root: URL) async throws {
+        for row in manifest.files {
+            try checkSession()
+            let (data, response) = try await transport.send(URLRequest(url: row.url))
+            try checkSession()
+            guard response.statusCode == 200 else { throw AccountError.server(response.statusCode) }
+            try await row.verifyAndWrite(data, to: root)
+        }
+        try checkSession()
+    }
+
+    /// Customer covers and direct shows live only for the lifetime of the viewer.
+    func viewer(_ item: HomePublication) async throws -> PublicationViewer {
+        let (entry, manifest) = try await snapshot(item.target, catalog: item, ownedRevision: nil)
+        let viewer = try await PublicationViewer.stage(item, entry: entry)
+        try await transfer(manifest, to: viewer.directory)
+        return viewer
+    }
+
+    private func download(_ target: PublishTarget, catalog: HomePublication? = nil, ownedRevision: Int? = nil,
+                          support: URL) async throws -> Download {
+        let (entry, manifest) = try await snapshot(target, catalog: catalog, ownedRevision: ownedRevision)
         let manager = FileManager.default
-        let scope = try Self.downloadScope(server: session.baseURL, subject: subject, target: target, revision: deck.headRev)
+        let scope = try Self.downloadScope(server: session.baseURL, subject: subject, target: target, revision: manifest.rev)
         var directory = support
         for component in ["studio.reactive.presenter", "Downloads", scope] {
             directory.appendPathComponent(component, isDirectory: true)
@@ -746,14 +793,7 @@ struct Publication: Codable {
         let root = directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try manager.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? manager.removeItem(at: root) }
-        for row in manifest.files {
-            try checkSession()
-            let (data, response) = try await transport.send(URLRequest(url: row.url))
-            try checkSession()
-            guard response.statusCode == 200 else { throw AccountError.server(response.statusCode) }
-            try await row.verifyAndWrite(data, to: root)
-        }
-        try checkSession()
+        try await transfer(manifest, to: root)
         while true {
             do {
                 try manager.moveItem(at: root, to: destination.root)

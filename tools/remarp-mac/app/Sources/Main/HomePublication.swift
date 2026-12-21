@@ -28,6 +28,40 @@ struct HomePublication: Equatable {
     }
 }
 
+/// A temporary loopback generation has no library metadata or recent item. Only the
+/// verified object bytes are served, never the API response or signed object URLs.
+final class PublicationViewer {
+    let item: HomePublication
+    let directory: URL
+    private let staging: URL
+
+    private init(item: HomePublication, directory: URL, staging: URL) {
+        self.item = item
+        self.directory = directory
+        self.staging = staging
+    }
+
+    deinit { try? FileManager.default.removeItem(at: staging) }
+
+    static func stage(_ item: HomePublication, entry: String) async throws -> PublicationViewer {
+        guard let server = try await CoreBridge.call("viewer_root", [:]) as? [String: String],
+              let path = server["root"], let address = server["base"], let base = URL(string: address) else {
+            throw CoreError.failed("로컬 재생 서버를 시작하지 못했습니다.")
+        }
+        let manager = FileManager.default
+        let library = URL(fileURLWithPath: path, isDirectory: true)
+        try manager.createDirectory(at: library, withIntermediateDirectories: true)
+        func identifier() -> String { UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "") }
+        let id = identifier(), generation = identifier()
+        let staging = library.appendingPathComponent(id, isDirectory: true)
+        try manager.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        let directory = staging.appendingPathComponent(generation + "/public", isDirectory: true)
+        let root = base.appendingPathComponent(id + "/" + generation, isDirectory: true)
+        let local = HomePublication(target: item.target, title: item.title, root: root, viewer: root.appendingPathComponent(entry))
+        return PublicationViewer(item: local, directory: directory, staging: staging)
+    }
+}
+
 struct HomeCover {
     let image: NSImage?
     let author: String?

@@ -84,7 +84,7 @@ fn join_normalized(base: &str, rel: &str) -> String {
     if parts.is_empty() { ".".into() } else { parts.join("/") }
 }
 
-fn percent_decode(text: &str) -> String {
+pub(crate) fn percent_decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -119,7 +119,7 @@ pub fn unescape_html(value: &str) -> String {
         .into_owned()
 }
 
-fn html_attributes(text: &str) -> BTreeMap<String, String> {
+pub(crate) fn html_attributes(text: &str) -> BTreeMap<String, String> {
     let attr_re = regex!(r#"([^\s=/>]+)(?:\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+)))?"#);
     let mut attrs: BTreeMap<String, String> = BTreeMap::new();
     for a in attr_re.captures_iter(text) {
@@ -266,6 +266,11 @@ fn framework_file(name: &str) -> Option<Vec<u8>> {
 
 /// Every file the page reaches, looked up in `output` then `source`. `index.html` is the page.
 pub fn resource_files(output: &Path, source: &Path, html: &str, allow_notes: bool) -> Result<Files, String> {
+    resource_files_with_blocks(output, source, html, allow_notes, &[])
+}
+
+pub(crate) fn resource_files_with_blocks(output: &Path, source: &Path, html: &str, allow_notes: bool,
+                                         blocks: &[String]) -> Result<Files, String> {
     let mut files = Files::new();
     // Each pending file carries the HTML page that loads it, for page-relative script paths.
     let mut pending: Vec<(String, Vec<u8>, String)> = vec![("index.html".into(), html.as_bytes().to_vec(), "index.html".into())];
@@ -284,6 +289,9 @@ pub fn resource_files(output: &Path, source: &Path, html: &str, allow_notes: boo
             continue;
         }
         let mut links: Vec<(String, bool)> = Vec::new();
+        if name == "index.html" {
+            links.extend(blocks.iter().map(|path| (path.clone(), false)));
+        }
         if ["html", "css", "svg", "js", "mjs"].contains(&ext.as_str()) {
             let text = std::str::from_utf8(&data).map_err(|_| format!("UTF-8 텍스트가 아닙니다: {name}"))?;
             if ext == "html" {

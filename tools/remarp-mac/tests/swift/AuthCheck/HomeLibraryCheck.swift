@@ -825,3 +825,82 @@ func checkHomeServerDelete() async throws {
     check(address == "https://platform.example.com/acme/plan/", "the confirmation's address is the deck's full URL (\(address))")
     session.onChange = nil
 }
+
+/// A reader outside the workspace opens the entire published page, edits a private script,
+/// and returns through the catalog with a fresh grant and the same working-copy identity.
+@MainActor
+func checkCatalogEditor() async throws {
+    let network = FakeTransport(), web = FakeWeb()
+    let account = makeSession(network, web, FakeStore())
+    let copyRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let previousNotes = NoteOverrides.store, previousDeck = Settings.lastDeckID
+    let previousAnswer = Dialogs.answer
+    NoteOverrides.store = freshDefaults()
+    Dialogs.answer = { message in check(false, "unexpected editor dialog: \(message)"); return false }
+    defer {
+        NoteOverrides.store = previousNotes
+        Settings.lastDeckID = previousDeck
+        Dialogs.answer = previousAnswer
+        try? FileManager.default.removeItem(at: copyRoot)
+    }
+    let target = try PublishTarget(slug: "reader", customer: "acme")
+    let root = target.address(sessionBase)
+    let item = HomePublication(target: target, title: "Reader", root: root, viewer: root.appendingPathComponent("deck.html"))
+    var objects: [String: Data] = [:]
+    for path in ["deck.html", "css/look.css", "img/dot.svg"] {
+        objects[path] = try Data(contentsOf: URL(fileURLWithPath: "tests/fixtures/page/" + path))
+    }
+    let files: [[String: Any]] = objects.map { path, data in
+        ["path": path, "size": data.count, "sha256": sha256Hex(data), "url": "https://test.s3.amazonaws.com/" + path]
+    }
+    network.handler = platform { request in
+        guard let url = request.url else { throw Unreachable() }
+        if url.path == "/oauth2/token" { return (200, tokenResponse(exp: Date().timeIntervalSince1970 + 900, refresh: "fake")) }
+        check(request.httpMethod == "GET", "opening and editing never publish")
+        if url.host == "test.s3.amazonaws.com", let bytes = objects[String(url.path.dropFirst())] {
+            check(request.value(forHTTPHeaderField: "X-Remarp-Token") == nil, "assets never receive platform credentials")
+            return (200, bytes)
+        }
+        check(request.value(forHTTPHeaderField: "X-Remarp-Token") != nil, "reader API uses the current account")
+        switch url.path {
+        case "/api/v1/decks/reader":
+            return (200, try JSONSerialization.data(withJSONObject: ["customer": "acme", "slug": "reader",
+                "ownerSub": "someone-else", "headRev": 1, "entry": "deck.html", "editable": false]))
+        case "/api/v1/decks/reader/files":
+            return (200, try JSONSerialization.data(withJSONObject: ["rev": 1, "files": files]))
+        default: throw Unreachable()
+        }
+    }
+    approve(web)
+    try await account.signIn()
+    let main = MainWindowController(rememberLayout: false)
+    let opener = ImportController(main: main)
+    let gallery = main.sidebar.gallery
+    main.serverList.fetch = { PublishDirectory(canPublish: false, decks: []) }
+    gallery.fetch = { append in append([item]); return true }
+    gallery.render = { _ in HomeCover(image: nil, author: nil) }
+    main.show(nil)
+    main.setAccount(account.state)
+    @MainActor func openSelection() async throws {
+        await waitUntil { gallery.rows == [item] }
+        gallery.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        try await opener.openPublication(item, account: account, transport: network, support: copyRoot)
+    }
+    try await openSelection()
+    guard let deck = main.deck else { check(false, "the reader opens an editor copy"); return }
+    check(deck.isPage && deck.slides.count == 2 && deck.slides.first?.notes == "First slide note"
+          && main.session == nil && deck.remote == nil, "Open loads the page and authored notes without starting playback")
+    check(try Data(contentsOf: deck.entry.deletingLastPathComponent().appendingPathComponent("img/dot.svg")) == objects["img/dot.svg"],
+          "nested assets survive the editor import")
+    main.editNote(0, "My private script")
+    guard await opener.goHome() else { check(false, "the editor saves before leaving"); return }
+    try await openSelection()
+    guard let reopened = main.deck else { check(false, "reopening the copy succeeds"); return }
+    let copies = try await main.store.recent().filter { $0.origin == deck.origin }
+    check(reopened.id == deck.id && copies.count == 1 && NoteOverrides.slides(of: reopened).first?.notes == "My private script"
+          && reopened.slides.first?.notes == "First slide note", "the presenter receives the saved local script on reopening")
+    check(network.requests(to: "/api/v1/decks/reader/files").count == 2 && network.requests(to: "/deck.html").count == 1
+          && web.calls.count == 1, "reopening checks permissions and reuses verified bytes without signing in again")
+    main.closeDeck()
+    main.setAccount(.signedOut)
+}

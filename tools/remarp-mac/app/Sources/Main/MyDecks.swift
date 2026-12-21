@@ -14,31 +14,49 @@ extension ImportController {
 
     /// The publisher for listing and downloading the signed-in user's decks. Its requests stop
     /// when the window starts presenting, opens another deck or another open starts.
-    private func libraryPublisher(_ account: AccountSession, _ transport: HTTPTransport, original: Deck?) throws -> Publisher {
+    private func libraryPublisher(_ account: AccountSession, _ transport: HTTPTransport, original: Deck?,
+                                  selectionID: UUID?) throws -> Publisher {
         try Publisher(account, transport: transport, stale: Self.libraryChanged) { [weak self] in
             guard let self else { return false }
+            if let selectionID, self.main.sidebar.gallery.selectionID != selectionID { return false }
             return self.isIdle && self.main.deck == original && self.main.session == nil && !self.main.startingPresentation
         }
     }
 
-    /// The home's 가져와서 열기: the latest published version of one of the user's decks, opened
-    /// as a working copy. The publisher checks ownership and the account again before the files.
     func openOwned(_ deck: PublishDirectory.Deck, account: AccountSession, transport: HTTPTransport) async throws {
-        guard isIdle else { return }
-        let original = main.deck
-        let publisher = try libraryPublisher(account, transport, original: original)
-        defer { main.setActivity(nil) }
-        try await download(deck, with: publisher, original: original)
+        try await openServerCopy(account, transport: transport) { publisher in
+            try await publisher.download(deck)
+        }
     }
 
-    private func download(_ selected: PublishDirectory.Deck, with publisher: Publisher, original: Deck?) async throws {
-        main.setActivity("발표자료 내려받는 중…")
-        let download = try await publisher.download(selected)
-        guard await main.saveBeforeLeaving(), isIdle, main.deck?.id == original?.id,
-              main.session == nil, !main.startingPresentation else { return }
-        try Task.checkCancellation()
-        await open(download.entry) {
-            !Task.isCancelled && main.session == nil && !main.startingPresentation
+    func openPublication(_ item: HomePublication, account: AccountSession, transport: HTTPTransport,
+                         support: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]) async throws {
+        guard main.deck == nil, main.isShowingEmptyState, main.sidebar.gallery.selected == item else { return }
+        try await openServerCopy(account, transport: transport, selection: item) { publisher in
+            try await publisher.download(item, support: support)
         }
+    }
+
+    private func openServerCopy(_ account: AccountSession, transport: HTTPTransport, selection: HomePublication? = nil,
+                                download: (Publisher) async throws -> Publisher.Download) async throws {
+        guard isIdle else { return }
+        let original = main.deck
+        let generation = account.generation
+        let gallery = main.sidebar.gallery
+        let selectionID = gallery.selectionID
+        let publisher = try libraryPublisher(account, transport, original: original,
+                                             selectionID: selection == nil ? nil : selectionID)
+        @MainActor func current() -> Bool {
+            account.expireIfNeeded()
+            guard !Task.isCancelled, case .signedIn = account.state, account.generation == generation,
+                  main.session == nil, !main.startingPresentation, main.deck?.id == original?.id else { return false }
+            return selection == nil || (gallery.selectionID == selectionID && gallery.selected == selection && main.isShowingEmptyState)
+        }
+        main.setActivity("발표자료 내려받는 중…")
+        defer { main.setActivity(nil) }
+        let snapshot = try await download(publisher)
+        guard current(), isIdle, await main.saveBeforeLeaving(), current(), isIdle,
+              !main.hasUnsavedEdits, !main.notesPane.box.isEditing else { return }
+        await open(snapshot.entry, reuseWorkingCopy: true, canDisplay: current)
     }
 }

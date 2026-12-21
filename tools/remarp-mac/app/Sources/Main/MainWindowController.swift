@@ -90,6 +90,7 @@ import WebKit
     /// Bumped by every open, publish or rename the user starts from the home, and by 내 발표자료,
     /// so the launch restore of the last deck never replaces what the user chose meanwhile.
     private(set) var homeActions = 0
+    func beginCatalogOpen() { homeActions += 1 }
     private var accountState: AccountSession.State = .signedOut
     /// Picks text on the stage for the inspector and shows typed text there (see StagePicker).
     private(set) lazy var picker = StagePicker(main: self)
@@ -1091,7 +1092,7 @@ import WebKit
 
     private var canPresentPublication: Bool {
         guard case .signedIn(let claims) = accountState, serverList.account == claims.sub else { return false }
-        return isShowingEmptyState && sidebar.gallery.selected != nil && sidebar.gallery.gate == nil &&
+        return isShowingEmptyState && sidebar.gallery.selected != nil &&
             window?.attachedSheet == nil && !home.busy && platformBusy?() != true &&
             session == nil && !startingPresentation && !presentingPublication
     }
@@ -1099,7 +1100,7 @@ import WebKit
     func presentPublication(_ sender: Any?) {
         checkViewerSession?()
         let gallery = sidebar.gallery
-        guard canPresentPublication, let item = gallery.selected, let window else { return }
+        guard canPresentPublication, let item = gallery.selected else { return }
         let request = HomePresentation(item)
         publication = request
         homeActions += 1
@@ -1107,26 +1108,12 @@ import WebKit
         home.setBusy(true)
         gallery.presentationError.isHidden = true
         setActivity("발표 준비 중… 미리보기를 닫으면 취소됩니다.")
-        if item.target.customer != nil && gallery.viewerStore == nil {
-            gallery.authenticate(item, in: window) { [weak self, weak request] store in
-                guard let self, let request, self.publication === request else { return }
-                guard let store else { self.cancelPublication(); return }
-                self.preparePublication(request, store: store)
-            }
-        } else {
-            preparePublication(request, store: gallery.viewerStore ?? .nonPersistent())
-        }
-    }
-
-    private func preparePublication(_ request: HomePresentation, store: WKWebsiteDataStore) {
-        checkViewerSession?()
-        guard publication === request else { return }
         request.onFailure = { [weak self, weak request] in
             guard let self, let request, self.publication === request else { return }
             self.cancelPublication()
             let gallery = self.sidebar.gallery
-            gallery.clearAccess()
-            gallery.presentationError.stringValue = "발표를 시작할 수 없습니다. 다시 시도하거나 웹에서 열어 주세요."
+            if request.denied { gallery.denyAccess(to: request.selection) }
+            gallery.presentationError.stringValue = "발표를 시작할 수 없습니다. 로그인 상태와 접근 권한을 확인한 후 다시 시도하세요."
             gallery.presentationError.isHidden = false
         }
         request.onReady = { [weak self, weak request] show in
@@ -1135,8 +1122,7 @@ import WebKit
             guard self.publication === request else { return }
             let gallery = self.sidebar.gallery
             guard self.isShowingEmptyState, self.window?.isVisible == true,
-                  gallery.selected == request.item, self.session == nil,
-                  request.item.target.customer == nil || gallery.viewerStore === store else {
+                  gallery.selected == request.selection, self.session == nil else {
                 self.cancelPublication()
                 return
             }
@@ -1144,7 +1130,7 @@ import WebKit
             self.setActivity(nil)
             self.beginPresentation(show, from: 0)
         }
-        request.prepare(store: store) { [weak self, weak request] in
+        request.prepare(loadViewer: gallery.loadViewer) { [weak self, weak request] in
             guard let self, let request, self.publication === request else { return }
             self.session = nil
             self.cancelPublication()
@@ -1163,7 +1149,6 @@ import WebKit
         }
         publication = nil
         request.releaseViews()
-        sidebar.gallery.gate?.cancel()
         startingPresentation = false
         home.setBusy(false)
         setActivity(nil)

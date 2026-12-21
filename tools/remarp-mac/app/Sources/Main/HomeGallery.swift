@@ -1,7 +1,7 @@
 import AppKit
 import WebKit
 
-/// The sidebar is a viewer. Opening a catalog row never imports files or invokes an editor.
+/// Selection previews a cover. Open and Play are separate actions.
 @MainActor final class HomeGallery: NSView, NSTableViewDataSource, NSTableViewDelegate {
     let table = HomeTable()
     let status = HomeTheme.label("", font: HomeTheme.captionFont, color: HomeTheme.textSecondary, wraps: true)
@@ -14,11 +14,8 @@ import WebKit
     var onPresent: (() -> Void)?
     var onPlaybackChange: (() -> Void)?
     var onInvalidatePresentation: (() -> Void)?
-    var viewerStore: WKWebsiteDataStore? {
-        guard let access, access.customer == selected?.target.customer else { return nil }
-        return access.store
-    }
-    let openButton = NSButton(title: "웹에서 열기", target: nil, action: nil)
+    var loadViewer: (@MainActor (HomePublication) async throws -> PublicationViewer)?
+    let openButton = NSButton(title: "열기", target: nil, action: nil)
     let closeButton = NSButton(title: "닫기", target: nil, action: nil)
     let recentsButton = NSButton(title: "최근 항목", target: nil, action: nil)
     let libraryButton = NSButton(title: "내 서버 발표자료", target: nil, action: nil)
@@ -26,14 +23,13 @@ import WebKit
     var onPreview: ((Bool) -> Void)?
     var onRecents: (() -> Void)?
     var onLibrary: (() -> Void)?
-    private var access: (customer: String, store: WKWebsiteDataStore)?
-    private(set) var gate: HomeCustomerGate?
     private let scroll = NSScrollView()
     private(set) var rows: [HomePublication] = []
     private var covers: [Int: HomeCover] = [:]
     private var loading: Task<Void, Never>?
     private var rendering: Task<Void, Never>?
     private var epoch = 0
+    private(set) var selectionID = UUID()
     private var renderID: UUID?
     private var removingRow = false
     var fetch: (@MainActor (@escaping ([HomePublication]) -> Void) async throws -> Bool)?
@@ -95,7 +91,8 @@ import WebKit
         presentButton.action = #selector(presentSelection)
         presentButton.image = NSImage(systemSymbolName: "play.fill", accessibilityDescription: nil)
         presentButton.imagePosition = .imageLeading
-        presentButton.bezelColor = HomeTheme.accent
+        openButton.bezelColor = HomeTheme.accent
+        openButton.toolTip = "작업본을 앱에서 열기 (Return)"
         presentButton.toolTip = "선택한 서버 자료를 앱에서 발표 (⌥⌘↩)"
         presentButton.setAccessibilityHelp("선택한 자료를 처음부터 발표합니다. 단축키 Option Command Return")
         openButton.target = self
@@ -108,7 +105,7 @@ import WebKit
         libraryButton.action = #selector(library)
         retryButton.target = self
         retryButton.action = #selector(retry)
-        let controls = NSStackView(views: [presentButton, openButton, closeButton])
+        let controls = NSStackView(views: [openButton, presentButton, closeButton])
         let shortcuts = NSStackView(views: [recentsButton, libraryButton])
         for button in [recentsButton, libraryButton] {
             button.bezelStyle = .inline
@@ -149,13 +146,11 @@ import WebKit
 
     func reset() {
         epoch += 1
+        selectionID = UUID()
         onInvalidatePresentation?()
         loading?.cancel()
         rendering?.cancel()
         renderID = nil
-        gate?.cancel()
-        gate = nil
-        access = nil
         rows.removeAll()
         covers.removeAll()
         table.deselectAll(nil)
@@ -251,12 +246,21 @@ import WebKit
         let current = epoch
         let item = rows[index]
         let capture = render
-        let store = access?.customer == item.target.customer ? access?.store : nil
+        let loadViewer = self.loadViewer
         rendering = Task { [weak self] in
             let cover: HomeCover
             do {
                 if let capture { cover = try await capture(item) }
-                else { cover = try await HomeCoverRenderer.capture(item, store: store) }
+                else if item.target.customer != nil {
+                    guard let loadViewer else { throw AccountError.notSignedIn }
+                    let viewer = try await loadViewer(item)
+                    defer { withExtendedLifetime(viewer) {} }
+                    cover = try await HomeCoverRenderer.capture(viewer.item)
+                } else {
+                    cover = try await HomeCoverRenderer.capture(item)
+                }
+            } catch AccountError.server(let status) where status == 403 || status == 404 {
+                cover = HomeCover(image: nil, author: nil, gated: true)
             } catch {
                 cover = HomeCover(image: nil, author: nil, retryable: true)
             }
@@ -268,7 +272,6 @@ import WebKit
                 self.schedule()
                 return
             }
-            if cover.gated, store != nil { self.clearAccess() }
             self.covers[index] = cover
             if self.covers.count > 40, let old = self.covers.keys.first(where: { !candidates.contains($0) }) {
                 self.covers[old] = nil
@@ -281,10 +284,9 @@ import WebKit
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
+        selectionID = UUID()
         onInvalidatePresentation?()
         presentationError.isHidden = true
-        gate?.cancel()
-        if let access, access.customer != selected?.target.customer { clearAccess() }
         if covers[table.selectedRow]?.retryable == true {
             covers[table.selectedRow] = nil
             refreshCell(table.selectedRow)
@@ -298,7 +300,7 @@ import WebKit
     }
 
     private func updatePlayback() {
-        presentButton.isEnabled = !busy && selected != nil && gate == nil
+        presentButton.isEnabled = !busy && selected != nil
         onPlaybackChange?()
     }
 
@@ -317,7 +319,6 @@ import WebKit
         detail.toolTip = detail.stringValue
         let locked = cover?.gated == true && selected?.target.customer != nil
         retryButton.isHidden = !locked && cover?.retryable != true
-        retryButton.title = locked ? "고객 인증…" : "다시 시도"
         if preview.isHidden != (selected == nil) {
             preview.isHidden = selected == nil
             onPreview?(selected != nil)
@@ -327,59 +328,26 @@ import WebKit
     @objc private func recents() { onRecents?() }
     @objc private func library() { onLibrary?() }
 
-    func clearAccess() {
-        guard let customer = access?.customer else { return }
-        onInvalidatePresentation?()
+    /// A fresh denial invalidates both a cached image and any older capture still in flight.
+    func denyAccess(to item: HomePublication) {
+        guard selected == item else { return }
         rendering?.cancel()
         renderID = nil
-        access = nil
-        for i in Array(covers.keys) where rows[i].target.customer == customer {
-            covers[i] = HomeCover(image: nil, author: nil, gated: true)
-            refreshCell(i)
-        }
+        covers[table.selectedRow] = HomeCover(image: nil, author: nil, gated: true)
+        refreshCell(table.selectedRow)
         showSelection()
+        schedule()
     }
 
     @objc private func retry() {
-        guard !busy, let item = selected, let parent = window, gate == nil else { return }
-        if covers[table.selectedRow]?.gated == true, item.target.customer != nil {
-            authenticate(item, in: parent) { _ in }
-        } else {
-            covers[table.selectedRow] = nil
-            refreshCell(table.selectedRow)
-            showSelection()
-            schedule()
-        }
+        guard !busy, selected != nil else { return }
+        covers[table.selectedRow] = nil
+        refreshCell(table.selectedRow)
+        showSelection()
+        schedule()
     }
 
     @objc private func presentSelection() { onPresent?() }
-
-    func authenticate(_ item: HomePublication, in parent: NSWindow, completion: @escaping (WKWebsiteDataStore?) -> Void) {
-        guard let customer = item.target.customer, gate == nil, selected == item else {
-            completion(nil)
-            return
-        }
-        let current = epoch
-        let sheet = HomeCustomerGate(item: item)
-        gate = sheet
-        updatePlayback()
-        sheet.present(in: parent) { [weak self] store in
-            guard let self, current == self.epoch else { return }
-            self.gate = nil
-            self.showSelection()
-            guard let store, self.selected?.viewer == item.viewer else { completion(nil); return }
-            self.rendering?.cancel()
-            self.renderID = nil
-            self.access = (customer, store)
-            for index in Array(self.covers.keys) where self.rows[index].target.customer == customer {
-                self.covers[index] = nil
-                self.refreshCell(index)
-            }
-            self.showSelection()
-            self.schedule()
-            completion(store)
-        }
-    }
 
     @objc private func closePreview() {
         table.deselectAll(nil)
@@ -423,7 +391,7 @@ final class HomeArtwork: NSView {
     func set(_ cover: HomeCover?) {
         image.image = cover?.image
         message.isHidden = cover?.image != nil
-        if cover?.gated == true { message.stringValue = "인증 필요" }
+        if cover?.gated == true { message.stringValue = "접근 권한을 확인하세요" }
         else if cover?.retryable == true { message.stringValue = "표지 로드 실패" }
         else { message.stringValue = cover == nil ? "표지 불러오는 중…" : "표지 없음" }
     }
@@ -461,6 +429,6 @@ final class HomeCoverCell: NSTableCellView {
         audience.textColor = item.target.customer == nil ? HomeTheme.textSecondary : HomeTheme.selectionText
         artwork.set(cover)
         toolTip = item.title + "\n" + item.audience + " · /" + item.target.slug
-        setAccessibilityLabel(item.title + ", " + item.audience + ", Option Command Return 키로 앱에서 발표, Return 키로 웹에서 열기")
+        setAccessibilityLabel(item.title + ", " + item.audience + ", Option Command Return 키로 앱에서 발표, Return 키로 앱에서 열기")
     }
 }

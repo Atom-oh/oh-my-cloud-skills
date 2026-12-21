@@ -2,9 +2,13 @@ import AppKit
 import WebKit
 
 /// Prepare the actual audience and next-slide pages off screen. Keep the navigation
-/// delegate for the lifetime of the show, including after a customer session expires.
+/// delegate and any temporary customer snapshot for the lifetime of the show.
 @MainActor final class HomePresentation: NSObject, WKNavigationDelegate {
-    let item: HomePublication
+    let selection: HomePublication
+    private(set) var denied = false
+    private var viewer: PublicationViewer?
+    private var loading: Task<Void, Never>?
+    private var item: HomePublication { viewer?.item ?? selection }
     private var controller: PresentationController?
     private var blocks: [URL]?
     private var slideCounts: [Int]?
@@ -12,9 +16,32 @@ import WebKit
     var onReady: ((PresentationController) -> Void)?
     var onFailure: (() -> Void)?
 
-    init(_ item: HomePublication) { self.item = item }
+    init(_ item: HomePublication) { selection = item }
 
-    func prepare(store: WKWebsiteDataStore, finish: @escaping () -> Void) {
+    func prepare(loadViewer: (@MainActor (HomePublication) async throws -> PublicationViewer)?,
+                 finish: @escaping () -> Void) {
+        guard selection.target.customer != nil else {
+            prepare(store: .nonPersistent(), finish: finish)
+            return
+        }
+        guard let loadViewer else { onFailure?(); return }
+        let selected = selection
+        loading = Task { [weak self] in
+            do {
+                let snapshot = try await loadViewer(selected)
+                guard let self, !Task.isCancelled else { return }
+                self.viewer = snapshot
+                self.prepare(store: .nonPersistent(), finish: finish)
+            } catch {
+                guard let self, !Task.isCancelled else { return }
+                let failure = error as? AccountError
+                self.denied = failure == .server(403) || failure == .server(404)
+                self.onFailure?()
+            }
+        }
+    }
+
+    private func prepare(store: WKWebsiteDataStore, finish: @escaping () -> Void) {
         guard !store.isPersistent, permits(item.viewer) else { onFailure?(); return }
         let show = PresentationController(entry: item.viewer, address: item.viewer, slides: [],
                                           viewerStore: store, finish: finish)
@@ -33,9 +60,11 @@ import WebKit
     }
 
     func releaseViews() {
+        loading?.cancel()
         timeout?.cancel()
         onReady = nil
         onFailure = nil
+        defer { viewer = nil }
         guard let show = controller else { return }
         controller = nil
         for view in [show.player, show.next] {

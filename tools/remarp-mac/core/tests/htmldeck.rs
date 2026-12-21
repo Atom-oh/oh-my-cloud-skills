@@ -331,3 +331,33 @@ fn reload_of_a_page_that_falls_back_to_its_source_is_a_markdown_deck() {
     let err = lib.write_origin(&json!({"id": reloaded["id"], "generation": reloaded["generation"], "force": false})).unwrap_err();
     assert!(err.contains("원본 HTML에 쓸 수 있는 덱이 아닙니다"), "{err}");
 }
+
+#[test]
+fn published_block_index_keeps_order_notes_and_nested_assets() {
+    let lib = library("published-index");
+    let root = temp_dir("published-files");
+    fs::create_dir(root.join("assets")).unwrap();
+    fs::write(root.join("assets/chart.png"), b"chart").unwrap();
+    let index = root.join("index.html");
+    fs::write(&index, r#"<a class="block-card" href="second.html">Two</a>
+        <div class="block-card"><a href="./first.html" class="block-link">One</a></div>"#).unwrap();
+    for name in ["first", "second"] {
+        fs::write(root.join(format!("{name}.html")), format!(r#"<html><head></head>
+            <body><div class="slide" data-remarp-id="s1"><h1>{name}</h1><img src="assets/chart.png"></div>
+            <script>const presenterNotes = {{
+              1: "script {name}"
+            }};</script></body></html>"#)).unwrap();
+    }
+    let deck = lib.import_path(&index).unwrap();
+    let reopened = lib.open(deck["id"].as_str().unwrap()).unwrap();
+    assert_eq!(reopened["slides"][0]["notes"], "script second");
+    assert_eq!(reopened["slides"][1]["notes"], "script first");
+    assert_eq!(reopened["slides"].as_array().unwrap().len(), 2);
+    let page = entry(&reopened);
+    assert!(read(&page).contains("remarp-local-blocks"));
+    assert_eq!(read(&page.parent().unwrap().join("assets/chart.png")), "chart");
+    assert!(read(&page.parent().unwrap().join("first.html")).contains("Content-Security-Policy"));
+    fs::write(&index, r#"<a class="block-card" href="../missing.html">Bad</a>"#).unwrap();
+    assert!(lib.reload(deck["id"].as_str().unwrap()).is_err());
+    assert_eq!(lib.open(deck["id"].as_str().unwrap()).unwrap(), reopened);
+}

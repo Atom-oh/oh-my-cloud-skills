@@ -7,6 +7,17 @@ The window has a sidebar of slide thumbnails, the slide on a stage at its own as
 speaker notes under it, and an editing inspector on the right that stays collapsed until you
 need it. It uses system fonts and colours and follows light and dark appearance.
 
+## 0.3.16 (18) release notes
+
+Select a server deck on Home to preview its cover. Click 열기 or press Return to edit a
+local copy. Save your speaker notes and press ▶ in the editor to present with those notes.
+Opening the same published version again resumes your saved copy. To present the published
+slides directly, choose 앱에서 발표 on Home.
+
+Customer covers, opening and playback use your signed-in account’s read access. Local edits
+stay on this Mac until you explicitly publish a supported working copy. Private speaker
+note overrides stay on this Mac.
+
 ## 0.3.15 (17) release notes
 
 Sign in, select a deck in 서버 발표자료 and click ▶ 발표 시작 (⌥⌘P) or 앱에서 발표 (⌥⌘Return) to present it
@@ -240,17 +251,16 @@ controls (it stays light when macOS uses dark appearance):
   published without that confirmation. Addresses cannot be published.
 - The 서버 발표자료 sidebar browses the public catalog and the customer catalogs available to
   the signed-in account. Select a row with a click or the arrow keys to preview its first slide.
-  앱에서 발표 (재생 ▸ 선택한 서버 자료를 앱에서 발표, ⌥⌘Return) starts the selected viewer from
-  its first slide. A block index loads all its linked blocks in order. Customer decks use the
-  same temporary viewer authentication as the preview. Closing the preview cancels preparation.
-  Esc ends the presentation and returns to the selected row. This flow creates no working copy
-  or recent address and does not load local notes. 웹에서 열기 or Return opens the viewer in the
-  default browser, including its customer gate.
-  고객 인증… opens the platform gate for a locked customer preview. The gate and that customer's
-  cover renderer share a temporary WebKit data store. The gate reloads the same viewer on
-  submission. Closing the preview, selecting a public row, switching customers, accounts or
-  grants, signing out, refreshing and leaving Home drop this access. The default browser authenticates
-  separately. Failed loads offer 다시 시도. An unrecognized page shows 표지 없음.
+  Choose 열기 or press Return to open a local working copy. Edit the script in the notes
+  pane, save it and press ▶ to present that copy. Opening the same revision from Home checks
+  read access again and resumes the existing copy. If several copies share that verified
+  source, confirm the most recent one or choose another from 최근 항목. A new published
+  revision gets its own copy. Local copies and private scripts stay on this Mac.
+  앱에서 발표 (재생 ▸ 선택한 서버 자료를 앱에서 발표, ⌥⌘Return) starts the published slides
+  directly. A block index loads its linked slides in order. Closing the preview cancels
+  preparation. Esc ends the show and returns to the selected row.
+  Customer previews, opening and direct playback use the signed-in account’s read access.
+  After a denial, check access and refresh the list. Failed loads offer 다시 시도.
   Viewer previews and HTML copies use explicit author metadata in the document head.
   The Markdown front matter author appears in local recents and stays out of the public bundle.
 - 로그인… signs in to the platform, as the remarp menu does. Signed in, 내 서버 발표자료 lists your
@@ -1295,8 +1305,12 @@ The sidebar reads public rows from GET /catalog.json without credentials and cus
 from GET /api/v1/customers/{name}/catalog for names returned by GET /api/v1/customers. These
 two API requests use the signed-in account's ID token. Customer names follow the platform's
 slug rules, including its reserved paths. Invalid customer names produce a partial list.
-Viewer loads use the catalog's slug
-and entry within the corresponding audience path and receive no API token.
+Opening a catalog row, previewing a customer cover or presenting a customer deck checks
+GET /api/v1/decks/{slug} against the selected audience and entry, then requests
+GET /api/v1/decks/{slug}/files?rev=N for the current head revision. Only the API receives
+the ID token. The app verifies each signed object by size and SHA-256. Customer previews
+and direct presentations use temporary loopback files. Opening creates or resumes a
+working copy independently of workspace editing and publishing permissions.
 
 The publish sheet reads canPublish and decks from GET /api/v1/workspace. Each row supplies
 slug, title, headRev, optional customer, editable, optional takenDown and, for public decks,

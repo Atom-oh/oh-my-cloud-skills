@@ -66,6 +66,55 @@ pub fn html_slides(text: &str) -> Result<Value, String> {
     Ok(Value::Array(slides))
 }
 
+/// Compiler indexes contain links, not slides. Keep each block's runtime in its own
+/// document and flatten only the speaker metadata in the order used by the viewer.
+pub fn block_package(path: &Path, text: &str) -> Result<Option<(Files, Value)>, String> {
+    use crate::build;
+    use crate::htmledit::{tokenize, Kind};
+
+    if !text.contains("block-card") || is_remarp_html(text) {
+        return Ok(None);
+    }
+    let mut blocks = Vec::new();
+    for token in tokenize(text)? {
+        if !matches!(token.kind, Kind::Start { ref name, .. } if name == "a") {
+            continue;
+        }
+        let attrs = build::html_attributes(&text[token.start..token.end]);
+        if !attrs.get("class").is_some_and(|classes| classes.split_whitespace().any(|c| c == "block-card" || c == "block-link")) {
+            continue;
+        }
+        let href = attrs.get("href").ok_or("블록 주소가 없습니다.")?;
+        let link = href.strip_prefix("./").unwrap_or(href);
+        let name = build::percent_decode(link);
+        build::safe(&name)?;
+        if !name.ends_with(".html") || name == "index.html" || name.contains(['?', '#', '%']) {
+            return Err("블록 HTML 주소를 확인하세요.".into());
+        }
+        blocks.push(link.to_string());
+    }
+    if blocks.is_empty() { return Ok(None); }
+    let folder = path.parent().ok_or("폴더를 찾을 수 없습니다.")?;
+    let page = with_policy(&strip_remote_imports(text));
+    let mut files = build::resource_files_with_blocks(folder, folder, &page, true, &blocks)?;
+    let mut slides = Vec::new();
+    let mut manifest = Vec::new();
+    for link in blocks {
+        let name = build::percent_decode(&link);
+        let bytes = files.get_mut(&name).ok_or("블록 파일을 찾을 수 없습니다.")?;
+        let html = std::str::from_utf8(bytes).map_err(|_| "블록 파일 인코딩을 확인하세요.")?;
+        let mut rows = html_slides(html)?;
+        let rows = rows.as_array_mut().ok_or("블록 슬라이드를 확인하세요.")?;
+        manifest.push(json!({"path": link, "count": rows.len()}));
+        slides.append(rows);
+        *bytes = with_policy(&strip_remote_imports(html)).into_bytes();
+    }
+    let data = json!(manifest).to_string().replace('<', "\\u003c");
+    let page = format!(r#"{page}<script type="application/json" id="remarp-local-blocks">{data}</script>"#);
+    files.insert("index.html".into(), page.into_bytes());
+    Ok(Some((files, Value::Array(slides))))
+}
+
 /// Package a built deck as it is, for presenting without its source.
 pub fn static_package(path: &Path, text: &str) -> Result<(Files, Value), String> {
     let folder = path.parent().ok_or("폴더를 찾을 수 없습니다.")?;

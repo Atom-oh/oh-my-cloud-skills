@@ -809,8 +809,8 @@ MainActor.assumeIsolated {
     let beforeButton = opened.count
     gallery.openButton.performClick(nil)
     let buttonCalls = opened.count - beforeButton
-    check(gallery.selected == publicRows[0] && buttonCalls == 1 && opened.last == publicRows[0]
-          && controller.deck == nil, "button opens only the selected viewer (calls \(opened.count - beforeButton))")
+    check(gallery.openButton.title == "열기" && gallery.selected == publicRows[0] && buttonCalls == 1 && opened.last == publicRows[0]
+          && controller.deck == nil, "button requests an editor copy of the selected row (calls \(opened.count - beforeButton))")
     clickCatalog(row: 1, artwork: false, record: "catalogTitleClick")
     capturePreview("home-title-selected")
     check(!gallery.detail.stringValue.contains("만든 사람"), "switching selection clears the previous byline")
@@ -823,7 +823,7 @@ MainActor.assumeIsolated {
     }
     let returnCalls = opened.count - beforeReturn
     check(gallery.selected == publicRows[1] && returnCalls == 1 && opened.last == publicRows[1]
-          && controller.deck == nil, "Return opens only the selected viewer (calls \(opened.count - beforeReturn))")
+          && controller.deck == nil, "Return requests an editor copy of the selected row (calls \(opened.count - beforeReturn))")
     gallery.table.selectRowIndexes(IndexSet(integer: 2), byExtendingSelection: false)
     check(gallery.artwork.image.image == nil && gallery.detail.stringValue.contains("acme"), "the gate has no preview")
     capture("home-cover-unavailable")

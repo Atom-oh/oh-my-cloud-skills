@@ -91,7 +91,10 @@ import AppKit
             try await Publisher(session, transport: network, current: { true }).browseCatalogs(append: append)
         }
         controller.checkViewerSession = { session.expireIfNeeded() }
-        controller.sidebar.gallery.onOpen = { [weak controller] publication in
+        controller.sidebar.gallery.loadViewer = { publication in
+            try await Publisher(session, transport: network, current: { true }).viewer(publication)
+        }
+        controller.sidebar.gallery.onOpen = { [weak self, weak controller] publication in
             session.expireIfNeeded()
             guard let controller, controller.isShowingEmptyState, case .signedIn(let claims) = session.state,
                   controller.serverList.account == claims.sub,
@@ -99,9 +102,8 @@ import AppKit
                 Dialogs.alert("발표자료를 열 수 없습니다", "로그인 상태를 확인하고 자료를 다시 선택하세요.", style: .warning)
                 return
             }
-            if !NSWorkspace.shared.open(publication.viewer) {
-                Dialogs.alert("발표자료를 열지 못했습니다", "기본 웹 브라우저를 확인하세요.", style: .warning)
-            }
+            controller.beginCatalogOpen()
+            self?.usePlatform(session, network, .openPublication(publication))
         }
         controller.serverList.fetch = {
             try await Publisher(session, transport: network, current: { true }).ownedLibrary()
@@ -132,17 +134,21 @@ import AppKit
     private enum PlatformAction {
         case library, publish
         case openServer(PublishDirectory.Deck)
+        case openPublication(HomePublication)
         case publishCopy(String)
     }
 
     private func usePlatform(_ session: AccountSession, _ network: HTTPTransport, _ action: PlatformAction) {
         guard let main, let opener, publishing == nil, main.session == nil else { return }
         let original = main.deck
+        let generation = session.generation
         publishing = Task {
             defer { self.publishing = nil }
             do {
                 session.expireIfNeeded()
-                if case .signedOut = session.state {
+                if case .openPublication = action {
+                    guard case .signedIn = session.state, session.generation == generation else { return }
+                } else if case .signedOut = session.state {
                     if session.shouldNotifyMemoryOnly(try await session.signIn()) {
                         Dialogs.alert(AccountMenu.unsavedTitle, AccountMenu.unsavedMessage)
                     }
@@ -156,6 +162,8 @@ import AppKit
                     main.home.focusServerList()
                 case .publish:
                     await main.publish(session, transport: network)
+                case .openPublication(let item):
+                    try await opener.openPublication(item, account: session, transport: network)
                 case .openServer(let deck):
                     try await opener.openOwned(deck, account: session, transport: network)
                 case .publishCopy(let id):
@@ -165,6 +173,16 @@ import AppKit
                 }
             } catch {
                 guard !Task.isCancelled else { return }
+                if case .openPublication(let item) = action {
+                    guard session.generation == generation, main.sidebar.gallery.selected == item else { return }
+                    switch error as? AccountError {
+                    case .server(403)?, .server(404)?:
+                        main.sidebar.gallery.denyAccess(to: item)
+                        Dialogs.alert("발표자료를 열 수 없습니다", "자료가 없거나 읽을 권한이 없습니다. 목록을 새로고침하세요.", style: .warning)
+                        return
+                    default: break
+                    }
+                }
                 let reason = (error as? CoreError)?.localizedDescription ?? AccountMenu.failureMessage(error)
                 Dialogs.alert("플랫폼 요청을 완료하지 못했습니다", reason, style: .warning)
             }
