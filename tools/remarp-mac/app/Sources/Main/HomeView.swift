@@ -56,8 +56,6 @@ import AppKit
     let deleteServerButton = HomeActionButton(title: "삭제…", destructive: true)
 
     private let scroll = NSScrollView()
-    private var documentWidth: NSLayoutConstraint?
-    private var minimumWidth: NSLayoutConstraint?
     private let column = HomeStack()
     private weak var gallery: HomeGallery?
 
@@ -337,7 +335,7 @@ import AppKit
         document.addSubview(column)
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
-        scroll.hasHorizontalScroller = true
+        scroll.hasHorizontalScroller = false
         scroll.autohidesScrollers = true
         scroll.documentView = document
         scroll.translatesAutoresizingMaskIntoConstraints = false
@@ -350,16 +348,8 @@ import AppKit
         // Let the current list fill the window and scroll vertically if needed.
         let tall = document.heightAnchor.constraint(equalTo: clip.heightAnchor)
         tall.priority = .init(250)
-        // Let the document grow before compressing the controls. The measured overflow
-        // below includes the space lost to an always-visible vertical scrollbar.
-        let wide = document.widthAnchor.constraint(equalToConstant: clip.bounds.width)
-        wide.priority = .init(490)
-        documentWidth = wide
-        let minimum = document.widthAnchor.constraint(greaterThanOrEqualToConstant: clip.bounds.width)
-        minimumWidth = minimum
-        clip.postsFrameChangedNotifications = true
-        NotificationCenter.default.addObserver(self, selector: #selector(clipResized(_:)),
-                                               name: NSView.frameDidChangeNotification, object: clip)
+        // The single list always fits the live viewport. AppKit may add or remove a
+        // legacy scrollbar after layout, so never cache a measured clip width.
         let reach = column.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -inset)
         reach.priority = .init(500)
         NSLayoutConstraint.activate([
@@ -369,7 +359,7 @@ import AppKit
             scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
             document.topAnchor.constraint(equalTo: clip.topAnchor),
             document.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
-            minimum, wide,
+            document.widthAnchor.constraint(equalTo: clip.widthAnchor),
             document.heightAnchor.constraint(greaterThanOrEqualTo: clip.heightAnchor),
             tall,
             column.topAnchor.constraint(equalTo: document.topAnchor, constant: inset),
@@ -381,38 +371,6 @@ import AppKit
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel("remarp 홈")
-    }
-
-    // Legacy scrollers can disappear after the frame notification. Measure again once
-    // AppKit finishes tiling so the document also recovers the last 15 pt of width.
-    private var widthCheckQueued = false
-
-    override func layout() {
-        super.layout()
-        queueWidthCheck()
-    }
-
-    @objc private func clipResized(_ notification: Notification) {
-        updateDocumentWidth()
-        queueWidthCheck()
-    }
-
-    private func queueWidthCheck() {
-        guard !widthCheckQueued, !isHiddenOrHasHiddenAncestor else { return }
-        widthCheckQueued = true
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.widthCheckQueued = false
-            self.updateDocumentWidth()
-        }
-    }
-
-    private func updateDocumentWidth() {
-        let width = scroll.contentView.bounds.width
-        guard width > 0, let documentWidth, abs(documentWidth.constant - width) > 0.5 else { return }
-        minimumWidth?.constant = width
-        documentWidth.constant = width
-        needsLayout = true
     }
 
     func applyWidth(_ width: CGFloat) {
