@@ -881,7 +881,9 @@ scripts/check.sh                                    # WebKit and core checks, sc
   a synthetic API. It also checks AI CLI
   discovery against fake installs in a temporary home (order, nvm version sort over hundreds of
   entries, stale and updated links, the picker's folder); nothing it finds is run.
-- RemoteCheck: checking a deck URL before presenting it, against a site served on 127.0.0.1.
+- RemoteCheck uses a deck site and a mock relay on 127.0.0.1. It pairs a phone from the toolbar
+  before Play for a customer deck, a public topic and an edited local copy, then sends commands
+  over the same socket. It also checks opening and reloading URL decks.
 - NotesEditCheck: editing speaker notes in the notes pane and the presenter window, saved into
   the source or kept on this Mac.
 - RemoteProtocolCheck covers the phone remote's handshake, frames, tokens, address policy,
@@ -942,9 +944,9 @@ GeneralHTMLCheck, PenCheck, EditSelectCheck and HomeCheck snapshots and measurem
 update-test job uploads that folder as the `remarp-check-evidence` artifact.
 
 The release workflow's macOS `update-test` job runs `scripts/check.sh --update-guards`: the
-checks from EditFlowCheck through HomeCheck, then RemoteProtocolCheck, PhoneRemoteCheck and
-RemoteCheck on the loopback deck site. There a site that cannot be prepared, or a skipped RemoteCheck,
-fails the job. The `build` job installs Playwright and Chromium
+checks from EditFlowCheck through HomeCheck, then RemoteProtocolCheck, PhoneRemoteCheck,
+RelayCheck and RemoteCheck on the loopback deck site. Failure to prepare the site or a skipped
+HomeCheck, PhoneRemoteCheck, RelayCheck or RemoteCheck fails the job. The `build` job installs Playwright and Chromium
 and requires the phone browser tests to run. It also runs `scripts/session-store-check.sh`
 separately. SessionStoreCheck reports which branch ran in the log and job summary. Macs with
 Secure Enclave check a round trip, directory permissions, host binding, tamper detection and

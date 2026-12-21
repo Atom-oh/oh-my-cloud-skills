@@ -486,6 +486,42 @@ class PhonePageTest(unittest.TestCase):
         self.page.wait_for_timeout(200)
         return self.commands()[before:]
 
+    def test_button_press_cannot_cross_play_or_reconnect(self):
+        for device in ("touch", "mouse"):
+            for transition in ("play", "reconnect"):
+                with self.subTest(device=device, transition=transition):
+                    self.state(total=0 if transition == "play" else 3, paused=True)
+                    box = self.page.locator("#go").bounding_box()
+                    x, y = box["x"] + box["width"]/2, box["y"] + box["height"]/2
+                    before = self.commands()
+                    vibrations = self.page.evaluate("window.__vibrations.length")
+                    if device == "touch":
+                        self.cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": x, "y": y}]})
+                    else:
+                        self.page.mouse.move(x, y)
+                        self.page.mouse.down()
+                    if transition == "reconnect":
+                        self.page.evaluate("window.__old = window.__ws; window.__old.onclose({code: 1006})")
+                        self.page.wait_for_function("window.__ws !== window.__old && window.__ws.readyState === 1")
+                    self.state()
+                    if device == "touch":
+                        self.cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+                    else:
+                        self.page.mouse.up()
+                    self.page.wait_for_timeout(100)
+                    self.assertEqual(self.commands(), before)
+                    self.assertEqual(self.page.evaluate("window.__vibrations.length"), vibrations)
+                    if device == "touch":
+                        self.page.tap("#go")
+                    else:
+                        self.page.click("#go")
+                    self.assertEqual(self.commands(), before + ["next"])
+        self.page.locator("#prev").focus()
+        self.page.keyboard.press("Enter")
+        self.page.keyboard.press("Space")
+        self.page.locator("#go").evaluate("button => button.click()")
+        self.assertEqual(self.commands()[-3:], ["prev", "prev", "next"])
+
     def test_first_live_card_gates_input_and_discards_interrupted_swipes(self):
         def no_input():
             self.assertEqual(self.page.locator("button:enabled").count(), 0)

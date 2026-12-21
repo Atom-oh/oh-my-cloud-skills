@@ -201,9 +201,9 @@ enum RemotePage {
     b.hidden = !text; b.textContent = text || ''; b.className = bad ? 'bad' : '';
   }
   function dot(kind) { $('dot').className = kind || ''; }
-  var enabled = false;
+  var enabled = false, pressed = null;
   function setEnabled(on) {
-    if (!on || !enabled) sx = null;
+    if (!on || !enabled) { sx = null; pressed = null; }
     enabled = on;
     document.querySelectorAll('button').forEach(function (b) { b.disabled = !on; });
     tickTimer();
@@ -362,10 +362,22 @@ enum RemotePage {
       Number.isSafeInteger(m.index) && m.index >= 0 && m.index < m.total);
   }
 
-  document.querySelectorAll('button[data-c]').forEach(function (b) {
-    b.addEventListener('click', function () { send(b.getAttribute('data-c')); requestWake(); });
+  // A browser can synthesize a click when a disabled button becomes enabled under
+  // a finger. Only a press begun in this live session may fire. Keyboard and
+  // accessibility activations have no preceding pointer event (detail zero).
+  document.addEventListener('pointerdown', function (e) {
+    pressed = enabled && e.isPrimary && e.button === 0 ? e.target.closest('button') : null;
+  }, true);
+  document.addEventListener('pointercancel', function () { pressed = null; }, true);
+  document.querySelectorAll('button').forEach(function (button) {
+    button.addEventListener('click', function (e) {
+      var allowed = e.detail === 0 || pressed === button;
+      pressed = null;
+      if (!allowed || !enabled) return;
+      send(button.id === 'timer' ? 'pause' : button.getAttribute('data-c'));
+      requestWake();
+    });
   });
-  $('timer').addEventListener('click', function () { send('pause'); });
 
   // Down advances a step, up reverses it. Keep the horizontal gestures too.
   // A vertical drag that scrolls something (long notes, a page taller than the screen) is a scroll
