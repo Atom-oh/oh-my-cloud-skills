@@ -84,7 +84,7 @@ fn join_normalized(base: &str, rel: &str) -> String {
     if parts.is_empty() { ".".into() } else { parts.join("/") }
 }
 
-fn percent_decode(text: &str) -> String {
+pub(crate) fn percent_decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -119,7 +119,7 @@ pub fn unescape_html(value: &str) -> String {
         .into_owned()
 }
 
-fn html_attributes(text: &str) -> BTreeMap<String, String> {
+pub(crate) fn html_attributes(text: &str) -> BTreeMap<String, String> {
     let attr_re = regex!(r#"([^\s=/>]+)(?:\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+)))?"#);
     let mut attrs: BTreeMap<String, String> = BTreeMap::new();
     for a in attr_re.captures_iter(text) {
@@ -266,6 +266,11 @@ fn framework_file(name: &str) -> Option<Vec<u8>> {
 
 /// Every file the page reaches, looked up in `output` then `source`. `index.html` is the page.
 pub fn resource_files(output: &Path, source: &Path, html: &str, allow_notes: bool) -> Result<Files, String> {
+    resource_files_with_blocks(output, source, html, allow_notes, &[])
+}
+
+pub(crate) fn resource_files_with_blocks(output: &Path, source: &Path, html: &str, allow_notes: bool,
+                                         blocks: &[String]) -> Result<Files, String> {
     let mut files = Files::new();
     // Each pending file carries the HTML page that loads it, for page-relative script paths.
     let mut pending: Vec<(String, Vec<u8>, String)> = vec![("index.html".into(), html.as_bytes().to_vec(), "index.html".into())];
@@ -284,6 +289,9 @@ pub fn resource_files(output: &Path, source: &Path, html: &str, allow_notes: boo
             continue;
         }
         let mut links: Vec<(String, bool)> = Vec::new();
+        if name == "index.html" {
+            links.extend(blocks.iter().map(|path| (path.clone(), false)));
+        }
         if ["html", "css", "svg", "js", "mjs"].contains(&ext.as_str()) {
             let text = std::str::from_utf8(&data).map_err(|_| format!("UTF-8 텍스트가 아닙니다: {name}"))?;
             if ext == "html" {
@@ -344,6 +352,56 @@ pub fn resource_files(output: &Path, source: &Path, html: &str, allow_notes: boo
         }
     }
     Ok(files)
+}
+
+/// A cover needs one block, the first slide's static artwork and shared styles/runtime.
+/// Return relative names only. The caller resolves them against the verified manifest.
+pub fn cover_references(path: &str, text: &str, allow_block: bool) -> Result<Vec<String>, String> {
+    use crate::htmledit::{tokenize, Kind};
+
+    let mut links = Vec::new();
+    let mut first_block = None;
+    let mut index = false;
+    if path.to_ascii_lowercase().ends_with(".css") {
+        links = css_urls(text);
+    } else {
+        let sections = text.contains("data-rp-web-slides") || text.contains("data-rp-format");
+        let mut slides = 0;
+        let mut end = text.len();
+        for token in tokenize(text)? {
+            let Kind::Start { name, .. } = token.kind else { continue };
+            let attrs = html_attributes(&text[token.start + 1 + name.len()..token.end]);
+            let class = |value| attrs.get("class").is_some_and(|s| s.split_whitespace().any(|c| c == value));
+            if class("slide") || (name == "section" && sections) {
+                slides += 1;
+                if slides == 2 { end = token.start; }
+            }
+            if allow_block && name == "a" && first_block.is_none() && (class("block-card") || class("block-link")) {
+                first_block = attrs.get("href").cloned();
+            }
+            if name == "script" && slides >= 2 {
+                links.extend(attrs.get("src").cloned());
+            }
+        }
+        if let Some(block) = first_block.filter(|_| slides == 0) {
+            index = true;
+            links = vec![block];
+        } else {
+            links.extend(html_references(&text[..end], true)?.0);
+        }
+    }
+    let mut paths = Vec::new();
+    for link in links {
+        let raw = link.trim().split(['?', '#']).next().unwrap_or("");
+        if raw.is_empty() || raw.starts_with('/') || raw.contains(':') { continue; }
+        let relative = join_normalized(path, &percent_decode(raw));
+        let ext = relative.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+        if safe(&relative).is_ok() && (matches!(ext.as_str(), "css" | "js" | "mjs" | "svg" | "png" | "jpg" | "jpeg" |
+            "gif" | "webp" | "avif" | "woff" | "woff2" | "ttf" | "otf") || (index && matches!(ext.as_str(), "html" | "htm"))) {
+            paths.push(relative);
+        }
+    }
+    Ok(paths)
 }
 
 /// Files a fetched page refers to: local references (relative to the page, or root-relative)

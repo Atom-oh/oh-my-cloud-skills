@@ -245,8 +245,8 @@
     return penState(c);
   }
 
-  // Catalog pages are already authenticated in WebKit. Only the viewer's slides
-  // participate in the show. Never export its speaker markup to the phone.
+  // The native app resolves access before loading a viewer or a local block index.
+  // Never export its speaker markup to the phone.
   async function prepareViewer(links) {
     window.__remarpPresenter.phoneCard = () => null;
     function preparePage(page) {
@@ -276,6 +276,7 @@
     document.body.replaceChildren();
     const blocks = await Promise.all(links.map(src => new Promise((resolve, reject) => {
       const frame = document.createElement('iframe');
+      frame.setAttribute('data-remarp-local-block', '');
       frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;visibility:hidden';
       frame.onload = () => {
         try {

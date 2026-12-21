@@ -25,6 +25,7 @@ func checkPublishFolders() async throws {
         "vip": ["slug": "vip", "title": "VIP", "headRev": 1, "editable": true, "customer": "claude", "folderId": "claude"],
         "plain": ["owned": true, "ownerSub": "u-1", "entry": "index.html", "slug": "plain", "title": "Plain", "headRev": 1, "editable": true, "customer": "claude"]
     ]
+    var readStatus = 200
     var objectPath = "index.html"
     var objectURL = "https://test.s3.amazonaws.com/example.html"
     var objectBytes = Data("Example".utf8)
@@ -46,6 +47,9 @@ func checkPublishFolders() async throws {
             let rows = decks.values.map { legacyRows ? $0.filter { $0.key != "folderId" && $0.key != "folderRevision" } : $0 }
             return try json(200, ["canPublish": workspaceCanPublish, "decks": rows.sorted { "\($0["slug"]!)" < "\($1["slug"]!)" }])
         case ("GET", "/api/v1/decks/plain/files"), ("GET", "/api/v1/decks/intro/files"):
+            check(request.url?.query == (path.contains("/intro/") ? "rev=2" : "rev=1"), "the manifest is pinned to the detail revision")
+            check(request.value(forHTTPHeaderField: "X-Remarp-Token") != nil, "files use the signed-in account")
+            if readStatus != 200 { return (readStatus, Data()) }
             let file: [String: Any] = ["path": objectPath, "size": 7, "sha256": sha256Hex("Example"),
                                        "url": objectURL]
             return try json(200, ["rev": path.contains("/intro/") ? 2 : 1, "files": [file]])
@@ -128,6 +132,32 @@ func checkPublishFolders() async throws {
         try manager.removeItem(at: safe.root)
         check(try Data(contentsOf: download.entry) == edited, "the original remains available for reload")
     }
+    let originalPlain = decks["plain"]
+    decks["plain"]?["ownerSub"] = "another-user"
+    decks["plain"]?["editable"] = false
+    decks["plain"]?["owned"] = false
+    let readerTarget = try PublishTarget(slug: "plain", customer: "claude")
+    let readerRoot = readerTarget.address(sessionBase)
+    let readerItem = HomePublication(target: readerTarget, title: "Plain", root: readerRoot,
+                                     viewer: readerRoot.appendingPathComponent("index.html"))
+    let readerCopy = try await publisher.download(readerItem, support: work)
+    check(try Data(contentsOf: readerCopy.entry) == objectBytes, "readers can open local copies without ownership or publishing rights")
+    let transfers = network.requests(to: "/example.html").count
+    for status in [403, 404] {
+        readStatus = status
+        do {
+            _ = try await publisher.download(readerItem, support: work)
+            check(false, "a cached copy still requires a current reader grant")
+        } catch AccountError.server(let denied) {
+            check(denied == status, "the server denial wins over cached files")
+        }
+    }
+    readStatus = 200
+    decks["plain"]?["entry"] = "moved.html"
+    let stale = try? await publisher.download(readerItem, support: work)
+    check(stale == nil && network.requests(to: "/example.html").count == transfers, "a moved catalog entry stops before object reads")
+    try FileManager.default.removeItem(at: readerCopy.root)
+    decks["plain"] = originalPlain
     let linkedSupport = work.appendingPathComponent("linked-support")
     try FileManager.default.createDirectory(at: linkedSupport, withIntermediateDirectories: true)
     try FileManager.default.createSymbolicLink(at: linkedSupport.appendingPathComponent("studio.reactive.presenter"),

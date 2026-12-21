@@ -42,13 +42,19 @@ final class DeckView: WKWebView, WKNavigationDelegate {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = viewerStore ?? .nonPersistent()
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        // A local block index uses the same per-frame runtime as the catalog viewer.
+        let localFrame = """
+        if (window === top || (location.hostname === '127.0.0.1' &&
+            window.frameElement?.hasAttribute('data-remarp-local-block')))
+        """
+        let prefix = viewerStore == nil ? localFrame : ""
         if let script = compatScript {
             config.userContentController.addUserScript(
-                WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: viewerStore == nil))
+                WKUserScript(source: prefix + "{\n" + script + "\n}", injectionTime: .atDocumentEnd, forMainFrameOnly: false))
         }
         if presenting, let script = presenterScript {
             config.userContentController.addUserScript(
-                WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: viewerStore == nil))
+                WKUserScript(source: prefix + "{\n" + script + "\n}", injectionTime: .atDocumentEnd, forMainFrameOnly: false))
         }
         if editing {
             config.userContentController.addUserScript(
@@ -90,9 +96,23 @@ final class DeckView: WKWebView, WKNavigationDelegate {
     /// WebKit reports some failures (a refused connection, a blocked port) as a finished load of an
     /// empty page, so a load only counts as ready when the deck's framework is there.
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        evaluateJavaScript(DeckJS.ready) { [weak self] value, _ in
+        let ready = """
+        const manifest = location.hostname === '127.0.0.1' && document.getElementById('remarp-local-blocks');
+        if (!manifest) return \(DeckJS.ready);
+        const rows = JSON.parse(manifest.textContent);
+        const root = new URL('.', location.href).href;
+        const links = rows.map(row => new URL(row.path, root).href);
+        if (!links.length || links.some(link => !link.startsWith(root))) return false;
+        const counts = await window.__remarpPresenter.prepareViewer(links);
+        return counts.length === rows.length && counts.every((count, i) => count === rows[i].count);
+        """
+        webView.callAsyncJavaScript(ready, arguments: [:], in: nil, in: .page) { [weak self] result in
             guard let self = self else { return }
-            if value as? Bool == true { self.onReady?() } else { self.onFail?("Remarp 덱을 불러오지 못했습니다. 주소와 네트워크를 확인하세요.") }
+            if case .success(let value) = result, value as? Bool == true {
+                self.onReady?()
+            } else {
+                self.onFail?("Remarp 덱을 불러오지 못했습니다. 주소와 네트워크를 확인하세요.")
+            }
         }
     }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {

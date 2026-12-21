@@ -11,7 +11,37 @@ func check(_ ok: Bool, _ what: String) {
     if !ok { failures += 1 }
 }
 
-/// Real WebKit and HTTP, using only the loopback fixture and a synthetic consent button.
+/// Capture only the synthetic app content. AppKit draws the note editor and WebKit
+/// supplies the stage image, which lives outside the AppKit backing store.
+@MainActor func captureEditor(_ main: MainWindowController) async throws {
+    guard let folder = ProcessInfo.processInfo.environment["REMARP_EVIDENCE"],
+          let content = main.window?.contentView else { return }
+    content.layoutSubtreeIfNeeded()
+    let web = main.stage.deckView
+    let shot = try await web.takeSnapshot(configuration: nil)
+    guard let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) else {
+        throw CocoaError(.fileWriteUnknown)
+    }
+    content.cacheDisplay(in: content.bounds, to: rep)
+    let image = NSImage(size: content.bounds.size)
+    image.addRepresentation(rep)
+    let output = NSImage(size: content.bounds.size)
+    output.lockFocus()
+    image.draw(in: content.bounds)
+    var frame = web.convert(web.bounds, to: content)
+    if content.isFlipped { frame.origin.y = content.bounds.height - frame.maxY }
+    shot.draw(in: frame)
+    output.unlockFocus()
+    guard let tiff = output.tiffRepresentation,
+          let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else {
+        throw CocoaError(.fileWriteUnknown)
+    }
+    let directory = URL(fileURLWithPath: folder, isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    try png.write(to: directory.appendingPathComponent("server-editor-reopened.png"))
+}
+
+/// Real WebKit and HTTP, using a synthetic verified customer snapshot and the loopback fixture.
 @MainActor func checkGalleryNetwork(base: URL) async {
     func publication(_ entry: String, customer: String? = nil) -> HomePublication {
         let target = try! PublishTarget(slug: "collection", customer: customer)
@@ -40,59 +70,47 @@ func check(_ ok: Bool, _ what: String) {
     @MainActor func waitFor(_ ready: () -> Bool) async {
         for _ in 0..<100 where !ready() { try? await Task.sleep(nanoseconds: 50_000_000) }
     }
-    @MainActor func selectLocked(_ row: Int) async {
+    var deniedAccess = false
+    gallery.loadViewer = { item, _ in
+        // Only acme is revoked. The gallery can prefetch globex while acme is denied.
+        if deniedAccess && item == customer { throw AccountError.server(403) }
+        let viewer = try await PublicationViewer.stage(item, entry: "index.html")
+        try FileManager.default.createDirectory(at: viewer.directory, withIntermediateDirectories: true)
+        let (bytes, _) = try await URLSession.shared.data(from: publication("first.html").viewer)
+        try bytes.write(to: viewer.directory.appendingPathComponent("index.html"))
+        return viewer
+    }
+    @MainActor func selectCustomer(_ row: Int) async {
         await waitFor { gallery.rows.count == 2 }
         guard gallery.rows.count == 2 else { check(false, "customer rows loaded"); return }
         gallery.table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-        await waitFor { !gallery.retryButton.isHidden }
-        check(gallery.artwork.image.image == nil && gallery.artwork.message.stringValue == "인증 필요"
-              && !gallery.retryButton.isHidden, "a fresh customer selection requires authentication and hides the previous preview")
-    }
-    @MainActor func authorize() async {
-        if gallery.gate == nil { gallery.retryButton.performClick(nil) }
-        await waitFor { gallery.gate?.web.isLoading == false }
-        guard let gate = gallery.gate else { check(false, "the official viewer is visible"); return }
-        for _ in 0..<40 {
-            let clicked = try? await gate.web.evaluateJavaScript("!!document.querySelector('#allow') && (document.querySelector('#allow').click(), true)")
-            if clicked as? Bool == true { break }
-            try? await Task.sleep(nanoseconds: 50_000_000)
-        }
         await waitFor { gallery.artwork.image.image != nil }
-        check(gallery.gate == nil && gallery.artwork.image.image != nil && gallery.detail.stringValue.contains("Fixture author"),
-              "authentication in a visible ephemeral viewer enables a separate first-slide capture")
+        check(gallery.artwork.image.image != nil && gallery.detail.stringValue.contains("Fixture author")
+              && controller.window?.attachedSheet == nil, "customer cover \(row) uses the signed-in session without a password sheet")
     }
     controller.setAccount(account("one"))
-    await selectLocked(0)
-    gallery.retryButton.performClick(nil)
-    await waitFor { gallery.gate != nil }
-    gallery.gate?.cancel()
-    check(gallery.gate == nil && gallery.artwork.image.image == nil, "cancel closes the gate without granting access")
-    await waitFor { controller.window?.attachedSheet == nil }
+    await selectCustomer(0)
+    deniedAccess = true
     gallery.presentButton.performClick(nil)
-    await waitFor { gallery.gate != nil }
-    let firstGate = gallery.gate
-    controller.presentPublication(nil)
-    check(firstGate != nil && gallery.gate === firstGate && controller.startingPresentation,
-          "present opens one official gate for the selected customer")
-    firstGate?.cancel()
-    check(!controller.startingPresentation && !controller.home.busy && controller.session == nil,
-          "cancelling authentication releases the presentation reservation")
-    await waitFor { controller.window?.attachedSheet == nil }
+    await waitFor { !controller.startingPresentation }
+    check(controller.session == nil && gallery.artwork.image.image == nil && !gallery.presentationError.isHidden && controller.window?.attachedSheet == nil,
+          "revoked reader access stops playback without falling back to a password")
+    deniedAccess = false
+    gallery.retryButton.performClick(nil)
+    await waitFor { gallery.artwork.image.image != nil }
     controller.refreshDeckActions()
     guard let play = controller.toolbar.toolbar.items.first(where: { $0.itemIdentifier == .present }),
           let action = play.action, play.isEnabled, NSApp.sendAction(action, to: play.target, from: play) else {
         check(false, "toolbar Play dispatches the selected server deck")
         return
     }
-    check(controller.startingPresentation && gallery.gate != nil && !play.isEnabled,
-          "toolbar Play immediately reserves the show and opens customer authentication")
-    await authorize()
+    check(controller.startingPresentation && controller.window?.attachedSheet == nil && !play.isEnabled,
+          "toolbar Play immediately reserves the show without a customer password")
     await waitFor { controller.session != nil || !controller.startingPresentation }
     if let show = controller.session {
-        check(controller.deck == nil && show.address == customer.viewer && show.entry == customer.viewer &&
+        check(controller.deck == nil && show.address.host == "127.0.0.1" && show.address == show.entry && show.address != customer.viewer &&
               !show.player.configuration.websiteDataStore.isPersistent &&
-              show.player.configuration.websiteDataStore === gallery.viewerStore &&
-              show.next.configuration.websiteDataStore === gallery.viewerStore &&
+              show.player.configuration.websiteDataStore === show.next.configuration.websiteDataStore &&
               show.onEditNote == nil && !show.box.editButton.isEnabled && show.slides.isEmpty,
               "read-only presentation uses both authenticated viewer pages without local notes or a working copy")
         let visible = try? await show.player.evaluateJavaScript("document.body.innerText")
@@ -106,30 +124,27 @@ func check(_ ok: Bool, _ what: String) {
               !controller.home.busy && controller.session == nil && !controller.presentingPublication,
               "stop returns to the same selected preview and releases the session")
     } else { check(false, "a reader can present the authenticated customer viewer") }
-    await selectLocked(1)
-    await selectLocked(0)
-    await authorize()
+    await selectCustomer(1)
+    await selectCustomer(0)
     await waitFor { controller.window?.attachedSheet == nil }
     controller.presentPublication(nil)
     check(controller.startingPresentation, "preparing another show reserves the window")
     controller.setAccount(account("two"))
-    check(gallery.artwork.image.image == nil && !controller.presentingPublication && gallery.viewerStore == nil,
+    check(gallery.artwork.image.image == nil && !controller.presentingPublication,
           "changing accounts cancels preparation and clears the previous customer store synchronously")
-    await selectLocked(0)
-    await authorize()
+    await selectCustomer(0)
     await waitFor { controller.window?.attachedSheet == nil }
     controller.presentPublication(nil)
     await waitFor { controller.session != nil || !controller.startingPresentation }
     check(controller.session != nil, "new account can present after its own authentication")
     controller.setAccount(account("two", groups: ["changed"]))
-    check(gallery.artwork.image.image == nil && controller.session == nil && gallery.viewerStore == nil,
+    check(gallery.artwork.image.image == nil && controller.session == nil,
           "a grant change stops an active show and drops the authenticated store")
-    await selectLocked(0)
-    await authorize()
+    await selectCustomer(0)
     controller.setAccount(.signedOut)
     check(gallery.rows.isEmpty && gallery.artwork.image.image == nil, "sign-out drops customer covers")
     controller.setAccount(account("two", groups: ["changed"]))
-    await selectLocked(0)
+    await selectCustomer(0)
     gallery.fetch = { append in append([publication("index.html"), publication("bad.html")]); return true }
     gallery.reload()
     await waitFor { gallery.rows.count == 2 }
@@ -140,7 +155,7 @@ func check(_ ok: Bool, _ what: String) {
     controller.presentPublication(nil)
     await waitFor { !controller.startingPresentation }
     check(controller.session == nil && !gallery.presentationError.isHidden && gallery.openButton.isEnabled,
-          "a block outside the publication fails on Home with the browser action available")
+          "a block outside the publication fails on Home with the Open action available")
     gallery.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
     controller.presentFromStart(nil)
     await waitFor { !controller.startingPresentation }
@@ -149,6 +164,50 @@ func check(_ ok: Bool, _ what: String) {
         check(counts as? Int == 3, "the index presents every block in order")
         show.stop()
     } else { check(false, "public block index opens as one presentation") }
+    // AuthCheck dispatches Open and Return through AppDelegate and a signed manifest.
+    // Use the same working-copy entry point here with real WebKit and the compiled site.
+    if CommandLine.arguments.count > 2 {
+        let source = URL(fileURLWithPath: CommandLine.arguments[2])
+        let opener = ImportController(main: controller)
+        let previous = Settings.lastDeckID
+        let originalNotes = NoteOverrides.store
+        let suite = "remote-check-" + UUID().uuidString
+        NoteOverrides.store = UserDefaults(suiteName: suite)!
+        defer {
+            Settings.lastDeckID = previous
+            NoteOverrides.store = originalNotes
+            UserDefaults.standard.removePersistentDomain(forName: suite)
+        }
+        guard await opener.open(source, reuseWorkingCopy: true), let deck = controller.deck else {
+            check(false, "Open reaches the editor")
+            return
+        }
+        await waitFor { controller.stage.isReady }
+        let notes = controller.notesPane.box
+        let edited = "수정한 발표 스크립트입니다.↓\n첫째와 둘째를 차례로 설명합니다."
+        check(controller.session == nil && controller.stage.isReady && deck.slides.count == 2 &&
+              notes.text.contains("도입 말입니다"), "Open loads the full deck and original speaker notes before playback")
+        notes.beginEditing()
+        notes.editor.string = edited
+        notes.save()
+        guard await opener.goHome() else { check(false, "return Home after saving notes"); return }
+        await waitFor { gallery.rows.count == 2 }
+        gallery.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        guard await opener.open(source, reuseWorkingCopy: true) else { check(false, "reopen the working copy"); return }
+        await waitFor { controller.stage.isReady }
+        notes.beginEditing()
+        check(controller.deck?.id == deck.id && notes.editor.string == edited, "the reopened editor retains the saved script")
+        do { try await captureEditor(controller) } catch { check(false, "editor snapshot failed: \(error)") }
+        notes.save()
+        controller.presentFromStart(nil)
+        await waitFor { controller.session?.slideIndex == 0 }
+        check(controller.session?.box.text == edited && controller.session?.slides.count == 2,
+              "Play from the editor uses the saved script on the presenter display")
+        controller.session?.stop()
+        guard await opener.goHome() else { check(false, "return Home after the edited show"); return }
+        await waitFor { gallery.rows.count == 2 }
+        gallery.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+    }
     controller.checkViewerSession = { [weak controller] in controller?.setAccount(.signedOut) }
     controller.presentPublication(nil)
     check(gallery.rows.isEmpty && !controller.presentingPublication, "an expired login cannot launch a cached viewer")

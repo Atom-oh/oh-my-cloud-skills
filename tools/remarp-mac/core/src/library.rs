@@ -133,6 +133,49 @@ impl Library {
         if is_generation(id) { Ok(self.root.join(id)) } else { Err("작업본을 선택하세요.".into()) }
     }
 
+    /// Cover and playback files use a separate server, never a working-copy directory.
+    /// A process holds its lease until termination. Only an abandoned, marked session
+    /// in this app's dedicated cache can be reclaimed by another process.
+    pub fn clean_viewers(&self) {
+        let cache = self.root.join(".publication-viewers");
+        if cache.is_symlink() { return; }
+        for entry in fs::read_dir(&cache).into_iter().flatten().flatten() {
+            let folder = entry.path();
+            let name = entry.file_name();
+            let Some(id) = name.to_str().filter(|s| is_generation(s)) else { continue };
+            if !entry.file_type().is_ok_and(|t| t.is_dir()) || folder.join("head.json").exists() { continue; }
+            let marker = folder.join(".viewer-lease");
+            if !marker.symlink_metadata().is_ok_and(|m| m.is_file()) { continue; }
+            let Some(_lock) = Lock::try_exclusive(&marker) else { continue };
+            if fs::read_to_string(&marker).is_ok_and(|value| value == id) {
+                let _ = fs::remove_dir_all(&folder);
+            }
+        }
+    }
+
+    fn viewer_session(&self) -> Result<(PathBuf, Lock), String> {
+        use std::os::unix::fs::DirBuilderExt;
+        let cache = self.root.join(".publication-viewers");
+        fs::DirBuilder::new().recursive(true).mode(0o700).create(&cache).map_err(io)?;
+        if cache.is_symlink() { return Err("미리보기 폴더를 확인하세요.".into()); }
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let folder = cache.join(&id);
+        fs::DirBuilder::new().mode(0o700).create(&folder).map_err(io)?;
+        let marker = folder.join(".viewer-lease");
+        let lease = Lock::exclusive(&marker)?;
+        fs::write(&marker, id).map_err(io)?;
+        Ok((folder, lease))
+    }
+
+    pub fn viewer_server(&self) -> Result<&'static crate::server::Server, String> {
+        use std::sync::OnceLock;
+        static VIEWERS: OnceLock<Result<(crate::server::Server, Lock), String>> = OnceLock::new();
+        VIEWERS.get_or_init(|| {
+            let (root, lease) = self.viewer_session()?;
+            Ok((crate::server::Server::start(root)?, lease))
+        }).as_ref().map(|(server, _)| server).map_err(Clone::clone)
+    }
+
     fn create_folder(&self) -> Result<PathBuf, String> {
         fs::create_dir_all(&self.root).map_err(io)?;
         let folder = self.root.join(uuid::Uuid::new_v4().simple().to_string());
@@ -475,6 +518,16 @@ impl Library {
             let parsed = self.python(&["v1"], Some(&json!({"html": text}).to_string()))?;
             let (folder, meta, fresh) = self.target(path, existing)?;
             let result = self.commit_v1(&folder, meta, path.parent().unwrap(), parsed, json!({}));
+            if fresh && result.is_err() {
+                let _ = fs::remove_dir_all(&folder);
+            }
+            return result;
+        }
+        let strict_paths = existing.as_ref().is_some_and(|(_, meta)| meta["kind"] == "remarp-html");
+        if let Some((files, slides)) = htmldeck::block_package(path, &text, strict_paths)? {
+            let (folder, mut meta, fresh) = self.target(path, existing)?;
+            meta["kind"] = json!("remarp-html");
+            let result = self.commit_generation(&folder, meta, &files, None, slides);
             if fresh && result.is_err() {
                 let _ = fs::remove_dir_all(&folder);
             }
@@ -1086,4 +1139,33 @@ fn update_sizes(private: &mut Value, request: &Value, index: usize) -> Result<Va
         sizes.insert(scope, json!(n));
     }
     Ok(private["sizes"].clone())
+}
+
+#[cfg(test)]
+mod viewer_tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn cleanup_reclaims_only_abandoned_viewer_sessions() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let lib = Library::new(root.clone(), PathBuf::new());
+        let (active, _lease) = lib.viewer_session().unwrap();
+        let (abandoned, old) = lib.viewer_session().unwrap();
+        drop(old);
+        let (working, protected) = lib.viewer_session().unwrap();
+        fs::write(working.join("head.json"), "{}").unwrap();
+        drop(protected);
+        let cache = active.parent().unwrap();
+        let unrelated = cache.join("1".repeat(32));
+        fs::create_dir(&unrelated).unwrap();
+        fs::write(unrelated.join(".viewer-lease"), "unrelated").unwrap();
+        let link = cache.join("2".repeat(32));
+        symlink(&working, &link).unwrap();
+        lib.clean_viewers();
+        assert!(!abandoned.exists());
+        assert!(active.is_dir() && working.join("head.json").is_file());
+        assert!(unrelated.exists() && link.is_symlink());
+        fs::remove_dir_all(root).unwrap();
+    }
 }

@@ -4,6 +4,7 @@ import AppKit
 /// at launch. It also keeps the sidebar thumbnails and the recent menus current.
 @MainActor final class ImportController {
     let main: MainWindowController
+    let downloadSupport: URL
     let renderer = ThumbnailRenderer()
     private var thumbnails: ThumbnailJob?
     /// A URL check is running; editing is locked and another open waits for it.
@@ -28,8 +29,10 @@ import AppKit
         await work()
     }
 
-    init(main: MainWindowController) {
+    init(main: MainWindowController,
+         downloadSupport: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]) {
         self.main = main
+        self.downloadSupport = downloadSupport
         main.onImport = { [weak self] in Task { await self?.runImportPanel() } }
         main.onImportFolder = { [weak self] in Task { await self?.runImportPanel(folders: true) } }
         main.onHome = { [weak self] in Task { await self?.goHome() } }
@@ -86,7 +89,7 @@ import AppKit
     }
 
     @discardableResult
-    func open(_ url: URL, canDisplay: () -> Bool = { true }) async -> Bool {
+    func open(_ url: URL, reuseWorkingCopy: Bool = false, canDisplay: () -> Bool = { true }) async -> Bool {
         guard isIdle, canDisplay() else { return false }
         var opened = false
         var notice: String?
@@ -94,7 +97,25 @@ import AppKit
         await reserving {
             do {
                 let deck: Deck
-                if DocumentImport.supports(url) {
+                if reuseWorkingCopy {
+                    // The verified source path includes server, account, audience, revision and
+                    // snapshot slot. Older clients could create several copies of the same source.
+                    // Use the importer's canonical spelling. Foundation can shorten
+                    // /private/var to /var on macOS, breaking raw origin equality.
+                    guard let origin = try await CoreBridge.call("canonical_origin", ["path": url.path]) as? String,
+                          canDisplay() else { return }
+                    let copies = try await main.store.recent().filter { $0.origin == origin }
+                    guard canDisplay() else { return }
+                    if let latest = copies.first {
+                        guard copies.count == 1 || Dialogs.alert("같은 게시본의 작업본이 여러 개 있습니다",
+                            "가장 최근 작업본 ‘\(latest.title)’을 열까요? 다른 작업본은 최근 항목에서 열 수 있습니다.",
+                            ok: "열기", cancel: "취소"), canDisplay() else { return }
+                        deck = try await main.store.open(id: latest.id)
+                        guard deck.origin == origin else { throw DeckStoreError.conflict }
+                    } else {
+                        deck = try await main.store.importDeck(at: url)
+                    }
+                } else if DocumentImport.supports(url) {
                     deck = try await DocumentImport.convert(url)
                 } else {
                     deck = try await main.store.importDeck(at: url)

@@ -331,3 +331,64 @@ fn reload_of_a_page_that_falls_back_to_its_source_is_a_markdown_deck() {
     let err = lib.write_origin(&json!({"id": reloaded["id"], "generation": reloaded["generation"], "force": false})).unwrap_err();
     assert!(err.contains("원본 HTML에 쓸 수 있는 덱이 아닙니다"), "{err}");
 }
+
+#[test]
+fn published_block_index_keeps_order_notes_and_nested_assets() {
+    let lib = library("published-index");
+    let root = temp_dir("published-files");
+    fs::create_dir(root.join("assets")).unwrap();
+    fs::write(root.join("assets/chart.png"), b"chart").unwrap();
+    let index = root.join("index.html");
+    fs::write(&index, r#"<a class="block-card" href="second.html">Two</a>
+        <div class="block-card"><a href="./first.html" class="block-link">One</a></div>
+        <a class="block-card" href="first.html">Duplicate</a>"#).unwrap();
+    for name in ["first", "second"] {
+        fs::write(root.join(format!("{name}.html")), format!(r#"<html><head></head>
+            <body><div class="slide" data-remarp-id="s1"><h1>{name}</h1><img src="assets/chart.png"></div>
+            <script>const presenterNotes = {{
+              1: "script {name}"
+            }};</script></body></html>"#)).unwrap();
+    }
+    let deck = lib.import_path(&index).unwrap();
+    let reopened = lib.open(deck["id"].as_str().unwrap()).unwrap();
+    assert_eq!(reopened["slides"][0]["notes"], "script second");
+    assert_eq!(reopened["slides"][1]["notes"], "script first");
+    assert_eq!(reopened["slides"].as_array().unwrap().len(), 2);
+    let page = entry(&reopened);
+    assert!(read(&page).contains("remarp-local-blocks"));
+    assert_eq!(read(&page.parent().unwrap().join("assets/chart.png")), "chart");
+    assert!(read(&page.parent().unwrap().join("first.html")).contains("Content-Security-Policy"));
+    for link in ["../other.html", "index.html", "100%.html", "%2e%2e/other.html"] {
+        fs::write(&index, format!(r#"<a class="block-card" href="{link}">Bad</a>"#)).unwrap();
+        assert!(lib.reload(deck["id"].as_str().unwrap()).is_err(), "{link}");
+        assert_eq!(lib.open(deck["id"].as_str().unwrap()).unwrap(), reopened);
+    }
+}
+
+#[test]
+fn cover_follows_only_the_first_block_and_its_static_artwork() {
+    use remarp_core::build::cover_references;
+    let index = r#"<a class="block-card" href="parts/one.html">One</a>
+        <a class="block-card" href="parts/two.html">Two</a>"#;
+    assert_eq!(cover_references("index.html", index, true).unwrap(), ["parts/one.html"]);
+    let page = r#"<link rel="stylesheet" href="../css/theme.css">
+        <div class="slide active"><img src="hero.png"><video src="clip.mp4"></video>
+        <img src="https://other.example/img.png"><iframe src="other.html"></iframe></div>
+        <div class="slide"><img src="later.png"></div><script src="deck.js"></script>"#;
+    let mut paths = cover_references("parts/one.html", page, false).unwrap();
+    paths.sort();
+    assert_eq!(paths, ["css/theme.css", "parts/deck.js", "parts/hero.png"]);
+    assert_eq!(cover_references("css/theme.css", "body{background:url(../bg.webp)}", false).unwrap(), ["bg.webp"]);
+}
+
+#[test]
+fn foreign_card_links_still_use_the_page_probe() {
+    let page = foreign_page("foreign-card-link", "");
+    let html = read(&page).replace("</body>", r#"<a class="block-card" href="https://example.com">Site</a></body>"#);
+    fs::write(page.with_file_name("details.html"), "<h1>More information</h1>").unwrap();
+    for link in ["https://example.com", "details.html", "missing.html", "../other.html", "index.html", "100%.html", "%2e%2e/other.html"] {
+        fs::write(&page, html.replace("https://example.com", link)).unwrap();
+        let deck = library("foreign-card").import_path(&page).unwrap();
+        assert!(deck["probe"].is_object());
+    }
+}

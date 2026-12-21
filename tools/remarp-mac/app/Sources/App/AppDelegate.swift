@@ -16,12 +16,16 @@ import AppKit
     /// One no-redirect session for the relay's platform requests, kept for the app's life.
     private lazy var relayNetwork = PlatformNetwork.session()
 
+    func attach(_ importer: ImportController) {
+        main = importer.main
+        opener = importer
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         ForeignSlides.probe = { await ForeignProbe.slides(at: $0) }
         NSApp.mainMenu = MainMenu.build()
         let controller = MainWindowController()
-        main = controller
-        opener = ImportController(main: controller)
+        attach(ImportController(main: controller))
         controller.setRecent([])
         controller.showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -54,8 +58,15 @@ import AppKit
 
     /// One session for the app; restoring never blocks launch or alerts.
     private func startAccount(_ controller: MainWindowController) {
+        Task { _ = try? await CoreBridge.call("clean_viewers", [:]) }
         let session = AccountSession(baseURL: Settings.platformBaseURL, transport: PlatformNetwork.session(),
                                      web: SystemWebAuthenticator(), store: LocalSessionStore())
+        bindAccount(controller, session: session, network: PlatformNetwork.session())
+        Task { await session.restore() }
+    }
+
+    /// Both launch and the native regression harness use the same platform actions.
+    func bindAccount(_ controller: MainWindowController, session: AccountSession, network: HTTPTransport) {
         account = session
         session.onChange = { [weak controller] state in controller?.setAccount(state) }
         controller.onSignIn = {
@@ -70,7 +81,6 @@ import AppKit
             }
         }
         controller.hasStoredSession = { session.hasStoredSession }
-        let network = PlatformNetwork.session()
         // 내 발표자료 is the home's server card: go home first (outside any platform request, which
         // would refuse 홈으로), then sign in if needed.
         controller.onMyDecks = { [weak self] in
@@ -91,7 +101,10 @@ import AppKit
             try await Publisher(session, transport: network, current: { true }).browseCatalogs(append: append)
         }
         controller.checkViewerSession = { session.expireIfNeeded() }
-        controller.sidebar.gallery.onOpen = { [weak controller] publication in
+        controller.sidebar.gallery.loadViewer = { publication, cover in
+            try await Publisher(session, transport: network, current: { true }).viewer(publication, cover: cover)
+        }
+        controller.sidebar.gallery.onOpen = { [weak self, weak controller] publication in
             session.expireIfNeeded()
             guard let controller, controller.isShowingEmptyState, case .signedIn(let claims) = session.state,
                   controller.serverList.account == claims.sub,
@@ -99,9 +112,7 @@ import AppKit
                 Dialogs.alert("발표자료를 열 수 없습니다", "로그인 상태를 확인하고 자료를 다시 선택하세요.", style: .warning)
                 return
             }
-            if !NSWorkspace.shared.open(publication.viewer) {
-                Dialogs.alert("발표자료를 열지 못했습니다", "기본 웹 브라우저를 확인하세요.", style: .warning)
-            }
+            self?.usePlatform(session, network, .openPublication(publication))
         }
         controller.serverList.fetch = {
             try await Publisher(session, transport: network, current: { true }).ownedLibrary()
@@ -122,7 +133,6 @@ import AppKit
                 }
             }
         }
-        Task { await session.restore() }
     }
 
     /// What a platform request does once signed in. `library` (내 발표자료) only signs in and
@@ -132,17 +142,22 @@ import AppKit
     private enum PlatformAction {
         case library, publish
         case openServer(PublishDirectory.Deck)
+        case openPublication(HomePublication)
         case publishCopy(String)
     }
 
     private func usePlatform(_ session: AccountSession, _ network: HTTPTransport, _ action: PlatformAction) {
         guard let main, let opener, publishing == nil, main.session == nil else { return }
+        if case .openPublication = action { main.beginCatalogOpen() }
         let original = main.deck
+        let generation = session.generation
         publishing = Task {
             defer { self.publishing = nil }
             do {
                 session.expireIfNeeded()
-                if case .signedOut = session.state {
+                if case .openPublication = action {
+                    guard case .signedIn = session.state, session.generation == generation else { return }
+                } else if case .signedOut = session.state {
                     if session.shouldNotifyMemoryOnly(try await session.signIn()) {
                         Dialogs.alert(AccountMenu.unsavedTitle, AccountMenu.unsavedMessage)
                     }
@@ -156,6 +171,8 @@ import AppKit
                     main.home.focusServerList()
                 case .publish:
                     await main.publish(session, transport: network)
+                case .openPublication(let item):
+                    try await opener.openPublication(item, account: session, transport: network)
                 case .openServer(let deck):
                     try await opener.openOwned(deck, account: session, transport: network)
                 case .publishCopy(let id):
@@ -165,7 +182,18 @@ import AppKit
                 }
             } catch {
                 guard !Task.isCancelled else { return }
-                let reason = (error as? CoreError)?.localizedDescription ?? AccountMenu.failureMessage(error)
+                if case .openPublication(let item) = action {
+                    guard session.generation == generation, main.sidebar.gallery.selected == item else { return }
+                    switch error as? AccountError {
+                    case .server(403)?, .server(404)?:
+                        main.sidebar.gallery.denyAccess(to: item)
+                        Dialogs.alert("발표자료를 열 수 없습니다", "자료가 없거나 읽을 권한이 없습니다. 목록을 새로고침하세요.", style: .warning)
+                        return
+                    default: break
+                    }
+                }
+                let reason = (error as? Publisher.TransferError)?.localizedDescription ??
+                    (error as? CoreError)?.localizedDescription ?? AccountMenu.failureMessage(error)
                 Dialogs.alert("플랫폼 요청을 완료하지 못했습니다", reason, style: .warning)
             }
         }
@@ -297,7 +325,10 @@ import AppKit
     }
 
     /// Ending the session releases the display-sleep assertion and closes the remote's sockets.
-    func applicationWillTerminate(_ notification: Notification) { main?.session?.stop() }
+    func applicationWillTerminate(_ notification: Notification) {
+        main?.session?.stop()
+        PublicationViewer.finishSession()
+    }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 

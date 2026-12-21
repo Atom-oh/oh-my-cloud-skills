@@ -160,6 +160,38 @@ class DeckCardTest(unittest.TestCase):
         self.assertEqual(self.app.tick()["index"], 4)
         self.assertIsNone(self.app.tick()["card"])
 
+    def test_local_block_index_editor_and_presenter(self):
+        # DeckView injects the adapter only in the main document and its block frames.
+        source = APP / "Sources/Web/DeckView.swift"
+        prefix = swift_block(source, 'let localFrame = """', '"""')
+        ready = swift_block(source, 'let ready = """', '"""').replace(r"\(DeckJS.ready)", deck_ready())
+        context = self.handle[1].new_context()
+        self.addCleanup(context.close)
+        scripts = [prefix + "{\n" + (APP / name).read_text() + "\n}" for name in ("compat.js", "presenter.js")]
+        context.add_init_script("document.addEventListener('DOMContentLoaded', () => {" + "\n".join(scripts) + "});")
+        page = context.new_page()
+        root = "http://127.0.0.1:8081/local/"
+        rows = [{"path": name + ".html", "count": 5} for name in ("first", "second")]
+
+        def serve(route):
+            path = route.request.url.removeprefix(root).split("?")[0]
+            if path == "index.html":
+                route.fulfill(content_type="text/html", body='<body><script type="application/json" '
+                              'id="remarp-local-blocks">' + json.dumps(rows) + '</script></body>')
+            elif path in ("first.html", "second.html"):
+                route.fulfill(path=self.deck)
+            elif (self.deck.parent / path).is_file():
+                route.fulfill(path=self.deck.parent / path)
+            else:
+                route.abort()
+
+        page.route(root + "**", serve)
+        page.goto(root + "index.html")
+        self.assertTrue(page.evaluate("async () => {" + ready + "}"))
+        page.evaluate("__remarpApi().showSlide(6)")
+        self.assertEqual(page.evaluate(probe(-1, 0))[:3], [6, 7, 10])
+        self.assertEqual(page.locator("iframe:visible").count(), 1)
+
     def test_catalog_blocks_share_navigation_and_keep_relative_assets(self):
         def serve(route):
             name = route.request.url.split("/")[-1]
