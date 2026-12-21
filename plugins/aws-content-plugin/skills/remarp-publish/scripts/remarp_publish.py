@@ -108,11 +108,16 @@ def base_url(flag: Optional[str] = None) -> str:
     return (flag or os.environ.get('REMARP_BASE_URL') or DEFAULT_BASE_URL).rstrip('/')
 
 
-def run_cli(cli: Path, args: List[str], capture: bool = True) -> subprocess.CompletedProcess:
+def run_cli(cli: Path, args: List[str], capture: bool = True,
+            timeout: Optional[int] = None) -> subprocess.CompletedProcess:
+    # -I is safe: the launcher puts its own real folder on sys.path before importing remarp_cli.
     cmd = [sys.executable, '-I', str(Path(os.path.realpath(str(cli))))] + args
-    if capture:
-        return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    return subprocess.run(cmd)
+    try:
+        if capture:
+            return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout)
+        return subprocess.run(cmd, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(cmd, 124, '', 'remarp %s: no answer within %d s' % (args[-1], timeout))
 
 
 def emit(data: dict, as_json: bool, lines: List[str]) -> None:
@@ -145,7 +150,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
                     info['update_available'] = bool(latest) and latest != head
                 else:
                     info['fetch_error'] = (f.stderr.strip().splitlines() or ['git fetch failed'])[-1]
-        who = run_cli(cli, ['--base-url', base_url(args.base_url), 'whoami'])
+        who = run_cli(cli, ['--base-url', base_url(args.base_url), 'whoami'], timeout=60)
         info['signed_in'] = who.returncode == 0
         if who.returncode != 0:
             info['whoami_error'] = (who.stderr.strip().splitlines() or ['whoami failed'])[-1]
@@ -180,14 +185,15 @@ def cmd_install(args: argparse.Namespace) -> int:
     clone = managed_clone()
     if (clone / '.git').is_dir():
         if args.update:
-            before = git(['rev-parse', '--short', 'HEAD'], cwd=clone).stdout.strip()
-            git(['fetch', '-q', '--depth', '1', 'origin', 'main'], cwd=clone)
-            # Refuses rather than discards if someone edited the managed copy.
-            r = git(['checkout', '-q', '--detach', 'FETCH_HEAD'], cwd=clone, check=False)
-            if r.returncode != 0:
-                print('error: could not update %s: %s' % (clone, r.stderr.strip()), file=sys.stderr)
-                return 1
-            after = git(['rev-parse', '--short', 'HEAD'], cwd=clone).stdout.strip()
+            before = git(['rev-parse', '--short', 'HEAD'], cwd=clone, check=False).stdout.strip()
+            # The checkout refuses rather than discards if someone edited the managed copy.
+            for step in (['fetch', '-q', '--depth', '1', 'origin', 'main'], ['checkout', '-q', '--detach', 'FETCH_HEAD']):
+                r = git(step, cwd=clone, check=False)
+                if r.returncode != 0:
+                    print('error: could not update %s (git %s): %s' % (clone, step[0], r.stderr.strip()),
+                          file=sys.stderr)
+                    return 1
+            after = git(['rev-parse', '--short', 'HEAD'], cwd=clone, check=False).stdout.strip()
             print('Updated remarp CLI %s -> %s' % (before, after) if before != after
                   else 'remarp CLI is up to date (%s)' % after)
         else:
@@ -197,13 +203,17 @@ def cmd_install(args: argparse.Namespace) -> int:
             print('error: %s exists but is not a git checkout; move it away first' % clone, file=sys.stderr)
             return 1
         clone.parent.mkdir(parents=True, exist_ok=True)
-        r = git(['clone', '-q', '--depth', '1', '--filter=blob:none', '--sparse', args.repo, str(clone)], check=False)
-        if r.returncode != 0:
-            print('error: git clone failed: %s' % r.stderr.strip(), file=sys.stderr)
-            return 1
-        git(['sparse-checkout', 'set', '--no-cone'] + list(SPARSE), cwd=clone)
-        print('Installed remarp CLI %s in %s' % (git(['rev-parse', '--short', 'HEAD'], cwd=clone).stdout.strip(),
-                                                  clone))
+        for step, cwd in ((['clone', '-q', '--depth', '1', '--filter=blob:none', '--sparse', '--', args.repo,
+                            str(clone)], None),
+                          (['sparse-checkout', 'set', '--no-cone'] + list(SPARSE), clone)):
+            r = git(step, cwd=cwd, check=False)
+            if r.returncode != 0:
+                shutil.rmtree(str(clone), ignore_errors=True)  # never leave a half-made clone behind
+                print('error: git %s failed (git 2.27 or later is needed): %s' % (step[0], r.stderr.strip()),
+                      file=sys.stderr)
+                return 1
+        print('Installed remarp CLI %s in %s' % (
+            git(['rev-parse', '--short', 'HEAD'], cwd=clone, check=False).stdout.strip(), clone))
     launcher = clone / LAUNCHER
     if not is_launcher(launcher):
         print('error: %s is not a remarp launcher' % launcher, file=sys.stderr)
@@ -309,21 +319,28 @@ def cmd_prepare(args: argparse.Namespace) -> int:
         print('error: remarp CLI not found; run remarp_publish.py install', file=sys.stderr)
         return EXIT_NO_CLI
     stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
-    session = Path(args.workdir).expanduser() / ('%s-%s' % (args.slug, stamp))
+    root = Path(args.workdir).expanduser()
+    root.mkdir(parents=True, exist_ok=True)
+    session = root / ('%s-%s' % (args.slug, stamp))
+    n = 1
+    while True:
+        try:
+            session.mkdir()
+            break
+        except FileExistsError:
+            n += 1
+            session = root / ('%s-%s-%d' % (args.slug, stamp, n))
     deck = session / 'deck'
-    session.mkdir(parents=True, exist_ok=False)
     pull = ['--base-url', base_url(args.base_url), 'pull', args.slug, str(deck)]
     if args.rev is not None:
         pull += ['--rev', str(args.rev)]
     r = run_cli(cli, pull)
     sys.stdout.write(r.stdout)
-    sys.stderr.write(r.stderr)
     if r.returncode != 0:
-        if 'not signed in' in r.stderr or 'has ended' in r.stderr:
-            _not_signed_in(cli, r.stderr.strip())
-            shutil.rmtree(str(session), ignore_errors=True)
-            return EXIT_NOT_SIGNED_IN
         shutil.rmtree(str(session), ignore_errors=True)
+        if 'not signed in' in r.stderr or 'has ended' in r.stderr:
+            return _not_signed_in(cli, r.stderr.strip())
+        sys.stderr.write(r.stderr)
         return r.returncode
     shutil.copytree(str(deck), str(session / 'baseline'), symlinks=True)
     (session / 'review').mkdir()
@@ -335,6 +352,8 @@ def cmd_prepare(args: argparse.Namespace) -> int:
 
 def deck_kind(deck: Path) -> str:
     for md in sorted(deck.rglob('*.md')):
+        if md.relative_to(deck).parts[0] in ('common', '_fw'):
+            continue
         if md.name == '_presentation.md':
             return 'remarp-source'
         try:
@@ -350,7 +369,7 @@ def deck_kind(deck: Path) -> str:
         return 'other (no index.html)'
     if 'data-rp-format' in text:
         return 'html-v1'
-    if 'slide-framework' in text or '"generator" content="remarp' in text or "remarp" in text.lower():
+    if 'slide-framework' in text or re.search(r'<meta\s+name="generator"\s+content="remarp', text):
         return 'remarp-built-html'
     return 'plain-html'
 
@@ -360,7 +379,10 @@ def deck_kind(deck: Path) -> str:
 def scan(folder: Path) -> Dict[str, str]:
     out: Dict[str, str] = {}
     for root, dirs, files in os.walk(str(folder)):
-        dirs[:] = sorted(d for d in dirs if d not in CLI_SKIPS)
+        for d in dirs:
+            if os.path.islink(os.path.join(root, d)):
+                out[(Path(root) / d).relative_to(folder).as_posix()] = 'dirlink'
+        dirs[:] = sorted(d for d in dirs if d not in CLI_SKIPS and not os.path.islink(os.path.join(root, d)))
         for name in files:
             # The same skips as the CLI's manifest.scan_files.
             if name in CLI_SKIPS or name.endswith('.pyc') or name == '.env' or name.startswith('.env.'):
@@ -381,7 +403,13 @@ def cmd_changes(args: argparse.Namespace) -> int:
         print('error: not a folder: %s' % deck, file=sys.stderr)
         return 2
     now = scan(deck)
+    dirlinks = sorted(p for p, h in now.items() if h == 'dirlink')
+    now = {p: h for p, h in now.items() if h != 'dirlink'}
+    env_files = sorted(str(p.relative_to(deck)) for p in deck.rglob('.env*') if p.is_file()
+                       and (p.name == '.env' or p.name.startswith('.env.')))
     base = scan(baseline) if baseline.is_dir() else None
+    if base is not None:
+        base = {p: h for p, h in base.items() if h != 'dirlink'}
     state = None
     try:
         state = json.loads((deck / '.remarp-manifest.json').read_text(encoding='utf-8'))
@@ -390,7 +418,7 @@ def cmd_changes(args: argparse.Namespace) -> int:
     stray = sorted(p for p in now if any(STRAY.search(part) for part in p.split('/')))
     links = sorted(p for p, h in now.items() if h.startswith('symlink:'))
     data: Dict[str, object] = {'deck': str(deck), 'pulled': state, 'files': len(now), 'stray': stray,
-                               'symlinks': links}
+                               'symlinks': links, 'directory_symlinks': dirlinks, 'env_files_skipped': env_files}
     lines = ['deck: %s (%d files to upload)' % (deck, len(now))]
     lines.append('pulled from: %s rev %s' % (state.get('slug'), state.get('rev')) if isinstance(state, dict)
                  else 'pulled from: (no .remarp-manifest.json: a new deck, or publish needs --slug/--overwrite)')
@@ -416,6 +444,11 @@ def cmd_changes(args: argparse.Namespace) -> int:
         lines.append('STRAY FILES would be uploaded (move them out of the deck): %s' % ', '.join(stray))
     if links:
         lines.append('SYMLINKS in the deck (publish uploads their targets): %s' % ', '.join(links))
+    if dirlinks:
+        lines.append('DIRECTORY SYMLINKS: publish refuses these; replace them with real folders: %s'
+                     % ', '.join(dirlinks))
+    if env_files:
+        lines.append('note: the CLI never uploads environment files; move them out anyway: %s' % ', '.join(env_files))
     emit(data, args.json, lines)
     return 0
 

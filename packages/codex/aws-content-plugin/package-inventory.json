@@ -17580,7 +17580,7 @@
       "executable": false
     },
     "skills/remarp-publish/scripts/remarp_publish.py": {
-      "sha256": "c862ef3c06ac9cd078ff3a1225911e8e0f51210958d3488bd82448bcec6f40c8",
+      "sha256": "d5f927da81f245276abe00d7240ae9acd7703bbc8186e0d10a8566e32e575bfc",
       "executable": true
     },
     "skills/sketch-diagram/SKILL.md": {

@@ -72,7 +72,13 @@ def unit_changes(tmp: Path, env: dict):
     check('modified (2): common/a.css, index.html' in r.stdout, 'changes: modified listed', r.stdout)
     check('COMMON CHANGED' in r.stdout, 'changes: common flagged', r.stdout)
     check('STRAY FILES' in r.stdout and 'shot.png.bak' in r.stdout, 'changes: stray flagged', r.stdout)
-    check('.env' not in r.stdout and 'x.pyc' not in r.stdout, 'changes: .env/.pyc skipped like the CLI', r.stdout)
+    check('modified (2)' in r.stdout and 'x.pyc' not in r.stdout, 'changes: .env/.pyc not counted, like the CLI',
+          r.stdout)
+    check('never uploads environment files; move them out anyway: .env' in r.stdout, 'changes: .env noted', r.stdout)
+    os.symlink(str(s / 'deck/common'), str(s / 'deck/linked'))
+    r = run(['changes', str(s / 'deck')], env)
+    check('DIRECTORY SYMLINKS' in r.stdout and 'linked' in r.stdout, 'changes: directory symlink flagged', r.stdout)
+    os.unlink(str(s / 'deck/linked'))
 
 
 def unit_check(tmp: Path, env: dict):
@@ -250,6 +256,9 @@ def e2e(tmp: Path, src: Path):
     check(json.loads(r.stdout)['signed_in'] is False, 'e2e: doctor not signed in', r.stdout + r.stderr)
     r = run(['decks'], env)
     check(r.returncode == 5 and 'login' in r.stderr, 'e2e: decks not signed in -> exit 5', r.stderr)
+    r = run(['prepare', 'aws-demo', '--workdir', str(tmp / 'nologin')], env)
+    check(r.returncode == 5 and r.stderr.count('not signed in to') == 1 and not list((tmp / 'nologin').iterdir()),
+          'e2e: prepare not signed in -> exit 5, one message, no folder left', r.stderr)
 
     creds = Path(env['XDG_CONFIG_HOME']) / 'remarp/credentials.json'
     creds.parent.mkdir(parents=True)
@@ -264,7 +273,11 @@ def e2e(tmp: Path, src: Path):
     work = tmp / 'work'
     r = run(['prepare', 'aws-demo', '--workdir', str(work)], env)
     check(r.returncode == 0 and 'Pulled aws-demo rev 1' in r.stdout, 'e2e: prepare pulls', r.stdout + r.stderr)
-    session = next(work.iterdir())
+    r2 = run(['prepare', 'aws-demo', '--workdir', str(work)], env)
+    r3 = run(['prepare', 'aws-demo', '--workdir', str(work)], env)
+    check(r2.returncode == 0 and r3.returncode == 0 and len(list(work.iterdir())) == 3,
+          'e2e: repeated prepare gets its own session folder', r2.stderr + r3.stderr)
+    session = sorted(work.iterdir())[0]
     deck = session / 'deck'
     check((session / 'baseline/index.html').is_file() and (session / 'review').is_dir(), 'e2e: session layout')
 
