@@ -70,6 +70,14 @@ func checkPublishQuality() async throws {
     let walked = await PublishRender.measure(folder: runtimeRoot)
     check(walked.measured && walked.total == 6 && walked.visible == 6 && walked.hidden.isEmpty,
           "a one-slide-at-a-time deck is walked through its runtime (\(walked))")
+    // A long deck is still walked within the limit: the pause per slide shrinks with its size.
+    let (longRoot, _) = try deck("long", Array(repeating: "<p>짧은 본문</p>", count: 400), notes: Array(repeating: note, count: 400),
+                                 head: paged, files: ["common/slide-framework.js": Data(runtime.utf8)])
+    let longStart = Date()
+    let long = await PublishRender.measure(folder: longRoot)
+    check(long.measured && long.total == 400 && long.visible == 400,
+          "a 400-slide deck is measured within the limit (\(long.measured), \(long.visible)/\(long.total), " +
+          "\(String(format: "%.1f", Date().timeIntervalSince(longStart))) s)")
     if case .scored(let shown) = await PublishCheck.run(folder: runtimeRoot, draft: runtimeDeck) {
         check(shown.grade == "good" && !shown.partial && !shown.findings.contains { $0.rule.hasPrefix("render_") },
               "a deck whose runtime shows every slide stays good (\(shown.score))")

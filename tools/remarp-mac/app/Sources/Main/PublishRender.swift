@@ -106,11 +106,15 @@ struct PublishRenderResult: Equatable {
       const at = i => (typeof window.__remarpSlideAt === 'function' ? window.__remarpSlideAt(i) : (api.slides || [])[i]);
       let visible = 0;
       const hidden = [];
+      // Up to 30 ms per slide (150 ms more for one not shown yet), less for a long deck, so that
+      // the walk takes at most about half the budget.
+      const step = Math.min(30, Math.max(0, (budget * 0.4) / Math.max(total, 1)));
+      const retry = Math.min(150, step * 5);
       for (let i = 0; i < total; i++) {
         if (performance.now() > end) return { timeout: true };
         try { if (api.hideSidebar) api.hideSidebar(); api.showSlide(i, false); } catch (e) {}
-        await pause(30);
-        if (!shows(at(i))) await pause(150);
+        await pause(step);
+        if (!shows(at(i))) await pause(retry);
         if (shows(at(i))) visible++; else if (hidden.length < 8) hidden.push(i);
         images();
       }

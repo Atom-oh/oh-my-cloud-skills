@@ -201,7 +201,7 @@ extension MainWindowController {
         defer { setActivity(nil) }
         // Start the pre-publish check now, while the destination sheet is open. Edits stay blocked
         // while publishing, but other programs can still change the folder: the result is used only
-        // when its digest matches the upload snapshot, and otherwise the check runs again.
+        // when its digest matches the upload snapshot, and otherwise the check runs once more.
         var early = Task { await PublishCheck.checked(folder: folder, draft: draft) }
         var checkStarted = Date()
         defer { early.cancel() }
@@ -221,7 +221,8 @@ extension MainWindowController {
                 guard current(), !Task.isCancelled else { return }
                 // The check started with publishing; wait for what is left of it, with its elapsed time.
                 var checked = await waitForCheck(early, since: checkStarted)
-                for _ in 0..<2 where !PublishCheck.matches(checked, snapshot) {
+                // One re-check: a folder that keeps changing is reported as such, not waited on.
+                if !PublishCheck.matches(checked, snapshot) {
                     guard current(), !Task.isCancelled else { return }
                     early = Task { await PublishCheck.checked(folder: folder, draft: draft) }
                     checkStarted = Date()

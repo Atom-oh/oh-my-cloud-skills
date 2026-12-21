@@ -403,14 +403,15 @@ choose a destination, the status bar shows 게시 전 자동 점검 중… with 
 limit (the browser check's 15 seconds plus the static check's 20) until it ends. The result is
 used only for the files it read: the folder's digest (every path and content hash, through the
 upload snapshot's own walk) is taken before and after the check and compared with the upload
-snapshot. If the folder changed, the check runs again, up to twice; if it still differs, the card
+snapshot. If the folder changed, the check runs once more; if it still differs, the card
 reports the check as not run instead of showing a score for other files. The confirmation's text then starts with
 `게시 전 자동 점검 N점 (등급) · 경고 M건` (`… · 위험 K건 · 경고 M건` when a critical finding exists), after the speaker-notes exposure warning when that applies. A card above the address shows the score and up to four
 findings with their slide numbers. A critical finding turns the confirmation into a critical alert.
 The score never changes the confirmation's title or buttons, and it never blocks publishing.
 If the check fails, takes longer than 20 seconds or Python is missing, the card says 게시 전 자동 점검을 실행하지
-못했습니다 with one fixed reason (제한 시간, Python, 폴더 or 점검 도중 오류), never the error's own
-text, and you can publish as before.
+못했습니다 with one fixed reason (제한 시간, Python, 폴더, 점검 도중 오류, 점검 결과를 읽지 못함 for
+a malformed reply, or 파일이 바뀜 when the folder kept changing), never the error's own text, and
+you can publish as before.
 
 First the app opens `index.html` from the core's loopback server in a hidden 1280×720 browser
 window (`PublishRender`), as a viewer's browser would: no native message handler, no stored
@@ -423,6 +424,9 @@ runtime counts its `.slide` elements as they stand, or itself as one screen; a c
 of block pages is measured block by block. It also counts uncaught script errors and rejected
 promises and images that loaded but do not decode, as numbers only, never their text. A page
 that does not load, leaves its folder or does not finish within 15 seconds is not measured.
+Like a viewer's browser, this window fetches the remote scripts, images and fonts the deck
+names, before you confirm publishing. The pause after each slide shrinks with the deck's size,
+so a deck of several hundred slides is still walked within the limit.
 
 The check (`app/publish_check.py`, run as `compile.py publish-check` through the core's
 `publish_check` op) uses only the Python standard library and weighs that measurement with
@@ -500,8 +504,8 @@ Scoring is fixed so the same folder always gets the same score:
 - Any other warning costs a quarter of its category's weight. Informational notes cost nothing.
 - A critical finding sets its category to 0.
 - A category that could not be measured earns no points: the total is never scaled up to hide it.
-  With the app, notes are always measured; a folder checked on its own (`compile.py
-  publish-check <folder>`, without the app's notes or browser measurement) stays below 85.
+  With the app, notes are always measured; a folder checked on its own (`python3
+  app/publish_check.py <folder>`, without the app's notes or browser measurement) stays below 85.
 - The bands are 양호 at 85 or more, 검토 권장 at 70–84 and 수정 권장 below 70. Any critical
   finding makes the grade 위험 whatever the score.
 - The score stops at 84 when less than 70% of the weight was measured, when any category is at

@@ -629,9 +629,11 @@ class Check(unittest.TestCase):
         lines = "var task-id = mask-x; // secret AKIA ghp_ xox sk- arn:aws PRIVATE KEY lorem\n" * 13000
         files = {f"lib{i}.js": lines for i in range(8)}  # about 8 MB
         start = time.monotonic()
-        self.run_check(self.good_deck(), files=files)
-        # A generous bound against a loaded runner: about 0.5 s here, several seconds before.
-        self.assertLess(time.monotonic() - start, 6.0)
+        result = self.run_check(self.good_deck(), files=files)
+        # Every file was searched (no time or size limit hit). The bound is loose for a loaded
+        # runner: about 0.5 s here, several seconds before the hint pre-checks.
+        self.assertFalse({"scan_timeout", "unscanned"} & self.rules(result))
+        self.assertLess(time.monotonic() - start, 20.0)
 
     def test_placeholder_text_blocks_good(self):
         html = page(slide("요약", "<p>TODO: 수치 확인</p>"), *(slide(f"요점 {i}") for i in range(5)))
