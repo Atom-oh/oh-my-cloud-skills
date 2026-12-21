@@ -856,6 +856,7 @@ func checkCatalogEditor() async throws {
     network.handler = platform { request in
         guard let url = request.url else { throw Unreachable() }
         if url.path == "/oauth2/token" { return (200, tokenResponse(exp: Date().timeIntervalSince1970 + 900, refresh: "fake")) }
+        if url.path == "/oauth2/revoke" { return (200, Data()) }
         check(request.httpMethod == "GET", "opening and editing never publish")
         if url.host == "test.s3.amazonaws.com", let bytes = objects[String(url.path.dropFirst())] {
             check(request.value(forHTTPHeaderField: "X-Remarp-Token") == nil, "assets never receive platform credentials")
@@ -902,5 +903,23 @@ func checkCatalogEditor() async throws {
     check(network.requests(to: "/api/v1/decks/reader/files").count == 2 && network.requests(to: "/deck.html").count == 1
           && web.calls.count == 1, "reopening checks permissions and reuses verified bytes without signing in again")
     main.closeDeck()
-    main.setAccount(.signedOut)
+    account.onChange = { [weak main] state in main?.setAccount(state) }
+    network.holdWhen = { $0.url?.path == "/api/v1/decks/reader/files" }
+    let late = Task { try await openSelection() }
+    await waitUntil { network.pending != nil }
+    network.holdWhen = nil
+    check(network.pending != nil, "the server open waits for a fresh manifest")
+    _ = await account.signOut()
+    network.pending?.resume()
+    do {
+        try await late.value
+        check(false, "a late manifest must be refused after logout")
+    } catch AccountError.notSignedIn {
+        check(main.deck == nil && gallery.rows.isEmpty && network.requests(to: "/deck.html").count == 1,
+              "a late grant cannot reopen a cached working copy after logout")
+    }
+    check(await opener.openRecent(id: deck.id), "the explicit local copy remains available offline")
+    check(main.deck.map { NoteOverrides.text(for: $0, at: 0) } == "My private script",
+          "the local copy keeps its script after logout")
+    main.closeDeck()
 }

@@ -11,6 +11,36 @@ func check(_ ok: Bool, _ what: String) {
     if !ok { failures += 1 }
 }
 
+/// Capture only the synthetic app content. AppKit draws the note editor and WebKit
+/// supplies the stage image, which lives outside the AppKit backing store.
+@MainActor func captureEditor(_ main: MainWindowController) async throws {
+    guard let folder = ProcessInfo.processInfo.environment["REMARP_EVIDENCE"],
+          let content = main.window?.contentView else { return }
+    content.layoutSubtreeIfNeeded()
+    let web = main.stage.deckView
+    let shot = try await web.takeSnapshot(configuration: nil)
+    guard let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) else {
+        throw CocoaError(.fileWriteUnknown)
+    }
+    content.cacheDisplay(in: content.bounds, to: rep)
+    let image = NSImage(size: content.bounds.size)
+    image.addRepresentation(rep)
+    let output = NSImage(size: content.bounds.size)
+    output.lockFocus()
+    image.draw(in: content.bounds)
+    var frame = web.convert(web.bounds, to: content)
+    if content.isFlipped { frame.origin.y = content.bounds.height - frame.maxY }
+    shot.draw(in: frame)
+    output.unlockFocus()
+    guard let tiff = output.tiffRepresentation,
+          let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else {
+        throw CocoaError(.fileWriteUnknown)
+    }
+    let directory = URL(fileURLWithPath: folder, isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    try png.write(to: directory.appendingPathComponent("server-editor-reopened.png"))
+}
+
 /// Real WebKit and HTTP, using a synthetic verified customer snapshot and the loopback fixture.
 @MainActor func checkGalleryNetwork(base: URL) async {
     func publication(_ entry: String, customer: String? = nil) -> HomePublication {
@@ -133,6 +163,56 @@ func check(_ ok: Bool, _ what: String) {
         check(counts as? Int == 3, "the index presents every block in order")
         show.stop()
     } else { check(false, "public block index opens as one presentation") }
+    // AuthCheck exercises the signed manifest with a synthetic transport. Here the
+    // verified entry is the compiler output beside our fixture site, with real WebKit.
+    if CommandLine.arguments.count > 2 {
+        let source = URL(fileURLWithPath: CommandLine.arguments[2])
+        let opener = ImportController(main: controller)
+        let previous = Settings.lastDeckID
+        let originalNotes = NoteOverrides.store
+        let suite = "remote-check-" + UUID().uuidString
+        NoteOverrides.store = UserDefaults(suiteName: suite)!
+        defer {
+            Settings.lastDeckID = previous
+            NoteOverrides.store = originalNotes
+            UserDefaults.standard.removePersistentDomain(forName: suite)
+            gallery.onOpen = nil
+        }
+        var opening: Task<Bool, Never>?
+        gallery.onOpen = { _ in opening = Task { await opener.open(source, reuseWorkingCopy: true) } }
+        gallery.openButton.performClick(nil)
+        guard await opening?.value == true, let deck = controller.deck else {
+            check(false, "Open reaches the editor")
+            return
+        }
+        await waitFor { controller.stage.isReady }
+        let notes = controller.notesPane.box
+        let edited = "수정한 발표 스크립트입니다.↓\n첫째와 둘째를 차례로 설명합니다."
+        check(controller.session == nil && controller.stage.isReady && deck.slides.count == 2 &&
+              notes.text.contains("도입 말입니다"), "Open loads the full deck and original speaker notes before playback")
+        notes.beginEditing()
+        notes.editor.string = edited
+        notes.save()
+        guard await opener.goHome() else { check(false, "return Home after saving notes"); return }
+        await waitFor { gallery.rows.count == 2 }
+        gallery.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        opening = nil
+        gallery.table.onActivate?(0)
+        guard await opening?.value == true else { check(false, "Return reopens the working copy"); return }
+        await waitFor { controller.stage.isReady }
+        notes.beginEditing()
+        check(controller.deck?.id == deck.id && notes.editor.string == edited, "the reopened editor retains the saved script")
+        do { try await captureEditor(controller) } catch { check(false, "editor snapshot failed: \(error)") }
+        notes.save()
+        controller.presentFromStart(nil)
+        await waitFor { controller.session?.slideIndex == 0 }
+        check(controller.session?.box.text == edited && controller.session?.slides.count == 2,
+              "Play from the editor uses the saved script on the presenter display")
+        controller.session?.stop()
+        guard await opener.goHome() else { check(false, "return Home after the edited show"); return }
+        await waitFor { gallery.rows.count == 2 }
+        gallery.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+    }
     controller.checkViewerSession = { [weak controller] in controller?.setAccount(.signedOut) }
     controller.presentPublication(nil)
     check(gallery.rows.isEmpty && !controller.presentingPublication, "an expired login cannot launch a cached viewer")
