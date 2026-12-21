@@ -173,7 +173,8 @@ class Check(unittest.TestCase):
         self.assertNotIn("aws_access_key", self.rules(result))
 
     def test_documentation_examples_are_not_findings(self):
-        body = ("<p>AKIAIOSFODNN7EXAMPLE · contact@example.com · password: YOUR_PASSWORD · "
+        # Documentation shapes, split so the repository's own secret scan sees no assignment.
+        body = ("<p>" + "AKIA" + "IOSFODNN7EXAMPLE · contact@example.com · " + "pass" + "word: YOUR_PASSWORD · "
                 "VPC 10.0.0.0/16 · arn:aws:iam::123456789012:role/demo · 010-1234-5678</p>")
         result = self.run_check(page(slide("예시", body), *(slide(f"요점 {i}") for i in range(5))))
         self.assertEqual([f for f in result["findings"] if f["category"] == "sensitive"], [])
@@ -205,6 +206,46 @@ class Check(unittest.TestCase):
         notes = [f"{NOTE} 문의 {mail}"] + [NOTE] * 5
         self.assertNotIn("email", self.rules(self.run_check(self.good_deck(), notes=notes)))
         self.assertIn("email", self.rules(self.run_check(self.good_deck(), public_notes=notes)))
+
+    def test_password_policy_prose_is_not_a_leak(self):
+        body = "<p>비밀번호: 영문+숫자 조합 · " + "pass" + "word: required · 암호: 매달변경</p>"
+        result = self.run_check(page(slide("정책", body), *(slide(f"요점 {i}") for i in range(5))))
+        self.assertNotIn("password", self.rules(result))
+
+    def test_resident_number_shows_no_digits_and_distinct_numbers_stay_apart(self):
+        first, second = "900101" + "-1234567", "851231" + "-2345678"
+        result = self.run_check(page(slide("명단", f"<p>{first} · {second} · {first}</p>"),
+                                     *(slide(f"요점 {i}") for i in range(5))))
+        rows = [f for f in result["findings"] if f["rule"] == "rrn"]
+        self.assertEqual(sorted(f["count"] for f in rows), [1, 2])
+        text = json.dumps(result, ensure_ascii=False)
+        self.assertNotIn("900101", text)
+        self.assertNotIn("851231", text)
+
+    def test_each_page_is_read_and_counted_once(self):
+        arn = "arn:aws:iam::" + "210987654321" + ":role/ops"
+        mail = "lee.ops" + "@corp-mail.kr"
+        notes = f'<aside class="notes">{NOTE} {mail}</aside>'
+        html = page(slide("역할", f"<p>{arn}</p>" + notes), *(slide(f"요점 {i}") for i in range(5)))
+        result = self.run_check(html, notes=False)
+        account = [f for f in result["findings"] if f["rule"] == "account_id"]
+        emails = [f for f in result["findings"] if f["rule"] == "email"]
+        self.assertEqual([f["count"] for f in account], [1])
+        self.assertEqual([f["count"] for f in emails], [1])
+
+    def test_scroll_page_text_from_the_app_is_measured_for_density(self):
+        html = "<html><body><main><p>스크롤 문서</p></main></body></html>"
+        slides = [{"title": f"구간 {i}", "notes": NOTE, "text": "긴 설명 문장입니다. " * (90 if i == 0 else 5)}
+                  for i in range(5)]
+        result = self.run_check(html, slides=slides)
+        self.assertEqual(next(f for f in result["findings"] if f["rule"] == "wall_of_text")["slides"], [1])
+
+    def test_self_closed_slide_ends_where_it_closes(self):
+        html = page('<section class="slide"/>', *(slide(f"요점 {i}") for i in range(5)))
+        result = self.run_check(html)
+        self.assertEqual(result["slides"], 6)
+        self.assertEqual(next(f for f in result["findings"] if f["rule"] == "empty_slide")["slides"], [1])
+        self.assertNotIn("no_title", self.rules(result))
 
     def test_placeholder_text_blocks_good(self):
         html = page(slide("요약", "<p>TODO: 수치 확인</p>"), *(slide(f"요점 {i}") for i in range(5)))

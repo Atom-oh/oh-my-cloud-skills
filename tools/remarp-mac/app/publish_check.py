@@ -106,7 +106,7 @@ RAW_SECRETS = (
     ("slack_token", "Slack 토큰", re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}\b")),
     ("ai_api_key", "AI API 키", re.compile(r"\bsk-(?:ant-)?[A-Za-z0-9_-]{32,}\b")),
 )
-PASSWORD = re.compile(r"(?i)(?:password|passwd|pwd|비밀번호|패스워드|암호)\s*[:=：]\s*['\"]?([^\s'\"<>,;]{4,})")
+PASSWORD_RULE = re.compile(r"(?i)(?:password|passwd|pwd|비밀번호|패스워드|암호)\s*[:=：]\s*['\"]?([^\s'\"<>,;]{4,})")
 RRN = re.compile(r"(?<![\d-])\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])-[1-4]\d{6}(?![\d-])")
 PHONE = re.compile(r"(?<![\d-])(?:01[016789]|0(?:2|[3-6][1-5]))[-. ]\d{3,4}[-. ]\d{4}(?![\d-])")
 EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})\b")
@@ -184,7 +184,6 @@ class Page(HTMLParser):
         self.current = None
         self.slide_depth = None
         self.readable = []  # all visible and note text, for the sensitive-data scan
-        self.outside = []  # visible text outside any slide
         self.images = []  # (src, alt or None) outside slides
         self.heading_depth = None
         self.heading_text = []
@@ -240,8 +239,9 @@ class Page(HTMLParser):
 
     def handle_startendtag(self, tag, attrs):
         self.handle_starttag(tag, attrs)
-        if tag not in VOID and self.stack and self.stack[-1][0] == tag:
-            self.stack.pop()
+        if tag not in VOID:
+            # A self-closed element (`<section class="slide"/>`) ends here, slide and heading included.
+            self.handle_endtag(tag)
 
     def handle_endtag(self, tag):
         if tag in VOID:
@@ -285,8 +285,6 @@ class Page(HTMLParser):
             (codes if code else prose).append(data)
             if self.heading_depth is not None:
                 self.heading_text.append(data)
-        else:
-            self.outside.append(data)
 
 
 class Findings:
@@ -353,12 +351,20 @@ def share_rule(findings, rule, category, indices, total, message):
     findings.add(rule, category, "warning", message.format(n=len(indices)), slide_numbers(indices), share, len(indices))
 
 
+def looks_like_secret(value):
+    """A password value, not prose: no Hangul, and a digit, a symbol or mixed case."""
+    if re.search(r"[\uac00-\ud7a3\u3131-\u318e]", value):
+        return False
+    return bool(re.search(r"\d|[^\w]", value) or (re.search(r"[a-z]", value) and re.search(r"[A-Z]", value)))
+
+
 def scan_sensitive(findings, readable, raw_files):
     """Secrets in every text file; personal data in the readable text. Values are masked."""
     seen = {}
 
-    def note(rule, label, severity, shown, where):
-        key = (rule, shown)
+    def note(rule, label, severity, shown, where, value=None):
+        # Distinct values stay distinct even when their masked shapes match; the value stays here.
+        key = (rule, value if value is not None else shown)
         if key in seen:
             seen[key]["count"] += 1
             return
@@ -375,13 +381,13 @@ def scan_sensitive(findings, readable, raw_files):
                     continue
                 note(rule, label, "critical", mask(value), name)
     text = "\n".join(readable)
-    for match in PASSWORD.finditer(text):
+    for match in PASSWORD_RULE.finditer(text):
         value = match.group(1)
-        if PLACEHOLDER_VALUE.search(value) or re.fullmatch(r"[*•●·xX]+", value):
+        if PLACEHOLDER_VALUE.search(value) or re.fullmatch(r"[*•●·xX]+", value) or not looks_like_secret(value):
             continue
         note("password", "비밀번호", "critical", mask(value), "본문")
     for match in RRN.finditer(text):
-        note("rrn", "주민등록번호", "warning", match.group(0)[:6] + "-*******", "본문")
+        note("rrn", "주민등록번호", "warning", "******-*******", "본문", match.group(0))
     for match in PHONE.finditer(text):
         digits = re.sub(r"\D", "", match.group(0))
         if re.search(r"0000|1234|5678$|(\d)\1{6,}", digits):
@@ -393,10 +399,10 @@ def scan_sensitive(findings, readable, raw_files):
         note("email", "이메일 주소", "warning", mask_email(match.group(0)), "본문")
     for match in PRIVATE_IP.finditer(text):
         note("private_ip", "내부 IP 주소", "warning", match.group(1).rsplit(".", 1)[0] + ".*", "본문")
-    for name, raw in [("본문", text)] + list(raw_files):
+    for name, raw in raw_files:
         for match in ACCOUNT_ARN.finditer(raw):
             if match.group(1) not in EXAMPLE_ACCOUNTS:
-                note("account_id", "AWS 계정 ID", "warning", match.group(1)[:4] + "********", name)
+                note("account_id", "AWS 계정 ID", "warning", match.group(1)[:4] + "********", name, match.group(1))
 
 
 def check(request):
@@ -428,12 +434,13 @@ def check(request):
             skipped.append(name)
             continue
         slides.extend(page.slides)
+        # Every readable text of the page, notes and text outside slides included, once.
         readable.extend(page.readable)
         loose_images.extend((name, src, alt) for src, alt in page.images)
-        if not page.slides and page.outside and name == "index.html":
-            readable.append(" ".join(page.outside))
+        raw_files.append((name, text))
+    pages = {name for name, _ in raw_files} | set(skipped)
     for name, path in files.items():
-        if name.startswith(FRAMEWORK_DIRS) or Path(name).suffix.lower() not in TEXT_SUFFIXES:
+        if name in pages or name.startswith(FRAMEWORK_DIRS) or Path(name).suffix.lower() not in TEXT_SUFFIXES:
             continue
         text = read_text(path, budget)
         if text is None:
@@ -441,9 +448,6 @@ def check(request):
             continue
         raw_files.append((name, text))
     readable.extend(public_notes)
-    for slide in slides:
-        if slide.notes:
-            readable.append(" ".join(slide.notes))
 
     # Without slide elements in the bundle, fall back to the app's own slide texts.
     from_app = False
@@ -452,6 +456,7 @@ def check(request):
         for row in app_slides:
             slide = Slide("index.html")
             slide.text = [str(row.get("text") or "")]
+            slide.prose = list(slide.text)
             slide.title = str(row.get("title") or "")
             slides.append(slide)
     total = len(slides)
