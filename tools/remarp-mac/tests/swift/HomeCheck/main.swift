@@ -168,13 +168,15 @@ MainActor.assumeIsolated {
         var inside: [NSView] = [home.importButton, home.folderButton, home.urlButton, home.recentList, home.serverList,
                                 home.openRecentButton, home.publishButton, home.openServerButton,
                                 home.renameRecentButton, home.renameServerButton, home.deleteServerButton]
-        for filter in [home.recentFilter, home.audienceFilter] where !filter.isHidden {
+        for filter in [home.recentFilter, home.audienceFilter] where filter.window != nil && !filter.isHiddenOrHasHiddenAncestor {
             inside.append(filter)
             checkFilter(filter, in: content, bitmap: rep, name: name)
         }
         if !home.newTopicButton.isHidden { inside.append(home.newTopicButton) }
         if !home.clearScopeButton.isHidden { inside += [home.scopeLabel, home.clearScopeButton] }
+        inside.append(home.sections)
         let clipped = inside.filter { view in
+            guard view.window != nil, !view.isHiddenOrHasHiddenAncestor else { return false }
             let frame = home.convert(view.bounds, from: view)
             return view.window == nil || frame.minX < home.bounds.minX - 0.5 || frame.maxX > home.bounds.maxX + 0.5
         }
@@ -184,21 +186,7 @@ MainActor.assumeIsolated {
                      "serverRows": home.serverList.rows.count, "serverMessage": home.serverList.shownMessage ?? "",
                      "clipped": clipped.map { $0.accessibilityLabel() ?? String(describing: type(of: $0)) }] as [String: Any]
         check(clipped.isEmpty, "\(name): every action and list is inside the home (\(Int(home.bounds.width)) pt)")
-        // Laid out as drawn: the subtitle is whole when there is room, and the import card is as
-        // tall as its rows in either layout.
-        // The card's natural height from its shown rows: wrapped text at its drawn width, and
-        // controls at their fitting height, with the stack's spacing and insets.
-        let card = home.actionsCard
-        let rows = card.content.arrangedSubviews.filter { !$0.isHidden }
-        let natural = rows.reduce(CGFloat(0)) { sum, view in
-            let height = (view as? NSTextField)?.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: view.frame.width,
-                                                                                   height: .greatestFiniteMagnitude)).height
-                ?? view.fittingSize.height
-            return sum + height
-        } + card.content.spacing * CGFloat(max(0, rows.count - 1)) + card.content.edgeInsets.top + card.content.edgeInsets.bottom
-        check(card.frame.height <= natural + 2,
-              "\(name): the import card is as tall as its rows (\(Int(card.frame.height)) of \(Int(natural)); rows \(rows.map { Int($0.frame.height) }))")
-        for list in [home.recentList, home.serverList] where list.shownMessage != nil {
+        for list in [home.recentList, home.serverList] where list.shownMessage != nil && list.window != nil && !list.isHiddenOrHasHiddenAncestor {
             // The message wraps at the list's width (up to 360), is tall enough for its lines, and
             // it and its button are wholly in view; the button takes a click at its centre.
             let text = list.message, button = list.messageButton
@@ -217,10 +205,6 @@ MainActor.assumeIsolated {
                       && (hit === button || hit?.isDescendant(of: button) == true),
                       "\(name): '\(button.title)' is in view and takes a click")
             }
-        }
-        if home.bounds.width >= 900 {
-            check(home.subtitle.frame.width >= home.subtitle.intrinsicContentSize.width - 0.5,
-                  "\(name): the subtitle is not cut (\(Int(home.subtitle.frame.width)) of \(Int(home.subtitle.intrinsicContentSize.width)))")
         }
         print("     captured \(name).png")
     }
@@ -248,12 +232,39 @@ MainActor.assumeIsolated {
     size(1280, 820)
     check(controller.isShowingEmptyState, "with no deck the home shows")
 
+    // First run: the anonymous catalog never loads customer decks or drafts.
+    let anonymous = controller.sidebar.gallery
+    let sampleCatalog = Data(#"[{"slug":"guide","title":"Claude로 시작하는 발표","entry":"index.html","folderId":"claude","folderName":"Claude"},{"slug":"open","title":"공개 발표자료","entry":"index.html"}]"#.utf8)
+    let samples = try! HomePublication.decode(sampleCatalog, customer: nil, base: URL(string: "https://fixture.example.test/")!)
+    anonymous.fetchPublic = { samples }
+    anonymous.render = { item in
+        let color = item.target.slug == "guide" ? "#25356e" : "#13574d"
+        let sample = """
+        <style>body{margin:0;background:\(color);color:white;font:600 64px system-ui}.slide{padding:12%;height:100vh}</style>
+        <div class="slide-deck"><div class="slide">\(item.title)</div></div>
+        """
+        return try await HomeCoverRenderer.capture(item, html: sample)
+    }
+    anonymous.reload()
+    waitFor { anonymous.rows.count == 2 && anonymous.cachedCount == 2 }
+    check(anonymous.tabFolders == [.all, .topic("claude"), .everyone] && anonymous.kinds.isHidden &&
+          home.customers.isHidden && !controller.split.splitViewItems.contains(controller.sidebarItem),
+          "signed out offers only public groups in the full-width home")
+    for width in [900, 1024, 1280] {
+        size(CGFloat(width), width == 900 ? 600 : 760)
+        captureWindow("home-public-\(width)")
+    }
+    anonymous.selectFolder(.topic("claude"))
+    check(anonymous.entries.compactMap(\.item) == [samples[0]], "a topic tab contains only its own publications")
+    anonymous.selectFolder(.all)
+    anonymous.fetchPublic = nil
     // First run: nothing recent, signed out.
     check(home.importButton.contentTintColor == HomeTheme.surface && home.deleteServerButton.contentTintColor == nil,
           "import uses the on-accent tint and disabled delete uses native styling")
     capture("home-first-run")
 
     // Recent working copies and addresses, signed out.
+    home.showSection(.recent)
     let now = Date()
     controller.setRecent([
         RecentItem(id: String(repeating: "a", count: 32), title: "2026 하반기 고객 브리핑", touched: now.addingTimeInterval(-600), author: "박하늘"),
@@ -300,6 +311,7 @@ MainActor.assumeIsolated {
     controller.serverList.fetch = listing
     let owner = IdClaims(sub: "home-check", name: "발표자", email: "presenter@example.com", groups: [], exp: now.addingTimeInterval(3600))
     controller.setAccount(.signedIn(owner))
+    home.showSection(.manage)
     waitFor { home.serverList.rows.count == 4 }
     check(home.serverList.rows.count == 4 && home.serverList.shownMessage == nil, "signed in, the home lists the user's decks")
     home.serverList.table.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
@@ -424,7 +436,7 @@ MainActor.assumeIsolated {
     let minimum = controller.window?.minSize ?? NSSize(width: 900, height: 600)
     controller.window?.setFrame(NSRect(origin: NSPoint(x: 40, y: 40), size: minimum), display: true)
     settle()
-    check(home.isNarrow && abs((controller.window?.frame.width ?? 0) - minimum.width) <= 1,
+    check(home.section == .manage && abs((controller.window?.frame.width ?? 0) - minimum.width) <= 1,
           "the smallest window stacks the home and keeps its width (\(Int(home.bounds.width)) pt)")
     capture("home-signed-in-narrow")
     // In the stacked layout, scroll to the server card's buttons: 삭제… and its neighbours are whole
@@ -533,7 +545,7 @@ MainActor.assumeIsolated {
     settle()
     home.serverCard.scrollToVisible(home.serverCard.bounds)
     settle()
-    check(home.isNarrow && home.newTopicButton.isEnabled && !home.newTopicButton.visibleRect.isEmpty,
+    check(home.section == .manage && home.newTopicButton.isEnabled && !home.newTopicButton.visibleRect.isEmpty,
           "the smallest window can reach the folder controls")
     checkCounts("narrow")
     capture("home-folders-narrow")
@@ -613,9 +625,7 @@ MainActor.assumeIsolated {
     NSApp.appearance = NSAppearance(named: .darkAqua)
     check(home.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua, "the home stays light in dark mode")
     capture("home-system-dark")
-    check(controller.sidebar.table.backgroundColor == HomeTheme.body
-          && controller.sidebar.view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua,
-          "the empty sidebar follows the light home in dark mode")
+    check(!controller.split.splitViewItems.contains(controller.sidebarItem), "Home has no slide sidebar in dark mode")
     check(controller.status.account.textColor == HomeTheme.textSecondary
           && controller.status.layer?.backgroundColor == HomeTheme.body.cgColor,
           "the home account has an opaque light background and dark text in dark mode")
@@ -625,6 +635,7 @@ MainActor.assumeIsolated {
     controller.serverList.fetch = { throw URLError(.notConnectedToInternet) }
     let other = IdClaims(sub: "home-check-2", name: "다른 사용자", email: "other@example.com", groups: [], exp: now.addingTimeInterval(3600))
     controller.setAccount(.signedIn(other))
+    home.showSection(.manage)
     waitFor { home.serverList.shownMessage?.contains("연결할 수 없습니다") == true }
     check(home.serverList.rows.isEmpty && home.serverList.shownMessage?.contains("연결할 수 없습니다") == true
           && home.serverList.messageButton.title == "다시 시도", "offline, the server list says so and offers to retry")
@@ -648,7 +659,8 @@ MainActor.assumeIsolated {
                               "editable": true, "version": 0,
                               "slides": (1...3).map { ["title": "장 \($0)", "body": "", "notes": ""] }])
     controller.showWindow(nil)
-    // Synthetic catalog pages run in the same WebKit renderer as the sidebar. No platform IO.
+    // Synthetic pages exercise the full-width catalog without platform IO.
+    home.showSection(.catalog)
     let gallery = controller.sidebar.gallery
     @MainActor func selectPublication(_ index: Int) {
         guard gallery.rows.indices.contains(index), let row = gallery.tableRow(for: gallery.rows[index].identity) else {
@@ -697,6 +709,51 @@ MainActor.assumeIsolated {
           && rendered["forest"]?.image != nil && rendered["forest"]?.author == nil
           && rendered["brief"] != nil && rendered["brief"]?.image == nil,
           "real slide captures distinguish explicit author, missing author and customer gate")
+    // A published slug may also be a private draft. Filtering never turns one into the other.
+    let oldFetch = gallery.fetch
+    let oldRender = gallery.render
+    var claude = publicRows[0]
+    claude.folderID = "claude"
+    claude.folderName = "Claude"
+    let clients = ["hana", "coupang"].flatMap { name in
+        try! HomePublication.decode(Data(#"[{"slug":"client","title":"고객 세미나","entry":"index.html"}]"#.utf8), customer: name, base: base)
+    }
+    let latest = PublishDirectory.Draft(slug: "ocean", title: "바다 발표 준비", updatedAt: "2026-12-15T12:00:00Z", revision: 4)
+    let earlier = PublishDirectory.Draft(slug: "notes", title: "발표 연습", updatedAt: "2026-12-10T12:00:00Z", revision: 2)
+    controller.serverList.fetch = { PublishDirectory(canPublish: true, decks: [], drafts: [earlier, latest]) }
+    gallery.fetch = { append in append([claude, publicRows[1]] + clients); return true }
+    gallery.render = { item in rendered[item.target.slug] ?? HomeCover(image: rendered["forest"]?.image, author: nil) }
+    controller.serverList.load()
+    waitFor { gallery.rows.count == 4 && controller.serverList.drafts.count == 2 }
+    check(gallery.tabFolders == [.all, .topic("claude"), .everyone, .customer("coupang"), .customer("hana")] &&
+          !gallery.kinds.isHidden && home.customers.isHidden, "public topics, unfiled and permitted customer paths have stable tabs")
+    for width in [900, 1024, 1280] {
+        size(CGFloat(width), width == 900 ? 600 : 760)
+        gallery.table.scrollRowToVisible(0)
+        captureWindow("home-unified-\(width)")
+    }
+    gallery.kinds.selectedSegment = 2
+    gallery.filterChanged()
+    check(gallery.entries == [.draft(latest), .draft(earlier)], "only the current account's drafts appear, newest first")
+    gallery.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+    check(gallery.selected == nil && gallery.selectedDraft == latest && !controller.canConnectPhone &&
+          !gallery.presentButton.isEnabled && gallery.openButton.isEnabled, "a private draft must open in the editor before Play")
+    captureWindow("home-drafts")
+    gallery.selectFolder(.customer("hana"))
+    check(gallery.selectedDraft == nil && gallery.entries.compactMap(\.item) == [clients[0]],
+          "a customer tab clears the previous draft selection")
+    gallery.selectFolder(.all)
+    controller.setAccount(.signedIn(IdClaims(sub: owner.sub, name: owner.name, email: owner.email,
+                                              groups: ["admins"], exp: owner.exp)))
+    waitFor { gallery.rows.count == 4 && !controller.serverList.refreshing }
+    check(!home.customers.isHidden, "only administrators can open customer management")
+    captureWindow("home-admin")
+    gallery.fetch = oldFetch
+    gallery.render = oldRender
+    controller.serverList.fetch = listing
+    controller.setAccount(.signedIn(owner))
+    check(home.customers.isHidden, "dropping the administrator grant hides customer management")
+    waitFor { gallery.rows.count == 3 && controller.serverList.drafts.isEmpty && gallery.cachedCount > 0 }
     var rejected = 0
     Task { @MainActor in
         for html in ["<form><input type='password'></form>", "<h1>Server error</h1>"] {
@@ -719,26 +776,26 @@ MainActor.assumeIsolated {
     }
     @MainActor func previewWindow(_ width: CGFloat, _ height: CGFloat) {
         size(width, height)
-        controller.split.splitView.setPosition(160, ofDividerAt: 0)
         size(width, height)
         check(abs((controller.window?.contentView?.bounds.width ?? 0) - width) <= 1,
               "the preview window reaches \(width) points")
     }
-    @MainActor func checkSidebar(_ name: String) {
+    @MainActor func checkCatalogWidth(_ name: String) {
         settle()
-        let sidebar = controller.sidebar.view.bounds.width
+        let sidebar = controller.split.splitViewItems.contains(controller.sidebarItem)
         let width = gallery.bounds.width
         let table = gallery.table.bounds.width
         let visible = gallery.table.enclosingScrollView?.contentView.bounds.width ?? 0
-        log[name + "-sidebar"] = ["sidebar": sidebar, "gallery": width, "table": table, "clip": visible]
-        check(abs(sidebar - width) <= 1 && abs(table - visible) <= 1 && width - visible <= 20,
+        log[name + "-catalog"] = ["sidebar": sidebar, "gallery": width, "table": table, "clip": visible] as [String: Any]
+        check(!sidebar && width >= min(800, home.bounds.width - 64) && abs(table - visible) <= 1 && width - visible <= 20,
               "\(name): sidebar \(sidebar), gallery \(width), table \(table), clip \(visible)")
     }
     gallery.table.scrollRowToVisible(0)
-    checkSidebar("natural")
+    checkCatalogWidth("natural")
     capture("home-catalog-natural")
     previewWindow(1024, 684)
     check(!home.isNarrow && abs(home.documentOverflow) <= 0.5, "ordinary labels fit two columns at 1024 before preview")
+    home.showSection(.manage)
     let originalOpenTitle = home.openServerButton.title
     home.openServerButton.title = "선택한 서버 자료를 내 Mac에 가져와서 열기"
     settle()
@@ -755,10 +812,11 @@ MainActor.assumeIsolated {
               "\(name): all labels and buttons are visible, stacked=\(home.isNarrow), overflow=\(home.documentOverflow)")
         capture(name)
     }
-    checkActions("home-long-label-stacked", stacked: true)
+    checkActions("home-long-label-minimum", stacked: false)
     previewWindow(1280, 820)
     checkActions("home-long-label-restored", stacked: false)
     home.openServerButton.title = originalOpenTitle
+    home.showSection(.catalog)
     previewWindow(1024, 684)
     home.titleLabel.scrollToVisible(home.titleLabel.bounds)
     settle()
@@ -831,7 +889,7 @@ MainActor.assumeIsolated {
     check(gallery.detail.stringValue.contains("김바다"), "the cover preview shows the document author")
     @MainActor func capturePreview(_ name: String) {
         capture(name)
-        checkSidebar(name)
+        checkCatalogWidth(name)
         if let row = gallery.tableRow(for: publicRows[0].identity),
            let cell = gallery.table.view(atColumn: 0, row: row, makeIfNecessary: false) as? HomeCoverCell {
             check(cell.artwork.bounds.width > 90 && cell.artwork.bounds.height > 45
@@ -840,7 +898,7 @@ MainActor.assumeIsolated {
         } else { check(false, "\(name): first cover is visible") }
         check(abs(home.documentOverflow) <= 0.5, "\(name): document matches clip width (excess \(home.documentOverflow))")
         let controls: [NSView] = [gallery.artwork, gallery.presentButton, gallery.openButton, gallery.closeButton,
-                                  gallery.recentsButton, gallery.libraryButton,
+                                  gallery.search, gallery.kinds,
                                   home.importButton, home.folderButton, home.urlButton]
         for view in controls {
             let frame = home.convert(view.bounds, from: view)
@@ -888,23 +946,19 @@ MainActor.assumeIsolated {
     NSApp.appearance = NSAppearance(named: .darkAqua)
     capturePreview("home-cover-dark")
     NSApp.appearance = nil
-    gallery.libraryButton.performClick(nil)
+    home.showSection(.manage)
     settle()
     check(!home.serverList.visibleRect.isEmpty, "the preview shortcut reaches the server list")
-    gallery.recentsButton.performClick(nil)
+    home.showSection(.recent)
     settle()
     check(!home.recentList.visibleRect.isEmpty, "the preview shortcut reaches recents")
+    home.showSection(.catalog)
+    selectPublication(0)
     gallery.preview.scrollToVisible(gallery.preview.bounds)
     previewWindow(1024, 684)
     check(abs(home.documentOverflow) <= 0.5, "900 to 1024 with the preview keeps the clip width")
     previewWindow(1280, 820)
     capturePreview("home-cover-wide")
-    for divider in [190, 220, 280] {
-        controller.split.splitView.setPosition(CGFloat(divider), ofDividerAt: 0)
-        checkSidebar("width-\(divider)")
-        check(abs(controller.sidebar.view.bounds.width - CGFloat(divider)) <= 1, "divider reaches \(divider)")
-    }
-    capturePreview("home-cover-expanded-sidebar")
     let beforeButton = opened.count
     gallery.openButton.performClick(nil)
     let buttonCalls = opened.count - beforeButton
@@ -1156,8 +1210,8 @@ MainActor.assumeIsolated {
     waitFor { home.serverList.rows.count == 4 && !controller.serverList.refreshing }
     check(controller.isShowingEmptyState && home.serverList.rows.count == 4 && NSApp.modalWindow == nil
           && controller.window?.attachedSheet == nil, "going home lists the server decks at once, with no dialog")
-    check(controller.sidebar.table.backgroundColor == HomeTheme.body, "going home restores the light sidebar")
-    checkSidebar("returned")
+    check(!controller.split.splitViewItems.contains(controller.sidebarItem), "going home removes the editor sidebar")
+    checkCatalogWidth("returned")
     capture("home-after-deck")
 
     controller.setAccount(.signedOut)

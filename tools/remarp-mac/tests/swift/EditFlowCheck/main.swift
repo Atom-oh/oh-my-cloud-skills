@@ -178,6 +178,7 @@ MainActor.assumeIsolated {
         check(saved?.slides.contains { $0.notes == "내 발표자료 전 편집" } == true, "the edit typed before 내 발표자료 was saved")
 
         // (10) Renaming a recent working copy from the home.
+        main.home.showSection(.recent)
         await opener.refreshRecent()
         main.home.recentList.table.selectRowIndexes(
             IndexSet(integer: main.home.recentList.rows.firstIndex { $0.id == open.id } ?? 0), byExtendingSelection: false)

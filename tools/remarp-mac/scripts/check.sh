@@ -56,7 +56,11 @@ swift_check() { # name output sources... -- args...
         if [[ "$rc" == 0 ]]; then
             "$out" --read-folders "$suite" >>"$work/$name.log" 2>&1 || rc=$?
         fi
-        if [[ "$rc" == 0 ]]; then echo "HomeCheck separate-process folder restore PASS"; fi
+        if [[ "$rc" == 0 ]]; then
+            result HomeCheckFolders PASS "separate-process restore"
+        else
+            result HomeCheckFolders FAIL "separate-process restore"
+        fi
     fi
     if [[ "$rc" -gt 128 ]]; then
         # Killed by a signal (a crash): report it and run no further app checks, so one crash
@@ -215,9 +219,9 @@ REMARP_LIBRARY="$work/edit-select-library" swift_check EditSelectCheck EditSelec
 # HomeCheck runs as a regular app and activates its test window for the mouse/keyboard checks.
 # The home in each state (signed out and in, narrow, offline, system dark mode), drawn by AppKit
 # into PNGs with their measurements: kept under REMARP_EVIDENCE/home, else in the logs folder.
-mkdir -p "$work/HomeCheck.app/Contents/MacOS"
+mkdir -p "$work/HomeCheck.app/Contents/MacOS" "$work/home-preferences"
 cp tests/swift/HomeCheck/Info.plist "$work/HomeCheck.app/Contents/Info.plist"
-REMARP_LIBRARY="$work/home-library" swift_check HomeCheck HomeCheck.app/Contents/MacOS/home-check "${app_sources[@]}" tests/swift/HomeCheck/main.swift -- \
+CFFIXED_USER_HOME="$work/home-preferences" REMARP_LIBRARY="$work/home-library" swift_check HomeCheck HomeCheck.app/Contents/MacOS/home-check "${app_sources[@]}" tests/swift/HomeCheck/main.swift -- \
     "${REMARP_EVIDENCE:-$work/evidence}/home"
 
 swift_check RemoteProtocolCheck remote-protocol-check app/Sources/Remote/*.swift tests/swift/RemoteProtocolCheck/main.swift -- loopback

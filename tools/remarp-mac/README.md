@@ -9,7 +9,9 @@ need it. It uses system fonts and colours and follows light and dark appearance.
 
 ## 0.3.17 (19) release notes
 
-Home groups public decks first by topic, followed by independent customer folders.
+Home uses the full window for the catalog. Public topics are available before sign-in.
+Sign in to see permitted customers and your private drafts alongside published decks.
+The slide sidebar returns in the editor.
 Click a heading or its arrow to collapse or expand it. The sidebar remembers these choices
 for each account after you quit and reopen the app. Select a cover and press Return to open
 a working copy.
@@ -261,8 +263,11 @@ controls (it stays light when macOS uses dark appearance):
   모두 / 작업본 / URL filter. Double-click, Return or 열기 reopens one. 게시… opens the chosen working
   copy and then runs 초안 게시: the same destination browser and final confirmation, so nothing is
   published without that confirmation. Addresses cannot be published.
-- The 서버 발표자료 sidebar browses the public catalog and the customer catalogs available to
-  the signed-in account. Select a row with a click or the arrow keys to preview its first slide.
+- 발표자료 shows the full-width public catalog before sign-in. 전체 groups public decks first,
+  followed by one group per accessible customer. The tabs follow public topic names in Korean
+  order, 미분류 and customer paths. Click a header or arrow to collapse a group in 전체.
+  Each account keeps its disclosure settings across restarts. Select a row to preview its cover.
+  Public playback works before sign-in. Opening an editor copy requires platform sign-in.
   Choose 열기 or press Return to open a local working copy. Edit the script in the notes
   pane, save it and press ▶ to present that copy. Opening the same revision from Home checks
   read access again and resumes the existing copy. If several copies share that verified
@@ -275,7 +280,12 @@ controls (it stays light when macOS uses dark appearance):
   After a denial, check access and refresh the list. Failed loads offer 다시 시도.
   Viewer previews and HTML copies use explicit author metadata in the document head.
   The Markdown front matter author appears in local recents and stays out of the public bundle.
-- 로그인… signs in to the platform, as the remarp menu does. Signed in, 내 서버 발표자료 lists your
+- Filter by 게시본 or 내 초안 to see publications or your private dashboard drafts. Select
+  초안 가져오기 to import a draft as editable slides. The dashboard’s single private note becomes
+  the first slide’s local speaker note. Return opens the same local edits after the app checks
+  the account and revision. A newer server revision gets a separate copy. Signing out closes
+  private draft views and hides their recent items. Only administrators see 고객 관리….
+- 로그인… signs in to the platform, as the remarp menu does. Signed in, 내 게시본 관리 lists your
   own published decks (전체 공개 and 고객 전용) with a search field and an audience filter.
   가져와서 열기 downloads the latest revision and opens it as a working copy.
   파일 ▸ 내 발표자료 and the toolbar's 내 발표자료 bring you to this list (saving and closing the

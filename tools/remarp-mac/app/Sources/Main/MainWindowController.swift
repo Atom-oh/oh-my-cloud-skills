@@ -37,6 +37,12 @@ import WebKit
     private var publication: HomePresentation?
     var presentingPublication: Bool { publication != nil }
     var checkViewerSession: (() -> Void)?
+    var platformBase = Settings.platformBaseURL
+    func canReadCopy(_ origin: String) -> Bool {
+        guard let owner = WebDraft.ownerScope(of: origin) else { return true }
+        guard case .signedIn(let user) = accountState else { return false }
+        return WebDraft.scope(platformBase, user.sub) == owner
+    }
     private var assistEpoch = 0
     private var saving: Task<Bool, Never>?
     /// A running `saveIfNeeded` pass: the inspector, then every pending note.
@@ -263,7 +269,10 @@ import WebKit
         home.onOpenServerDeck = { [weak self] deck in self?.homeActions += 1; self?.onOpenServerDeck?(deck) }
         home.onSignIn = { [weak self] in self?.onSignIn?() }
         home.onSignOut = { [weak self] in self?.onSignOut?() }
-        home.onRefreshServer = { [weak self] in self?.serverList.load() }
+        home.onRefreshServer = { [weak self] in
+            guard let self else { return }
+            if self.serverList.account == nil { self.sidebar.gallery.reload() } else { self.serverList.load() }
+        }
         home.onRenameRecent = { [weak self] id in self?.homeActions += 1; self?.onRenameCopy?(id) }
         home.onRenameServer = { [weak self] deck in self?.homeActions += 1; self?.onRenameServerDeck?(deck) }
         home.onDeleteServer = { [weak self] deck in self?.homeActions += 1; self?.onDeleteServerDeck?(deck) }
@@ -313,6 +322,7 @@ import WebKit
 
     /// Switch between the empty state and a deck.
     func show(_ deck: Deck?) {
+        if let deck, !canReadCopy(deck.origin) { return }
         // A note being typed belongs to the deck shown; another deck discards it.
         if deck?.id != self.deck?.id {
             assistEpoch += 1
@@ -324,9 +334,23 @@ import WebKit
         self.deck = deck
         if pairing?.target != phoneTarget { pendingPhone?.end() }
         home.isHidden = deck != nil
-        sidebar.showHomeBackground(deck == nil)
+        if deck == nil {
+            if split.splitViewItems.contains(sidebarItem) { split.removeSplitViewItem(sidebarItem) }
+            if let index = toolbar.toolbar.items.firstIndex(where: { $0.itemIdentifier == .toggleSidebar }) {
+                toolbar.toolbar.removeItem(at: index)
+            }
+            home.showSection(.catalog)
+        } else if !split.splitViewItems.contains(sidebarItem) {
+            sidebar.gallery.reset()
+            sidebar.gallery.isHidden = true
+            split.insertSplitViewItem(sidebarItem, at: 0)
+            sidebarItem.isCollapsed = false
+            toolbar.toolbar.insertItem(withItemIdentifier: .toggleSidebar, at: 0)
+        }
         // Back on the home, or an account signed in while a deck was shown: the list loads once.
-        if deck == nil, returning || serverList.phase == .idle { serverList.load() }
+        if deck == nil, returning || serverList.phase == .idle {
+            if serverList.account == nil { sidebar.gallery.reload() } else { serverList.load() }
+        }
         deckArea.isHidden = deck == nil
         if let deck = deck { sidebar.load(deck) }
         if deck != nil {
@@ -774,11 +798,14 @@ import WebKit
             if goOn { assistEpoch += 1; revertEdits() }
             return goOn
         }
+        guard self.deck?.id == deck.id, canReadCopy(saved.origin) else { return false }
         let index = position
         show(saved)
         onSaved?(saved)
         do {
-            loadStage(address: try await store.address(for: saved), slide: index)
+            let address = try await store.address(for: saved)
+            guard self.deck?.id == saved.id, canReadCopy(saved.origin) else { return false }
+            loadStage(address: address, slide: index)
         } catch {
             showSlide(index)
             Dialogs.alert("저장했지만 미리보기를 다시 열지 못했습니다", error.localizedDescription, style: .warning)
@@ -849,9 +876,12 @@ import WebKit
                             ok: "다시 열기", cancel: "닫기", style: .warning) else { return }
         do {
             let fresh = try await store.open(id: deck.id)
+            guard self.deck?.id == deck.id, canReadCopy(fresh.origin) else { return }
             let index = position
             show(fresh)
-            loadStage(address: try await store.address(for: fresh), slide: index)
+            let address = try await store.address(for: fresh)
+            guard self.deck?.id == fresh.id, canReadCopy(fresh.origin) else { return }
+            loadStage(address: address, slide: index)
         } catch {
             Dialogs.alert("작업본을 다시 열지 못했습니다", error.localizedDescription, style: .warning)
         }
@@ -1107,6 +1137,7 @@ import WebKit
 
     /// Reopen the chosen mode. A new pairing always starts with the relay.
     func connectPhone(_ sender: Any?) {
+        checkViewerSession?()
         if let phone = session?.remote ?? pendingPhone, phone.link.running {
             phone.showPanel()
         } else {
@@ -1166,8 +1197,13 @@ import WebKit
     }
 
     private var canPresentPublication: Bool {
-        guard case .signedIn(let claims) = accountState, serverList.account == claims.sub else { return false }
-        return isShowingEmptyState && sidebar.gallery.selected != nil && !sidebar.gallery.refreshingSelection &&
+        guard let selection = sidebar.gallery.selected, home.section == .catalog else { return false }
+        switch accountState {
+        case .signedIn(let claims): guard serverList.account == claims.sub else { return false }
+        case .signedOut: guard selection.target.customer == nil else { return false }
+        case .signingIn: return false
+        }
+        return isShowingEmptyState && !sidebar.gallery.refreshingSelection &&
             window?.attachedSheet == nil && !home.busy && platformBusy?() != true &&
             session == nil && !startingPresentation && !presentingPublication
     }
@@ -1350,12 +1386,19 @@ import WebKit
             session?.remote?.end()
         }
         accountState = state
+        if let deck, !canReadCopy(deck.origin) {
+            session?.stop()
+            closeDeck()
+        }
+        let allowed = home.recents.items.filter { canReadCopy($0.origin) }
+        if allowed.count != home.recents.items.count { setRecent(allowed) }
         // Another account, signing in or signing out clears the server list first; a new account's
         // list loads at once while the home shows, otherwise when the home is next shown.
         // During the launch restore the home may be about to give way to the last deck: the list
         // waits (idle) and loads when the restore ends on the home, or when the home next shows.
         if serverList.accountChanged(state), isShowingEmptyState, !restoring { serverList.load() }
         home.setAccount(state)
+        if case .signedOut = state, isShowingEmptyState, sidebar.gallery.fetchPublic != nil { sidebar.gallery.reload() }
         let name = AccountMenu.signedInName(state) ?? ""
         status.account.stringValue = name
         status.account.isHidden = name.isEmpty
@@ -1379,7 +1422,8 @@ import WebKit
         case .home: return canGoHome
         case .publishDeck: return deck != nil && deck?.remote == nil && session == nil && !startingPresentation
         case .editor: return deck?.editable == true
-        case .phone, .present: return canPlay
+        case .phone: return canPlay || pendingPhone?.link.running == true
+        case .present: return canPlay
         case .reload: return deck != nil && session == nil
         default: return true
         }

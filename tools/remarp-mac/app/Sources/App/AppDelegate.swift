@@ -59,6 +59,7 @@ import AppKit
         let session = AccountSession(baseURL: Settings.platformBaseURL, transport: PlatformNetwork.session(),
                                      web: SystemWebAuthenticator(), store: LocalSessionStore())
         bindAccount(controller, session: session, network: PlatformNetwork.session())
+        controller.sidebar.gallery.reload()
         Task { await session.restore() }
     }
 
@@ -78,7 +79,11 @@ import AppKit
                 return token
             }, send: { try await network.send($0) })
         }
-        session.onChange = { [weak controller] state in controller?.setAccount(state) }
+        controller.platformBase = session.baseURL
+        session.onChange = { [weak controller, weak self] state in
+            controller?.setAccount(state)
+            Task { await self?.opener?.refreshRecent() }
+        }
         controller.onSignIn = {
             Task {
                 do {
@@ -107,8 +112,22 @@ import AppKit
         controller.platformBusy = { [weak self] in self?.publishing != nil }
         // The home's list of the user's decks. It never signs in: a signed-out session throws, and a
         // reply that arrives after a sign-out or an account switch is dropped by the list.
-        controller.sidebar.gallery.fetch = { append in
-            try await Publisher(session, transport: network, current: { true }).browseCatalogs(append: append)
+        controller.sidebar.gallery.fetchPublic = {
+            try await Publisher.publicCatalog(base: session.baseURL, transport: network)
+        }
+        controller.sidebar.gallery.fetch = { [weak controller] append in
+            guard let controller else { return false }
+            return try await Publisher(session, transport: network, current: { true }).browseCatalogs(
+                allowCustomers: { await controller.serverList.canBrowseCustomers() },
+                onCustomers: { controller.sidebar.gallery.customerNames = $0 }, append: append)
+        }
+        controller.sidebar.gallery.onDraft = { [weak self] draft in
+            self?.usePlatform(session, network, .openDraft(draft))
+        }
+        controller.home.onCustomerSettings = {
+            session.expireIfNeeded()
+            guard case .signedIn(let user) = session.state, user.groups.contains("admins") else { return }
+            NSWorkspace.shared.open(session.customerSettings ?? session.baseURL.appendingPathComponent("login", isDirectory: true))
         }
         controller.checkViewerSession = { session.expireIfNeeded() }
         controller.sidebar.gallery.loadViewer = { publication, cover in
@@ -116,6 +135,10 @@ import AppKit
         }
         controller.sidebar.gallery.onOpen = { [weak self, weak controller] publication in
             session.expireIfNeeded()
+            if case .signedOut = session.state, publication.target.customer == nil {
+                controller?.onSignIn?()
+                return
+            }
             guard let controller, controller.isShowingEmptyState, case .signedIn(let claims) = session.state,
                   controller.serverList.account == claims.sub,
                   controller.sidebar.gallery.selected == publication else {
@@ -138,6 +161,9 @@ import AppKit
         controller.onSignOut = { [weak self] in
             self?.publishing?.cancel()
             Task {
+                if let main = self?.main, let deck = main.deck, WebDraft.ownerScope(of: deck.origin) != nil {
+                    guard await main.saveBeforeLeaving() else { return }
+                }
                 if await session.signOut() == .notRevoked {
                     Dialogs.alert(AccountMenu.notRevokedTitle, AccountMenu.notRevokedMessage, style: .warning)
                 }
@@ -151,6 +177,7 @@ import AppKit
     /// destination browser and the final confirmation like 초안 게시.
     private enum PlatformAction {
         case library, publish
+        case openDraft(PublishDirectory.Draft)
         case openServer(PublishDirectory.Deck)
         case openPublication(HomePublication)
         case publishCopy(String)
@@ -158,14 +185,18 @@ import AppKit
 
     private func usePlatform(_ session: AccountSession, _ network: HTTPTransport, _ action: PlatformAction) {
         guard let main, let opener, publishing == nil, main.session == nil else { return }
-        if case .openPublication = action { main.beginCatalogOpen() }
+        let scoped: Bool
+        switch action {
+        case .openPublication, .openDraft: scoped = true; main.beginCatalogOpen()
+        default: scoped = false
+        }
         let original = main.deck
         let generation = session.generation
         publishing = Task {
             defer { self.publishing = nil }
             do {
                 session.expireIfNeeded()
-                if case .openPublication = action {
+                if scoped {
                     guard case .signedIn = session.state, session.generation == generation else { return }
                 } else if case .signedOut = session.state {
                     if session.shouldNotifyMemoryOnly(try await session.signIn()) {
@@ -183,6 +214,8 @@ import AppKit
                     await main.publish(session, transport: network)
                 case .openPublication(let item):
                     try await opener.openPublication(item, account: session, transport: network)
+                case .openDraft(let draft):
+                    try await opener.openDraft(draft, account: session, transport: network)
                 case .openServer(let deck):
                     try await opener.openOwned(deck, account: session, transport: network)
                 case .publishCopy(let id):
@@ -192,6 +225,9 @@ import AppKit
                 }
             } catch {
                 guard !Task.isCancelled else { return }
+                if case .openDraft(let item) = action {
+                    guard session.generation == generation, main.sidebar.gallery.selectedDraft == item else { return }
+                }
                 if case .openPublication(let item) = action {
                     guard session.generation == generation, main.sidebar.gallery.selected == item else { return }
                     switch error as? AccountError {

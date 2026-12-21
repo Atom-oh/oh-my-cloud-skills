@@ -216,21 +216,28 @@ struct Publication: Codable {
         throw AccountError.server(401)
     }
 
+    static func publicCatalog(base: URL, transport: HTTPTransport) async throws -> [HomePublication] {
+        let (data, response) = try await transport.send(URLRequest(url: base.appendingPathComponent("catalog.json")))
+        guard response.statusCode == 200 else { throw AccountError.server(response.statusCode) }
+        return try HomePublication.decode(data, customer: nil, base: base)
+    }
+
     /// Catalogs authorize viewing only. Only the named customer API receives the ID token.
-    func browseCatalogs(append: ([HomePublication]) -> Void) async throws -> Bool {
+    func browseCatalogs(allowCustomers: @MainActor () async -> Bool = { true },
+                        onCustomers: ([String]) -> Void = { _ in }, append: ([HomePublication]) -> Void) async throws -> Bool {
         try checkSession()
         var complete = true
         do {
-            let url = session.baseURL.appendingPathComponent("catalog.json")
-            let (data, response) = try await transport.send(URLRequest(url: url))
+            let items = try await Self.publicCatalog(base: session.baseURL, transport: transport)
             try checkSession()
-            guard response.statusCode == 200 else { throw AccountError.server(response.statusCode) }
-            append(try HomePublication.decode(data, customer: nil, base: session.baseURL))
+            append(items)
         } catch {
             try checkSession()
             complete = false
         }
 
+        guard await allowCustomers() else { return complete }
+        try checkSession()
         let customers: [[String: Any]]
         do {
             let reply = try await api("customers")
@@ -257,6 +264,8 @@ struct Publication: Codable {
                 complete = false
             }
         }
+        try checkSession()
+        onCustomers(seen.sorted())
         return complete
     }
 
@@ -272,7 +281,21 @@ struct Publication: Codable {
         let listing = try await workspace()
         let decks = listing.decks.filter { $0.owned == true && $0.available && $0.headRev > 0 }
             .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
-        return PublishDirectory(canPublish: listing.canPublish, decks: decks, isAdmin: listing.isAdmin)
+        let drafts = listing.drafts?.filter {
+            $0.revision > 0 && (try? PublishTarget(slug: $0.slug, customer: nil)) != nil
+        }
+        return PublishDirectory(canPublish: listing.canPublish, decks: decks, drafts: drafts, isAdmin: listing.isAdmin)
+    }
+
+    func privateDraft(_ item: PublishDirectory.Draft) async throws -> WebDraft {
+        guard (try? PublishTarget(slug: item.slug, customer: nil)) != nil else { throw AuthError.malformed }
+        let data = try await apiData("drafts/" + item.slug)
+        let draft = try JSONDecoder().decode(WebDraft.self, from: data)
+        guard draft.ownerSub == subject, draft.slug == item.slug, draft.revision == item.revision,
+              draft.title == item.title, draft.updatedAt == item.updatedAt else {
+            throw CoreError.failed("서버 초안이 변경되었습니다. 새로고침한 뒤 다시 선택하세요.")
+        }
+        return draft
     }
 
     func ownedDecks() async throws -> [PublishDirectory.Deck] {

@@ -153,6 +153,21 @@ class DeckCardTest(unittest.TestCase):
         self.app.settle()
         return self.app.tick()
 
+    def test_web_draft_uses_static_editor_navigation(self):
+        for count in (1, 3):
+            slides = "".join(f'<div class="slide" data-remarp-id="s{i}"><h2>Slide {i}</h2></div>' for i in range(count))
+            page = self.work / f"private-draft-{count}.html"
+            page.write_text('<html data-remarp-web-draft><style>.slide{display:none}.slide.active{display:flex}</style>'
+                            f'<body><div class="slide-deck">{slides}</div></body></html>', encoding="utf-8")
+            self.page.goto(page.as_uri())
+            self.assertEqual(self.page.evaluate("__remarpApi().totalSlides"), count)
+            for index in range(count):
+                self.page.evaluate("n => __remarpApi().showSlide(n)", index)
+                self.assertEqual(self.page.evaluate("__remarpApi().currentSlide"), index)
+                self.assertEqual(self.page.locator(".slide:visible").all_text_contents(), [f"Slide {index}"])
+            self.page.evaluate("__remarpApi().handleNavigationAction('first')")
+            self.assertEqual(self.page.evaluate("__remarpApi().currentSlide"), 0)
+
     def test_catalog_viewer_uses_all_slides_without_phone_cards(self):
         self.assertEqual(self.page.evaluate("__remarpPresenter.prepareViewer([])"), [5])
         self.assertIsNone(self.app.tick()["card"])

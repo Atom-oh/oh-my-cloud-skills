@@ -4,6 +4,21 @@ import WebKit
 /// Selection previews a cover. Open and Play are separate actions.
 @MainActor final class HomeGallery: NSView, NSTableViewDataSource, NSTableViewDelegate {
     let table = HomeTable()
+    let tabs = NSSegmentedControl(labels: ["전체"], trackingMode: .selectOne, target: nil, action: nil)
+    let kinds = NSSegmentedControl(labels: ["모두", "게시본", "내 초안"], trackingMode: .selectOne, target: nil, action: nil)
+    let search = NSSearchField()
+    let refresh = NSButton(title: "새로고침", target: nil, action: nil)
+    var onRefresh: (() -> Void)?
+    var customerNames: [String] = []
+    private(set) var tabFolders: [PublishFolder] = [.all]
+    private var filter: PublishFolder = .all
+    private var currentDraft: PublishDirectory.Draft?
+    var onDraft: ((PublishDirectory.Draft) -> Void)?
+    var fetchPublic: (@MainActor () async throws -> [HomePublication])?
+    var selectedDraft: PublishDirectory.Draft? {
+        guard case .draft(let draft)? = entry(at: table.selectedRow) else { return nil }
+        return draft
+    }
     let status = HomeTheme.label("", font: HomeTheme.captionFont, color: HomeTheme.textSecondary, wraps: true)
     let preview = HomeCard(label: "첫 장 미리보기")
     let artwork = HomeArtwork()
@@ -16,17 +31,21 @@ import WebKit
     var onInvalidatePresentation: (() -> Void)?
     var loadViewer: (@MainActor (HomePublication, Bool) async throws -> PublicationViewer)?
     let openButton = NSButton(title: "열기", target: nil, action: nil)
+    let manageButton = NSButton(title: "게시본 관리", target: nil, action: nil)
+    var onManage: ((PublishDirectory.Deck) -> Void)?
+    private var managedDeck: PublishDirectory.Deck? {
+        guard let selected else { return nil }
+        return serverList?.decks.first {
+            $0.owned == true && $0.slug == selected.target.slug && $0.customer == selected.target.customer
+        }
+    }
     let closeButton = NSButton(title: "닫기", target: nil, action: nil)
-    let recentsButton = NSButton(title: "최근 항목", target: nil, action: nil)
-    let libraryButton = NSButton(title: "내 서버 발표자료", target: nil, action: nil)
     let retryButton = NSButton(title: "다시 시도", target: nil, action: nil)
-    var onPreview: ((Bool) -> Void)?
-    var onRecents: (() -> Void)?
-    var onLibrary: (() -> Void)?
     private let scroll = NSScrollView()
     private(set) var rows: [HomePublication] = []
     enum Entry: Equatable {
         case heading(HomeRow)
+        case draft(PublishDirectory.Draft)
         case publication(HomePublication)
 
         var item: HomePublication? {
@@ -45,6 +64,7 @@ import WebKit
     // Keep only stable disclosure IDs. A preference never restores a publication, cover or link.
     var disclosureDefaults = UserDefaults.standard
     private var collapsed = Set<String>()
+    private var searchCollapsed = Set<HomeGroup>()
     private var disclosureKey: String? {
         guard let account = serverList?.account else { return nil }
         return "galleryCollapsed." + sha256Hex(Settings.platformBaseURL.absoluteString + "\n" + account)
@@ -81,7 +101,31 @@ import WebKit
         super.init(frame: frame)
         wantsLayer = true
         layer?.backgroundColor = HomeTheme.body.cgColor
-        let heading = HomeTheme.label("서버 발표자료", font: HomeTheme.headingFont)
+        tabs.setAccessibilityLabel("발표자료 그룹")
+        kinds.setAccessibilityLabel("자료 종류")
+        for control in [tabs, kinds] {
+            control.selectedSegment = 0
+            control.target = self
+            control.action = #selector(filterChanged)
+            control.segmentDistribution = .fit
+        }
+        search.placeholderString = "제목, 경로 또는 고객 검색"
+        search.setAccessibilityLabel("발표자료 검색")
+        search.sendsSearchStringImmediately = true
+        search.target = self
+        search.action = #selector(filterChanged)
+        search.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        refresh.target = self
+        refresh.action = #selector(refreshCatalog)
+        let filters = NSStackView(views: [search, kinds, refresh])
+        filters.spacing = 12
+        let groups = NSScrollView()
+        groups.drawsBackground = false
+        groups.hasHorizontalScroller = true
+        groups.autohidesScrollers = true
+        groups.documentView = tabs
+        groups.heightAnchor.constraint(equalToConstant: 41).isActive = true
+        table.rowHeight = 82
         status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         status.setContentHuggingPriority(.required, for: .vertical)
         table.style = .plain
@@ -113,15 +157,21 @@ import WebKit
         stack.orientation = .vertical
         stack.alignment = .centerX
         stack.spacing = 6
-        stack.addFullWidth(heading, inset: 28)
-        stack.addFullWidth(status, inset: 28)
+        stack.addFullWidth(groups, inset: 0)
+        stack.addFullWidth(filters, inset: 0)
+        stack.addFullWidth(status, inset: 0)
+        stack.addFullWidth(preview, inset: 0)
         stack.addFullWidth(scroll, inset: 0)
+        scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 168).isActive = true
+        scroll.setContentHuggingPriority(.init(1), for: .vertical)
+        table.backgroundColor = HomeTheme.surface
+        tabs.sizeToFit()
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor),
-            stack.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: 16),
+            stack.topAnchor.constraint(equalTo: topAnchor),
             stack.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
         for field in [title, detail] {
@@ -139,21 +189,14 @@ import WebKit
         openButton.action = #selector(open)
         closeButton.target = self
         closeButton.action = #selector(closePreview)
-        recentsButton.target = self
-        recentsButton.action = #selector(recents)
-        libraryButton.target = self
-        libraryButton.action = #selector(library)
         retryButton.target = self
         retryButton.action = #selector(retry)
-        let controls = NSStackView(views: [openButton, presentButton, closeButton])
-        let shortcuts = NSStackView(views: [recentsButton, libraryButton])
-        for button in [recentsButton, libraryButton] {
-            button.bezelStyle = .inline
-            button.contentTintColor = HomeTheme.accent
-        }
+        manageButton.target = self
+        manageButton.action = #selector(manage)
+        let controls = NSStackView(views: [openButton, presentButton, manageButton, closeButton])
         presentationError.isHidden = true
         presentationError.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let info = NSStackView(views: [title, detail, controls, retryButton, presentationError, shortcuts])
+        let info = NSStackView(views: [title, detail, controls, retryButton, presentationError])
         info.orientation = .vertical
         info.alignment = .leading
         info.spacing = 8
@@ -165,7 +208,7 @@ import WebKit
         ideal.priority = .init(260)
         NSLayoutConstraint.activate([
             artwork.heightAnchor.constraint(equalTo: artwork.widthAnchor, multiplier: 9.0 / 16),
-            artwork.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
+            artwork.widthAnchor.constraint(lessThanOrEqualToConstant: 232),
             ideal,
             presentationError.widthAnchor.constraint(lessThanOrEqualTo: info.widthAnchor),
             title.widthAnchor.constraint(lessThanOrEqualTo: info.widthAnchor),
@@ -179,15 +222,38 @@ import WebKit
 
     override func layout() {
         super.layout()
-        let height = max(100, ((table.bounds.width - 28) * 9 / 16).rounded() + 56)
-        if abs(table.rowHeight - height) > 1 {
-            table.rowHeight = height
-            table.noteHeightOfRows(withIndexesChanged: IndexSet(entries.indices))
-        }
         schedule()
     }
 
+    @objc private func refreshCatalog() { onRefresh?() }
+
+    @objc func filterChanged(_ sender: NSControl? = nil) {
+        searchCollapsed.removeAll()
+        if sender === tabs && kinds.selectedSegment == 2 { kinds.selectedSegment = 0 }
+        if tabFolders.indices.contains(tabs.selectedSegment) { filter = tabFolders[tabs.selectedSegment] }
+        if kinds.selectedSegment == 2 { filter = .all; tabs.selectedSegment = 0 }
+        rebuild()
+    }
+
+    func selectFolder(_ folder: PublishFolder) {
+        guard let index = tabFolders.firstIndex(of: folder) else { return }
+        tabs.selectedSegment = index
+        kinds.selectedSegment = 0
+        filterChanged()
+    }
+
     func reset() {
+        customerNames = []
+        filter = .all
+        tabFolders = [.all]
+        tabs.segmentCount = 1
+        tabs.setLabel("전체", forSegment: 0)
+        tabs.selectedSegment = 0
+        tabs.sizeToFit()
+        kinds.selectedSegment = 0
+        kinds.isHidden = true
+        search.stringValue = ""
+        searchCollapsed.removeAll()
         collapsed.removeAll()
         clearCatalog()
     }
@@ -204,6 +270,7 @@ import WebKit
         cancelRequests()
         refreshingSelection = false
         selectedIdentity = nil
+        currentDraft = nil
         selectionID = UUID()
         onInvalidatePresentation?()
         entries.removeAll()
@@ -212,17 +279,26 @@ import WebKit
         table.deselectAll(nil)
         table.reloadData()
         showSelection()
-        status.stringValue = "로그인하면 열람 가능한 자료가 표시됩니다."
+        status.stringValue = "공개 발표자료를 불러오는 중…"
     }
 
     func reload() {
-        guard let fetch else { clearCatalog(); return }
+        customerNames = []
+        let request: @MainActor (@escaping ([HomePublication]) -> Void) async throws -> Bool
+        if serverList?.account == nil, let fetchPublic {
+            request = { append in append(try await fetchPublic()); return true }
+        } else if let fetch {
+            request = fetch
+        } else {
+            clearCatalog()
+            return
+        }
         if let disclosureKey {
             collapsed = Set(disclosureDefaults.stringArray(forKey: disclosureKey) ?? [])
         }
         // A customer can arrive several batches after the public catalog. Keep the selected
         // row until the replacement is complete, but never launch from the old listing.
-        if selected != nil {
+        if selected != nil || selectedDraft != nil {
             cancelRequests()
             refreshingSelection = true
             updatePlayback()
@@ -234,7 +310,7 @@ import WebKit
         loading = Task { [weak self] in
             do {
                 var replacement: [HomePublication] = []
-                let complete = try await fetch { [weak self] batch in
+                let complete = try await request { [weak self] batch in
                     guard let self, self.epoch == current, !batch.isEmpty else { return }
                     if self.refreshingSelection {
                         replacement.append(contentsOf: batch)
@@ -252,8 +328,9 @@ import WebKit
                     self.showSelection()
                     self.schedule()
                 }
+                self.rebuild()
                 if !complete { self.status.stringValue = "일부 목록을 불러오지 못했습니다. 새로고침하세요." }
-                else { self.status.stringValue = self.rows.isEmpty ? "열람 가능한 자료가 없습니다." : "\(self.rows.count)개 · 선택하면 미리보기" }
+                else { self.updateCount() }
             } catch {
                 guard let self, self.epoch == current else { return }
                 if error as? AccountError == .server(401) || error as? AccountError == .notSignedIn {
@@ -283,6 +360,13 @@ import WebKit
         status.stringValue = rows.isEmpty ? "열람 가능한 자료가 없습니다." : "\(rows.count)개 · 선택하면 미리보기"
     }
 
+    private func updateCount() {
+        let count = entries.compactMap(\.item).count
+        let drafts = entries.filter { if case .draft = $0 { return true }; return false }.count
+        status.stringValue = entries.isEmpty ? "조건에 맞는 자료가 없습니다." :
+            (drafts > 0 ? "게시본 \(count)개 · 내 비공개 초안 \(drafts)개" : "게시본 \(count)개")
+    }
+
     /// Only the catalog supplies publications. Older catalogs can borrow a classification
     /// from an owned public deck, never from a customer with the same slug.
     private func groupedEntries() -> [Entry] {
@@ -307,27 +391,64 @@ import WebKit
             default: return folder.name
             }
         }
-        let folders = groups.keys.sorted {
-            let order = label($0).localizedStandardCompare(label($1))
+        let topicsInOrder = groups.keys.filter { $0.isPublic && $0 != .everyone }.sorted {
+            let order = label($0).compare(label($1), options: [.caseInsensitive], locale: Locale(identifier: "ko_KR"))
             return order == .orderedSame ? $0.name < $1.name : order == .orderedAscending
+        }
+        let customerPaths = Set(groups.keys.compactMap { $0.customerName }).union(customerNames)
+        let customers = customerPaths.sorted().map(PublishFolder.customer)
+        let folders = topicsInOrder + [PublishFolder.everyone] + customers
+        let choices = [PublishFolder.all] + folders
+        // Do not discard a selected customer while earlier batches are still arriving.
+        if !choices.contains(filter) { filter = .all }
+        let names = choices.map { $0 == .all ? "전체" : label($0) }
+        if choices != tabFolders || names.indices.contains(where: { tabs.label(forSegment: $0) != names[$0] }) {
+            tabFolders = choices
+            tabs.segmentCount = names.count
+            for (index, name) in names.enumerated() {
+                tabs.setLabel(name, forSegment: index)
+                let width = (name as NSString).size(withAttributes: [.font: tabs.font ?? NSFont.systemFont(ofSize: 13)]).width
+                tabs.setWidth(ceil(width) + 30, forSegment: index)
+            }
+            tabs.sizeToFit()
+        }
+        tabs.selectedSegment = choices.firstIndex(of: filter) ?? 0
+        kinds.isHidden = serverList?.account == nil
+        let query = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matches = groups.mapValues { items in
+            items.filter { item in
+                query.isEmpty || item.title.localizedCaseInsensitiveContains(query) ||
+                    item.viewer.path.localizedCaseInsensitiveContains(query)
+            }
         }
         var result: [Entry] = []
         func heading(_ group: HomeGroup, _ title: String, _ count: Int, level: Int) -> Bool {
-            let open = !collapsed.contains(sha256Hex(group.id))
+            let open = query.isEmpty ? !collapsed.contains(sha256Hex(group.id)) : !searchCollapsed.contains(group)
             let row = HomeRow.heading(group, title, count: count, level: level, open: open, epoch: epoch)
             result.append(.heading(row))
             return open
         }
         func append(_ folder: PublishFolder, level: Int) {
-            guard let items = groups[folder], heading(.folder(folder), label(folder), items.count, level: level) else { return }
+            guard let items = matches[folder], !items.isEmpty, heading(.folder(folder), label(folder), items.count, level: level) else { return }
             result.append(contentsOf: items.map(Entry.publication))
         }
-        let count = rows.filter { $0.target.customer == nil }.count
-        if count > 0, heading(.everyone, HomeAudience.everyone.title, count, level: 0) {
-            for folder in folders where folder.isPublic && folder != .everyone { append(folder, level: 1) }
-            append(.everyone, level: 1)
+        if kinds.selectedSegment != 2 {
+            if filter == .all {
+                let count = folders.filter(\.isPublic).reduce(0) { $0 + (matches[$1]?.count ?? 0) }
+                if count > 0, heading(.everyone, HomeAudience.everyone.title, count, level: 0) {
+                    for folder in folders where folder.isPublic { append(folder, level: 1) }
+                }
+                for folder in customers { append(folder, level: 0) }
+            } else {
+                result.append(contentsOf: (matches[filter] ?? []).map(Entry.publication))
+            }
         }
-        for folder in folders where !folder.isPublic { append(folder, level: 0) }
+        if filter == .all, kinds.selectedSegment != 1, let serverList, serverList.account != nil {
+            for draft in serverList.drafts where query.isEmpty || draft.title.localizedCaseInsensitiveContains(query)
+                || draft.slug.localizedCaseInsensitiveContains(query) {
+                result.append(.draft(draft))
+            }
+        }
         return result
     }
 
@@ -335,17 +456,19 @@ import WebKit
     /// updating the preview or dispatching another capture.
     func rebuild() {
         let next = groupedEntries()
-        guard next != entries else { return }
+        guard next != entries else { updatePlayback(); return }
         let group = entry(at: table.selectedRow)?.heading?.group
         rebuilding = true
         entries = next
+        updateCount()
         if let renderingIdentity, tableRow(for: renderingIdentity) == nil {
             rendering?.cancel()
             renderID = nil
             self.renderingIdentity = nil
         }
         table.reloadData()
-        let previousRow = selectedIdentity.flatMap { tableRow(for: $0) } ?? group.flatMap { group in
+        let draftRow = currentDraft.flatMap { entries.firstIndex(of: .draft($0)) }
+        let previousRow = draftRow ?? selectedIdentity.flatMap { tableRow(for: $0) } ?? group.flatMap { group in
             entries.firstIndex { $0.heading?.group == group }
         }
         if let row = previousRow {
@@ -354,7 +477,7 @@ import WebKit
             table.deselectAll(nil)
         }
         rebuilding = false
-        if selectedIdentity != selected?.identity { selectionChanged() }
+        if selectedIdentity != selected?.identity || currentDraft != selectedDraft { selectionChanged() }
         else {
             showSelection()
             schedule()
@@ -364,9 +487,15 @@ import WebKit
     private func disclose(_ row: Int, expand: Bool? = nil) -> Bool {
         guard let heading = entry(at: row)?.heading, let group = heading.group else { return false }
         if expand == heading.expanded { return true }
-        let id = sha256Hex(group.id)
-        if heading.expanded { collapsed.insert(id) } else { collapsed.remove(id) }
-        if let disclosureKey { disclosureDefaults.set(collapsed.sorted(), forKey: disclosureKey) }
+        if search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let id = sha256Hex(group.id)
+            if heading.expanded { collapsed.insert(id) } else { collapsed.remove(id) }
+            if let disclosureKey { disclosureDefaults.set(collapsed.sorted(), forKey: disclosureKey) }
+        } else if heading.expanded {
+            searchCollapsed.insert(group)
+        } else {
+            searchCollapsed.remove(group)
+        }
         rebuild()
         return true
     }
@@ -386,6 +515,12 @@ import WebKit
     func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
         guard let entry = entry(at: row) else { return nil }
         switch entry {
+        case .draft(let draft):
+            let cell = tableView.makeView(withIdentifier: .init("homeRow"), owner: self) as? HomeRowCell ?? HomeRowCell()
+            cell.show(HomeRow(id: "draft:" + draft.slug, title: draft.title,
+                              detail: "/\(draft.slug) · \(draft.updatedAt.prefix(10)) · 버전 \(draft.revision)", badge: "비공개 초안"))
+            cell.setAccessibilityCustomActions([])
+            return cell
         case .heading(let heading):
             let cell = tableView.makeView(withIdentifier: .init("homeRow"), owner: self) as? HomeRowCell ?? HomeRowCell()
             cell.show(heading)
@@ -461,8 +596,9 @@ import WebKit
     }
 
     private func selectionChanged() {
-        if selectedIdentity != selected?.identity {
+        if selectedIdentity != selected?.identity || currentDraft != selectedDraft {
             selectedIdentity = selected?.identity
+            currentDraft = selectedDraft
             selectionID = UUID()
             onInvalidatePresentation?()
         }
@@ -481,7 +617,12 @@ import WebKit
 
     private func updatePlayback() {
         presentButton.isEnabled = !busy && !refreshingSelection && selected != nil
-        openButton.isEnabled = presentButton.isEnabled
+        openButton.isEnabled = presentButton.isEnabled || (!busy && !refreshingSelection && selectedDraft != nil)
+        presentButton.isHidden = selectedDraft != nil
+        manageButton.isHidden = managedDeck == nil
+        manageButton.isEnabled = !busy && !refreshingSelection
+        openButton.title = selectedDraft != nil ? "초안 가져오기" : (serverList?.account == nil ? "로그인 후 열기…" : "열기")
+        refresh.isEnabled = !busy && !refreshingSelection && serverList?.refreshing != true
         retryButton.isEnabled = presentButton.isEnabled
         onPlaybackChange?()
     }
@@ -490,25 +631,27 @@ import WebKit
         updatePlayback()
         let cover = selectedIdentity.flatMap { covers[$0] }
         artwork.set(cover)
-        title.stringValue = selected?.title ?? ""
-        title.toolTip = selected?.title
+        artwork.isHidden = selectedDraft != nil
+        title.stringValue = selected?.title ?? selectedDraft?.title ?? ""
+        title.toolTip = title.stringValue
         var fields: [String] = []
         if let item = selected {
             fields = [item.audience, "/" + item.target.slug]
             if let author = cover?.author { fields.append("만든 사람 " + author) }
         }
+        if let draft = selectedDraft {
+            fields = ["내 비공개 초안", "/" + draft.slug, "발표자 노트는 첫 장의 로컬 노트로 가져옵니다."]
+        }
         detail.stringValue = fields.joined(separator: "  ·  ")
         detail.toolTip = detail.stringValue
         let locked = cover?.gated == true && selected?.target.customer != nil
         retryButton.isHidden = !locked && cover?.retryable != true
-        if preview.isHidden != (selected == nil) {
-            preview.isHidden = selected == nil
-            onPreview?(selected != nil)
+        let visible = selected != nil || selectedDraft != nil
+        if preview.isHidden == visible {
+            preview.isHidden = !visible
         }
     }
 
-    @objc private func recents() { onRecents?() }
-    @objc private func library() { onLibrary?() }
 
     /// A fresh denial invalidates both a cached image and any older capture still in flight.
     func denyAccess(to item: HomePublication) {
@@ -530,6 +673,10 @@ import WebKit
         schedule()
     }
 
+    @objc private func manage() {
+        if !busy, !refreshingSelection, let managedDeck { onManage?(managedDeck) }
+    }
+
     @objc private func presentSelection() { onPresent?() }
 
     @objc private func closePreview() {
@@ -538,8 +685,9 @@ import WebKit
     }
 
     @objc private func open() {
-        guard !busy, !refreshingSelection, let selected else { return }
-        onOpen?(selected)
+        guard !busy, !refreshingSelection, !isHidden else { return }
+        if let selectedDraft { onDraft?(selectedDraft) }
+        else if let selected { onOpen?(selected) }
     }
 }
 
@@ -593,14 +741,18 @@ final class HomeCoverCell: NSTableCellView {
             child.translatesAutoresizingMaskIntoConstraints = false
             child.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             addSubview(child)
-            child.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14).isActive = true
-            child.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14).isActive = true
+            if child !== artwork {
+                child.leadingAnchor.constraint(equalTo: artwork.trailingAnchor, constant: 18).isActive = true
+                child.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14).isActive = true
+            }
         }
         NSLayoutConstraint.activate([
-            artwork.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-            artwork.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -48),
-            title.topAnchor.constraint(equalTo: artwork.bottomAnchor, constant: 5),
-            audience.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 2),
+            artwork.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            artwork.widthAnchor.constraint(equalToConstant: 112),
+            artwork.heightAnchor.constraint(equalToConstant: 63),
+            artwork.centerYAnchor.constraint(equalTo: centerYAnchor),
+            title.bottomAnchor.constraint(equalTo: centerYAnchor, constant: -2),
+            audience.topAnchor.constraint(equalTo: centerYAnchor, constant: 3),
         ])
         setAccessibilityElement(true)
     }
@@ -608,7 +760,7 @@ final class HomeCoverCell: NSTableCellView {
 
     func configure(_ item: HomePublication, cover: HomeCover?) {
         title.stringValue = item.title
-        audience.stringValue = item.audience
+        audience.stringValue = "게시본 · " + item.audience + " · /" + item.target.slug
         audience.textColor = item.target.customer == nil ? HomeTheme.textSecondary : HomeTheme.selectionText
         artwork.set(cover)
         toolTip = item.title + "\n" + item.audience + " · /" + item.target.slug

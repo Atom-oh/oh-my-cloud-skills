@@ -123,6 +123,14 @@ enum HomeAudience: Int, CaseIterable {
 
     private(set) var phase: Phase = .signedOut
     private(set) var decks: [PublishDirectory.Deck] = []
+    private(set) var drafts: [PublishDirectory.Draft] = []
+    private var customerAccess = false
+
+    func canBrowseCustomers() async -> Bool {
+        let expected = epoch
+        await running?.value
+        return !Task.isCancelled && epoch == expected && account != nil && customerAccess
+    }
     /// A request is running (rows, if any, are from the previous one).
     private(set) var refreshing = false
     /// The account the rows belong to.
@@ -304,6 +312,8 @@ enum HomeAudience: Int, CaseIterable {
         running?.cancel()
         running = nil
         decks = []
+        drafts = []
+        customerAccess = false
         folderLookup = .unsupported
         account = nil
         refreshing = false
@@ -328,6 +338,10 @@ enum HomeAudience: Int, CaseIterable {
             switch result {
             case .success(let listing):
                 self.decks = listing.decks
+                self.drafts = (listing.drafts ?? []).sorted {
+                    $0.updatedAt == $1.updatedAt ? $0.slug < $1.slug : $0.updatedAt > $1.updatedAt
+                }
+                self.customerAccess = listing.canPublish || listing.isAdmin
                 self.phase = .loaded
                 if listing.canPublish || listing.isAdmin, let fetchFolders = self.fetchFolders {
                     // The owned rows are usable immediately, even if the optional folder service stalls.
@@ -349,6 +363,8 @@ enum HomeAudience: Int, CaseIterable {
                     self.folderLookup = .unsupported
                 }
             case .failure(let error):
+                self.drafts = []
+                self.customerAccess = false
                 self.phase = Self.describe(error)
             }
             self.refreshing = false

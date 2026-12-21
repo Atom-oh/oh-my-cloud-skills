@@ -36,7 +36,10 @@ final class HomeTable: NSTableView {
 
     override func mouseDown(with event: NSEvent) {
         let row = self.row(at: convert(event.locationInWindow, from: nil))
-        if onHeadingClick?(row) == true { return }
+        if onHeadingClick?(row) == true {
+            window?.makeFirstResponder(self)
+            return
+        }
         super.mouseDown(with: event)
     }
 
