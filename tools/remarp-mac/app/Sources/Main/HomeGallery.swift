@@ -303,6 +303,7 @@ import WebKit
         entries.removeAll()
         rows.removeAll()
         provisionalPublic = false
+        forceRender.removeAll()
         // Account-bound covers go. A finished public cover of a known version is the same
         // for every account; the next catalog drops it if that version changed.
         covers = covers.filter { $0.value.reusable }
@@ -351,6 +352,7 @@ import WebKit
             do {
                 var replacement: [HomePublication] = []
                 var names: [String] = []
+                var keptSnapshot = false
                 let complete = try await request({ [weak self] batch in
                     guard let self, self.epoch == current else { return }
                     // Both fetches deliver the public catalog first, and only when it loaded.
@@ -360,6 +362,8 @@ import WebKit
                         if batch.isEmpty || batch.contains(where: { $0.target.customer == nil }) {
                             self.rows.removeAll { $0.target.customer == nil }
                             if batch.isEmpty { self.rebuild() }
+                        } else {
+                            keptSnapshot = true
                         }
                     }
                     guard !batch.isEmpty else { return }
@@ -374,6 +378,7 @@ import WebKit
                     }
                 }, { names = $0 })
                 guard let self, self.epoch == current else { return }
+                keptSnapshot = keptSnapshot || self.provisionalPublic
                 self.provisionalPublic = false
                 self.finishMetrics()
                 self.customerNames = names
@@ -390,10 +395,12 @@ import WebKit
                     self.schedule()
                 }
                 self.rebuild()
-                if !complete { self.status.stringValue = "일부 목록을 불러오지 못했습니다. 새로고침하세요." }
-                else { self.updateCount() }
+                if !complete {
+                    self.status.stringValue = keptSnapshot ? Self.staleSnapshotStatus : "일부 목록을 불러오지 못했습니다. 새로고침하세요."
+                } else { self.updateCount() }
             } catch {
                 guard let self, self.epoch == current else { return }
+                let stale = self.provisionalPublic && !self.rows.isEmpty
                 self.provisionalPublic = false
                 self.finishMetrics()
                 if error as? AccountError == .server(401) || error as? AccountError == .notSignedIn {
@@ -401,10 +408,13 @@ import WebKit
                 } else if self.refreshingSelection {
                     self.clearCatalog()
                 }
-                self.status.stringValue = "목록을 불러오지 못했습니다. 새로고침하세요."
+                // The stored public rows stay visible after a failed refresh; say so.
+                self.status.stringValue = stale && !self.rows.isEmpty ? Self.staleSnapshotStatus : "목록을 불러오지 못했습니다. 새로고침하세요."
             }
         }
     }
+
+    static let staleSnapshotStatus = "마지막으로 받은 공개 목록입니다. 최신 목록을 불러오지 못했습니다. 새로고침하세요."
 
     private func index(of deck: PublishDirectory.Deck) -> Int? {
         rows.firstIndex { $0.target.slug == deck.slug && $0.target.customer == deck.customer }

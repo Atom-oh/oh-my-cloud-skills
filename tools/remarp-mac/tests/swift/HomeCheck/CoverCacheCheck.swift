@@ -167,7 +167,7 @@ private let fixtureCatalog = Data("""
           "every fixture row is visible in the check window")
     check(server.sent == [nil] && gallery.loadMetrics.firstRowsSource == "network",
           "a first launch asks for the catalog without a validator (\(server.sent))")
-    check(gallery.catalogSnapshot?.load()?.etag == server.etag, "the public catalog is kept with its ETag")
+    check(gallery.catalogSnapshot?.load()?.stored.etag == server.etag, "the public catalog is kept with its ETag")
     check(gallery.memoryCoverCount == publicRows.count + customers.count && gallery.diskCoverCount == 5,
           "memory holds every visible cover; disk holds only public covers of a known version (\(gallery.diskCoverCount))")
     check(HomeCoverCache.key(customers[0]) == nil && cache.cover(for: customers[0]) == nil
@@ -213,7 +213,7 @@ private let fixtureCatalog = Data("""
     load()
     check(renders["intro"] == 2 && gallery.memoryCover(for: row("intro"))?.version == "2026-12-01T00:00:00Z",
           "returning to an earlier version uses its stored cover")
-    check(gallery.catalogSnapshot?.load()?.etag == server.etag, "the stored catalog follows the latest 200 response")
+    check(gallery.catalogSnapshot?.load()?.stored.etag == server.etag, "the stored catalog follows the latest 200 response")
 
     checkCoverCacheRules(directory.appendingPathComponent("rules", isDirectory: true))
     checkThumbnailPrune(directory.appendingPathComponent("thumbnails", isDirectory: true))
@@ -277,10 +277,12 @@ private let fixtureCatalog = Data("""
         for index in 0..<files { try? Data(repeating: 1, count: 2_048).write(to: url.appendingPathComponent("\(index).png")) }
         try? manager.setAttributes([.modificationDate: now.addingTimeInterval(-days * 86_400)], ofItemAtPath: url.path)
     }
-    folder("empty", age: 0, files: 0)
+    folder("empty", age: 1, files: 0)
+    folder("starting", age: 0, files: 0)
     folder("stale", age: 40, files: 2)
     for index in 0..<5 { folder("recent\(index)", age: Double(5 - index), files: 1) }
     ThumbnailRenderer.prune(root, now: now, maxFolders: 3)
     let left = Set((try? manager.contentsOfDirectory(atPath: root.path)) ?? [])
-    check(left == ["recent2", "recent3", "recent4"], "thumbnail pruning drops empty, stale and least recent folders (\(left.sorted()))")
+    check(left == ["starting", "recent2", "recent3", "recent4"],
+          "thumbnail pruning drops old empty, stale and least recent folders, not one a render just created (\(left.sorted()))")
 }

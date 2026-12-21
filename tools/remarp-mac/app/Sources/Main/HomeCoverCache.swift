@@ -192,17 +192,14 @@ final class HomeCatalogSnapshot {
         let saved: Double
     }
 
-    /// The stored catalog, only if it still decodes for this base.
-    func load() -> Stored? {
+    /// The stored catalog and its rows, only if it still decodes for this base.
+    func load() -> (stored: Stored, publications: [HomePublication])? {
         guard let data = try? Data(contentsOf: file), let stored = try? JSONDecoder().decode(Stored.self, from: data),
-              (try? HomePublication.decode(stored.body, customer: nil, base: base)) != nil else { return nil }
-        return stored
+              let rows = try? HomePublication.decode(stored.body, customer: nil, base: base) else { return nil }
+        return (stored, rows)
     }
 
-    func publications() -> [HomePublication]? {
-        guard let stored = load() else { return nil }
-        return try? HomePublication.decode(stored.body, customer: nil, base: base)
-    }
+    func publications() -> [HomePublication]? { load()?.publications }
 
     func save(_ body: Data, response: HTTPURLResponse) {
         guard body.count <= Self.maxBytes else { remove(); return }

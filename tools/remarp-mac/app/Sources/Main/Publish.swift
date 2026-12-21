@@ -245,15 +245,15 @@ struct Publication: Codable {
         var request = URLRequest(url: base.appendingPathComponent("catalog.json"))
         // Only a stored body that still decodes may answer a 304.
         let stored = snapshot?.base == base ? snapshot?.load() : nil
-        if let etag = stored?.etag {
+        if let etag = stored?.stored.etag {
             request.setValue(etag, forHTTPHeaderField: "If-None-Match")
-        } else if let modified = stored?.lastModified {
+        } else if let modified = stored?.stored.lastModified {
             request.setValue(modified, forHTTPHeaderField: "If-Modified-Since")
         }
         let (data, response) = try await transport.send(request)
         if response.statusCode == 304, let stored {
             source = "304"
-            return try HomePublication.decode(stored.body, customer: nil, base: base)
+            return stored.publications
         }
         guard response.statusCode == 200 else {
             source = "status-\(response.statusCode)"

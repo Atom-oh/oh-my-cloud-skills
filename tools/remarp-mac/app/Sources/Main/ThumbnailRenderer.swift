@@ -23,7 +23,7 @@ import WebKit
     }
 
     /// Prune the cache: every save makes a new generation folder. Folders unused for 30 days go,
-    /// then the least recently used beyond 500 MB or 400 folders. Empty folders always go.
+    /// then the least recently used beyond 500 MB or 400 folders. Empty folders older than a minute go.
     nonisolated static func prune(_ cache: URL, now: Date = Date(), maxAge: TimeInterval = 30 * 86_400,
                                   maxBytes: Int = 500 << 20, maxFolders: Int = 400) {
         let manager = FileManager.default
@@ -36,7 +36,8 @@ import WebKit
             let bytes = CachePrune.size(of: folder)
             let files = (try? manager.contentsOfDirectory(atPath: folder.path)) ?? []
             if files.isEmpty {
-                try? manager.removeItem(at: folder)
+                // A render creates its folder just before the first image; leave a fresh one alone.
+                if CachePrune.modified(folder) < now.addingTimeInterval(-60) { try? manager.removeItem(at: folder) }
                 continue
             }
             entries.append(CacheEntry(urls: [folder], bytes: bytes, used: CachePrune.modified(folder)))
