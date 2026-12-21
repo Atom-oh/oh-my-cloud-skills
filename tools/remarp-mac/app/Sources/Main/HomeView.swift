@@ -375,7 +375,6 @@ import AppKit
             column.topAnchor.constraint(equalTo: document.topAnchor, constant: inset),
             column.bottomAnchor.constraint(lessThanOrEqualTo: document.bottomAnchor, constant: -inset),
             reach, centred, fill,
-            column.widthAnchor.constraint(lessThanOrEqualToConstant: 1120),
             column.leadingAnchor.constraint(greaterThanOrEqualTo: document.leadingAnchor, constant: inset),
         ])
         setAccessibilityElement(true)

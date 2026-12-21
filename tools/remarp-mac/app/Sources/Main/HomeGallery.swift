@@ -336,9 +336,9 @@ import WebKit
                 guard let self, self.epoch == current else { return }
                 if error as? AccountError == .server(401) || error as? AccountError == .notSignedIn {
                     self.reset()
-                    return
+                } else if self.refreshingSelection {
+                    self.clearCatalog()
                 }
-                if self.refreshingSelection { self.clearCatalog() }
                 self.status.stringValue = "목록을 불러오지 못했습니다. 새로고침하세요."
             }
         }

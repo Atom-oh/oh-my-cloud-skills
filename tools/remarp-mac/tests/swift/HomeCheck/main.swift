@@ -252,6 +252,8 @@ MainActor.assumeIsolated {
           "signed out offers only public groups in the full-width home")
     for width in [900, 1024, 1280] {
         size(CGFloat(width), width == 900 ? 600 : 760)
+        check(abs(home.bounds.width - CGFloat(width)) <= 1 && abs(home.documentOverflow) <= 0.5,
+              "anonymous Home fills the requested \(width)-point window")
         captureWindow("home-public-\(width)")
     }
     anonymous.selectFolder(.topic("claude"))
@@ -730,6 +732,8 @@ MainActor.assumeIsolated {
     for width in [900, 1024, 1280] {
         size(CGFloat(width), width == 900 ? 600 : 760)
         gallery.table.scrollRowToVisible(0)
+        check(abs(home.bounds.width - CGFloat(width)) <= 1 && abs(home.documentOverflow) <= 0.5,
+              "signed-in Home fills the requested \(width)-point window")
         captureWindow("home-unified-\(width)")
     }
     gallery.kinds.selectedSegment = 2
