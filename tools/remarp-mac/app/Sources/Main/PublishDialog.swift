@@ -30,7 +30,7 @@ import SwiftUI
         quality?.setFrameOrigin(NSPoint(x: 0, y: 48 + height + 12))
         publish.target = self
         publish.action = #selector(confirm)
-        for control in [quality, address as NSView, publish].compactMap({ $0 }) {
+        for control in ([quality, address, publish] as [NSView?]).compactMap({ $0 }) {
             control.autoresizingMask = .width
             addSubview(control)
         }
@@ -78,7 +78,7 @@ import SwiftUI
                               check: PublishCheckOutcome? = nil) -> NSAlert {
         let alert = NSAlert()
         var critical = exposesNotes
-        if case .scored(let quality) = check, quality.critical > 0 { critical = true }
+        if case .scored(let quality)? = check, quality.critical > 0 { critical = true }
         alert.alertStyle = critical ? .critical : .warning
         alert.messageText = title
         alert.informativeText = message
@@ -172,7 +172,7 @@ import SwiftUI
         let audience = target.customer == nil ? choice.scope : target.scope + " (고객 비밀번호 보유자 열람)"
         let remote = choice.existing.map { "기존 덱 · \($0.title) (현재 버전 \($0.headRev))\n" } ?? ""
         let recovery = retry ? "이전 요청이 이미 반영되었는지 확인합니다. 파일이 변경되었다면 새 버전으로 게시합니다.\n\n" : ""
-        let score = check.map(PublishCheck.summary) ?? ""
+        let score = check.map { PublishCheck.summary($0) } ?? ""
         let message = "\(warning)\(score)\(audience)\n\n\(classification(choice, baseURL: baseURL))\(recovery)\(remote)게시할 초안 · \(draft.title)\n파일 \(count)개"
         let button = scope + (retry ? " 재시도" : " 게시")
         let title = warning.isEmpty ? "\(scope) · \(action)" : "\(scope) · 발표자 노트 노출 주의\n\(action)"

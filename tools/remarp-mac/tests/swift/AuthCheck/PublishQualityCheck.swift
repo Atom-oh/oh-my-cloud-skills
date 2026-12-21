@@ -99,7 +99,7 @@ func checkPublishQuality() async throws {
     check(failedAlert.informativeText.contains("자동 점검을 실행하지 못했습니다") && failedAlert.messageText == plain.messageText
           && (failedAlert.accessoryView as? PublishActions)?.publish.isEnabled == true,
           "a failed check is reported and the publish button stays available")
-    PublishCheck.runner = { _ in ["unexpected": true] }
+    PublishCheck.runner = { _ in ["unexpected": true] as [String: Any] }
     let malformed = await PublishCheck.run(folder: cleanRoot, draft: clean)
     check(malformed == .failed("점검 결과를 읽지 못했습니다."), "a malformed reply is refused")
 }
