@@ -38,17 +38,17 @@ final class DeckView: WKWebView, WKNavigationDelegate {
 
     /// `editing` (the main window's stage only) adds the edit picker (EditPick) in its own content
     /// world, which the deck's scripts cannot reach.
-    init(presenting: Bool = false, editing: Bool = false) {
+    init(presenting: Bool = false, editing: Bool = false, viewerStore: WKWebsiteDataStore? = nil) {
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
+        config.websiteDataStore = viewerStore ?? .nonPersistent()
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         if let script = compatScript {
             config.userContentController.addUserScript(
-                WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+                WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: viewerStore == nil))
         }
         if presenting, let script = presenterScript {
             config.userContentController.addUserScript(
-                WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+                WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: viewerStore == nil))
         }
         if editing {
             config.userContentController.addUserScript(
@@ -70,7 +70,14 @@ final class DeckView: WKWebView, WKNavigationDelegate {
         url.hasDirectoryPath ? url : url.deletingLastPathComponent()
     }
 
+    // A catalog viewer is validated in both presentation views before either window is shown.
+    var preparedViewer: URL?
+
     func open(_ url: URL) {
+        if preparedViewer == url {
+            onReady?()
+            return
+        }
         root = Self.folder(of: url)
         load(URLRequest(url: url))
     }

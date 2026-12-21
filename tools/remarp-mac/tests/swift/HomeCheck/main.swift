@@ -745,7 +745,8 @@ MainActor.assumeIsolated {
                   "\(name): cover, title and audience fit the sidebar")
         } else { check(false, "\(name): first cover is visible") }
         check(abs(home.documentOverflow) <= 0.5, "\(name): document matches clip width (excess \(home.documentOverflow))")
-        let controls: [NSView] = [gallery.artwork, gallery.openButton, gallery.recentsButton, gallery.libraryButton,
+        let controls: [NSView] = [gallery.artwork, gallery.presentButton, gallery.openButton, gallery.closeButton,
+                                  gallery.recentsButton, gallery.libraryButton,
                                   home.importButton, home.folderButton, home.urlButton]
         for view in controls {
             let frame = home.convert(view.bounds, from: view)
@@ -757,8 +758,21 @@ MainActor.assumeIsolated {
     }
     previewWindow(1024, 684)
     capturePreview("home-cover-selected")
+    let menuBar = MainMenu.build()
+    let playback = menuBar.items.flatMap { $0.submenu?.items ?? [] }
+    let command = playback.first { $0.action == #selector(DeckActions.presentPublication(_:)) }
+    let shortcuts = playback.filter { $0.keyEquivalent == "\r" && $0.keyEquivalentModifierMask == [.command, .option] }
+    check(command != nil && shortcuts.count == 1 && shortcuts.first === command &&
+          controller.validateMenuItem(command!) && gallery.presentButton.isEnabled,
+          "one presentation shortcut targets the selected catalog viewer")
+    home.setBusy(true)
+    check(!gallery.presentButton.isEnabled && command.map { !controller.validateMenuItem($0) } == true,
+          "busy disables both presentation entry points")
+    home.setBusy(false)
     gallery.closeButton.performClick(nil)
     settle()
+    check(!gallery.presentButton.isEnabled && command.map { !controller.validateMenuItem($0) } == true,
+          "closing the preview disables catalog presentation")
     check(gallery.preview.isHidden && abs(home.documentOverflow) <= 0.5, "closing the preview restores the 1024 clip width")
     clickCatalog(row: 0, artwork: true, record: "catalogReopen")
     check(abs(home.documentOverflow) <= 0.5, "reopening at 1024 follows the vertical scrollbar")
@@ -921,7 +935,7 @@ MainActor.assumeIsolated {
     captureWindow("deck-toolbar-minimum")
     size(1280, 820)
     // One menu bar: the File ▸ Recent submenu is shared and can sit in one menu only.
-    let fileMenu = MainMenu.build().items.first { $0.title == "파일" }?.submenu
+    let fileMenu = menuBar.items.first { $0.title == "파일" }?.submenu
     let first = fileMenu?.items.first
     check(first?.title == "홈으로" && first?.keyEquivalent == "H" && first?.action == #selector(DeckActions.goHome(_:)),
           "파일 ▸ 홈으로 (⇧⌘H) comes first")

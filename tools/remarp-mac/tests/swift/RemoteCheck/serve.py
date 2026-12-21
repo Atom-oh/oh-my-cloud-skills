@@ -25,7 +25,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         parts = urlsplit(self.path)
         query = parse_qs(parts.query)
         if parts.path.startswith(("/acme/", "/globex/", "/collection/")):
-            if self.headers.get("X-Remarp-Token"):
+            if self.headers.get("X-Remarp-Token") or self.headers.get("Authorization"):
                 return self.send_error(400)
             if parts.path == "/collection/outside":
                 self.send_response(302)
@@ -37,14 +37,18 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if parts.path == "/collection/failure":
                 return self.send_error(503)
             if parts.path == "/collection/index.html":
-                return self.page('<meta name="author" content="Index author"><a class="block-card" href="first.html">First</a>')
+                return self.page('<meta name="author" content="Index author"><a class="block-card" href="first.html">First</a><div class="block-card"><a class="block-link" href="second.html">Second</a></div>')
             if parts.path.startswith(("/acme/", "/globex/")) and "fixture=yes" not in self.headers.get("Cookie", ""):
                 return self.page("""<form id="gate-form"><button type="button" id="allow"
                     onclick="document.cookie='fixture=yes; Path=/'; location.reload()">Continue</button></form>
                     <main class="slide-deck"><div class="slide">Gate only</div></main>""")
+            if parts.path == "/collection/second.html":
+                return self.page('<html data-rp-web-slides="1"><body><section>Last block</section></body></html>')
+            if parts.path == "/collection/bad.html":
+                return self.page('<a class="block-card" href="../deck/default.html">Outside</a>')
             return self.page("""<meta name="author" content="Fixture author">
                 <style>body{margin:0}.slide{height:100vh;background:#2454d6;color:white;font:70px system-ui}</style>
-                <main class="slide-deck"><div class="slide">First slide</div></main>""")
+                <main class="slide-deck"><div class="slide">First slide<aside class="notes">Private fixture</aside></div><div class="slide">Second slide</div></main>""")
         if parts.path == "/started":
             name = query.get("name", [""])[0]
             with lock:

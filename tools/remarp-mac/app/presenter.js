@@ -245,8 +245,99 @@
     return penState(c);
   }
 
+  // Catalog pages are already authenticated in WebKit. Only the viewer's slides
+  // participate in the show. Never export its speaker markup to the phone.
+  async function prepareViewer(links) {
+    window.__remarpPresenter.phoneCard = () => null;
+    function preparePage(page) {
+      const doc = page.document;
+      if (doc.querySelector('#gate-form, input[type=password]')) throw Error('Customer authentication required');
+      const slides = doc.querySelectorAll('body .slide-deck .slide, html[data-rp-web-slides="1"] body > section');
+      if (!slides.length) throw Error('Missing slides');
+      const style = doc.createElement('style');
+      style.textContent = 'aside.notes,.presenter-notes,.speaker-notes,[data-remarp-card]{display:none!important}';
+      doc.head.appendChild(style);
+      let api = page.__remarpApi();
+      if (!api && slides.length === 1) {
+        api = { currentSlide: 0, totalSlides: 1, nextVisibleIndex: () => -1,
+                showSlide() {}, hideSidebar() {}, handleNavigationAction() {} };
+        page.__remarpApi = () => api;
+      }
+      if (!api || api.totalSlides !== slides.length || typeof api.handleNavigationAction !== 'function' ||
+          typeof api.nextVisibleIndex !== 'function') throw Error('Unsupported viewer');
+      api.showSlide(0, false);
+      page.__remarpPresenter.stage(true);
+      return api;
+    }
+    if (!links.length) return [preparePage(window).totalSlides];
+
+    // Keep each block's runtime, styles and relative assets in its original document.
+    // Swift has checked the links and permits only these frame destinations.
+    document.body.replaceChildren();
+    const blocks = await Promise.all(links.map(src => new Promise((resolve, reject) => {
+      const frame = document.createElement('iframe');
+      frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;visibility:hidden';
+      frame.onload = () => {
+        try {
+          const page = frame.contentWindow;
+          if (page.location.href.split('#')[0] !== src) throw Error('Block changed address');
+          resolve({frame, page, api: preparePage(page)});
+        } catch (error) { reject(error); }
+      };
+      frame.src = src;
+      document.body.appendChild(frame);
+    })));
+    let total = 0;
+    let active = blocks[0];
+    for (const block of blocks) {
+      block.offset = total;
+      total += block.api.totalSlides;
+    }
+    function showSlide(index) {
+      const target = blocks.find(b => index >= b.offset && index < b.offset + b.api.totalSlides);
+      if (!target) return;
+      active.frame.style.visibility = 'hidden';
+      active = target;
+      active.frame.style.visibility = 'visible';
+      active.api.showSlide(index - active.offset, false);
+    }
+    function nextVisibleIndex(index, direction) {
+      const local = active.api.nextVisibleIndex(index - active.offset, direction);
+      if (local >= 0) return active.offset + local;
+      const neighbor = blocks[blocks.indexOf(active) + direction];
+      if (!neighbor) return -1;
+      return direction > 0 ? neighbor.offset : active.offset - 1;
+    }
+    const combined = {
+      get totalSlides() { return total; },
+      get currentSlide() { return active.offset + active.api.currentSlide; },
+      get transitioning() { return active.api.transitioning; },
+      hideSidebar() { active.api.hideSidebar(); },
+      showSlide, nextVisibleIndex,
+      handleNavigationAction(action) {
+        const direction = action === 'next' || action === 'down' ? 1 : -1;
+        const api = active.api;
+        if (api.nextVisibleIndex(api.currentSlide, direction) >= 0 || api.transitioning) {
+          return api.handleNavigationAction(action);
+        }
+        // The framework calls next/prev only after it exhausts a slide's steps.
+        const method = direction > 0 ? 'next' : 'prev';
+        const move = () => showSlide(nextVisibleIndex(combined.currentSlide, direction));
+        const original = api[method];
+        if (!original) return move();
+        api[method] = move;
+        try { api.handleNavigationAction(action); } finally { api[method] = original; }
+      }
+    };
+    window.__remarpApi = () => combined;
+    window.__remarpPresenter.cue = () => active.page.__remarpPresenter.cue();
+    window.__remarpPresenter.stage = value => active.page.__remarpPresenter.stage(value);
+    showSlide(0);
+    return blocks.map(block => block.api.totalSlides);
+  }
+
   window.__remarpPresenter = {
-    stage: stage, cue: cue, notes: notes, pen: pen, phoneCard: phoneCard,
+    prepareViewer, stage: stage, cue: cue, notes: notes, pen: pen, phoneCard: phoneCard,
     resetCue: resetCue, setCueCounts: setCueCounts, navigate: navigate
   };
 })();

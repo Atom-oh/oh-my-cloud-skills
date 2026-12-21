@@ -11,6 +11,7 @@ import AppKit
     func goHome(_ sender: Any?)
     func openRecentDeck(_ sender: Any?)
     func present(_ sender: Any?)
+    func presentPublication(_ sender: Any?)
     func presentFromStart(_ sender: Any?)
     func togglePresenterView(_ sender: Any?)
     func toggleEditor(_ sender: Any?)
@@ -78,6 +79,7 @@ import AppKit
         bar.addItem(submenu(NSMenu(title: "재생"), [
             item("Claude로 발표 보완…", #selector(DeckActions.assistPresentation(_:))),
             .separator(),
+            item("선택한 서버 자료를 앱에서 발표", #selector(DeckActions.presentPublication(_:)), "\r", [.command, .option]),
             item("현재 슬라이드부터 발표", #selector(DeckActions.present(_:)), "p", [.command, .option]),
             item("처음부터 발표", #selector(DeckActions.presentFromStart(_:)), "p", [.command, .option, .shift]),
             item("발표자 화면 사용", #selector(DeckActions.togglePresenterView(_:))),
