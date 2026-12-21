@@ -334,7 +334,9 @@ struct Publication: Codable {
                     let name = names[delivered]
                     delivered += 1
                     do {
-                        append(try HomePublication.decode(try ready.get(), customer: name, base: base))
+                        // An empty batch always means an empty public catalog (HomeGallery relies on it).
+                        let rows = try HomePublication.decode(try ready.get(), customer: name, base: base)
+                        if !rows.isEmpty { append(rows) }
                     } catch {
                         try checkSession()
                         if error as? AccountError == .server(401) {

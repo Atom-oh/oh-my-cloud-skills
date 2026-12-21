@@ -357,8 +357,9 @@ import WebKit
                 var keptSnapshot = false
                 let complete = try await request({ [weak self] batch in
                     guard let self, self.epoch == current else { return }
-                    // Both fetches deliver the public catalog first, and only when it loaded.
-                    // An all-customer first batch means the public request failed: keep the snapshot.
+                    // Both fetches deliver the public catalog first, and only when it loaded; a
+                    // customer batch is never empty. An all-customer first batch means the public
+                    // request failed: keep the snapshot.
                     if self.provisionalPublic {
                         self.provisionalPublic = false
                         if batch.isEmpty || batch.contains(where: { $0.target.customer == nil }) {
