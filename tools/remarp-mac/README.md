@@ -398,7 +398,7 @@ wait.
 
 After you choose a destination and before the final confirmation, publishing scores the
 working copy's `public/` folder, which is the folder whose files are uploaded. The status bar
-shows 게시 전 자동 점검 중…. The confirmation's text then starts with
+shows 게시 전 자동 점검 중… until the check ends. The confirmation's text then starts with
 `게시 전 자동 점검 N점 (등급) · 경고 M건`. A card above the address shows the score and up to four
 findings with their slide numbers. A critical finding turns the confirmation into a critical alert.
 The score never changes the confirmation's title or buttons, and it never blocks publishing.
@@ -434,7 +434,8 @@ Documentation examples are not findings: `AKIA…EXAMPLE` keys, `example.com` an
 domains, `YOUR_…` and `<…>` values, `${…}`, `$NAME`, path and URL password references,
 `123456789012`-style example accounts, and phone numbers that contain `0000` or `1234`, end in
 `5678` or repeat one digit seven times. Findings show a masked shape (for example `AKIA…(20자)`,
-`h***@domain`, `010-****-**26`, `•••(9자)` for a password) and never the matched value. The same value found again is
+`h***@domain`, `010-****-**26`, `10.*.*.*`, and only the length for passwords and tokens, such
+as `•••…(9자)`) and never the matched value. The same value found again is
 counted once.
 
 Scoring is fixed so the same folder always gets the same score:

@@ -193,7 +193,7 @@ class Check(unittest.TestCase):
         body = f"<p>{phone} · {mail} · {mail} · {rrn} · 서버 10.1.2.3</p>"
         result = self.run_check(page(slide("연락처", body), *(slide(f"요점 {i}") for i in range(5))))
         text = json.dumps(result, ensure_ascii=False)
-        for value in (phone, mail, rrn, "10.1.2.3"):
+        for value in (phone, mail, rrn, "10.1.2.3", "10.1.2"):
             self.assertNotIn(value, text)
         emails = [f for f in result["findings"] if f["rule"] == "email"]
         self.assertEqual(len(emails), 1)
@@ -292,6 +292,24 @@ class Check(unittest.TestCase):
         result = self.run_check(self.good_deck(), notes=notes, public_notes=notes)
         self.assertIn("aws_access_key", self.rules(result))
         self.assertNotIn(key, json.dumps(result, ensure_ascii=False))
+
+    def test_tokens_show_only_their_length(self):
+        token = "ghp_" + "Zq7Yw3" * 7
+        result = self.run_check(self.good_deck(), files={"deck.js": f"const t = '{token}';"})
+        row = next(f for f in result["findings"] if f["rule"] == "github_token")
+        self.assertIn("•••…(46자)", row["message"])
+        self.assertNotIn("ghp_", row["message"])
+
+    def test_own_hidden_image_is_not_counted(self):
+        html = page(slide("그림", BODY + '<img hidden src="gone.png">'), *(slide(f"요점 {i}") for i in range(5)))
+        result = self.run_check(html)
+        self.assertFalse({"broken_image", "missing_alt"} & self.rules(result), result["findings"])
+
+    def test_misaligned_app_notes_name_no_slides(self):
+        result = self.run_check(self.good_deck(), notes=[""] * 4, count=4)
+        row = next(f for f in result["findings"] if f["rule"] == "missing_notes")
+        self.assertEqual(row["slides"], [])
+        self.assertEqual(row["count"], 4)
 
     def test_placeholder_text_blocks_good(self):
         html = page(slide("요약", "<p>TODO: 수치 확인</p>"), *(slide(f"요점 {i}") for i in range(5)))

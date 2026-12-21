@@ -216,6 +216,7 @@ extension MainWindowController {
                 // Score the folder the snapshot was just read from; edits stay blocked while publishing.
                 setActivity("게시 전 자동 점검 중…")
                 let check = await PublishCheck.run(folder: folder, draft: draft)
+                setActivity(nil)
                 guard current(), !Task.isCancelled else { return }
                 let alert = PublishConfirmation.confirmation(choice, address: address, draft: draft, count: snapshot.count,
                                                              retry: retry, baseURL: account.baseURL, check: check)

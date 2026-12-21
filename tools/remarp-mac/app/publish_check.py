@@ -119,10 +119,10 @@ EXAMPLE_DOMAINS = re.compile(r"(?:^|\.)(?:example\.(?:com|org|net)|example|test|
 EXAMPLE_ACCOUNTS = {"123456789012", "111122223333", "000000000000", "444455556666", "999999999999"}
 
 
-def mask(value):
-    """A shape of the value safe to show: never more than its first four characters."""
+def mask(value, prefix=""):
+    """A shape of the value safe to show: its length, after a public format prefix such as `AKIA`."""
     value = value.strip()
-    head = value[:4] if len(value) > 8 else value[:1]
+    head = prefix if prefix and value.startswith(prefix) else "•••"
     return f"{head}…({len(value)}자)"
 
 
@@ -222,7 +222,8 @@ class Page(HTMLParser):
             self.panel = [[], [], 0]
             target.panels.append(self.panel)
             self.panel_depth = len(self.stack)
-        if not self._hidden():
+        # An element's own `hidden` (`<img hidden>`) hides it too, void elements included.
+        if not self._hidden() and not flags.get("hidden"):
             style = attrs.get("style") or ""
             if tag in MEDIA or "url(" in style:
                 if target is not None:
@@ -385,13 +386,13 @@ def scan_sensitive(findings, readable, raw_files, public_notes=()):
                 value = match.group(match.lastindex or 0)
                 if PLACEHOLDER_VALUE.search(value) or "EXAMPLE" in value:
                     continue
-                note(rule, label, "critical", mask(value), name, value)
+                note(rule, label, "critical", mask(value, value[:4] if rule == "aws_access_key" else ""), name, value)
     text = "\n".join(readable)
     for match in PASSWORD_RULE.finditer(text):
         value = match.group(1)
         if PLACEHOLDER_VALUE.search(value) or re.fullmatch(r"[*•●·xX]+", value) or not looks_like_secret(value):
             continue
-        note("password", "비밀번호", "critical", f"•••({len(value)}자)", "본문", value)
+        note("password", "비밀번호", "critical", mask(value), "본문", value)
     for match in RRN.finditer(text):
         note("rrn", "주민등록번호", "warning", "******-*******", "본문", match.group(0))
     for match in PHONE.finditer(text):
@@ -404,7 +405,7 @@ def scan_sensitive(findings, readable, raw_files, public_notes=()):
             continue
         note("email", "이메일 주소", "warning", mask_email(match.group(0)), "본문")
     for match in PRIVATE_IP.finditer(text):
-        note("private_ip", "내부 IP 주소", "warning", match.group(1).rsplit(".", 1)[0] + ".*", "본문")
+        note("private_ip", "내부 IP 주소", "warning", match.group(1).split(".", 1)[0] + ".*.*.*", "본문", match.group(1))
     for name, raw in raw_files:
         for match in ACCOUNT_ARN.finditer(raw):
             if match.group(1) not in EXAMPLE_ACCOUNTS:
@@ -522,8 +523,14 @@ def check(request):
         count = len(notes)
         missing = [i for i, n in enumerate(notes) if not n]
         short = [i for i, n in enumerate(notes) if n and len(n) < SHORT_NOTE]
+        # The app's own numbering differs from the bundle's when the counts differ: name no slides.
+        unnumbered = app_slides is not None and not aligned and not from_app
         share_rule(findings, "missing_notes", "notes", missing, count, "발표자 노트가 없는 슬라이드 {n}장")
         share_rule(findings, "short_notes", "notes", short, count, f"발표자 노트가 {SHORT_NOTE}자보다 짧은 슬라이드 {{n}}장")
+        if unnumbered:
+            for item in findings.items:
+                if item["rule"] in ("missing_notes", "short_notes"):
+                    item["slides"] = []
 
     # --- assets ---
     image_rows = [(s.file, src, alt, i) for i, s in enumerate(slides) for src, alt in s.images] + \
