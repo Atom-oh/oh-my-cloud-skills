@@ -37,11 +37,11 @@ MainActor.assumeIsolated {
             check(copy.origin.isEmpty && !copy.writesOrigin, "a fetched copy has no original file to write back")
             let folder = copy.entry.deletingLastPathComponent().path
             let files = (FileManager.default.enumerator(atPath: folder)?.allObjects as? [String] ?? []).sorted()
-            check(["css/parts.css", "img/nested.svg", "img/dot.png", "img/lead.svg", "img/bg2.svg"].allSatisfy(files.contains),
+            check(["css/parts.css", "img/nested.svg", "img/dot.gif", "img/lead.svg", "img/bg2.svg"].allSatisfy(files.contains),
                   "same-origin files are followed through CSS url() and @import (\(files))")
             check(!files.contains("img/missing.png") && !files.contains { $0.contains("remote") }, "nothing else is in the copy")
         } catch { check(false, "the fixture deck imports (\(error))") }
-        let capped = await URLImport.get("img/dot.png", base: page, limit: 8)
+        let capped = await URLImport.get("img/dot.gif", base: page, limit: 8)
         var refusedLarge = false
         if case .tooLarge = capped { refusedLarge = true }
         check(refusedLarge, "a file over the size cap is refused while it downloads (\(capped))")

@@ -153,10 +153,10 @@ fn a_fetched_deck_keeps_its_same_origin_files_and_counts_what_it_left() {
     let entry = PathBuf::from(staged["probe"]["entry"].as_str().unwrap());
     // Same-origin files, followed through <style> @import, CSS url() and a nested @import.
     assert_eq!(public_files(&entry), [
-        "css/deck.css", "css/parts.css", "css/theme.css", "img/a.svg", "img/bg.svg", "img/bg2.svg", "img/dot.png",
+        "css/deck.css", "css/parts.css", "css/theme.css", "img/a.svg", "img/bg.svg", "img/bg2.svg", "img/dot.gif",
         "img/lead.svg", "img/nested.svg", "index.html",
     ]);
-    assert_eq!(fs::read(entry.parent().unwrap().join("img/dot.png")).unwrap(), fs::read(fixture().join("img/dot.png")).unwrap(),
+    assert_eq!(fs::read(entry.parent().unwrap().join("img/dot.gif")).unwrap(), fs::read(fixture().join("img/dot.gif")).unwrap(),
                "binary files arrive byte for byte");
     // Two remote references (the CDN image and the Google Fonts stylesheet), one rooted path,
     // one file the server does not have.
