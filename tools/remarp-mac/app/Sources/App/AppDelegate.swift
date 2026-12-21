@@ -68,10 +68,7 @@ import AppKit
     /// Both launch and the native regression harness use the same platform actions.
     func bindAccount(_ controller: MainWindowController, session: AccountSession, network: HTTPTransport) {
         account = session
-        session.onChange = { [weak controller] state in
-            if case .signedOut = state { CustomerClipboard.clear() }
-            controller?.setAccount(state)
-        }
+        session.onChange = { [weak controller] state in controller?.setAccount(state) }
         controller.onSignIn = {
             Task {
                 do {
@@ -144,10 +141,11 @@ import AppKit
     /// downloads and opens as a working copy, and a working copy opens and then goes through the
     /// destination browser and the final confirmation like 초안 게시.
     private enum PlatformAction {
-        case library, publish, customers
+        case library, publish
         case openServer(PublishDirectory.Deck)
         case openPublication(HomePublication)
         case publishCopy(String)
+        case customers
     }
 
     private func usePlatform(_ session: AccountSession, _ network: HTTPTransport, _ action: PlatformAction) {
@@ -334,9 +332,9 @@ import AppKit
 
     /// Ending the session releases the display-sleep assertion and closes the remote's sockets.
     func applicationWillTerminate(_ notification: Notification) {
-        CustomerClipboard.clear()
         main?.session?.stop()
         PublicationViewer.finishSession()
+        CustomerClipboard.clear()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }

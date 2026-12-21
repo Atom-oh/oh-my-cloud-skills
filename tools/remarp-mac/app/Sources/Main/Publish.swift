@@ -166,6 +166,10 @@ struct Publication: Codable {
         self.stale = stale
     }
 
+    var customerDashboard: URL {
+        session.customerSettings ?? session.baseURL.appendingPathComponent("login", isDirectory: true)
+    }
+
     var customerAdmin: Bool {
         guard case .signedIn(let user) = session.state else { return false }
         return user.groups.contains("admins")

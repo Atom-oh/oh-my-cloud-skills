@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 @MainActor struct CustomerSettings: View {
+    static let signedOut = Notification.Name("CustomerSettingsSignedOut")
     let publisher: Publisher
     let finish: () -> Void
 
@@ -16,16 +17,16 @@ import SwiftUI
     @State private var pathError: String?
     @State private var notice: String?
     @State private var reset: String?
-    @State private var result: CustomerPassword?
-    @State private var visible = false
-    @State private var copied = false
+    @State private var panel = CustomerPasswordPanel()
+    @State private var supported = false
+    @State private var warningText: String?
     @State private var active = true
     @State private var focusEpoch = 0
 
     private var name: String { path.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var issue: String? { pathError ?? Customer.issue(name, in: customers ?? []) }
-    private let success = Color(nsColor: HomeTheme.hex(0x167349))
-    private let warning = Color(nsColor: HomeTheme.hex(0xa34c00))
+    private let success = Color(nsColor: HomeTheme.hex(0x146347))
+    private let warning = Color(nsColor: HomeTheme.hex(0x894a0b))
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -33,10 +34,14 @@ import SwiftUI
                 Text("고객 설정").font(.title2.bold())
                 Spacer()
                 if action != nil { ProgressView().controlSize(.small) }
+                Link("웹 대시보드 ↗", destination: publisher.customerDashboard)
                 Button("새로고침") { start(.reload) }.disabled(action != nil)
             }
-            if publisher.customerAdmin {
-                creation
+            if customers != nil && !supported {
+                Text("이 서버에서는 아직 앱에서 비밀번호를 관리할 수 없습니다. 웹 대시보드에서 고객 설정을 여세요.")
+                    .foregroundStyle(warning)
+            } else if publisher.customerAdmin {
+                if supported && !panel.requiresConfirmation { creation }
             } else {
                 Text("고객 추가와 비밀번호 재설정은 관리자에게 요청하세요.")
                     .foregroundStyle(Color(nsColor: HomeTheme.textSecondary))
@@ -49,18 +54,21 @@ import SwiftUI
                 Text(notice).foregroundStyle(Color(nsColor: HomeTheme.textError))
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if !denied, let result { passwordPanel(result) }
+            if let warningText {
+                Text(warningText).foregroundStyle(warning).fixedSize(horizontal: false, vertical: true)
+            }
+            if let result = panel.result { passwordPanel(result) }
             ScrollView {
                 LazyVStack(spacing: 8) {
                     if customers?.isEmpty == true { Text("등록된 고객이 없습니다.").padding() }
                     ForEach(customers ?? []) { customer in row(customer) }
                 }
             }
-            .disabled(action != nil)
+            .disabled(action != nil || panel.requiresConfirmation)
             HStack {
                 Spacer()
-                Button("닫기") { hide(); finish() }.keyboardShortcut(.cancelAction)
-                    .disabled(writing)
+                Button("닫기") { panel.dismissIfRecoverable(); finish() }.keyboardShortcut(.cancelAction)
+                    .disabled(writing || panel.requiresConfirmation)
             }
         }
         .padding(20)
@@ -70,16 +78,21 @@ import SwiftUI
         .tint(Color(nsColor: HomeTheme.accent))
         .environment(\.colorScheme, .light)
         .task(id: action) { if let action { await run(action) } }
-        .task(id: result?.name) {
-            guard result != nil else { return }
+        .task(id: panel.result?.name) {
+            guard panel.result != nil, !panel.requiresConfirmation else { return }
             do { try await Task.sleep(nanoseconds: 60_000_000_000) } catch { return }
-            hide()
+            panel.dismissIfRecoverable()
         }
-        .onDisappear { active = false; hide() }
+        .onDisappear { active = false; panel = CustomerPasswordPanel() }
+        .onReceive(NotificationCenter.default.publisher(for: Self.signedOut)) { _ in
+            panel = CustomerPasswordPanel()
+            customers = nil
+            supported = false
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)) { _ in
             active = false
             focusEpoch += 1
-            hide()
+            panel.dismissIfRecoverable()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             active = true
@@ -135,11 +148,11 @@ import SwiftUI
                 }
             }
             Spacer()
-            if !denied && customer.password != "reset_required" {
+            if supported && !denied && customer.password != "reset_required" {
                 Button("비밀번호 보기") { start(.view(customer.name)) }
             }
-            if publisher.customerAdmin {
-                Button("재설정…") { hide(); reset = customer.name }
+            if supported && publisher.customerAdmin {
+                Button("재설정…") { panel.dismissIfRecoverable(); reset = customer.name }
             }
         }
         .padding(12)
@@ -151,10 +164,14 @@ import SwiftUI
             Text("/" + password.name).bold()
             if let value = password.value {
                 HStack {
-                    Text(verbatim: visible ? value : "••••••••")
+                    Text(verbatim: panel.visible ? value : "••••••••")
                         .font(.body.monospaced()).privacySensitive().lineLimit(4)
                     Spacer()
-                    if !visible { Button("보기") { visible = true } }
+                    if !panel.visible {
+                        Button("보기") { panel.visible = true }
+                    } else if panel.requiresConfirmation {
+                        Button("가리기") { panel.visible = false }
+                    }
                     Button("복사") { copy(value) }
                 }
             }
@@ -162,9 +179,17 @@ import SwiftUI
                 if let updated = password.updated {
                     Text("마지막 변경 " + updated)
                 }
-                Text(copied ? "복사됨 · 60초 후 클립보드 삭제" : "60초 후 자동 숨김")
-                Spacer()
-                Button("숨기기", action: hide)
+                if panel.copied { Text("복사됨 · 60초 후 클립보드 삭제") }
+                if panel.requiresConfirmation {
+                    Text("다시 볼 수 없습니다. 지금 복사하세요.").foregroundStyle(warning)
+                    Spacer()
+                    Button(panel.copied ? "복사 확인" : "직접 기록 완료") { panel = CustomerPasswordPanel() }
+                        .disabled(!panel.copied && !panel.visible)
+                } else {
+                    if !panel.copied { Text("60초 후 자동 숨김") }
+                    Spacer()
+                    Button("숨기기") { panel.dismissIfRecoverable() }
+                }
             }.font(.caption)
         }
         .padding(12)
@@ -172,19 +197,17 @@ import SwiftUI
     }
 
     private func copy(_ value: String) {
-        copied = CustomerClipboard.copy(value)
-        if !copied { notice = "복사하지 못했습니다." }
-    }
-
-    private func hide() {
-        result = nil
-        visible = false
-        copied = false
+        panel.copied = CustomerClipboard.copy(value)
+        if !panel.copied { notice = "복사하지 못했습니다. 직접 기록하거나 다시 복사하세요." }
     }
 
     private func start(_ next: Action) {
-        hide()
-        notice = nil
+        guard !panel.requiresConfirmation || next == .reload else { return }
+        panel.dismissIfRecoverable()
+        if !panel.requiresConfirmation {
+            notice = nil
+            warningText = nil
+        }
         action = next
     }
 
@@ -197,10 +220,12 @@ import SwiftUI
             do {
                 let epoch = focusEpoch
                 let reply = try await publisher.customerPassword(customer)
-                guard active, epoch == focusEpoch, !Task.isCancelled else { return }
+                guard active, epoch == focusEpoch, !Task.isCancelled else {
+                    notice = "화면을 전환해 비밀번호를 숨겼습니다. 다시 보기를 누르세요."
+                    return
+                }
                 if reply.value != nil {
-                    result = reply
-                    visible = true
+                    panel.show(reply, generated: false, denied: denied)
                 } else {
                     notice = "/\(customer) · 확인 불가, 재설정 필요"
                     if let index = customers?.firstIndex(where: { $0.name == customer }) {
@@ -217,19 +242,27 @@ import SwiftUI
             do {
                 let reply = try await publisher.generatePassword(customer, create: create)
                 if create { path = "" }
-                if !denied && active && !Task.isCancelled && reply.value != nil { result = reply }
+                guard !Task.isCancelled else { return }
+                panel.show(reply, generated: true, denied: denied)
+                warningText = reply.warningText
                 if reply.storageFailed {
-                    notice = "/\(customer)의 새 비밀번호를 서버에 저장하지 못했습니다. 목록에서 다시 재설정하세요."
-                } else if denied || !active {
-                    notice = "/\(customer)의 비밀번호가 변경되었습니다."
+                    notice = "/\(customer)의 새 비밀번호가 적용됐지만 서버에 저장되지 않았습니다. 목록에서 다시 재설정하세요."
                 }
             } catch {
+                let reason: String
                 switch publisher.lastErrorCode {
-                case "reserved": pathError = "예약된 경로입니다. 다른 경로를 입력하세요."
-                case "deck_route", "route_taken": pathError = "사용 중인 경로입니다. 다른 경로를 입력하세요."
-                case "customer_exists": notice = "이미 등록된 고객입니다. 목록에서 재설정하세요."
-                case "invalid_slug", "bad_request": pathError = "경로 형식을 확인하세요."
-                default: notice = message(error)
+                case "reserved": reason = "예약된 경로입니다. 다른 경로를 입력하세요."
+                case "deck_route", "route_taken": reason = "사용 중인 경로입니다. 다른 경로를 입력하세요."
+                case "customer_exists": reason = "이미 등록된 고객입니다. 목록에서 재설정하세요."
+                case "invalid_slug", "bad_request": reason = "경로 형식을 확인하세요."
+                case "weak_password", "password_too_long": reason = "웹 대시보드에서 고객 비밀번호를 설정하세요."
+                default: reason = message(error, write: true)
+                }
+                let status = error as? AccountError
+                if create, status == .server(400) || status == .server(409) {
+                    pathError = reason
+                } else {
+                    notice = "/\(customer) · " + reason
                 }
             }
         }
@@ -240,27 +273,31 @@ import SwiftUI
         do {
             let listing = try await publisher.customerList()
             customers = listing.customers
+            supported = listing.supportsPasswords
             if listing.canViewPasswords == false {
-                if let result, !result.storageFailed { notice = "/\(result.name)의 비밀번호가 변경되었습니다." }
                 denyViewing()
             } else if !keepingDenial {
                 denied = false
             }
         } catch {
             customers = nil
-            notice = [notice, "목록을 불러오지 못했습니다. " + message(error)].compactMap { $0 }.joined(separator: " ")
+            supported = false
+            let failure = "목록을 불러오지 못했습니다. " + message(error)
+            if notice?.hasSuffix(failure) != true {
+                notice = [notice, failure].compactMap { $0 }.joined(separator: " ")
+            }
         }
     }
 
     private func denyViewing() {
         denied = true
-        hide()
-        CustomerClipboard.clear()
+        panel.denyViewing()
+        if !panel.requiresConfirmation { CustomerClipboard.clear() }
     }
 
-    private func message(_ error: Error) -> String {
+    private func message(_ error: Error, write: Bool = false) -> String {
         if error as? AccountError == .server(403) {
-            return writing ? "고객 추가와 재설정에는 관리자 권한이 필요합니다." : "고객 정보를 볼 권한이 없습니다. 관리자에게 문의하세요."
+            return write ? "고객 추가와 재설정에는 관리자 권한이 필요합니다." : "고객 정보를 볼 권한이 없습니다. 관리자에게 문의하세요."
         }
         if error as? AccountError == .server(404) { return "고객을 찾을 수 없습니다. 새로고침하세요." }
         if error is CancellationError { return "요청이 취소되었습니다." }
@@ -277,8 +314,12 @@ import SwiftUI
         guard item.setString(value, forType: .string),
               item.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
         else { return false }
-        board.clearContents()
-        guard board.writeObjects([item]) else { return false }
+        // AppKit requires the host-only option when preparing the pasteboard, before the write.
+        board.prepareForNewContents(with: .currentHostOnly)
+        guard board.writeObjects([item]) else {
+            revision = nil
+            return false
+        }
         let copied = board.changeCount
         revision = copied
         DispatchQueue.main.asyncAfter(deadline: .now() + 60) {

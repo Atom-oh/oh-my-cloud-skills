@@ -21,6 +21,8 @@ func checkCustomers() async throws {
     var legacy = false
     var allowed = true
     var create = false
+    var includePassword = true
+    var oldServer = false
     network.handler = platform { request in
         if request.url?.path == "/oauth2/token" {
             return (200, tokenResponse(exp: Date().timeIntervalSince1970 + 900,
@@ -30,6 +32,7 @@ func checkCustomers() async throws {
         let response: [String: Any]
         switch request.url?.path {
         case "/api/v1/customers":
+            if oldServer { return (200, Data(#"{"customers":[]}"#.utf8)) }
             response = ["canViewPasswords": allowed, "customers": [["name": "acme", "decks": 2, "password": "stored"],
                                       ["name": "old", "decks": 1, "password": "reset_required"],
                                       ["name": "unset", "decks": 0]]]
@@ -41,7 +44,10 @@ func checkCustomers() async throws {
             let body = try JSONDecoder().decode([String: Bool].self, from: request.httpBody ?? Data())
             check(request.httpMethod == "PUT" && body == (create ? ["generate": true, "create": true] : ["generate": true]),
                   "create-only flag never sent on reset")
-            response = ["customer": "acme", "generated": true, "created": create, "password": generated, "code": code]
+            var result: [String: Any] = ["customer": "acme", "generated": true, "created": create, "code": code,
+                                         "warnings": ["logo_not_cleared", "catalog_not_published"]]
+            if includePassword { result["password"] = generated }
+            response = result
         default: throw Unreachable()
         }
         return (status, try JSONSerialization.data(withJSONObject: response))
@@ -49,11 +55,23 @@ func checkCustomers() async throws {
     approve(web)
     try await session.signIn()
     let reader = try Publisher(session, transport: network, current: { true })
-    let rows = try await reader.customerList().customers
+    oldServer = true
+    check(try await reader.customerList().supportsPasswords == false, "legacy server uses dashboard")
+    oldServer = false
+    let listing = try await reader.customerList()
+    check(listing.supportsPasswords, "password support detected")
+    let rows = listing.customers
     check(rows.map(\.password) == ["stored", "reset_required", nil] && rows.first?.decks == 2, "three password states")
     check(Customer.issue("acme", in: rows) != nil && Customer.issue("ACME", in: rows)?.contains("/acme") == true &&
           Customer.issue("한글", in: rows) != nil && Customer.issue("a-1", in: rows) == nil, "path validation")
-    check(try await reader.customerPassword("acme").value == generated, "ordinary account reads server password")
+    var panel = CustomerPasswordPanel()
+    let read = try await reader.customerPassword("acme")
+    check(read.value == generated, "ordinary account reads server password")
+    panel.show(read, generated: false, denied: false)
+    panel.dismissIfRecoverable()
+    check(panel.result == nil, "normal reads expire")
+    panel.show(read, generated: false, denied: true)
+    check(panel.result == nil, "denial suppresses reads")
     legacy = true
     check(try await reader.customerPassword("acme").value == nil, "out of sync requires reset")
     do {
@@ -76,10 +94,29 @@ func checkCustomers() async throws {
     create = true
     check(try await writer.generatePassword("acme", create: true).value == generated, "generated on create")
     create = false
+    allowed = false
+    let denied = try await writer.customerList()
+    let reset = try await writer.generatePassword("acme", create: false)
+    panel.show(reset, generated: true, denied: denied.canViewPasswords == false)
+    panel.denyViewing()
+    panel.dismissIfRecoverable()
+    check(panel.requiresConfirmation && !panel.visible && panel.result?.value == generated,
+          "denied admin keeps masked generated value until acknowledged")
+    check(reset.warningText?.contains("로고 삭제") == true && reset.warningText?.contains("목록 게시") == true,
+          "write warnings are actionable")
+    panel = CustomerPasswordPanel()
     status = 503
     code = "password_not_stored"
     let partial = try await writer.generatePassword("acme", create: false)
     check(partial.storageFailed && partial.value == generated, "partial write permits recovery")
+    panel.show(partial, generated: true, denied: false)
+    panel.dismissIfRecoverable()
+    panel.denyViewing()
+    check(panel.requiresConfirmation && panel.result?.storageFailed == true && partial.warningText != nil,
+          "unrecoverable response survives dismissal and list denial")
+    includePassword = false
+    let missing = try await writer.generatePassword("acme", create: false)
+    check(missing.storageFailed && missing.value == nil, "storage failure without generated value")
     for (http, reason) in [(400, "reserved"), (409, "customer_exists"), (409, "deck_route"), (409, "route_taken"), (403, "forbidden")] {
         status = http
         code = reason

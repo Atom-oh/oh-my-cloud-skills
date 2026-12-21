@@ -277,6 +277,7 @@ extension MainWindowController {
                                             content: (@escaping (PublishChoice?) -> Void) -> Content) async -> PublishChoice? {
         let sheet = NSPanel(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
         sheet.isReleasedWhenClosed = false
+        sheet.sharingType = .none
         var result: PublishChoice?
         let browser = content { [weak sheet] choice in
             guard let sheet else { return }

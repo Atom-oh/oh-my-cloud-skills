@@ -855,8 +855,11 @@ scripts/check.sh                                    # WebKit and core checks, sc
   `build/screenshots/`. It shows the window on screen for a few seconds.
 - StageKeysCheck: arrow keys in the main window step through the deck on the stage.
 - AuthCheck (`scripts/auth-check.sh`): the platform sign-in core check, the publish browser
-  (including topic folders), customer settings (list, password retrieval and denial, creation,
-  reset, partial storage failure and clipboard cleanup) and the home's recent rows and server list (sign-out and account
+  (including topic folders), the customer API client against a fake transport (legacy detection,
+  retrieval, denial, generation, reset, warnings and partial writes), password panel state transitions
+  and explicit copy/clear on a private test pasteboard. These checks do not drive the SwiftUI sheet,
+  wait for the timers, exercise screen sharing or verify cross-device clipboard behavior.
+  AuthCheck also covers the home's recent rows and server list (sign-out and account
   switch clear it, late replies are dropped), renaming and deleting a published deck (the read
   before the DELETE, `baseRev`, 409 `stale_base`, refusals, one send per request with no 401
   resend, the read back and single cleanup-only request only after a 5xx or a lost or timed-out
@@ -1297,13 +1300,20 @@ Customer viewers enter their password in the web browser.
 
 Signed-in users can open 고객 설정 from the remarp menu or 게시 대상. The app
 loads customer routes, deck counts and password status from the platform.
-Accounts denied password access see a notice in place of view and copy controls.
-Choose 비밀번호 보기 to fetch a password. The panel closes after 60 seconds or when
-you leave the app. 복사 clears the clipboard after 60 seconds if it still holds
-that copy. Signing out or quitting also clears an unchanged copy. Only administrators can add a path or confirm a password reset.
-Both actions generate a password on the server. Older customers marked 확인 불가,
-재설정 필요 require a reset before retrieval. Closing settings in 게시 대상 refreshes
-the directory and retains valid selections.
+Use 웹 대시보드 for logo settings or when an older server lacks password management.
+Choose 비밀번호 보기 to fetch a password. Ordinary reads disappear after 60 seconds
+or when the app loses focus. Only administrators can add a path or confirm a reset.
+Both generate a password on the server. Accounts denied retrieval can still receive
+the result of their own authorized write. When the server cannot store a generated
+password or the administrator cannot retrieve it, copy it now and acknowledge the
+copy before closing the sheet. The app keeps this result in memory across refreshes
+and focus changes until acknowledgment, sign-out or exit. After a storage failure,
+reset the password again to make it retrievable.
+
+복사 requests a local-only clipboard copy. After 60 seconds, on sign-out or on normal
+quit, the app clears the copy if the clipboard still holds it. Older customers marked
+확인 불가, 재설정 필요 require a reset before retrieval. Closing settings in 게시 대상
+refreshes the directory and retains valid selections.
 
 The sidebar reads public rows from GET /catalog.json without credentials and customer rows
 from GET /api/v1/customers/{name}/catalog for names returned by GET /api/v1/customers. These

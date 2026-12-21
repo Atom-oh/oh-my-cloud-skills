@@ -3,6 +3,11 @@ import Foundation
 struct CustomerList: Decodable {
     var customers: [Customer]
     let canViewPasswords: Bool?
+
+    // The pre-generation API returns neither field, even for an empty list.
+    var supportsPasswords: Bool {
+        canViewPasswords != nil || customers.contains { $0.password != nil }
+    }
 }
 
 struct Customer: Decodable, Identifiable {
@@ -30,6 +35,46 @@ struct CustomerPassword {
     let value: String?
     let updated: String?
     let storageFailed: Bool
+    var warnings: [String] = []
+
+    var warningText: String? {
+        let messages = warnings.compactMap { code -> String? in
+            switch code {
+            case "logo_not_cleared": return "이전 로고를 지우지 못했습니다. 웹 대시보드에서 로고 삭제를 다시 눌러 주세요."
+            case "catalog_not_published": return "고객 목록 게시가 지연됩니다. 다음 고객 변경이나 자료 게시 때 다시 게시됩니다."
+            default: return nil
+            }
+        }
+        return messages.isEmpty ? nil : messages.joined(separator: "\n")
+    }
+}
+
+/// A generated password can be the only accessible copy. Never replace it on a list refresh.
+struct CustomerPasswordPanel {
+    private(set) var result: CustomerPassword?
+    private(set) var requiresConfirmation = false
+    var visible = false
+    var copied = false
+
+    mutating func show(_ reply: CustomerPassword, generated: Bool, denied: Bool) {
+        guard !requiresConfirmation, reply.value != nil, generated || !denied else { return }
+        result = reply
+        requiresConfirmation = generated && (reply.storageFailed || denied)
+        visible = !generated
+        copied = false
+    }
+
+    mutating func denyViewing() {
+        if let result, result.updated == nil {
+            requiresConfirmation = true
+        } else {
+            self = CustomerPasswordPanel()
+        }
+    }
+
+    mutating func dismissIfRecoverable() {
+        if !requiresConfirmation { self = CustomerPasswordPanel() }
+    }
 }
 
 extension Publisher {
@@ -70,7 +115,8 @@ extension Publisher {
         let failed = reply.code == "password_not_stored"
         guard reply.customer == name, failed || (reply.generated == true && reply.password?.isEmpty == false)
         else { throw AuthError.malformed }
-        return CustomerPassword(name: name, value: reply.password, updated: nil, storageFailed: failed)
+        return CustomerPassword(name: name, value: reply.password, updated: nil, storageFailed: failed,
+                                warnings: reply.warnings ?? [])
     }
 }
 
@@ -81,4 +127,5 @@ private struct PasswordReply: Decodable {
     let updatedAt: String?
     let generated: Bool?
     let code: String?
+    let warnings: [String]?
 }

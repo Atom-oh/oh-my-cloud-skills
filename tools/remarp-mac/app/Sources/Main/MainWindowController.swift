@@ -1245,6 +1245,10 @@ import WebKit
     var restoring = false
 
     func setAccount(_ state: AccountSession.State) {
+        if case .signedOut = state {
+            CustomerClipboard.clear()
+            NotificationCenter.default.post(name: CustomerSettings.signedOut, object: nil)
+        }
         assistEpoch += 1
         accountState = state
         // Another account, signing in or signing out clears the server list first; a new account's

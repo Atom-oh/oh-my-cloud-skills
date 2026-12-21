@@ -459,6 +459,13 @@ func checkPublishing() async throws {
     approve(web)
     try await session.signIn()
     let publisher = try Publisher(session, transport: network, current: { true })
+    var settings = config
+    settings.dashboardUrl = "https://dashboard.example.com"
+    check(settings.customerSettings?.absoluteString == "https://dashboard.example.com/#customers", "dashboard origin")
+    for invalid in ["http://dashboard.example.com", "https://user@example.com", "https://example.com/?x=1", "https://example.com/path"] {
+        settings.dashboardUrl = invalid
+        check(settings.customerSettings == nil, "unsafe dashboard rejected")
+    }
     canPublish = false
     var browser = PublishSelection()
     browser.refresh(try await publisher.directory(), previous: nil)
