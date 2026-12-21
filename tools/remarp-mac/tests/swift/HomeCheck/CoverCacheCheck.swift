@@ -319,8 +319,99 @@ private let fixtureCatalog = Data("""
     check(list.store?.covers.count == customers.count && list.store?.customerRows("acme")?.count == customers.count
           && accounts.accountCount == 1, "only the first account's lists are stored for the relaunch")
 
+    checkLateCovers(directory.appendingPathComponent("late", isDirectory: true))
     checkCoverCacheRules(directory.appendingPathComponent("rules", isDirectory: true))
     checkThumbnailPrune(directory.appendingPathComponent("thumbnails", isDirectory: true))
+}
+
+/// Holds each caller until the check opens the gate.
+@MainActor final class Gate {
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var opened = false
+    var waiting: Bool { !waiters.isEmpty }
+    func wait() async {
+        if opened { return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+    func open() {
+        opened = true
+        let ready = waiters
+        waiters = []
+        for waiter in ready { waiter.resume() }
+    }
+}
+
+/// Covers that finish after the network changed their row: a refused customer's cover never returns
+/// to the disk, and a cover of a replaced version is neither shown nor stored. Every step is held
+/// at a gate, so the order never depends on a delay.
+@MainActor func checkLateCovers(_ root: URL) {
+    try? FileManager.default.removeItem(at: root)
+    let suite = "dev.remarp.check.late." + UUID().uuidString
+    defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+    let oldBody = Data(#"[{"slug":"brief","title":"고객 브리핑","entry":"index.html","updatedAt":"2026-12-06T00:00:00Z"}]"#.utf8)
+    let newBody = Data(#"[{"slug":"brief","title":"고객 브리핑","entry":"index.html","updatedAt":"2026-12-09T00:00:00Z"}]"#.utf8)
+    let old = try! HomePublication.decode(oldBody, customer: "acme", base: fixtureBase)[0]
+    let new = try! HomePublication.decode(newBody, customer: "acme", base: fixtureBase)[0]
+    let open = try! HomePublication.decode(Data(#"[{"slug":"open","title":"공개","entry":"index.html","updatedAt":"2026-12-01T00:00:00Z"}]"#.utf8),
+                                           customer: nil, base: fixtureBase)
+    let accounts = HomeAccountCache(base: fixtureBase, root: root)
+    for refused in [true, false] {
+        // The stored catalog of the last launch, without a cover yet.
+        accounts.open("late", grants: []).saveCustomer("acme", body: oldBody)
+        let frame = NSRect(x: 0, y: 0, width: 900, height: 700)
+        let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let gallery = HomeGallery(frame: frame)
+        gallery.disclosureDefaults = UserDefaults(suiteName: suite)!
+        window.contentView = gallery
+        gallery.layoutSubtreeIfNeeded()
+        let list = HomeServerList()
+        list.accountCache = accounts
+        gallery.serverList = list
+        let network = Gate(), finish = Gate(), capture = Gate()
+        var rendered: [String] = []
+        gallery.render = { item in
+            rendered.append(item.target.slug + "@" + (item.updatedAt ?? "-"))
+            if item == old { await capture.wait() }
+            return HomeCover(image: fixtureImage(0.3), author: nil)
+        }
+        gallery.fetch = { append, events in
+            await network.wait()
+            append(open)
+            if refused {
+                events(.refused("acme"))
+            } else {
+                events(.loaded("acme", newBody))
+                append([new])
+            }
+            await finish.wait()
+            events(.directory(refused ? [] : ["acme"]))
+            return !refused
+        }
+        list.accountChanged(.signedIn(IdClaims(sub: "late", name: "Fixture", email: "", groups: [], exp: Date().addingTimeInterval(3600))))
+        gallery.reload()
+        pump { capture.waiting && network.waiting }
+        check(capture.waiting && network.waiting, "a stored customer row's cover renders while the network is held (\(rendered))")
+        network.open()
+        pump { finish.waiting }
+        capture.open()
+        // One render at a time: the public cover renders only after the late one has finished.
+        pump { gallery.memoryCover(for: open[0])?.image != nil && (refused || gallery.memoryCover(for: new)?.version == new.updatedAt) }
+        check(gallery.memoryCover(for: open[0])?.image != nil, "the next cover renders after the late one (\(rendered))")
+        if refused {
+            check(list.store?.covers.count == 0 && list.store?.customerRows("acme") == nil,
+                  "a cover that finishes after its customer was refused does not return to the disk")
+        } else {
+            check(gallery.memoryCover(for: new)?.version == new.updatedAt && rendered.contains("brief@2026-12-09T00:00:00Z")
+                  && list.store?.covers.cover(for: old) == nil && list.store?.covers.cover(for: new)?.image != nil,
+                  "a cover of a replaced version is dropped and the new version renders and is stored (\(rendered))")
+        }
+        finish.open()
+        pump { gallery.loadMetrics.complete != nil }
+        check(gallery.rows.contains { $0.target.customer != nil } == !refused, "the finished load shows only the customers it may read")
+        gallery.reset()
+        accounts.removeAll()
+    }
 }
 
 /// Lifetimes, retries and caps of the cover cache, with an injected clock.

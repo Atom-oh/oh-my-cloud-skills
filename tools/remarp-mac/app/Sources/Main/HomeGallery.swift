@@ -738,13 +738,19 @@ import WebKit
             HomeMetrics.log.info("cover source=render kind=\(kind, privacy: .public) outcome=\(outcome, privacy: .public) ms=\(elapsed) slug=\(slug, privacy: .private)")
             self.renderingIdentity = nil
             self.forceRender.remove(item.identity)
+            self.renderID = nil
+            // The network may have replaced or removed a stored row while its cover rendered. A
+            // capture of another version answers for no row now; the row's own version renders next.
+            guard self.rows.contains(where: { $0.identity == item.identity && $0.updatedAt == item.updatedAt }) else {
+                self.schedule()
+                return
+            }
             // Only the catalog's own row decides persistence, never the capture path: a public row
             // goes to the shared cache, a customer row to the signed-in account's own, where a
             // denial removes the entry rather than storing it.
             if item.target.customer == nil { self.coverCache?.store(cover, for: item) }
-            else { self.accountStore?.covers.store(cover, for: item) }
+            else { self.accountStore?.storeCover(cover, for: item) }
             self.keep(cover, for: item, source: .render)
-            self.renderID = nil
             self.schedule()
         }
     }

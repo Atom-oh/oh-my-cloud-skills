@@ -205,6 +205,15 @@ final class HomeAccountStore {
         if dropped > 0 { HomeMetrics.log.info("account.cache wipe scope=customer reason=unlisted count=\(dropped)") }
     }
 
+    /// Keep a customer cover only while this store still lists that version of the row, so a render
+    /// that finishes after the customer was refused or unlisted cannot bring its cover back.
+    @discardableResult
+    func storeCover(_ cover: HomeCover, for item: HomePublication) -> Bool {
+        guard let name = item.target.customer,
+              customerRows(name)?.contains(where: { $0.identity == item.identity && $0.updatedAt == item.updatedAt }) == true else { return false }
+        return covers.store(cover, for: item)
+    }
+
     /// The server refused this customer's list (401/403/404): its catalog and covers go.
     func removeCustomer(_ name: String) {
         try? FileManager.default.removeItem(at: customerFile(name))
