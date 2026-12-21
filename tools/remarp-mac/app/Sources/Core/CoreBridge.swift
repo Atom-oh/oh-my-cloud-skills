@@ -15,8 +15,9 @@ enum CoreBridge {
     /// not in front of them.
     private static let agentQueue = DispatchQueue(label: "remarp.core.agents", qos: .userInitiated, attributes: .concurrent)
     /// The pre-publish check reads the audience folder for up to 20 s while the destination sheet
-    /// is open; it runs beside the library calls that sheet and the rest of the app make.
-    private static let checkQueue = DispatchQueue(label: "remarp.core.check", qos: .userInitiated)
+    /// is open; it runs beside the library calls that sheet and the rest of the app make. It is
+    /// concurrent, so a check left over from a cancelled publish never delays the next one.
+    private static let checkQueue = DispatchQueue(label: "remarp.core.check", qos: .userInitiated, attributes: .concurrent)
 
     static func call(_ op: String, _ args: [String: Any]) async throws -> Any {
         var request = args

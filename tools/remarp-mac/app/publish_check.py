@@ -556,9 +556,11 @@ def run_request(request):
 
 
 def check(request):
-    folder = Path(str(request.get("folder") or "")) if isinstance(request, dict) else Path("")
-    if not str(folder) or not folder.is_dir():
+    raw = request.get("folder") if isinstance(request, dict) else None
+    # Test the string itself: `Path("")` is the current folder, which must never be scanned.
+    if not isinstance(raw, str) or not raw.strip() or not Path(raw).is_dir():
         raise CheckError("게시할 폴더를 찾을 수 없습니다.")
+    folder = Path(raw)
     app_slides = request.get("slides")
     # An empty list says as little about the notes as no list at all.
     app_slides = app_slides if isinstance(app_slides, list) and app_slides else None
@@ -870,7 +872,7 @@ def main(argv):
         request = {"folder": argv[0]}
     else:
         request = json.load(sys.stdin)
-    print(json.dumps(check(request), ensure_ascii=False))
+    print(json.dumps(run_request(request), ensure_ascii=False))
 
 
 if __name__ == "__main__":

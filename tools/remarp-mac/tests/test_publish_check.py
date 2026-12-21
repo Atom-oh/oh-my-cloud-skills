@@ -454,6 +454,11 @@ class Check(unittest.TestCase):
         self.assertNotIn(value[2:12], result["findings"][0]["message"])
         self.assertEqual(result["findings"][1]["message"], "제목이 긴 슬라이드 1장")
 
+    def test_empty_or_missing_folder_is_refused(self):
+        for request in ({}, {"folder": ""}, {"folder": "  "}, {"folder": None}, []):
+            with self.assertRaises(publish_check.CheckError):
+                publish_check.run_request(request)
+
     def test_errors_name_only_their_type(self):
         with mock.patch.object(publish_check, "check", side_effect=ValueError(f"bad {FAKE_KEY}")):
             with self.assertRaises(publish_check.CheckError) as caught:
@@ -604,7 +609,8 @@ class Check(unittest.TestCase):
         files = {f"lib{i}.js": lines for i in range(8)}  # about 8 MB
         start = time.monotonic()
         self.run_check(self.good_deck(), files=files)
-        self.assertLess(time.monotonic() - start, 2.0)
+        # A generous bound against a loaded runner: about 0.5 s here, several seconds before.
+        self.assertLess(time.monotonic() - start, 6.0)
 
     def test_placeholder_text_blocks_good(self):
         html = page(slide("요약", "<p>TODO: 수치 확인</p>"), *(slide(f"요점 {i}") for i in range(5)))

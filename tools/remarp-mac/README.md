@@ -410,8 +410,11 @@ text, and you can publish as before.
 The check (`app/publish_check.py`, run as `compile.py publish-check` through the core's
 `publish_check` op) uses only the Python standard library. It is static and deterministic:
 it does not render the deck, use the network or call an AI model. It reads the bundle's HTML
-pages (outside `common/` and `_fw/`), the other text files (the framework folders `common/` and
-`_fw/` for secrets only), and the slide titles and speaker notes the app holds. The app's notes include private note edits made on this Mac. The authored
+pages (outside `common/` and `_fw/`), the other text files (`.js`, `.json`, `.css` and the like,
+the framework folders `common/` and `_fw/` included) for secrets and AWS account IDs, and the
+slide titles and speaker notes the app holds. Personal data (phone, email, resident number,
+password, private IP) is looked for in the page text and the published notes only, not inside
+scripts or data files, where libraries carry author emails and sample addresses. The app's notes include private note edits made on this Mac. The authored
 notes are scanned for sensitive data only when they ship inside the bundle, which is the same
 case the confirmation warns about. This is not the content-review-agent gate. It cannot judge
 accuracy, terminology, language or message clarity, and its text-density rules estimate
