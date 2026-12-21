@@ -9,6 +9,15 @@ import WebKit
     let artwork = HomeArtwork()
     let title = HomeTheme.label("", font: HomeTheme.headingFont)
     let detail = HomeTheme.label("", color: HomeTheme.textSecondary)
+    let presentationError = HomeTheme.label("", font: HomeTheme.captionFont, color: HomeTheme.textError, wraps: true)
+    let presentButton = NSButton(title: "앱에서 발표", target: nil, action: nil)
+    var onPresent: (() -> Void)?
+    var onPlaybackChange: (() -> Void)?
+    var onInvalidatePresentation: (() -> Void)?
+    var viewerStore: WKWebsiteDataStore? {
+        guard let access, access.customer == selected?.target.customer else { return nil }
+        return access.store
+    }
     let openButton = NSButton(title: "웹에서 열기", target: nil, action: nil)
     let closeButton = NSButton(title: "닫기", target: nil, action: nil)
     let recentsButton = NSButton(title: "최근 항목", target: nil, action: nil)
@@ -33,6 +42,7 @@ import WebKit
     var onOpen: ((HomePublication) -> Void)?
     var busy = false {
         didSet {
+            updatePlayback()
             openButton.isEnabled = !busy
             retryButton.isEnabled = !busy
         }
@@ -81,9 +91,15 @@ import WebKit
         for field in [title, detail] {
             field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         }
+        presentButton.target = self
+        presentButton.action = #selector(presentSelection)
+        presentButton.image = NSImage(systemSymbolName: "play.fill", accessibilityDescription: nil)
+        presentButton.imagePosition = .imageLeading
+        presentButton.bezelColor = HomeTheme.accent
+        presentButton.toolTip = "선택한 서버 자료를 앱에서 발표 (⌥⌘↩)"
+        presentButton.setAccessibilityHelp("선택한 자료를 처음부터 발표합니다. 단축키 Option Command Return")
         openButton.target = self
         openButton.action = #selector(open)
-        openButton.bezelColor = HomeTheme.accent
         closeButton.target = self
         closeButton.action = #selector(closePreview)
         recentsButton.target = self
@@ -92,13 +108,15 @@ import WebKit
         libraryButton.action = #selector(library)
         retryButton.target = self
         retryButton.action = #selector(retry)
-        let controls = NSStackView(views: [openButton, retryButton, closeButton])
+        let controls = NSStackView(views: [presentButton, openButton, closeButton])
         let shortcuts = NSStackView(views: [recentsButton, libraryButton])
         for button in [recentsButton, libraryButton] {
             button.bezelStyle = .inline
             button.contentTintColor = HomeTheme.accent
         }
-        let info = NSStackView(views: [title, detail, controls, shortcuts])
+        presentationError.isHidden = true
+        presentationError.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let info = NSStackView(views: [title, detail, controls, retryButton, presentationError, shortcuts])
         info.orientation = .vertical
         info.alignment = .leading
         info.spacing = 8
@@ -112,6 +130,7 @@ import WebKit
             artwork.heightAnchor.constraint(equalTo: artwork.widthAnchor, multiplier: 9.0 / 16),
             artwork.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
             ideal,
+            presentationError.widthAnchor.constraint(lessThanOrEqualTo: info.widthAnchor),
             title.widthAnchor.constraint(lessThanOrEqualTo: info.widthAnchor),
             detail.widthAnchor.constraint(lessThanOrEqualTo: info.widthAnchor),
         ])
@@ -130,6 +149,7 @@ import WebKit
 
     func reset() {
         epoch += 1
+        onInvalidatePresentation?()
         loading?.cancel()
         rendering?.cancel()
         renderID = nil
@@ -261,6 +281,8 @@ import WebKit
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
+        onInvalidatePresentation?()
+        presentationError.isHidden = true
         gate?.cancel()
         if let access, access.customer != selected?.target.customer { clearAccess() }
         if covers[table.selectedRow]?.retryable == true {
@@ -275,7 +297,13 @@ import WebKit
         }
     }
 
+    private func updatePlayback() {
+        presentButton.isEnabled = !busy && selected != nil && gate == nil
+        onPlaybackChange?()
+    }
+
     private func showSelection() {
+        updatePlayback()
         let cover = covers[table.selectedRow]
         artwork.set(cover)
         title.stringValue = selected?.title ?? ""
@@ -299,8 +327,9 @@ import WebKit
     @objc private func recents() { onRecents?() }
     @objc private func library() { onLibrary?() }
 
-    private func clearAccess() {
+    func clearAccess() {
         guard let customer = access?.customer else { return }
+        onInvalidatePresentation?()
         rendering?.cancel()
         renderID = nil
         access = nil
@@ -313,29 +342,42 @@ import WebKit
 
     @objc private func retry() {
         guard !busy, let item = selected, let parent = window, gate == nil else { return }
-        if covers[table.selectedRow]?.gated == true, let customer = item.target.customer {
-            let current = epoch
-            let sheet = HomeCustomerGate(item: item)
-            gate = sheet
-            sheet.present(in: parent) { [weak self] store in
-                guard let self, current == self.epoch else { return }
-                self.gate = nil
-                guard let store, self.selected?.viewer == item.viewer else { return }
-                self.rendering?.cancel()
-                self.renderID = nil
-                self.access = (customer, store)
-                for index in Array(self.covers.keys) where self.rows[index].target.customer == customer {
-                    self.covers[index] = nil
-                    self.refreshCell(index)
-                }
-                self.showSelection()
-                self.schedule()
-            }
+        if covers[table.selectedRow]?.gated == true, item.target.customer != nil {
+            authenticate(item, in: parent) { _ in }
         } else {
             covers[table.selectedRow] = nil
             refreshCell(table.selectedRow)
             showSelection()
             schedule()
+        }
+    }
+
+    @objc private func presentSelection() { onPresent?() }
+
+    func authenticate(_ item: HomePublication, in parent: NSWindow, completion: @escaping (WKWebsiteDataStore?) -> Void) {
+        guard let customer = item.target.customer, gate == nil, selected == item else {
+            completion(nil)
+            return
+        }
+        let current = epoch
+        let sheet = HomeCustomerGate(item: item)
+        gate = sheet
+        updatePlayback()
+        sheet.present(in: parent) { [weak self] store in
+            guard let self, current == self.epoch else { return }
+            self.gate = nil
+            self.showSelection()
+            guard let store, self.selected?.viewer == item.viewer else { completion(nil); return }
+            self.rendering?.cancel()
+            self.renderID = nil
+            self.access = (customer, store)
+            for index in Array(self.covers.keys) where self.rows[index].target.customer == customer {
+                self.covers[index] = nil
+                self.refreshCell(index)
+            }
+            self.showSelection()
+            self.schedule()
+            completion(store)
         }
     }
 
@@ -419,6 +461,6 @@ final class HomeCoverCell: NSTableCellView {
         audience.textColor = item.target.customer == nil ? HomeTheme.textSecondary : HomeTheme.selectionText
         artwork.set(cover)
         toolTip = item.title + "\n" + item.audience + " · /" + item.target.slug
-        setAccessibilityLabel(item.title + ", " + item.audience + ", Return 키로 웹에서 열기")
+        setAccessibilityLabel(item.title + ", " + item.audience + ", Option Command Return 키로 앱에서 발표, Return 키로 웹에서 열기")
     }
 }

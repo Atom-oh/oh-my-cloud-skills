@@ -7,6 +7,16 @@ The window has a sidebar of slide thumbnails, the slide on a stage at its own as
 speaker notes under it, and an editing inspector on the right that stays collapsed until you
 need it. It uses system fonts and colours and follows light and dark appearance.
 
+## 0.3.15 (17) release notes
+
+Sign in, select a deck in 서버 발표자료 and click ▶ 발표 시작 (⌥⌘P) or 앱에서 발표 (⌥⌘Return) to present it
+directly from Home. Customer decks use the viewer’s authentication page. Esc returns to the
+selected preview. Return still opens the deck in your browser.
+
+Remarp now creates the audience window on the selected display. If bringing it forward fails,
+Remarp replaces the window while keeping the current slide and blackout state. Mirroring
+suppresses the presenter window to keep speaker notes private.
+
 ## 0.3.14 (16) release notes
 
 Remarp checks the audience window after presentation starts, when you return to the app,
@@ -230,7 +240,12 @@ controls (it stays light when macOS uses dark appearance):
   published without that confirmation. Addresses cannot be published.
 - The 서버 발표자료 sidebar browses the public catalog and the customer catalogs available to
   the signed-in account. Select a row with a click or the arrow keys to preview its first slide.
-  웹에서 열기 or Return opens the viewer in the default browser, including its customer gate.
+  앱에서 발표 (재생 ▸ 선택한 서버 자료를 앱에서 발표, ⌥⌘Return) starts the selected viewer from
+  its first slide. A block index loads all its linked blocks in order. Customer decks use the
+  same temporary viewer authentication as the preview. Closing the preview cancels preparation.
+  Esc ends the presentation and returns to the selected row. This flow creates no working copy
+  or recent address and does not load local notes. 웹에서 열기 or Return opens the viewer in the
+  default browser, including its customer gate.
   고객 인증… opens the platform gate for a locked customer preview. The gate and that customer's
   cover renderer share a temporary WebKit data store. The gate reloads the same viewer on
   submission. Closing the preview, selecting a public row, switching customers, accounts or

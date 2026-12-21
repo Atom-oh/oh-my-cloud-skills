@@ -27,6 +27,9 @@ import WebKit
     private(set) var session: PresentationController? {
         didSet { updateDeckActions() }
     }
+    private var publication: HomePresentation?
+    var presentingPublication: Bool { publication != nil }
+    var checkViewerSession: (() -> Void)?
     private var assistEpoch = 0
     private var saving: Task<Bool, Never>?
     /// A running `saveIfNeeded` pass: the inspector, then every pending note.
@@ -229,6 +232,9 @@ import WebKit
     private func wireHome() {
         let gallery = sidebar.gallery
         home.attach(gallery)
+        gallery.onPlaybackChange = { [weak self] in self?.updateDeckActions() }
+        gallery.onPresent = { [weak self] in self?.presentPublication(nil) }
+        gallery.onInvalidatePresentation = { [weak self] in self?.cancelPublication() }
         serverList.onResetCatalog = { [weak gallery] in gallery?.reset() }
         serverList.onReloadCatalog = { [weak self] in
             guard let self, self.isShowingEmptyState else { return }
@@ -1078,6 +1084,102 @@ import WebKit
         guard let view = sender as? NSView else { return }
         toolbar.recentMenu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.bounds.height + 4), in: view)
     }
+    private var canPlay: Bool {
+        if deck == nil { return canPresentPublication }
+        return session == nil && !startingPresentation
+    }
+
+    private var canPresentPublication: Bool {
+        guard case .signedIn(let claims) = accountState, serverList.account == claims.sub else { return false }
+        return isShowingEmptyState && sidebar.gallery.selected != nil && sidebar.gallery.gate == nil &&
+            window?.attachedSheet == nil && !home.busy && platformBusy?() != true &&
+            session == nil && !startingPresentation && !presentingPublication
+    }
+
+    func presentPublication(_ sender: Any?) {
+        checkViewerSession?()
+        let gallery = sidebar.gallery
+        guard canPresentPublication, let item = gallery.selected, let window else { return }
+        let request = HomePresentation(item)
+        publication = request
+        homeActions += 1
+        startingPresentation = true
+        home.setBusy(true)
+        gallery.presentationError.isHidden = true
+        setActivity("발표 준비 중… 미리보기를 닫으면 취소됩니다.")
+        if item.target.customer != nil && gallery.viewerStore == nil {
+            gallery.authenticate(item, in: window) { [weak self, weak request] store in
+                guard let self, let request, self.publication === request else { return }
+                guard let store else { self.cancelPublication(); return }
+                self.preparePublication(request, store: store)
+            }
+        } else {
+            preparePublication(request, store: gallery.viewerStore ?? .nonPersistent())
+        }
+    }
+
+    private func preparePublication(_ request: HomePresentation, store: WKWebsiteDataStore) {
+        checkViewerSession?()
+        guard publication === request else { return }
+        request.onFailure = { [weak self, weak request] in
+            guard let self, let request, self.publication === request else { return }
+            self.cancelPublication()
+            let gallery = self.sidebar.gallery
+            gallery.clearAccess()
+            gallery.presentationError.stringValue = "발표를 시작할 수 없습니다. 다시 시도하거나 웹에서 열어 주세요."
+            gallery.presentationError.isHidden = false
+        }
+        request.onReady = { [weak self, weak request] show in
+            guard let self, let request else { return }
+            self.checkViewerSession?()
+            guard self.publication === request else { return }
+            let gallery = self.sidebar.gallery
+            guard self.isShowingEmptyState, self.window?.isVisible == true,
+                  gallery.selected == request.item, self.session == nil,
+                  request.item.target.customer == nil || gallery.viewerStore === store else {
+                self.cancelPublication()
+                return
+            }
+            self.startingPresentation = false
+            self.setActivity(nil)
+            self.beginPresentation(show, from: 0)
+        }
+        request.prepare(store: store) { [weak self, weak request] in
+            guard let self, let request, self.publication === request else { return }
+            self.session = nil
+            self.cancelPublication()
+            self.picker.update()
+            self.showWindow(nil)
+            self.window?.makeFirstResponder(self.sidebar.gallery.table)
+            self.sidebar.gallery.preview.scrollToVisible(self.sidebar.gallery.preview.bounds)
+        }
+    }
+
+    private func cancelPublication() {
+        guard let request = publication else { return }
+        if let session {
+            session.stop()
+            return
+        }
+        publication = nil
+        request.releaseViews()
+        sidebar.gallery.gate?.cancel()
+        startingPresentation = false
+        home.setBusy(false)
+        setActivity(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) { cancelPublication() }
+
+    private func beginPresentation(_ show: PresentationController, from slide: Int) {
+        show.presenterEnabled = toolbar.presenterEnabled
+        show.startSlide = slide
+        session = show
+        picker.update()
+        window?.orderOut(nil)
+        show.start()
+    }
+
     /// Present from the slide on the stage (▶, ⌥⌘P), as PowerPoint's "from current slide".
     func present(_ sender: Any?) { startPresenting(from: position) }
     /// Present from the first slide (⇧⌥⌘P).
@@ -1086,7 +1188,11 @@ import WebKit
     /// Edits are saved first, the main window hides while the session runs, and the note size
     /// chosen in the presenter window carries back.
     private func startPresenting(from slide: Int) {
-        guard deck != nil, session == nil, !startingPresentation else { return }
+        if deck == nil {
+            presentPublication(nil)
+            return
+        }
+        guard canPlay else { return }
         startingPresentation = true
         notesPane.box.save()
         Task {
@@ -1104,13 +1210,8 @@ import WebKit
                 for index in deck.slides.indices {
                     session.assistance[index] = NoteOverrides.assistance(for: deck, at: index)
                 }
-                session.presenterEnabled = toolbar.presenterEnabled
-                session.startSlide = deck.slides.indices.contains(slide) ? slide : 0
                 session.onEditNote = { [weak self] index, text in self?.editNote(index, text ?? "") }
-                self.session = session
-                picker.update()
-                window?.orderOut(nil)
-                session.start()
+                beginPresentation(session, from: deck.slides.indices.contains(slide) ? slide : 0)
             } catch {
                 Dialogs.alert("발표를 시작할 수 없습니다", error.localizedDescription, style: .warning)
             }
@@ -1188,7 +1289,7 @@ import WebKit
         case .home: return canGoHome
         case .publishDeck: return deck != nil && deck?.remote == nil && session == nil && !startingPresentation
         case .editor: return deck?.editable == true
-        case .present: return deck != nil && session == nil && !startingPresentation
+        case .present: return canPlay
         case .reload: return deck != nil && session == nil
         default: return true
         }
@@ -1211,7 +1312,9 @@ import WebKit
             item.isHidden = AccountMenu.signedInName(accountState) == nil
             if case .signedIn(let claims) = accountState { item.title = AccountMenu.signedInTitle(name: claims.name, email: claims.email) }
             return false
-        case #selector(present(_:)), #selector(presentFromStart(_:)): return deck != nil
+        case #selector(importDeck(_:)), #selector(openURL(_:)): return !presentingPublication
+        case #selector(presentPublication(_:)): return canPresentPublication
+        case #selector(present(_:)), #selector(presentFromStart(_:)): return canPlay
         case #selector(reloadDeck(_:)): return deck != nil && session == nil
         case #selector(toggleEditor(_:)): return deck?.editable == true
         case #selector(saveSlide(_:)): return hasUnsavedEdits

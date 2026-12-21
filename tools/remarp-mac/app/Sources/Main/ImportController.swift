@@ -14,7 +14,7 @@ import AppKit
     /// nothing typed during the core call is lost when the new deck replaces the old one.
     private(set) var isOpening = false
     /// No URL check, reload or open is running, so another deck may open now.
-    var isIdle: Bool { !isChecking && !isReloading && !isOpening }
+    var isIdle: Bool { !main.presentingPublication && !isChecking && !isReloading && !isOpening }
 
     /// Hold the open reservation and lock the inspector and the notes pane while `work` runs.
     private func reserving(_ work: () async -> Void) async {
@@ -170,6 +170,7 @@ import AppKit
 
     /// Ask for a deck URL (prefilled from the clipboard when it holds one) and open it.
     func runURLPanel() async {
+        guard !main.presentingPublication else { return }
         let clip = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let prefill = clip.hasPrefix("https://") || clip.hasPrefix("http://") ? clip : ""
         guard let input = Dialogs.fields("URL 열기", "HTML 발표 주소 또는 PDF·PPTX 파일 주소를 넣으세요.",
@@ -180,10 +181,10 @@ import AppKit
 
     /// Check a deck URL, show what the check found, and present it live if it passes.
     func openURL(_ url: URL, slide: Int = 0) async {
-        guard !isChecking, !isOpening, await main.saveBeforeLeaving() else { return }
+        guard !main.presentingPublication, !isChecking, !isOpening, await main.saveBeforeLeaving() else { return }
         // A reload of a URL deck comes here itself; any other open waits for a running reload.
         // An import or open that began during the save above also wins.
-        guard !isChecking, !isOpening, !isReloading || main.deck?.remote == url else { return }
+        guard !main.presentingPublication, !isChecking, !isOpening, !isReloading || main.deck?.remote == url else { return }
         if DocumentImport.supports(url), URLInspector.allowed(url) {
             await open(url)
             return

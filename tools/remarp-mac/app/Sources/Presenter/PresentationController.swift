@@ -6,6 +6,23 @@ import Darwin
 class AudienceWindow: NSWindow {
     override var canBecomeKey: Bool { true }
 
+    convenience init(on target: NSScreen?) {
+        // The screen initializer takes local coordinates. setFrame uses global coordinates.
+        self.init(contentRect: NSRect(origin: .zero, size: target?.frame.size ?? .zero),
+                  styleMask: .borderless, backing: .buffered, defer: false, screen: target)
+        if let target { setFrame(target.frame, display: false) }
+    }
+
+    func replacement(on target: NSScreen) -> AudienceWindow { AudienceWindow(on: target) }
+
+    func install(_ player: DeckView) {
+        isReleasedWhenClosed = false
+        backgroundColor = .black
+        level = .screenSaver
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        contentView = player
+    }
+
     /// AppKit can still report a visible window on an inactive desktop. Only query our window.
     var windowInfo: [String: Any]? {
         guard let id = CGWindowID(exactly: windowNumber), id != kCGNullWindowID else { return nil }
@@ -21,10 +38,12 @@ class AudienceWindow: NSWindow {
 }
 
 @MainActor final class PresentationController: NSObject, NSWindowDelegate {
-    let audience: AudienceWindow
+    private(set) var audience: AudienceWindow
+    private var audienceDisplay: CGDirectDisplayID?
+    private var swappedDisplay: CGDirectDisplayID?
     private var audienceCheck: Task<Void, Never>?
     let presenter = makeWindow("발표자", 860, 620)
-    let player = DeckView(presenting: true), next = DeckView(presenting: true)
+    let player: DeckView, next: DeckView
     let current = PenPad(), box = NotesBox(), time = label("00:00:00", 26), position = label("")
     var notes: NotesView { box.notes }
     let cue = label("", 15), sizeLabel = label("")
@@ -67,15 +86,17 @@ class AudienceWindow: NSWindow {
     var usesNativePen = false, framesBusy = false, nativeColor = 0
     var nativeInk: InkModel?, inkView: InkView?, inkTimer: Timer?, inkTick = 0
     var cueHeld: Date?
-    init(entry: URL, address: URL, slides: [Slide], audience suppliedWindow: AudienceWindow? = nil, finish: @escaping () -> Void) {
-        audience = suppliedWindow ?? AudienceWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
+    init(entry: URL, address: URL, slides: [Slide], audience suppliedWindow: AudienceWindow? = nil,
+         viewerStore: WKWebsiteDataStore? = nil, finish: @escaping () -> Void) {
+        player = DeckView(presenting: true, viewerStore: viewerStore)
+        next = DeckView(presenting: true, viewerStore: viewerStore)
+        let displays = Self.displays()
+        let target = displays?.external ?? displays?.home
+        audience = suppliedWindow ?? AudienceWindow(on: target)
+        audienceDisplay = target.map(Self.displayID)
         self.entry = entry; self.address = address; self.slides = slides; self.finish = finish
         super.init()
-        audience.isReleasedWhenClosed = false
-        audience.backgroundColor = .black
-        audience.level = .screenSaver
-        audience.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        audience.contentView = player
+        audience.install(player)
         presenter.delegate = self
         presenter.minSize = NSSize(width: 640, height: 480)
         // Current | next: a second divider sets how wide each preview is; both positions are remembered.
@@ -336,17 +357,64 @@ class AudienceWindow: NSWindow {
         scheduleAudienceCheck()
     }
 
-    /// Coalesce changes and let WindowServer settle. A failed first order gets one retry.
+    private static func displayID(_ screen: NSScreen) -> CGDirectDisplayID {
+        (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
+    }
+
+    private static func displays() -> (home: NSScreen, external: NSScreen?)? {
+        let screens = NSScreen.screens
+        guard let first = screens.first else { return nil }
+        let home: NSScreen = screens.first { CGDisplayIsBuiltin(displayID($0)) != 0 } ?? first
+        let external = screens.first { $0 != home && CGDisplayIsInMirrorSet(displayID($0)) == 0 }
+        return (home, external)
+    }
+
+    /// A new native window gets a fresh WindowServer placement. Keep the live WebKit view,
+    /// including the current slide, ink and blackout. Never move the presenter or notes here.
+    private func replaceAudience(on target: NSScreen) {
+        let old = audience
+        let replacement = old.replacement(on: target)
+        old.orderOut(nil)
+        old.contentView = nil
+        audience = replacement
+        audienceDisplay = Self.displayID(target)
+        audience.install(player)
+        applyBlackout()
+    }
+
+    private enum Recovery: String, CaseIterable { case refit, replace, exhausted }
+
+    /// Coalesce notifications. After one front order and one replacement, only observe.
     func scheduleAudienceCheck() {
         audienceCheck?.cancel()
-        guard !ended, player.window === audience else { return }
+        guard !ended, player.window === audience, let display = audienceDisplay else { return }
         audienceCheck = Task { @MainActor [weak self] in
-            for _ in 0..<2 {
+            for attempt in Recovery.allCases {
                 do { try await Task.sleep(nanoseconds: 300_000_000) } catch { return }
                 guard !Task.isCancelled, let self, !self.ended, !NSApp.isHidden,
-                      self.player.window === self.audience else { return }
-                guard !self.audience.isVisible || self.audience.reportedOnScreen == false else { return }
-                // Keep the current app and its key window (including a notes editor) in focus.
+                      self.player.window === self.audience, self.audienceDisplay == display,
+                      let target = NSScreen.screens.first(where: { Self.displayID($0) == display }) else { return }
+                let window = self.audience
+                let reported = window.reportedOnScreen
+                let onTarget = window.screen.map(Self.displayID) == display
+                let missing = !window.isVisible || !window.isOnActiveSpace || reported == false || !onTarget
+                // Only window state, never the deck, URL, title, notes or display names.
+                let action = missing ? attempt.rawValue : "none"
+                let status = "action=\(action) visible=\(window.isVisible) activeSpace=\(window.isOnActiveSpace) " +
+                    "onscreen=\(reported.map(String.init) ?? "unknown") target=\(onTarget) " +
+                    "frameMatches=\(window.frame == target.frame) occluded=\(!window.occlusionState.contains(.visible)) " +
+                    "appActive=\(NSApp.isActive) split=\(self.presenter.isVisible) swapped=\(self.swap) " +
+                    "displays=\(NSScreen.screens.count) targetIndex=\(NSScreen.screens.firstIndex(of: target) ?? -1)"
+                NSLog("Remarp audience %@", status)
+                guard missing else { return }
+                switch attempt {
+                case .refit:
+                    window.setFrame(target.frame, display: true)
+                case .replace:
+                    self.replaceAudience(on: target)
+                case .exhausted:
+                    return
+                }
                 self.audience.orderFrontRegardless()
                 if NSApp.isActive && NSApp.keyWindow == nil && !self.presenter.isVisible {
                     self.audience.makeKey()
@@ -358,42 +426,45 @@ class AudienceWindow: NSWindow {
     @objc func arrange() {
         guard !ended else { return }
         audienceCheck?.cancel()
-        let screens = NSScreen.screens
-        guard let first = screens.first else { presenter.orderOut(nil); return }
+        let canTakeKey = NSApp.isActive && (NSApp.keyWindow == nil || presenter.isKeyWindow || audience.isKeyWindow)
         presenter.orderOut(nil)
-        func displayID(_ screen: NSScreen) -> CGDirectDisplayID {
-            (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
+        guard let (home, external) = Self.displays() else {
+            audienceDisplay = nil
+            swappedDisplay = nil
+            audience.orderOut(nil)
+            return
         }
-        // Explicit types: without them the Xcode 16 compiler picks the Optional-returning `??`.
-        let home: NSScreen = screens.first { CGDisplayIsBuiltin(displayID($0)) != 0 } ?? first
-        let external: NSScreen? = screens.first { $0 != home && CGDisplayIsInMirrorSet(displayID($0)) == 0 }
+        // A single-screen P toggle or an exchange with a disconnected monitor must never
+        // transfer the notes to a newly connected display.
+        if let external, swappedDisplay != Self.displayID(external) { swap = false }
+        if external == nil { swappedDisplay = nil }
         let target: NSScreen = (swap ? home : external) ?? home
-        audience.setFrame(target.frame, display: true)
-        switch Self.plan(external: external != nil, presenter: presenterEnabled, swap: swap) {
-        case .split:
+        let privateHome = CGDisplayIsInMirrorSet(Self.displayID(home)) == 0
+        let plan = Self.plan(external: external != nil, presenter: presenterEnabled && privateHome, swap: swap)
+        if plan != .rehearsal {
             showAudienceSlide()
-            audience.level = .screenSaver
+            if audienceDisplay != Self.displayID(target) { replaceAudience(on: target) }
+            audience.setFrame(target.frame, display: true)
+            applyBlackout()
             audience.orderFrontRegardless()
+        }
+        switch plan {
+        case .split:
             let control: NSScreen = (swap ? external : home) ?? home
             presenter.setFrame(control.visibleFrame.insetBy(dx: 16, dy: 16), display: true)
-            applyDefaultDividers()
-            presenter.makeKeyAndOrderFront(nil)
         case .rehearsal:
-            // Only the presenter window is on screen. The live audience deck moves into its
-            // current-slide preview: a hidden window would stop rendering it.
             audience.orderOut(nil)
             current.showLive(player)
+            applyBlackout()
             presenter.setFrame(home.visibleFrame, display: true)
-            applyDefaultDividers()
-            presenter.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
         case .audience:
-            showAudienceSlide()
-            audience.level = .screenSaver
-            audience.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
+            if canTakeKey { audience.makeKey() }
         }
-        applyBlackout()
+        if plan != .audience {
+            applyDefaultDividers()
+            if canTakeKey { presenter.makeKeyAndOrderFront(nil) }
+            else { presenter.orderFront(nil) }
+        }
         scheduleAudienceCheck()
     }
     enum Plan { case split, rehearsal, audience }
@@ -453,7 +524,11 @@ class AudienceWindow: NSWindow {
     }
     @objc func previous() { navigate("prev") }
     @objc func advance() { navigate("next") }
-    @objc func exchange() { swap.toggle(); arrange() }
+    @objc func exchange() {
+        swap.toggle()
+        swappedDisplay = swap ? audienceDisplay : nil
+        arrange()
+    }
     @objc func toggle() { clock.toggle(); pause.title = clock.paused ? "계속" : "일시정지"; remoteChanged() }
     @objc func toggleStage() {
         let flip = "window.__remarpPresenter ? __remarpPresenter.stage() : null"

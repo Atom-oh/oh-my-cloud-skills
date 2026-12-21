@@ -3,6 +3,7 @@
 // Run by scripts/check.sh: rehearsal-check <deck.remarp.md>
 import AppKit
 import CoreGraphics
+import WebKit
 
 var failures = 0
 func check(_ ok: Bool, _ what: String) {
@@ -19,6 +20,13 @@ final class ProbeWindow: AudienceWindow {
     var report: [String: Any]? = [kCGWindowIsOnscreen as String: false]
     var queries = 0, orders = 0
     var recoverOnOrder = false
+    var replacementTarget: NSScreen?
+    var failReplacement = false
+
+    override func replacement(on target: NSScreen) -> AudienceWindow {
+        replacementTarget = target
+        return failReplacement ? ProbeWindow(on: target) : super.replacement(on: target)
+    }
 
     override var windowInfo: [String: Any]? {
         queries += 1
@@ -44,23 +52,59 @@ final class ProbeWindow: AudienceWindow {
 @MainActor func settle() async { try? await Task.sleep(nanoseconds: 950_000_000) }
 
 @MainActor func checkWindowReports(entry: URL, address: URL) async {
-    let probe = ProbeWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
-    let session = PresentationController(entry: entry, address: address, slides: [], audience: probe) {}
+    let stuck = ProbeWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
+    stuck.failReplacement = true
+    let viewerStore = WKWebsiteDataStore.nonPersistent()
+    let session = PresentationController(entry: entry, address: address, slides: [], audience: stuck,
+                                         viewerStore: viewerStore) {}
     session.presenterEnabled = false
     // Exercise the same initial arrangement without registering for unrelated desktop events.
     // The main-window sessions below exercise the notification observers.
     session.arrange()
-    probe.orders = 0
-    check(probe.isVisible, "AppKit sees the full-screen audience window at startup")
-    try? await Task.sleep(nanoseconds: 1_200_000_000)
-    check(probe.queries == 2 && probe.orders == 2, "off-screen report triggers startup recovery and exactly one retry")
+    let target = stuck.screen
+    let player = session.player, next = session.next
+    session.toggleBlackout()
+    stuck.orders = 0
+    check(stuck.isVisible, "AppKit sees the full-screen audience window at startup")
+    try? await Task.sleep(nanoseconds: 1_500_000_000)
+    guard let probe = session.audience as? ProbeWindow, probe !== stuck else {
+        check(false, "a failed front order replaces the audience window")
+        session.stop()
+        return
+    }
+    check(stuck.queries == 2 && stuck.orders == 1 && !stuck.isVisible && stuck.contentView == nil,
+          "one failed order retires the original window")
+    check(target != nil && stuck.replacementTarget == target && probe.screen == target && probe.frame == target?.frame,
+          "replacement is created on the selected screen and fills its global frame")
+    check(probe.queries == 1 && probe.orders == 1 && probe.replacementTarget == nil,
+          "a replacement still reporting off-screen receives a final check and no further retry")
+    check(session.player === player && player.window === probe && session.next === next &&
+          session.blank.superview === player && !session.presenter.isVisible,
+          "recovery retains both live views and blackout without opening speaker notes")
+    session.toggleBlackout()
 
-    probe.report = [kCGWindowIsOnscreen as String: true]
-    probe.queries = 0
-    probe.orders = 0
+    check(player.configuration.websiteDataStore === viewerStore && next.configuration.websiteDataStore === viewerStore,
+          "window replacement keeps the same temporary viewer session in both views")
+
+    // This time let the real WindowServer report on the replacement.
     session.scheduleAudienceCheck()
+    try? await Task.sleep(nanoseconds: 1_200_000_000)
+    check(session.audience !== probe && onScreen(session.audience) && session.audience.frame == target?.frame &&
+          session.player === player && player.window === session.audience && !probe.isVisible,
+          "a persistent off-screen report moves the live slide into a visible native window on the same display")
+    session.stop()
+}
+
+@MainActor func checkRecoveryCancellation(entry: URL, address: URL) async {
+    let probe = ProbeWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
+    let session = PresentationController(entry: entry, address: address, slides: [], audience: probe) {}
+    session.presenterEnabled = false
+    probe.report = [kCGWindowIsOnscreen as String: true]
+    session.arrange()
+    probe.orders = 0
     await settle()
-    check(probe.queries == 1 && probe.orders == 0, "an on-screen audience is left alone")
+    check(probe.queries == 1 && probe.orders == 0 && session.audience === probe,
+          "an on-screen audience is left alone")
     probe.report = nil
     session.scheduleAudienceCheck()
     await settle()
@@ -89,7 +133,7 @@ final class ProbeWindow: AudienceWindow {
     reactivate()
     changeSpace()
     await settle()
-    check(probe.orders == 1 && !probe.isVisible && onScreen(replacement.audience),
+    check(probe.orders == 1 && probe.replacementTarget == nil && !probe.isVisible && onScreen(replacement.audience),
           "stop cancels the retry and later events affect only the new session")
     replacement.stop()
 }
@@ -106,7 +150,11 @@ MainActor.assumeIsolated {
         main.showSlide(1) // ▶ starts from the slide on the stage
         try? await Task.sleep(nanoseconds: 500_000_000)
         main.toolbar.presenterMode.selectItem(at: 0)
-        main.present(nil)
+        guard let play = main.toolbar.toolbar.items.first(where: { $0.itemIdentifier == .present }),
+              let action = play.action, play.isEnabled, NSApp.sendAction(action, to: play.target, from: play) else {
+            check(false, "toolbar Play dispatches the open local deck")
+            exit(1)
+        }
         for _ in 0..<50 where main.session == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
         try? await Task.sleep(nanoseconds: 3_000_000_000)
         guard let s = main.session else { check(false, "the session starts"); exit(1) }
@@ -114,19 +162,22 @@ MainActor.assumeIsolated {
         check(!main.canRestartForUpdate, "a presentation blocks updater restart")
         if s.current.liveView == nil {
             print("RehearsalCheck SKIP single-display rehearsal (extended desktop)")
-            let target = s.audience.frame
+            let original = s.audience
+            let target = original.frame
+            let presenterWasKey = s.presenter.isKeyWindow
             check(onScreen(s.audience) && s.presenter.isVisible && s.presenter.screen != s.audience.screen,
                   "automatic mode separates presenter and audience")
             s.audience.orderOut(nil)
             reactivate()
             await settle()
-            check(onScreen(s.audience) && s.audience.frame == target && s.presenter.isKeyWindow,
+            check(onScreen(s.audience) && s.audience.frame == target && s.presenter.isKeyWindow == presenterWasKey,
                   "restoring the external audience keeps presenter focus")
             changeSpace()
             s.exchange()
             await settle()
-            check(onScreen(s.audience) && s.audience.frame != target && s.presenter.screen?.frame == target,
-                  "a pending check respects the exchanged displays")
+            check(onScreen(s.audience) && s.audience !== original && !original.isVisible &&
+                  s.audience.frame != target && s.presenter.screen?.frame == target && s.player.window === s.audience,
+                  "exchange replaces the audience on its new display and cancels the previous check")
         } else {
             print("RehearsalCheck SKIP extended-display focus and exchange (single logical display)")
             reactivate()
@@ -174,11 +225,13 @@ MainActor.assumeIsolated {
         let target = full.audience.frame
         await settle()
         check(onScreen(full.audience) && !full.presenter.isVisible, "full-screen-only starts on screen")
-        full.audience.orderOut(nil)
+        let original = full.audience
+        original.orderOut(nil)
+        original.setFrame(target.insetBy(dx: 60, dy: 60), display: false)
         reactivate()
         await settle()
-        check(onScreen(full.audience) && full.audience.frame == target && !full.presenter.isVisible,
-              "activation restores full screen on the selected display")
+        check(onScreen(full.audience) && full.audience === original && full.audience.frame == target && !full.presenter.isVisible,
+              "activation refits a hidden window and keeps it when the first order succeeds")
         changeSpace()
         full.stop()
         reactivate()
@@ -187,6 +240,7 @@ MainActor.assumeIsolated {
         check(!full.audience.isVisible && !full.presenter.isVisible && main.session == nil,
               "pending and late events cannot reopen a stopped presentation")
         await checkWindowReports(entry: full.entry, address: full.address)
+        await checkRecoveryCancellation(entry: full.entry, address: full.address)
         print(failures == 0 ? "PASS" : "FAILED \(failures)")
         exit(failures == 0 ? 0 : 1)
     }

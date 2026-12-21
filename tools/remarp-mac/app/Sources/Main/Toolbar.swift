@@ -75,7 +75,7 @@ extension NSToolbarItem.Identifier {
             item.view = presenterMode
             return item
         case .present:
-            let item = button(id, "발표 시작", "play.fill", #selector(DeckActions.present(_:)), "현재 슬라이드부터 발표 (⌥⌘P). 처음부터는 ⇧⌥⌘P")
+            let item = button(id, "발표 시작", "play.fill", #selector(DeckActions.present(_:)), "선택한 서버 자료 또는 현재 슬라이드부터 발표 (⌥⌘P). 처음부터는 ⇧⌥⌘P")
             item.visibilityPriority = .high
             return item
         default:

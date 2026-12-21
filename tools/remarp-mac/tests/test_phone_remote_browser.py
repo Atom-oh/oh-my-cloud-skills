@@ -153,6 +153,39 @@ class DeckCardTest(unittest.TestCase):
         self.app.settle()
         return self.app.tick()
 
+    def test_catalog_viewer_uses_all_slides_without_phone_cards(self):
+        self.assertEqual(self.page.evaluate("__remarpPresenter.prepareViewer([])"), [5])
+        self.assertIsNone(self.app.tick()["card"])
+        self.go(4)
+        self.assertEqual(self.app.tick()["index"], 4)
+        self.assertIsNone(self.app.tick()["card"])
+
+    def test_catalog_blocks_share_navigation_and_keep_relative_assets(self):
+        def serve(route):
+            name = route.request.url.split("/")[-1]
+            if name == "index.html":
+                route.fulfill(content_type="text/html", body="<body>Index</body>")
+            elif name in ("first.html", "second.html"):
+                route.fulfill(path=self.deck)
+            else:
+                path = self.deck.parent / route.request.url.partition("/catalog/")[2].split("?")[0]
+                if path.is_file():
+                    route.fulfill(path=path)
+                else:
+                    route.abort()
+
+        self.page.route("https://viewer.example/catalog/**", serve)
+        self.page.goto("https://viewer.example/catalog/index.html")
+        links = ["https://viewer.example/catalog/" + name + ".html" for name in ("first", "second")]
+        self.assertEqual(self.page.evaluate("links => __remarpPresenter.prepareViewer(links)", links), [5, 5])
+        self.page.evaluate("__remarpApi().showSlide(4)")
+        self.assertEqual(self.page.evaluate(probe(-1, 0))[:3], [4, 5, 10])
+        self.page.evaluate("__remarpApi().handleNavigationAction('next')")
+        self.assertEqual(self.page.evaluate(probe(-1, 0))[:3], [5, 6, 10])
+        self.assertIsNone(self.app.tick()["card"])
+        self.page.evaluate("__remarpApi().handleNavigationAction('prev')")
+        self.assertEqual(self.app.tick()["index"], 4)
+
     def test_assist_respects_existing_steps_and_opt_in_cues(self):
         self.page.evaluate("__remarpPresenter.setCueCounts([9, 3, 0, 0, 0])")
         navigate = "action => __remarpPresenter.navigate(__remarpApi(), action)"

@@ -90,6 +90,7 @@ import AppKit
         controller.sidebar.gallery.fetch = { append in
             try await Publisher(session, transport: network, current: { true }).browseCatalogs(append: append)
         }
+        controller.checkViewerSession = { session.expireIfNeeded() }
         controller.sidebar.gallery.onOpen = { [weak controller] publication in
             session.expireIfNeeded()
             guard let controller, controller.isShowingEmptyState, case .signedIn(let claims) = session.state,
