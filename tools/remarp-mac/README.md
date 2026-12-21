@@ -7,6 +7,13 @@ The window has a sidebar of slide thumbnails, the slide on a stage at its own as
 speaker notes under it, and an editing inspector on the right that stays collapsed until you
 need it. It uses system fonts and colours and follows light and dark appearance.
 
+## 0.3.14 (16) release notes
+
+Remarp checks the audience window after presentation starts, when you return to the app,
+and when macOS changes Spaces. If the window has disappeared, Remarp brings it forward
+on the selected display and checks once more after the first recovery attempt. Switch back
+to Remarp with ⌘Tab to trigger the check.
+
 ## 0.3.13 (15) release notes
 
 Sign in on Home to browse public and customer decks you can view in the 서버 발표자료
@@ -577,8 +584,14 @@ first slide. With an extended display the audience sees the
 slides and the Mac shows the presenter window: elapsed time with pause, the current and next
 slide with a divider between them, and the notes under a second divider. Both divider
 positions are remembered.
-With one display (a rehearsal) the presenter window is shown in front, as in PowerPoint, with
-the audience screen behind it; P or 화면 맞바꾸기 switches to the audience screen and back.
+With one display in 자동 발표자 모드, the live slide appears inside the presenter window
+for rehearsal. Press P outside the notes editor to switch between rehearsal and the audience
+screen. Choose 전체 화면만 before starting to show just the slides.
+
+With extended displays, Remarp uses the built-in display (or the first display) and the
+first other display outside a mirror set. P toggles the presenter window. 화면 맞바꾸기
+exchanges the two displays, including the speaker notes. 전체 화면만 also uses the external
+display by default.
 
 - Notes use the deck's own presenter renderer. ↓ marks appear as badges, and as you press ↓
   the notes highlight what to say at the current step and scroll it to the middle. At a
@@ -804,8 +817,11 @@ scripts/check.sh                                    # WebKit and core checks, sc
 - PageEditCheck: a built Remarp HTML deck edited in place through the main window, saved into
   the working copy and written back to the file (confirmed, cancelled, and against a file
   changed elsewhere).
-- RehearsalCheck: presenting on one display is a rehearsal, with the audience slide in the
-  presenter window's preview.
+- RehearsalCheck exercises the live rehearsal preview and P on one display, or presenter
+  focus and screen exchange on extended displays. It checks audience recovery at startup,
+  on activation and after simulated Space changes, including late events after stop.
+  A test window simulates an off-screen WindowServer report while AppKit still sees the
+  window. The log identifies which physical display configuration was skipped.
 - CoreCheck: the core bridge and the deck store.
 - PresenterCheck: presenter mode in WebKit (stage mode, notes, step cue, pen). Set
   `REMARP_EXTRA_DECK` to a real deck to run it on that deck too (PresenterDeck).

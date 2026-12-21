@@ -61,6 +61,9 @@ swift_check() { # name output sources... -- args...
         mkdir -p "$REMARP_EVIDENCE"
         cp "$work/$name.log" "$REMARP_EVIDENCE/RemoteCheck.log"
     fi
+    if [[ "$name" == RehearsalCheck && "$rc" == 0 ]]; then
+        grep -E '^(ok  |RehearsalCheck SKIP)' "$work/$name.log" || true
+    fi
     # Diagnostic lines a check prints for the CI log (where rendered text was found, ...).
     grep -hE '^     (rendered box|slide switch)' "$work/$name.log" 2>/dev/null || true
     case "$rc" in
