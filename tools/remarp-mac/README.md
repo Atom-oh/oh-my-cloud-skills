@@ -284,8 +284,8 @@ controls (it stays light when macOS uses dark appearance):
   Customer previews, opening and direct playback use the signed-in account’s read access.
   After a denial, check access and refresh the list. Failed loads offer 다시 시도.
   Public covers and the last public `catalog.json` are cached on disk under
-  `~/Library/Caches/studio.reactive.presenter/` (`HomeCovers/` and `HomeCatalog/`, one folder or
-  file per platform base, owner-only permissions). On the next launch the stored catalog appears
+  `~/Library/Caches/studio.reactive.presenter/` in the owner-only (0700) `HomeCovers/` and
+  `HomeCatalog/` folders, one folder or file per platform base, files 0600. On the next launch the stored catalog appears
   at once while Remarp revalidates it with `If-None-Match`, and a public cover is read from disk
   when its row's `updatedAt` is unchanged. A cover is kept for 30 days after its last use, within
   300 covers and 100 MB. A result without an image is retried after an hour. Opening a deck or

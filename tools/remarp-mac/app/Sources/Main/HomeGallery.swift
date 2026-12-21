@@ -286,6 +286,8 @@ import WebKit
 
     private func cancelRequests() {
         epoch += 1
+        // Snapshot rows belong to the cancelled load; the next batch is never their replacement.
+        provisionalPublic = false
         loading?.cancel()
         rendering?.cancel()
         renderID = nil
