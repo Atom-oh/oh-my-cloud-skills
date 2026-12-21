@@ -135,6 +135,39 @@ func checkHomeServerList() async throws {
           && visible.last?.viewer.path == "/acme/shared/index.html" && list.decks.count == 2,
           "partial access keeps public and customer viewer paths distinct and management owner-only")
 
+    // Customer catalogs overlap, at most four at a time, and still arrive in directory order even
+    // when the first customer answers last.
+    let names = (1...6).map { "c\($0)" }
+    let serial = network.handler
+    network.handler = { request in
+        let path = request.url?.path ?? ""
+        if path == "/api/v1/customers" {
+            return (200, try JSONSerialization.data(withJSONObject: ["customers": names.map { ["name": $0] }]))
+        }
+        if let name = names.first(where: { path == "/api/v1/customers/\($0)/catalog" }) {
+            return (200, Data(#"[{"slug":"deck","title":"\#(name)","entry":"index.html"}]"#.utf8))
+        }
+        return try serial(request)
+    }
+    network.delay = { request in
+        let path = request.url?.path ?? ""
+        guard let index = names.firstIndex(where: { path == "/api/v1/customers/\($0)/catalog" }) else { return 0 }
+        return UInt64(names.count - index) * 60_000_000
+    }
+    network.resetFlight()
+    visible = []
+    var batches: [[String]] = []
+    let parallel = try await viewer.browseCatalogs { batch in
+        visible += batch
+        batches.append(batch.map(\.title))
+    }
+    check(parallel && visible.map(\.title) == ["Read only"] + names && batches.count == 7,
+          "concurrent customer catalogs keep the directory order (\(batches))")
+    check(network.maxInFlight == Publisher.customerCatalogConcurrency,
+          "customer catalogs overlap up to the concurrency limit (\(network.maxInFlight))")
+    network.handler = serial
+    network.delay = nil
+
     // A token refresh reports the same account again: the rows stay and nothing reloads.
     let asked = network.requests(to: "/api/v1/workspace").count
     check(!list.accountChanged(session.state) && list.decks.count == 2 && network.requests(to: "/api/v1/workspace").count == asked,

@@ -283,6 +283,18 @@ controls (it stays light when macOS uses dark appearance):
   preparation. Esc ends the show and returns to the selected row.
   Customer previews, opening and direct playback use the signed-in account’s read access.
   After a denial, check access and refresh the list. Failed loads offer 다시 시도.
+  Public covers and the last public `catalog.json` are cached on disk under
+  `~/Library/Caches/studio.reactive.presenter/` (`HomeCovers/` and `HomeCatalog/`, one folder or
+  file per platform base, owner-only permissions). On the next launch the stored catalog appears
+  at once while Remarp revalidates it with `If-None-Match`, and a public cover is read from disk
+  when its row's `updatedAt` is unchanged. A cover is kept for 30 days after its last use, within
+  300 covers and 100 MB. A result without an image is retried after an hour. Opening a deck or
+  signing in keeps public covers. Customer covers, drafts and workspace lists stay in memory only
+  and are cleared on every account change. Customer catalogs load up to four at a time.
+  Home timings go to the unified log: `log stream --level info --predicate 'subsystem ==
+  "studio.reactive.presenter" AND category == "home"'` (also as signposts in Instruments).
+  The editor's slide thumbnails (`~/Library/Caches/remarp/thumbnails`) are pruned at launch to
+  folders used in the last 30 days, at most 400 folders and 500 MB.
   Viewer previews and HTML copies use explicit author metadata in the document head.
   The Markdown front matter author appears in local recents and stays out of the public bundle.
 - Filter by 게시본 or 내 초안 to see publications or your private dashboard drafts. Select
@@ -960,7 +972,13 @@ scripts/check.sh                                    # WebKit and core checks, sc
   the default: real Return and Escape key events in the running confirmation cancel it and request
   no deletion. In the narrowest window it scrolls to 삭제… and checks that it and its neighbours are
   whole and receive a click (`home-narrow-delete-button.png`); `home-delete-confirm.png` is the
-  confirmation as AppKit draws it.
+  confirmation as AppKit draws it. HomeCheckCovers then runs the disk caches across a relaunch in
+  two processes sharing one cache folder: the first stores public covers and the catalog with its
+  ETag, and the second must show the stored rows and covers before the 304 arrives. It checks that
+  customer covers never reach the disk or the next account, that a changed `updatedAt` renders
+  again, the cover cache lifetimes and caps, and thumbnail pruning. Its `home metric` lines (first
+  rows and visible covers done, with fixture network and render delays) appear in the check log and
+  as `home/home-covers-*.json` evidence.
 
 `check.sh` stops at the first Swift harness run through `swift_check` that ends on a signal (a
 crash) and reports it as FAIL, rather than going on to the next check. Set `REMARP_EVIDENCE` to a folder to keep the

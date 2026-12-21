@@ -1,4 +1,5 @@
 import AppKit
+import os
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     private var main: MainWindowController?
@@ -59,8 +60,24 @@ import AppKit
         let session = AccountSession(baseURL: Settings.platformBaseURL, transport: PlatformNetwork.session(),
                                      web: SystemWebAuthenticator(), store: LocalSessionStore())
         bindAccount(controller, session: session, network: PlatformNetwork.session())
-        controller.sidebar.gallery.reload()
-        Task { await session.restore() }
+        // Public covers and the public catalog persist across launches; nothing account-bound does.
+        let gallery = controller.sidebar.gallery
+        gallery.coverCache = HomeCoverCache(base: session.baseURL)
+        gallery.catalogSnapshot = HomeCatalogSnapshot(base: session.baseURL)
+        gallery.coverCache?.prune()
+        if let thumbnails = opener?.renderer.cache {
+            Task.detached(priority: .background) { ThumbnailRenderer.prune(thumbnails) }
+        }
+        HomeMetrics.signposter.emitEvent("launch")
+        HomeMetrics.log.info("launch")
+        gallery.reload()
+        Task {
+            let started = ProcessInfo.processInfo.systemUptime
+            let interval = HomeMetrics.signposter.beginInterval("account.restore", id: HomeMetrics.signposter.makeSignpostID())
+            await session.restore()
+            HomeMetrics.signposter.endInterval("account.restore", interval)
+            HomeMetrics.log.info("account.restore ms=\(HomeMetrics.milliseconds(since: started))")
+        }
     }
 
     /// Both launch and the native regression harness use the same platform actions.
@@ -113,12 +130,14 @@ import AppKit
         controller.platformBusy = { [weak self] in self?.publishing != nil }
         // The home's list of the user's decks. It never signs in: a signed-out session throws, and a
         // reply that arrives after a sign-out or an account switch is dropped by the list.
-        controller.sidebar.gallery.fetchPublic = {
-            try await Publisher.publicCatalog(base: session.baseURL, transport: network)
+        controller.sidebar.gallery.fetchPublic = { [weak controller] in
+            try await Publisher.publicCatalog(base: session.baseURL, transport: network,
+                                              snapshot: controller?.sidebar.gallery.catalogSnapshot)
         }
         controller.sidebar.gallery.fetch = { [weak controller] append, customers in
             guard let controller else { return false }
             return try await Publisher(session, transport: network, current: { true }).browseCatalogs(
+                publicSnapshot: controller.sidebar.gallery.catalogSnapshot,
                 allowCustomers: { await controller.serverList.shouldRequestCustomerCatalog() },
                 onCustomers: customers, append: append)
         }

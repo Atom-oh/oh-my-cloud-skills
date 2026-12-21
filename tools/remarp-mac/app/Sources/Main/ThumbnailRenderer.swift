@@ -22,6 +22,28 @@ import WebKit
         self.cache = cache
     }
 
+    /// Prune the cache: every save makes a new generation folder. Folders unused for 30 days go,
+    /// then the least recently used beyond 500 MB or 400 folders. Empty folders always go.
+    nonisolated static func prune(_ cache: URL, now: Date = Date(), maxAge: TimeInterval = 30 * 86_400,
+                                  maxBytes: Int = 500 << 20, maxFolders: Int = 400) {
+        let manager = FileManager.default
+        guard let names = try? manager.contentsOfDirectory(atPath: cache.path) else { return }
+        var entries: [CacheEntry] = []
+        for name in names {
+            let folder = cache.appendingPathComponent(name)
+            var isFolder: ObjCBool = false
+            guard manager.fileExists(atPath: folder.path, isDirectory: &isFolder), isFolder.boolValue else { continue }
+            let bytes = CachePrune.size(of: folder)
+            let files = (try? manager.contentsOfDirectory(atPath: folder.path)) ?? []
+            if files.isEmpty {
+                try? manager.removeItem(at: folder)
+                continue
+            }
+            entries.append(CacheEntry(urls: [folder], bytes: bytes, used: CachePrune.modified(folder)))
+        }
+        CachePrune.delete(CachePrune.expired(entries, now: now, maxAge: maxAge, maxCount: maxFolders, maxBytes: maxBytes))
+    }
+
     /// The cache folder of a deck generation. A URL deck's generation hashes only the page, so the
     /// same HTML served from two addresses (with different relative images) needs the address too.
     static func folderName(_ deck: Deck) -> String {
@@ -41,6 +63,7 @@ import WebKit
             }
         }
         if missing.isEmpty {
+            CachePrune.touch(folder)
             job.finished = true
         } else {
             Task {
@@ -76,7 +99,6 @@ import WebKit
         guard loaded else { view.stopLoading(); return }
         _ = try? await view.evaluateJavaScript("window.__remarpPresenter && __remarpPresenter.stage(true)")
         try? await Task.sleep(nanoseconds: 400_000_000) // decks load some styles from script
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let config = WKSnapshotConfiguration()
         config.snapshotWidth = NSNumber(value: Double(Self.width))
         for index in slides {
@@ -85,6 +107,8 @@ import WebKit
             try? await Task.sleep(nanoseconds: 150_000_000) // layout settles; scenes start on their first step
             guard let image = try? await view.takeSnapshot(configuration: config), !job.cancelled else { continue }
             if let tiff = image.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+                // The folder appears with its first image, so a cancelled or failed render leaves none.
+                try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 try? png.write(to: folder.appendingPathComponent("\(index).png"))
             }
             onImage(index, image)

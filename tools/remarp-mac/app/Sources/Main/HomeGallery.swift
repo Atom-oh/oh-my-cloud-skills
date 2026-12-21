@@ -1,4 +1,5 @@
 import AppKit
+import os
 import WebKit
 
 /// Selection previews a cover. Open and Play are separate actions.
@@ -83,7 +84,20 @@ import WebKit
     typealias Fetch = @MainActor (@escaping ([HomePublication]) -> Void, ([String]) -> Void) async throws -> Bool
     var fetch: Fetch?
     var render: (@MainActor (HomePublication) async throws -> HomeCover)?
-    var cachedCount: Int { covers.count }
+    /// Public covers on disk. Nil (no disk) unless the app installs one at launch.
+    var coverCache: HomeCoverCache?
+    /// The last public catalog, shown at once while the network revalidates it.
+    var catalogSnapshot: HomeCatalogSnapshot?
+    /// The visible public rows came from `catalogSnapshot`; the first network public batch replaces them.
+    private var provisionalPublic = false
+    /// Rows whose image-less disk entry must not answer, after a retry or a reselection.
+    private var forceRender = Set<HomePublication.Identity>()
+    var memoryCoverCount: Int { covers.count }
+    func memoryCover(for item: HomePublication) -> HomeCover? { covers[item.identity] }
+    var diskCoverCount: Int { coverCache?.count ?? 0 }
+    private(set) var loadMetrics = HomeLoadMetrics()
+    private var loadInterval: OSSignpostIntervalState?
+    private var scheduleQueued = false
     var onOpen: ((HomePublication) -> Void)?
     var busy = false {
         didSet {
@@ -224,7 +238,18 @@ import WebKit
 
     override func layout() {
         super.layout()
-        schedule()
+        scheduleSoon()
+    }
+
+    /// A disk hit updates cells and the preview at once, so a layout pass or a table asking for
+    /// a cell defers the lookup to the next turn of the run loop.
+    private func scheduleSoon() {
+        guard !scheduleQueued else { return }
+        scheduleQueued = true
+        DispatchQueue.main.async { [weak self] in
+            self?.scheduleQueued = false
+            self?.schedule()
+        }
     }
 
     @objc private func refreshCatalog() { onRefresh?() }
@@ -277,7 +302,10 @@ import WebKit
         onInvalidatePresentation?()
         entries.removeAll()
         rows.removeAll()
-        covers.removeAll()
+        provisionalPublic = false
+        // Account-bound covers go. A finished public cover of a known version is the same
+        // for every account; the next catalog drops it if that version changed.
+        covers = covers.filter { $0.value.reusable }
         table.deselectAll(nil)
         table.reloadData()
         showSelection()
@@ -306,22 +334,48 @@ import WebKit
         } else {
             clearCatalog()
         }
+        startMetrics()
         status.stringValue = "목록 불러오는 중…"
+        // Show the last public catalog at once. The network public batch replaces these rows.
+        if !refreshingSelection, let seeded = catalogSnapshot?.publications(), !seeded.isEmpty {
+            provisionalPublic = true
+            adopt(seeded)
+            rows = seeded
+            rebuild()
+            markFirstRows("snapshot")
+            schedule()
+            status.stringValue = "목록 불러오는 중…"
+        }
         let current = epoch
         loading = Task { [weak self] in
             do {
                 var replacement: [HomePublication] = []
                 var names: [String] = []
                 let complete = try await request({ [weak self] batch in
-                    guard let self, self.epoch == current, !batch.isEmpty else { return }
+                    guard let self, self.epoch == current else { return }
+                    // Both fetches deliver the public catalog first, and only when it loaded.
+                    // An all-customer first batch means the public request failed: keep the snapshot.
+                    if self.provisionalPublic {
+                        self.provisionalPublic = false
+                        if batch.isEmpty || batch.contains(where: { $0.target.customer == nil }) {
+                            self.rows.removeAll { $0.target.customer == nil }
+                            if batch.isEmpty { self.rebuild() }
+                        }
+                    }
+                    guard !batch.isEmpty else { return }
                     if self.refreshingSelection {
                         replacement.append(contentsOf: batch)
                     } else {
+                        self.adopt(batch)
                         self.rows.append(contentsOf: batch)
                         self.rebuild()
+                        self.markFirstRows("network")
+                        self.schedule()
                     }
                 }, { names = $0 })
                 guard let self, self.epoch == current else { return }
+                self.provisionalPublic = false
+                self.finishMetrics()
                 self.customerNames = names
                 if self.refreshingSelection {
                     self.refreshingSelection = false
@@ -340,6 +394,8 @@ import WebKit
                 else { self.updateCount() }
             } catch {
                 guard let self, self.epoch == current else { return }
+                self.provisionalPublic = false
+                self.finishMetrics()
                 if error as? AccountError == .server(401) || error as? AccountError == .notSignedIn {
                     self.reset()
                 } else if self.refreshingSelection {
@@ -362,7 +418,9 @@ import WebKit
 
     func remove(_ deck: PublishDirectory.Deck) {
         guard let row = index(of: deck) else { return }
-        covers[rows.remove(at: row).identity] = nil
+        let item = rows.remove(at: row)
+        covers[item.identity] = nil
+        coverCache?.remove(item)
         rebuild()
         updateCount()
     }
@@ -545,25 +603,43 @@ import WebKit
         case .publication(let item):
             let cell = tableView.makeView(withIdentifier: HomeCoverCell.id, owner: self) as? HomeCoverCell ?? HomeCoverCell()
             cell.configure(item, cover: covers[item.identity])
-            schedule()
+            scheduleSoon()
             return cell
         }
     }
 
     /// Render one visible row at a time, giving the selection priority. Keep a bounded set in
-    /// memory only. The epoch also rejects a late WebKit reply after returning to the same user.
+    /// memory; a public cover of a known version also comes from and goes to the disk cache.
+    /// Disk hits for every visible row resolve before the single render slot is taken, so one
+    /// slow page never holds back covers that are already on disk.
+    /// The epoch also rejects a late WebKit reply after returning to the same user.
     private func schedule() {
         guard !refreshingSelection, !rebuilding, renderID == nil, !entries.isEmpty else { return }
         let visible = table.rows(in: table.visibleRect)
         let indices = [table.selectedRow] + Array(visible.location..<NSMaxRange(visible))
         let candidates = indices.compactMap { entry(at: $0)?.item }
-        guard let item = candidates.first(where: { covers[$0.identity] == nil }) else { return }
+        var next: HomePublication?
+        for item in candidates where covers[item.identity] == nil {
+            if let cached = coverCache?.cover(for: item, negatives: !forceRender.contains(item.identity)) {
+                keep(cached, for: item, source: .disk)
+                continue
+            }
+            next = item
+            break
+        }
+        guard let item = next else {
+            markVisibleDone(candidates)
+            return
+        }
         let request = UUID()
         renderID = request
         let current = epoch
         renderingIdentity = item.identity
         let capture = render
         let loadViewer = self.loadViewer
+        let kind = item.target.customer == nil ? "public" : "customer"
+        let interval = HomeMetrics.signposter.beginInterval("cover", id: HomeMetrics.signposter.makeSignpostID(), "kind=\(kind)")
+        let started = ProcessInfo.processInfo.systemUptime
         rendering = Task { [weak self] in
             let cover: HomeCover
             do {
@@ -583,23 +659,95 @@ import WebKit
             } catch {
                 cover = HomeCover(image: nil, author: nil, retryable: true)
             }
+            let outcome = cover.image != nil ? "image" : (cover.gated ? "gated" : (cover.retryable ? "retryable" : "none"))
+            HomeMetrics.signposter.endInterval("cover", interval, "outcome=\(outcome)")
             // The epoch binds this job to its account/grants. A replacement job for the
             // same viewer or the same row must also win over a late, cancelled capture.
             guard let self, self.epoch == current, self.renderID == request, !Task.isCancelled else { return }
+            let elapsed = HomeMetrics.milliseconds(since: started), slug = item.target.slug
+            HomeMetrics.log.info("cover source=render kind=\(kind, privacy: .public) outcome=\(outcome, privacy: .public) ms=\(elapsed) slug=\(slug, privacy: .private)")
             self.renderingIdentity = nil
-            self.covers[item.identity] = cover
-            if self.covers.count > 40 {
-                let visible = self.table.rows(in: self.table.visibleRect)
-                let keep = Set((visible.location..<NSMaxRange(visible)).compactMap { self.entry(at: $0)?.item?.identity })
-                if let old = self.covers.keys.first(where: { $0 != self.selectedIdentity && !keep.contains($0) }) {
-                    self.covers[old] = nil
-                }
-            }
-            self.refreshCell(item.identity)
-            if self.selectedIdentity == item.identity { self.showSelection() }
+            self.forceRender.remove(item.identity)
+            // Only the catalog's own public row decides persistence, never the capture path.
+            if item.target.customer == nil { self.coverCache?.store(cover, for: item) }
+            self.keep(cover, for: item, source: .render)
             self.renderID = nil
             self.schedule()
         }
+    }
+
+    /// Hold a cover in memory, stamped with the version it shows, and repaint its row.
+    private func keep(_ found: HomeCover, for item: HomePublication, source: HomeLoadMetrics.Source) {
+        var cover = found
+        cover.version = item.updatedAt
+        cover.shared = item.target.customer == nil
+        covers[item.identity] = cover
+        if loadMetrics.started != nil {
+            loadMetrics.covers[source, default: 0] += 1
+            loadMetrics.found.insert(item.identity)
+        }
+        if source == .disk {
+            let outcome = cover.image == nil ? "none" : "image"
+            HomeMetrics.log.debug("cover source=disk kind=public outcome=\(outcome, privacy: .public)")
+        }
+        if covers.count > 40 {
+            let visible = table.rows(in: table.visibleRect)
+            let onScreen = Set((visible.location..<NSMaxRange(visible)).compactMap { entry(at: $0)?.item?.identity })
+            if let old = covers.keys.first(where: { $0 != selectedIdentity && $0 != item.identity && !onScreen.contains($0) }) {
+                covers[old] = nil
+            }
+        }
+        refreshCell(item.identity)
+        if selectedIdentity == item.identity { showSelection() }
+    }
+
+    /// A catalog row replaces any memory cover made for another version of the same address.
+    private func adopt(_ batch: [HomePublication]) {
+        for item in batch {
+            if let cover = covers[item.identity], cover.version != item.updatedAt { covers[item.identity] = nil }
+        }
+    }
+
+    private func startMetrics() {
+        if let loadInterval { HomeMetrics.signposter.endInterval("gallery.load", loadInterval, "superseded") }
+        loadMetrics = HomeLoadMetrics()
+        loadMetrics.started = ProcessInfo.processInfo.systemUptime
+        loadInterval = HomeMetrics.signposter.beginInterval("gallery.load", id: HomeMetrics.signposter.makeSignpostID())
+    }
+
+    private func markFirstRows(_ source: String) {
+        guard let started = loadMetrics.started, loadMetrics.firstRows == nil, !rows.isEmpty else { return }
+        let elapsed = HomeMetrics.milliseconds(since: started)
+        loadMetrics.firstRows = elapsed
+        loadMetrics.firstRowsSource = source
+        let count = rows.count
+        HomeMetrics.signposter.emitEvent("gallery.firstRows", "source=\(source) ms=\(elapsed)")
+        HomeMetrics.log.info("gallery.firstRows source=\(source, privacy: .public) rows=\(count) ms=\(elapsed)")
+    }
+
+    private func finishMetrics() {
+        guard let started = loadMetrics.started, loadMetrics.complete == nil else { return }
+        let elapsed = HomeMetrics.milliseconds(since: started)
+        loadMetrics.complete = elapsed
+        let count = rows.count
+        if let loadInterval { HomeMetrics.signposter.endInterval("gallery.load", loadInterval, "rows=\(count)") }
+        loadInterval = nil
+        HomeMetrics.log.info("gallery.complete rows=\(count) ms=\(elapsed)")
+    }
+
+    /// Every visible row (and the selection) has a cover for the first time in this load.
+    private func markVisibleDone(_ candidates: [HomePublication]) {
+        guard let started = loadMetrics.started, loadMetrics.firstRows != nil, loadMetrics.visibleDone == nil,
+              !candidates.isEmpty else { return }
+        let elapsed = HomeMetrics.milliseconds(since: started)
+        let shown = Set(candidates.map(\.identity))
+        loadMetrics.visibleDone = elapsed
+        loadMetrics.visibleCount = shown.count
+        loadMetrics.covers[.memory] = shown.subtracting(loadMetrics.found).count
+        let counts = loadMetrics.covers
+        let visibleCount = shown.count, memory = counts[.memory] ?? 0, disk = counts[.disk] ?? 0, rendered = counts[.render] ?? 0
+        HomeMetrics.signposter.emitEvent("covers.visibleDone", "ms=\(elapsed)")
+        HomeMetrics.log.info("covers.visibleDone visible=\(visibleCount) memory=\(memory) disk=\(disk) render=\(rendered) ms=\(elapsed)")
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
@@ -616,6 +764,8 @@ import WebKit
         presentationError.isHidden = true
         if let identity = selectedIdentity, let cover = covers[identity], cover.retryable || cover.gated {
             covers[identity] = nil
+            forceRender.insert(identity)
+            if let selected { coverCache?.remove(selected) }
             refreshCell(identity)
         }
         showSelection()
@@ -672,6 +822,7 @@ import WebKit
         renderID = nil
         renderingIdentity = nil
         covers[item.identity] = HomeCover(image: nil, author: nil, gated: true)
+        coverCache?.remove(item)
         refreshCell(item.identity)
         showSelection()
         schedule()
@@ -680,6 +831,8 @@ import WebKit
     @objc private func retry() {
         guard !busy, let item = selected else { return }
         covers[item.identity] = nil
+        forceRender.insert(item.identity)
+        coverCache?.remove(item)
         refreshCell(item.identity)
         showSelection()
         schedule()

@@ -11,7 +11,7 @@ failed=0
 guards=false
 [[ "${1:-}" == --update-guards ]] && guards=true
 # Checks the update guards must run: a skip there is a failure, never a pass.
-required=(RemoteCheck RelayCheck PhoneRemoteCheck HomeCheck HomeCheckFolders)
+required=(RemoteCheck RelayCheck PhoneRemoteCheck HomeCheck HomeCheckFolders HomeCheckCovers)
 result() { # name status [reason]
     local status="$2" reason="${3:-}"
     if [[ "$status" == SKIP && "$guards" == true && " ${required[*]} " == *" $1 "* ]]; then
@@ -58,6 +58,16 @@ swift_check() { # name output sources... -- args...
         if [[ "$rc" == 0 ]]; then
             "$out" --read-folders "$suite" >>"$work/$name.log" 2>&1 || rc=$?
         fi
+        # The disk caches across a relaunch: two processes share one cache folder.
+        if [[ "$rc" == 0 ]]; then
+            result HomeCheckFolders PASS
+            name=HomeCheckCovers
+            local covers="$work/home-covers" metrics="${REMARP_EVIDENCE:+$REMARP_EVIDENCE/home}"
+            "$out" --covers cold "$covers" ${metrics:+"$metrics"} >"$work/$name.log" 2>&1 || rc=$?
+            if [[ "$rc" == 0 ]]; then
+                "$out" --covers warm "$covers" ${metrics:+"$metrics"} >>"$work/$name.log" 2>&1 || rc=$?
+            fi
+        fi
     fi
     if [[ "$rc" -gt 128 ]]; then
         # Killed by a signal (a crash): report it and run no further app checks, so one crash
@@ -77,7 +87,7 @@ swift_check() { # name output sources... -- args...
         grep -E '^(ok  |RehearsalCheck SKIP)' "$work/$name.log" || true
     fi
     # Diagnostic lines a check prints for the CI log (where rendered text was found, ...).
-    grep -hE '^     (rendered box|slide switch)' "$work/$name.log" 2>/dev/null || true
+    grep -hE '^     (rendered box|slide switch|home metric)' "$work/$name.log" 2>/dev/null || true
     case "$rc" in
         0) result "$name" PASS ;;
         3) result "$name" SKIP "$(tail -1 "$work/$name.log")" ;;
@@ -218,7 +228,7 @@ REMARP_LIBRARY="$work/edit-select-library" swift_check EditSelectCheck EditSelec
 # into PNGs with their measurements: kept under REMARP_EVIDENCE/home, else in the logs folder.
 mkdir -p "$work/HomeCheck.app/Contents/MacOS" "$work/home-preferences"
 cp tests/swift/HomeCheck/Info.plist "$work/HomeCheck.app/Contents/Info.plist"
-CFFIXED_USER_HOME="$work/home-preferences" REMARP_LIBRARY="$work/home-library" swift_check HomeCheck HomeCheck.app/Contents/MacOS/home-check "${app_sources[@]}" tests/swift/HomeCheck/main.swift -- \
+CFFIXED_USER_HOME="$work/home-preferences" REMARP_LIBRARY="$work/home-library" swift_check HomeCheck HomeCheck.app/Contents/MacOS/home-check "${app_sources[@]}" tests/swift/HomeCheck/main.swift tests/swift/HomeCheck/CoverCacheCheck.swift -- \
     "${REMARP_EVIDENCE:-$work/evidence}/home"
 
 swift_check RemoteProtocolCheck remote-protocol-check app/Sources/Remote/*.swift tests/swift/RemoteProtocolCheck/main.swift -- loopback
