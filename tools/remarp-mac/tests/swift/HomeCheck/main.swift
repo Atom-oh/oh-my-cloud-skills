@@ -293,9 +293,12 @@ MainActor.assumeIsolated {
         return try await HomeCoverRenderer.capture(item, html: sample)
     }
     anonymous.reload()
-    waitFor { anonymous.rows.count == 2 && anonymous.memoryCoverCount == 2 }
+    // Two real WebKit captures: allow more than the usual two seconds before counting them.
+    for _ in 0..<100 where !(anonymous.rows.count == 2 && anonymous.memoryCoverCount == 2) {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+    }
     check(anonymous.memoryCoverCount == 2 && anonymous.coverCache == nil && anonymous.diskCoverCount == 0,
-          "without an installed disk cache covers stay in memory only")
+          "without an installed disk cache covers stay in memory only (memory \(anonymous.memoryCoverCount))")
     check(anonymous.tabFolders == [.all, .topic("claude"), .everyone] && anonymous.kinds.isHidden &&
           home.customers.isHidden && !controller.split.splitViewItems.contains(controller.sidebarItem),
           "signed out offers only public groups in the full-width home")
