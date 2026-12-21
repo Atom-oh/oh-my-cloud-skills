@@ -618,7 +618,8 @@ import WebKit
 
     private func updatePlayback() {
         presentButton.isEnabled = !busy && !refreshingSelection && selected != nil
-        openButton.isEnabled = presentButton.isEnabled || (!busy && !refreshingSelection && selectedDraft != nil)
+        openButton.isEnabled = presentButton.isEnabled ||
+            (!busy && !refreshingSelection && serverList?.readingWorkspace == false && selectedDraft != nil)
         presentButton.isHidden = selectedDraft != nil
         manageButton.isHidden = managedDeck == nil
         manageButton.isEnabled = !busy && !refreshingSelection
@@ -687,7 +688,7 @@ import WebKit
 
     @objc private func open() {
         guard !busy, !refreshingSelection, !isHidden else { return }
-        if let selectedDraft { onDraft?(selectedDraft) }
+        if let selectedDraft, serverList?.readingWorkspace == false { onDraft?(selectedDraft) }
         else if let selected { onOpen?(selected) }
     }
 }

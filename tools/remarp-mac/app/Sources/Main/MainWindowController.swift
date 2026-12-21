@@ -1405,6 +1405,10 @@ import WebKit
             session?.remote?.end()
         }
         accountState = state
+        // Closing a private working copy reloads Home. Invalidate the outgoing
+        // workspace first so that reload belongs to the new account.
+        let alreadyHome = isShowingEmptyState
+        let changed = serverList.accountChanged(state)
         if let deck, !canReadCopy(deck.origin) {
             session?.stop()
             // Drafts are editable HTML pages. Their note callback commits locally and
@@ -1419,9 +1423,9 @@ import WebKit
         // list loads at once while the home shows, otherwise when the home is next shown.
         // During the launch restore the home may be about to give way to the last deck: the list
         // waits (idle) and loads when the restore ends on the home, or when the home next shows.
-        if serverList.accountChanged(state), isShowingEmptyState, !restoring { serverList.load() }
+        if changed && alreadyHome && !restoring { serverList.load() }
         home.setAccount(state)
-        if case .signedOut = state, isShowingEmptyState, sidebar.gallery.fetchPublic != nil { sidebar.gallery.reload() }
+        if case .signedOut = state, alreadyHome, sidebar.gallery.fetchPublic != nil { sidebar.gallery.reload() }
         let name = AccountMenu.signedInName(state) ?? ""
         status.account.stringValue = name
         status.account.isHidden = name.isEmpty

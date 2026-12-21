@@ -125,6 +125,7 @@ enum HomeAudience: Int, CaseIterable {
     private(set) var decks: [PublishDirectory.Deck] = []
     private(set) var drafts: [PublishDirectory.Draft] = []
     private var workspaceRead: Task<PublishDirectory, Error>?
+    private(set) var readingWorkspace = false
 
     /// Customer access comes from the workspace, independently of the optional
     /// public folder service. Follow a replacement read for the same account.
@@ -322,6 +323,7 @@ enum HomeAudience: Int, CaseIterable {
         drafts = []
         workspaceRead?.cancel()
         workspaceRead = nil
+        readingWorkspace = false
         folderLookup = .unsupported
         account = nil
         refreshing = false
@@ -332,6 +334,7 @@ enum HomeAudience: Int, CaseIterable {
     @discardableResult
     func load(refreshCatalog: Bool = true) -> Task<Void, Never>? {
         guard let owner = account, let fetch else { return nil }
+        readingWorkspace = true
         if refreshCatalog { onReloadCatalog?() }
         epoch += 1
         let mine = epoch
@@ -345,6 +348,7 @@ enum HomeAudience: Int, CaseIterable {
         let task = Task { @MainActor [weak self] in
             let result = await read.result
             guard let self, mine == self.epoch, self.account == owner else { return }
+            self.readingWorkspace = false
             switch result {
             case .success(let listing):
                 self.decks = listing.decks

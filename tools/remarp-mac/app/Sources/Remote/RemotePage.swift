@@ -293,7 +293,7 @@ enum RemotePage {
     if (state.paused) display += $('timer').disabled ? ' 정지됨' : ' 정지됨, 재개';
     if ($('timer').textContent !== display) $('timer').textContent = display;
     var label = (state.paused ? '일시정지됨 ' : '경과 시간 ') + text + (state.paused ? ', 눌러서 계속' : ', 눌러서 일시정지');
-    if ($('timer').disabled) label = socket && state.total === 0 ? '발표 시작 대기 중' : '경과 시간 ' + display + ', 연결 끊김';
+    if ($('timer').disabled) label = socket && socket.readyState === 1 && state.total === 0 ? '발표 시작 대기 중' : '경과 시간 ' + display + ', 연결 끊김';
     if ($('timer').getAttribute('aria-label') !== label) $('timer').setAttribute('aria-label', label);
   }
 

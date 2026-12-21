@@ -31,7 +31,8 @@ extension ImportController {
             account.expireIfNeeded()
             guard case .signedIn(let user) = account.state else { return false }
             return !Task.isCancelled && account.generation == generation && user.sub == main.serverList.account &&
-                gallery.selectionID == selection && gallery.selectedDraft == item && main.serverList.drafts.contains(item) &&
+                !main.serverList.readingWorkspace && gallery.selectionID == selection &&
+                gallery.selectedDraft == item && main.serverList.drafts.contains(item) &&
                 main.deck == nil && main.session == nil && !main.startingPresentation
         }
         guard isIdle, current() else { return }

@@ -896,8 +896,11 @@ func checkWebDrafts() async throws {
     approve(web)
     try await account.signIn()
     @MainActor func selectDraft() async -> Bool {
-        await waitUntil { main.serverList.drafts.count == 1 && gallery.rows.count == 1 && !gallery.refreshingSelection }
-        guard let draft = main.serverList.drafts.first,
+        await waitUntil {
+            !main.serverList.readingWorkspace && main.serverList.drafts.first?.revision == revision &&
+                gallery.rows.count == 1 && !gallery.refreshingSelection
+        }
+        guard let draft = main.serverList.drafts.first, draft.revision == revision,
               let row = gallery.entries.firstIndex(of: .draft(draft)) else { return false }
         gallery.table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
         return gallery.selectedDraft == draft && gallery.selected == nil
@@ -927,7 +930,22 @@ func checkWebDrafts() async throws {
     check(main.deck?.id == first.id && NoteOverrides.text(for: first, at: 0) == "내 수정", "Return resumes the same revision and preserves edits")
     revision = 2
     replyRevision = 2
-    guard await opener.goHome(), await selectDraft() else { check(false, "reload the changed draft"); return }
+    // Force the public catalog to finish before the workspace. The cached revision
+    // can remain visible but neither Return nor the button may open it.
+    network.holdWhen = { $0.url?.path == "/api/v1/workspace" }
+    guard await opener.goHome() else { check(false, "return before the changed draft"); return }
+    await waitUntil { network.pending != nil && gallery.rows.count == 1 }
+    let before = network.requests(to: "/api/v1/drafts/shared").count
+    if let row = gallery.entries.firstIndex(of: .draft(draft)) {
+        gallery.table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        gallery.table.onActivate?(row)
+        check(!gallery.openButton.isEnabled && !main.home.busy &&
+              network.requests(to: "/api/v1/drafts/shared").count == before, "a cached draft waits for its current revision")
+    } else { check(false, "a pending workspace retains the previous draft row") }
+    network.holdWhen = nil
+    network.pending?.resume()
+    network.pending = nil
+    guard await selectDraft() else { check(false, "reload the changed draft"); return }
     gallery.openButton.performClick(nil)
     await waitUntil { !main.home.busy && main.deck != nil }
     check(main.deck != nil && main.deck?.id != first.id && NoteOverrides.text(for: first, at: 0) == "내 수정",

@@ -26,6 +26,9 @@ struct Customer: Decodable, Identifiable {
             if valid(suggestion) { return "소문자로 입력하세요. 추천 경로 /" + suggestion }
             return "영문 소문자 또는 숫자로 시작하는 2~63자의 영문 소문자, 숫자, 하이픈을 입력하세요."
         }
+        guard (try? PublishTarget(slug: name, customer: nil)) != nil else {
+            return "예약된 경로입니다. 다른 경로를 입력하세요."
+        }
         return customers.contains { $0.name == name } ? "이미 등록된 고객입니다. 목록에서 재설정하세요." : nil
     }
 }

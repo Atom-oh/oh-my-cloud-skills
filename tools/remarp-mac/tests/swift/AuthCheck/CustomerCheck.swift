@@ -67,7 +67,8 @@ func checkCustomers() async throws {
     let rows = listing.customers
     check(rows.map(\.password) == ["stored", "reset_required", nil] && rows.first?.decks == 2, "three password states")
     check(Customer.issue("acme", in: rows) != nil && Customer.issue("ACME", in: rows)?.contains("/acme") == true &&
-          Customer.issue("한글", in: rows) != nil && Customer.issue("a-1", in: rows) == nil, "path validation")
+          Customer.issue("한글", in: rows) != nil && Customer.issue("admin", in: rows) != nil &&
+          Customer.issue("a-1", in: rows) == nil, "path validation")
     var panel = CustomerPasswordPanel()
     let read = try await reader.customerPassword("acme")
     check(read.value == generated, "ordinary account reads server password")
