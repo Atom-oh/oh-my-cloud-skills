@@ -115,6 +115,18 @@ MainActor.assumeIsolated {
             RunLoop.main.run(until: Date().addingTimeInterval(0.1)) // the home's overflow check runs after layout
         }
     }
+    @MainActor func activateWindow() {
+        controller.window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        // This command-line check normally pumps just the run loop. Dispatch AppKit activation
+        // events as well, so the synthetic mouse down reaches the key window as a selection.
+        let deadline = Date().addingTimeInterval(5)
+        while (!app.isActive || controller.window?.isKeyWindow != true) && Date() < deadline {
+            if let event = app.nextEvent(matching: .any, until: Date().addingTimeInterval(0.05), inMode: .default, dequeue: true) {
+                app.sendEvent(event)
+            }
+        }
+    }
     @MainActor func clickHome(at point: NSPoint, in window: NSWindow, count: Int = 1) {
         // NSTableView tracks the press synchronously. Queue the release with a later timestamp.
         let pressed = ProcessInfo.processInfo.systemUptime
@@ -546,11 +558,15 @@ MainActor.assumeIsolated {
     check(changes == [.move(publicRow.deck!, .topic("cloud")), .create("새 폴더")],
           "confirmed move and create each send one request")
     home.onOrganize = nil
+    activateWindow()
+    home.serverCard.scrollToVisible(home.serverCard.bounds)
     let topicRow = table.rows.firstIndex { $0.group == topic.group }!
     table.table.scrollRowToVisible(topicRow)
     settle()
     if let cell = table.table.view(atColumn: 0, row: topicRow, makeIfNecessary: true) as? HomeRowCell {
         let point = cell.convert(NSPoint(x: cell.bounds.midX, y: cell.bounds.midY), to: nil)
+        check(app.isActive && controller.window?.isKeyWindow == true && cell.visibleRect.contains(cell.convert(point, from: nil)),
+              "management heading receives mouse events in the active window")
         clickHome(at: point, in: controller.window!)
         check(table.selected?.group == topic.group && table.selected?.expanded == true,
               "one management heading click selects without folding")
@@ -833,16 +849,7 @@ MainActor.assumeIsolated {
     }
     for _ in 0..<60 where rejected != 2 { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
     check(rejected == 2, "login and error pages never become covers")
-    controller.window?.makeKeyAndOrderFront(nil)
-    NSApp.activate(ignoringOtherApps: true)
-    // This command-line check normally pumps just the run loop. Dispatch AppKit activation
-    // events as well, so the synthetic mouse down reaches the key window as a selection.
-    let deadline = Date().addingTimeInterval(5)
-    while (!app.isActive || controller.window?.isKeyWindow != true) && Date() < deadline {
-        if let event = app.nextEvent(matching: .any, until: Date().addingTimeInterval(0.05), inMode: .default, dequeue: true) {
-            app.sendEvent(event)
-        }
-    }
+    activateWindow()
     @MainActor func previewWindow(_ width: CGFloat, _ height: CGFloat) {
         size(width, height)
         size(width, height)
