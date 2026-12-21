@@ -12,7 +12,6 @@ func check(_ ok: Bool, _ what: String) {
     print(ok ? "ok  " : "FAIL", what)
     if ok { passed += 1 } else { failures += 1 }
 }
-typealias R = RelayProtocol
 
 // MARK: Vector and pure rules
 
@@ -109,396 +108,6 @@ func pure() {
           "the QR code puts the secrets in the fragment")
 }
 
-// MARK: Mock relay
-
-/// A Relay v1 gateway on 127.0.0.1 for the checks, built on the phone remote's own HTTP and
-/// WebSocket codec. Its phone side is its own (pair / resume); the contract fixes only the host side.
-@MainActor final class MockRelay {
-    final class Link: @unchecked Sendable {
-        let connection: NWConnection
-        var buffer: [UInt8] = []
-        var assembler = RemoteProtocol.Assembler()
-        var upgraded = false
-        var role = ""
-        var device: String?
-        init(_ connection: NWConnection) { self.connection = connection }
-    }
-
-    let listener: NWListener
-    var port: UInt16 = 0
-    let sid = R.base64url(R.random(16))
-    let hostToken = R.base64url(R.random(32))
-    var tokens: Set<String> = ["id-token-fresh"]
-    var clock = Date()
-    var expires = Date().addingTimeInterval(4 * 3600)
-    var host: Link?
-    var phones: [String: Link] = [:]
-    var invites: [String: (hash: String, made: Date, used: Bool)] = [:]
-    var paired: [String] = []
-    var fromHost: [[String: Any]] = []
-    var hostText: [String] = []
-    var requests: [String] = []
-    var deletes: [String] = []
-    var badDigest = 0
-    var hostOps = 0
-    /// When each Mac→phone data frame arrived, for the pacing check.
-    var hostData: [TimeInterval] = []
-    /// Answers to the next invites instead of invited, as (code, reason), used up in order.
-    var inviteErrors: [(String, String)] = []
-    /// Answers to the next host logins instead of ready, used up in order; "silent" sends nothing.
-    var hostErrors: [(String, String)] = []
-    /// Errors without request and reason, as an older relay sent them.
-    var legacy = false
-
-    /// `{op:"error",code,request,reason,device?,seq?}` (#58's error frame).
-    func fail(_ link: Link, _ code: String, _ request: String, _ reason: String, device: String? = nil, seq: Any? = nil) {
-        var frame: [String: Any] = ["op": "error", "code": code]
-        if !legacy {
-            frame["request"] = request; frame["reason"] = reason
-            if let device = device { frame["device"] = device }
-            if let seq = seq { frame["seq"] = seq }
-        }
-        send(link, frame)
-    }
-    /// Acks the relay has not sent yet: a late or lost ack makes the phone resend.
-    var withholdAcks = false
-    var heldAcks: [(Link, [String: Any])] = []
-    func releaseAcks() { for (link, ack) in heldAcks { send(link, ack) }; heldAcks = [] }
-    /// Phones whose data frames the relay admits but delivers only on releaseData: the race in
-    /// server #58 where a revoke or end completes between admitting a frame and sending it.
-    var holdData: Set<String> = []
-    var heldData: [(host: Link?, phone: Link, frame: [String: Any])] = []
-    /// Deliver the held frames to the host socket they were admitted for, then their acks.
-    /// `before` goes out first in the same turn, so both sit in the Mac's socket together.
-    func releaseData(before: [[String: Any]] = []) {
-        let held = heldData
-        heldData = []
-        for frame in before { toHost(frame) }
-        for (hostLink, _, frame) in held { if let hostLink = hostLink { send(hostLink, frame) } }
-        for (_, phone, frame) in held { send(phone, ["op": "ack", "seq": frame["seq"] ?? 0]) }
-    }
-    private var links: [ObjectIdentifier: Link] = [:]
-
-    init() throws {
-        let parameters = NWParameters.tcp
-        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: 0)
-        listener = try NWListener(using: parameters)
-        listener.newConnectionHandler = { [weak self] connection in
-            MainActor.assumeIsolated { self?.accept(connection) }
-        }
-        listener.stateUpdateHandler = { [weak self] state in
-            MainActor.assumeIsolated { if case .ready = state { self?.port = self?.listener.port?.rawValue ?? 0 } }
-        }
-        listener.start(queue: .main)
-    }
-
-    var base: URL { URL(string: "http://127.0.0.1:\(port)")! }
-    func ops(_ op: String) -> [[String: Any]] { fromHost.filter { $0["op"] as? String == op } }
-
-    private func accept(_ connection: NWConnection) {
-        let link = Link(connection)
-        links[ObjectIdentifier(link)] = link
-        connection.start(queue: .main)
-        receive(link)
-    }
-
-    private func receive(_ link: Link) {
-        link.connection.receive(minimumIncompleteLength: 1, maximumLength: 1 << 16) { [weak self] data, _, done, error in
-            MainActor.assumeIsolated {
-                guard let self = self else { return }
-                if let data = data { link.buffer += data }
-                self.process(link)
-                if done || error != nil { self.gone(link) } else { self.receive(link) }
-            }
-        }
-    }
-
-    private func write(_ link: Link, _ bytes: [UInt8]) { link.connection.send(content: Data(bytes), completion: .contentProcessed { _ in }) }
-    func send(_ link: Link, _ object: [String: Any]) { write(link, RemoteProtocol.encode(.text, Array(R.json(object).utf8))) }
-    func toHost(_ object: [String: Any]) { if let host = host { send(host, object) } }
-
-    private func respond(_ link: Link, _ status: String, _ body: String = "") {
-        write(link, Array("HTTP/1.1 \(status)\r\nContent-Type: application/json\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)".utf8))
-        link.connection.send(content: nil, isComplete: true, completion: .contentProcessed { _ in link.connection.cancel() })
-    }
-
-    private func process(_ link: Link) {
-        if !link.upgraded {
-            guard let (request, used) = try? RemoteProtocol.parseRequest(link.buffer) else { return }
-            let length = Int(request.header("content-length") ?? "0") ?? 0
-            guard link.buffer.count >= used + length else { return }
-            let body = Data(link.buffer[used..<used + length])
-            link.buffer.removeFirst(used + length)
-            http(request, body, link)
-            return
-        }
-        while true {
-            let frame: RemoteProtocol.Frame?
-            do { frame = try RemoteProtocol.decode(&link.buffer, requireMask: true) } catch { print("mock: bad frame \(error)"); link.connection.cancel(); return }
-            guard let frame = frame else { return }
-            let output: RemoteProtocol.Assembler.Output?
-            do { output = try link.assembler.add(frame) } catch { print("mock: bad message \(error)"); link.connection.cancel(); return }
-            guard let output = output else { continue }
-            switch output {
-            case .text(let text): message(text, link)
-            case .ping(let payload): write(link, RemoteProtocol.encode(.pong, payload))
-            case .close: link.connection.cancel()
-            default: break
-            }
-        }
-    }
-
-    private func http(_ request: RemoteProtocol.Request, _ body: Data, _ link: Link) {
-        requests.append("\(request.method) \(request.path)")
-        let digest = SHA256.hash(data: body).map { String(format: "%02x", $0) }.joined()
-        if request.method != "GET" && request.header("x-amz-content-sha256") != digest { badDigest += 1 }
-        let authorized = tokens.contains(request.header("x-remarp-token") ?? "")
-        switch (request.method, request.path) {
-        case ("POST", "/api/v1/remote/sessions"):
-            guard authorized else { respond(link, "401 Unauthorized", "{}"); return }
-            respond(link, "201 Created", R.json(["sid": sid, "hostToken": hostToken, "wsUrl": "ws://127.0.0.1:\(port)/remote/v1/host",
-                                                 "phoneUrl": "https://remote.example.test/", "expiresAt": expires.timeIntervalSince1970]))
-        case ("DELETE", "/api/v1/remote/sessions/\(sid)"):
-            guard authorized else { respond(link, "401 Unauthorized", "{}"); return }
-            deletes.append(sid)
-            respond(link, "204 No Content")
-        case ("GET", "/remote/v1/host"), ("GET", "/remote/v1/phone"):
-            guard let accept = RemoteProtocol.handshake(request) else { respond(link, "400 Bad Request"); return }
-            write(link, accept)
-            link.upgraded = true
-            link.role = request.path.hasSuffix("host") ? "host" : "phone"
-            process(link)
-        default:
-            respond(link, "404 Not Found")
-        }
-    }
-
-    private func message(_ text: String, _ link: Link) {
-        guard let object = R.object(text), let op = object["op"] as? String else { return }
-        if link.role == "host" { fromHostSocket(op, object, text, link) } else { fromPhone(op, object, link) }
-    }
-
-    private func fromHostSocket(_ op: String, _ object: [String: Any], _ text: String, _ link: Link) {
-        fromHost.append(object); hostText.append(text)
-        let device = object["device"] as? String
-        if op == "host" {
-            hostOps += 1
-            guard object["sid"] as? String == sid, object["token"] as? String == hostToken else {
-                fail(link, "denied", "host", "auth"); return
-            }
-            if !hostErrors.isEmpty {
-                let (code, reason) = hostErrors.removeFirst()
-                if code != "silent" { fail(link, code, "host", reason) }
-                return
-            }
-            if let old = host, old !== link { send(old, ["op": "replaced"]) }
-            host = link
-            send(link, ["op": "ready", "devices": paired])
-            return
-        }
-        guard link === host else { fail(link, "denied", op, "auth"); return }
-        switch op {
-        case "invite":
-            guard let device = device, let hash = object["hash"] as? String, R.isID(device, bytes: 16) else {
-                fail(link, "invalid", "invite", "invalid", device: device); return
-            }
-            if !inviteErrors.isEmpty {
-                let (code, reason) = inviteErrors.removeFirst()
-                fail(link, code, "invite", reason, device: device); return
-            }
-            guard paired.count < R.maxDevices else { fail(link, "limit", "invite", "capacity", device: device); return }
-            invites[device] = (hash, clock, false)
-            send(link, ["op": "invited", "device": device])
-        case "data":
-            hostData.append(ProcessInfo.processInfo.systemUptime)
-            guard let device = device, let phone = phones[device] else {
-                fail(link, "offline", "data", "offline", device: device, seq: object["seq"]); return
-            }
-            send(phone, ["op": "data", "device": device, "seq": object["seq"] ?? 0, "box": object["box"] ?? ""])
-        case "revoke":
-            guard let device = device else { return }
-            paired.removeAll { $0 == device }
-            if let phone = phones.removeValue(forKey: device) {
-                phone.device = nil
-                let bytes = RemoteProtocol.encode(.text, Array(R.json(["op": "revoked"]).utf8))
-                phone.connection.send(content: Data(bytes), completion: .contentProcessed { _ in
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { phone.connection.cancel() }
-                })
-            }
-            send(link, ["op": "revoked", "device": device])
-        case "end":
-            for phone in phones.values { send(phone, ["op": "ended"]) }
-            phones.removeAll()
-            send(link, ["op": "ended"])
-        case "ping":
-            send(link, ["op": "pong"])
-        case "pong":
-            break
-        default:
-            fail(link, "invalid", op, "invalid")
-        }
-    }
-
-    private func fromPhone(_ op: String, _ object: [String: Any], _ link: Link) {
-        switch op {
-        case "pair", "resume":
-            guard object["sid"] as? String == sid, let device = object["device"] as? String else {
-                fail(link, "denied", op, "auth"); return
-            }
-            if op == "pair" {
-                guard let invite = invites[device], !invite.used, clock.timeIntervalSince(invite.made) <= R.inviteLife,
-                      R.inviteHash(object["invite"] as? String ?? "") == invite.hash else {
-                    fail(link, "denied", op, "auth", device: device); return
-                }
-                guard paired.count < R.maxDevices else { fail(link, "limit", op, "capacity", device: device); return }
-                invites[device]?.used = true
-                paired.append(device)
-            } else {
-                guard paired.contains(device) else { fail(link, "denied", op, "auth", device: device); return }
-            }
-            if let old = phones[device], old !== link { send(old, ["op": "replaced"]) }
-            link.device = device
-            phones[device] = link
-            send(link, ["op": "paired"])
-            toHost(["op": "joined", "device": device])
-        case "data":
-            // The relay names the device from the socket; a phone cannot speak for another.
-            guard let device = link.device, phones[device] === link else { return }
-            if holdData.contains(device) {
-                heldData.append((host, link, ["op": "data", "device": device, "seq": object["seq"] ?? 0, "box": object["box"] ?? ""]))
-                return
-            }
-            toHost(["op": "data", "device": device, "seq": object["seq"] ?? 0, "box": object["box"] ?? ""])
-            // Since server PR #58 (3c60c784): the phone learns that the relay passed its frame on.
-            let ack: [String: Any] = ["op": "ack", "seq": object["seq"] ?? 0]
-            if withholdAcks { heldAcks.append((link, ack)) } else { send(link, ack) }
-        case "ping":
-            send(link, ["op": "pong"])
-        default:
-            break
-        }
-    }
-
-    private func gone(_ link: Link) {
-        links[ObjectIdentifier(link)] = nil
-        if link === host { host = nil }
-        if let device = link.device, phones[device] === link {
-            phones[device] = nil
-            toHost(["op": "left", "device": device])
-        }
-    }
-
-    /// The gateway restarts: the host's socket drops without a word.
-    func dropHost() { host?.connection.cancel(); host = nil }
-}
-
-/// Keep the main thread busy so frames pile up in the Mac's socket instead of being handled.
-func busyMain(_ seconds: TimeInterval) { Thread.sleep(forTimeInterval: seconds) }
-
-// MARK: Fake phone
-
-/// What the relay's phone page does, with CryptoKit in place of WebCrypto.
-@MainActor final class Phone {
-    let task: URLSessionWebSocketTask
-    let sid: String, device: String, invite: String
-    let key: SymmetricKey
-    var sent: UInt64 = 0
-    var received: UInt64 = 0
-    var inbox: [[String: Any]] = []
-    var plain: [[String: Any]] = []
-    var badSeq = 0, badBox = 0
-    var closed = false
-    var acks: [UInt64] = []
-    /// Commands the relay has not acked yet, by seq, as the page keeps them for a resend.
-    var unacked: [UInt64: (id: String, box: String, body: [String: Any])] = [:]
-
-    /// The same phone on a new socket (a reload or a lost connection), keeping its counters.
-    convenience init?(resuming old: Phone, url: URL?, port: UInt16) {
-        self.init(url, port: port, resume: true)
-        sent = old.sent; received = old.received; unacked = old.unacked
-    }
-
-    init?(_ url: URL?, port: UInt16, agent: String = "iPhone", resume: Bool = false, invite override: String? = nil) {
-        guard let fragment = url?.fragment else { return nil }
-        var fields: [String: String] = [:]
-        for pair in fragment.split(separator: "&") {
-            let parts = pair.split(separator: "=", maxSplits: 1).map(String.init)
-            if parts.count == 2 { fields[parts[0]] = parts[1] }
-        }
-        guard let sid = fields["sid"], let device = fields["device"], let invite = fields["invite"],
-              let raw = fields["key"].flatMap(R.data(base64url:)), raw.count == 32 else { return nil }
-        self.sid = sid; self.device = device; self.invite = override ?? invite; key = SymmetricKey(data: raw)
-        task = URLSession.shared.webSocketTask(with: URL(string: "ws://127.0.0.1:\(port)/remote/v1/phone")!)
-        task.resume()
-        if resume { op(["op": "resume", "sid": sid, "device": device]) } else { op(["op": "pair", "sid": sid, "device": device, "invite": self.invite]) }
-        Task { await self.loop() }
-    }
-
-    func op(_ object: [String: Any]) { task.send(.string(R.json(object))) { _ in } }
-
-    static func fields(_ url: URL?) -> [String: String] {
-        var fields: [String: String] = [:]
-        for pair in (url?.fragment ?? "").split(separator: "&") {
-            let parts = pair.split(separator: "=", maxSplits: 1).map(String.init)
-            if parts.count == 2 { fields[parts[0]] = parts[1] }
-        }
-        return fields
-    }
-
-    private func loop() async {
-        while true {
-            guard let message = try? await task.receive(), case .string(let text) = message, let object = R.object(text) else {
-                closed = true; return
-            }
-            if object["op"] as? String == "data", let seq = R.sequence(object["seq"]), let box = object["box"] as? String {
-                guard seq > received else { badSeq += 1; continue }
-                guard let data = R.open(box, key: key, aad: R.aad(sid: sid, device: device, direction: .macToPhone, seq: seq)),
-                      let inner = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { badBox += 1; continue }
-                received = seq
-                plain.append(inner)
-            } else if object["op"] as? String == "ack", let seq = R.sequence(object["seq"]) {
-                acks.append(seq)
-                unacked[seq] = nil
-            } else {
-                inbox.append(object)
-            }
-        }
-    }
-
-    /// Seal and send; returns the seq used.
-    @discardableResult func say(_ object: [String: Any], seq: UInt64? = nil) -> (UInt64, String) {
-        let seq = seq ?? sent + 1
-        sent = max(sent, seq)
-        var body = object
-        if body["type"] as? String == "command" && body["seq"] == nil { body["seq"] = seq }
-        let box = R.seal(Data(R.json(body).utf8), key: key, aad: R.aad(sid: sid, device: device, direction: .phoneToMac, seq: seq))!
-        op(["op": "data", "seq": seq, "box": box])
-        if let id = body["id"] as? String { unacked[seq] = (id, box, body) }
-        return (seq, box)
-    }
-
-    func hello(_ agent: String = "iPhone") { say(["type": "hello", "agent": agent]) }
-    @discardableResult func command(_ name: String, id: String = R.base64url(R.random(16))) -> String {
-        say(["type": "command", "command": name, "id": id]); return id
-    }
-    /// Resend every unacked command: the same box again, or the same command id under a new seq.
-    func resend(sameBox: Bool) {
-        for (seq, entry) in unacked.sorted(by: { $0.key < $1.key }) {
-            if sameBox {
-                op(["op": "data", "seq": seq, "box": entry.box])
-            } else {
-                unacked[seq] = nil
-                var body = entry.body; body["seq"] = nil
-                say(body)
-            }
-        }
-    }
-    func states() -> [[String: Any]] { plain.filter { $0["type"] as? String == "state" } }
-    func thumbs() -> [[String: Any]] { plain.filter { $0["type"] as? String == "thumb" } }
-    func got(_ op: String) -> Bool { inbox.contains { $0["op"] as? String == op } }
-    func close() { task.cancel(with: .goingAway, reason: nil) }
-}
-
 func until(_ condition: @MainActor () -> Bool, _ timeout: TimeInterval = 3) async -> Bool {
     let end = Date().addingTimeInterval(timeout)
     while Date() < end {
@@ -557,7 +166,7 @@ func pause(_ seconds: TimeInterval) async { try? await Task.sleep(nanoseconds: U
     var deck = RemoteState()
     deck.deck = "중계 점검"; deck.index = 2; deck.total = 9; deck.title = "둘째 장"
     deck.notes = "비밀 노트: 중계 서버는 이 문장을 볼 수 없습니다"; deck.nextIndex = 3; deck.nextTitle = "셋째 장"
-    host.broadcast(deck)
+    host.broadcast(.waiting)
 
     guard var phone = Phone(first, port: mock.port) else { check(false, "the fake phone reads the QR code"); return }
     check(await until({ host.listedDevices.count == 1 }), "the relay's joined adds the paired device")
@@ -566,7 +175,11 @@ func pause(_ seconds: TimeInterval) async { try? await Task.sleep(nanoseconds: U
     phone.hello()
     check(await until({ host.connectedDevices.count == 1 && !phone.states().isEmpty }), "the sealed hello connects the phone")
     check(host.connectedDevices.first?.name == "iPhone" && host.connectedDevices.first?.address == "인터넷", "the panel names it")
-    let card = phone.states().first
+    check(phone.states().allSatisfy { $0["total"] as? Int == 0 && $0["notes"] as? String == "" &&
+          $0["deck"] as? String == "" && $0["nextThumb"] == nil }, "the waiting card has no presentation content")
+    host.broadcast(deck)
+    check(await until({ phone.states().last?["total"] as? Int == 9 }), "Play delivers the deck to the same paired phone")
+    let card = phone.states().last
     check(card?["notes"] as? String == deck.notes && card?["title"] as? String == "둘째 장" && card?["total"] as? Int == 9,
           "the phone decrypts the state card, notes included")
     let relayed = mock.hostText.filter { $0.contains("\"op\":\"data\"") }
@@ -628,7 +241,7 @@ func pause(_ seconds: TimeInterval) async { try? await Task.sleep(nanoseconds: U
     withThumb.elapsed = 99
     host.broadcast(withThumb)
     await pause(0.3)
-    check(phone.thumbs().count == 4 && phone.states().count == 2, "an unchanged card and picture are not sent again")
+    check(phone.thumbs().count == 4 && phone.states().count == 3, "an unchanged card and picture are not sent again")
 
     // Ping and pong.
     let pings = mock.ops("ping").count
@@ -782,7 +395,7 @@ func pause(_ seconds: TimeInterval) async { try? await Task.sleep(nanoseconds: U
     phone.close()
     let seqAtDrop = phone.sent
     guard let back = Phone(resuming: phone, url: first, port: mock.port) else { check(false, "the phone reconnects"); return }
-    check(await until({ back.got("paired") }), "the phone resumes on a new socket")
+    check(await until({ back.got("ready") }), "the phone resumes on a new socket")
     check(!host.connectedDevices.contains { $0.key == back.device }, "it counts as connected only once a sealed message opens")
     back.hello()
     check(await until({ back.received > phone.received }), "after its hello it gets the card on the new socket")
@@ -804,6 +417,7 @@ func pause(_ seconds: TimeInterval) async { try? await Task.sleep(nanoseconds: U
         panel.show(devices: host.listedDevices)
         check(panel.address.stringValue == "https://remote.example.test/" && panel.qr.image != nil
               && panel.title.contains("인터넷"), "the panel shows the QR code but not the key in its address field")
+        panel.qr.image = nil // Export only the public address and device status.
         panel.orderFront(nil)
         await pause(0.3)
         if let view = panel.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
@@ -887,17 +501,22 @@ func pause(_ seconds: TimeInterval) async { try? await Task.sleep(nanoseconds: U
     mock.holdData = [phone.device]
     phone.command("prev")
     check(await until({ mock.heldData.count == 1 }), "the relay holds a command admitted just before the end")
-    let endRun = host.commandsRun, endCmds = commands.count, afterEnd = host.dropped["after end", default: 0]
+    let endRun = host.commandsRun, endCmds = commands.count
+    let lateData = host.dropped["data after stop", default: 0]
+    let lateEnd = host.dropped["ended after stop", default: 0]
     host.stop()
     // Released in the same turn, so it reaches the Mac before the relay's ended: the frame is read
     // with the remote already off (one count), then ended (a second count) closes the socket.
     mock.releaseData()
     check(await until({ mock.ops("end").count == 1 && phone.got("ended") }), "turning it off sends end; phones get ended")
-    check(await until({ host.dropped["after end", default: 0] == afterEnd + 2 }) && host.commandsRun == endRun && commands.count == endCmds,
+    // A keepalive reply can also be queued at stop. Count the two relevant frames explicitly.
+    check(await until({ host.dropped["data after stop", default: 0] == lateData + 1 &&
+                        host.dropped["ended after stop", default: 0] == lateEnd + 1 }) &&
+          host.commandsRun == endRun && commands.count == endCmds,
           "a command arriving after the remote was turned off is read and refused, then ended closes the socket; nothing runs")
     mock.holdData = []
     check(await until({ mock.deletes == [mock.sid] }), "and deletes the relay session")
-    check(!host.running && host.listedDevices.isEmpty && host.inviteURL == nil, "keys and devices are forgotten")
+    check(!host.running && host.session == nil && host.listedDevices.isEmpty && host.inviteURL == nil, "keys and devices are forgotten")
     let total = commands.count
     phone.command("next")
     await pause(0.3)

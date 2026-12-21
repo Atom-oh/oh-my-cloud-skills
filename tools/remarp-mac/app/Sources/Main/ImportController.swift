@@ -33,6 +33,7 @@ import AppKit
          downloadSupport: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]) {
         self.main = main
         self.downloadSupport = downloadSupport
+        main.home.draftRoot = WebDraft.root(in: downloadSupport)
         main.onImport = { [weak self] in Task { await self?.runImportPanel() } }
         main.onImportFolder = { [weak self] in Task { await self?.runImportPanel(folders: true) } }
         main.onHome = { [weak self] in Task { await self?.goHome() } }
@@ -89,7 +90,7 @@ import AppKit
     }
 
     @discardableResult
-    func open(_ url: URL, reuseWorkingCopy: Bool = false, canDisplay: () -> Bool = { true }) async -> Bool {
+    func open(_ url: URL, reuseWorkingCopy: Bool = false, initialNotes: String? = nil, canDisplay: () -> Bool = { true }) async -> Bool {
         guard isIdle, canDisplay() else { return false }
         var opened = false
         var notice: String?
@@ -114,13 +115,20 @@ import AppKit
                         guard deck.origin == origin else { throw DeckStoreError.conflict }
                     } else {
                         deck = try await main.store.importDeck(at: url)
+                        if let initialNotes {
+                            guard canDisplay(), main.canReadCopy(deck.origin) else {
+                                try? await main.store.delete(id: deck.id)
+                                return
+                            }
+                            NoteOverrides.set(initialNotes, for: deck, at: 0)
+                        }
                     }
                 } else if DocumentImport.supports(url) {
                     deck = try await DocumentImport.convert(url)
                 } else {
                     deck = try await main.store.importDeck(at: url)
                 }
-                guard canDisplay() else {
+                guard canDisplay(), main.canReadCopy(deck.origin) else {
                     // The core has committed a working copy while the window changed.
                     await refreshRecent()
                     return
@@ -320,7 +328,9 @@ import AppKit
         var opened = false
         await reserving {
             do {
-                await display(try await main.store.open(id: id))
+                let deck = try await main.store.open(id: id)
+                guard main.canReadCopy(deck.origin) else { return }
+                await display(deck)
                 opened = true
             } catch {
                 Dialogs.alert("작업본을 열지 못했습니다", error.localizedDescription, style: .warning)
@@ -372,7 +382,7 @@ import AppKit
         guard let id = Settings.lastDeckID else { return }
         do {
             let deck = try await main.store.open(id: id)
-            if !userOpened { await display(deck) }
+            if !userOpened, main.canReadCopy(deck.origin) { await display(deck) }
         } catch {
             // The last deck could not be opened: read the list again, in case it changed meanwhile.
             await refreshRecent()
@@ -382,16 +392,18 @@ import AppKit
     func refreshRecent() async {
         let copies = (try? await main.store.recent()) ?? []
         let links = Settings.recentURLs.map { RecentItem(id: "url:" + $0.url.absoluteString, title: "🌐 " + $0.title, touched: $0.touched) }
-        main.setRecent((copies + links).sorted { $0.touched > $1.touched })
+        main.setRecent((copies.filter { main.canReadCopy($0.origin) } + links).sorted { $0.touched > $1.touched })
     }
 
     private func display(_ deck: Deck, slide: Int = 0) async {
+        guard main.canReadCopy(deck.origin) else { return }
         thumbnails?.cancel()
         main.show(deck)
         // A URL deck is remembered by its address, so the next launch can check and open it again.
         Settings.lastDeckID = deck.remote.map { "url:" + $0.absoluteString } ?? deck.id
         do {
             let address = try await main.store.address(for: deck)
+            guard main.deck?.id == deck.id, main.canReadCopy(deck.origin) else { return }
             main.loadStage(address: address, slide: slide)
             startThumbnails(deck, address: address)
         } catch {

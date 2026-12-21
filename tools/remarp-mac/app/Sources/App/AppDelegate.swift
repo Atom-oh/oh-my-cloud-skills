@@ -12,9 +12,6 @@ import AppKit
     #if canImport(Sparkle)
     private var updates: AppUpdates?
     #endif
-    private var account: AccountSession?
-    /// One no-redirect session for the relay's platform requests, kept for the app's life.
-    private lazy var relayNetwork = PlatformNetwork.session()
 
     func attach(_ importer: ImportController) {
         main = importer.main
@@ -62,13 +59,31 @@ import AppKit
         let session = AccountSession(baseURL: Settings.platformBaseURL, transport: PlatformNetwork.session(),
                                      web: SystemWebAuthenticator(), store: LocalSessionStore())
         bindAccount(controller, session: session, network: PlatformNetwork.session())
+        controller.sidebar.gallery.reload()
         Task { await session.restore() }
     }
 
     /// Both launch and the native regression harness use the same platform actions.
     func bindAccount(_ controller: MainWindowController, session: AccountSession, network: HTTPTransport) {
-        account = session
-        session.onChange = { [weak controller] state in controller?.setAccount(state) }
+        controller.relayConfig = {
+            guard case .signedIn(let owner) = session.state else { return nil }
+            let generation = session.generation
+            @MainActor func verifyOwner() throws {
+                guard session.generation == generation, case .signedIn(let current) = session.state,
+                      current.sub == owner.sub else { throw URLError(.cancelled) }
+            }
+            return RelayHost.Config(base: session.baseURL, token: { fresh in
+                try verifyOwner()
+                let token = fresh ? try await session.refresh() : try await session.idToken()
+                try verifyOwner()
+                return token
+            }, send: { try await network.send($0) })
+        }
+        controller.platformBase = session.baseURL
+        session.onChange = { [weak controller, weak self] state in
+            controller?.setAccount(state)
+            Task { await self?.opener?.refreshRecent() }
+        }
         controller.onSignIn = {
             Task {
                 do {
@@ -91,14 +106,29 @@ import AppKit
         }
         controller.onRenameServerDeck = { [weak self] deck in self?.renameServer(deck, session) }
         controller.onDeleteServerDeck = { [weak self] deck in self?.deleteServer(deck, session) }
+        controller.onCustomers = { [weak self] in self?.usePlatform(session, network, .customers) }
         controller.onPublish = { [weak self] in self?.usePlatform(session, network, .publish) }
         controller.onOpenServerDeck = { [weak self] deck in self?.usePlatform(session, network, .openServer(deck)) }
         controller.onPublishCopy = { [weak self] id in self?.usePlatform(session, network, .publishCopy(id)) }
         controller.platformBusy = { [weak self] in self?.publishing != nil }
         // The home's list of the user's decks. It never signs in: a signed-out session throws, and a
         // reply that arrives after a sign-out or an account switch is dropped by the list.
-        controller.sidebar.gallery.fetch = { append in
-            try await Publisher(session, transport: network, current: { true }).browseCatalogs(append: append)
+        controller.sidebar.gallery.fetchPublic = {
+            try await Publisher.publicCatalog(base: session.baseURL, transport: network)
+        }
+        controller.sidebar.gallery.fetch = { [weak controller] append, customers in
+            guard let controller else { return false }
+            return try await Publisher(session, transport: network, current: { true }).browseCatalogs(
+                allowCustomers: { await controller.serverList.canBrowseCustomers() },
+                onCustomers: customers, append: append)
+        }
+        controller.sidebar.gallery.onDraft = { [weak self] draft in
+            self?.usePlatform(session, network, .openDraft(draft))
+        }
+        controller.home.onCustomerSettings = { [weak controller] in
+            session.expireIfNeeded()
+            guard case .signedIn(let user) = session.state, user.groups.contains("admins") else { return }
+            controller?.manageCustomers(nil)
         }
         controller.checkViewerSession = { session.expireIfNeeded() }
         controller.sidebar.gallery.loadViewer = { publication, cover in
@@ -106,6 +136,10 @@ import AppKit
         }
         controller.sidebar.gallery.onOpen = { [weak self, weak controller] publication in
             session.expireIfNeeded()
+            if case .signedOut = session.state, publication.target.customer == nil {
+                controller?.onSignIn?()
+                return
+            }
             guard let controller, controller.isShowingEmptyState, case .signedIn(let claims) = session.state,
                   controller.serverList.account == claims.sub,
                   controller.sidebar.gallery.selected == publication else {
@@ -128,6 +162,9 @@ import AppKit
         controller.onSignOut = { [weak self] in
             self?.publishing?.cancel()
             Task {
+                if let main = self?.main, let deck = main.deck, WebDraft.ownerScope(of: deck.origin, under: main.home.draftRoot) != nil {
+                    guard await main.saveBeforeLeaving() else { return }
+                }
                 if await session.signOut() == .notRevoked {
                     Dialogs.alert(AccountMenu.notRevokedTitle, AccountMenu.notRevokedMessage, style: .warning)
                 }
@@ -141,21 +178,28 @@ import AppKit
     /// destination browser and the final confirmation like 초안 게시.
     private enum PlatformAction {
         case library, publish
+        case openDraft(PublishDirectory.Draft)
         case openServer(PublishDirectory.Deck)
         case openPublication(HomePublication)
         case publishCopy(String)
+        case customers
     }
 
     private func usePlatform(_ session: AccountSession, _ network: HTTPTransport, _ action: PlatformAction) {
         guard let main, let opener, publishing == nil, main.session == nil else { return }
-        if case .openPublication = action { main.beginCatalogOpen() }
+        let scoped: Bool
+        switch action {
+        case .openPublication, .openDraft: scoped = true; main.beginCatalogOpen()
+        case .customers: scoped = true
+        default: scoped = false
+        }
         let original = main.deck
         let generation = session.generation
         publishing = Task {
             defer { self.publishing = nil }
             do {
                 session.expireIfNeeded()
-                if case .openPublication = action {
+                if scoped {
                     guard case .signedIn = session.state, session.generation == generation else { return }
                 } else if case .signedOut = session.state {
                     if session.shouldNotifyMemoryOnly(try await session.signIn()) {
@@ -169,10 +213,19 @@ import AppKit
                     guard main.deck == nil, main.isShowingEmptyState else { return }
                     if main.serverList.phase == .idle { main.serverList.load() }
                     main.home.focusServerList()
+                case .customers:
+                    guard let window = main.window, window.attachedSheet == nil else { return }
+                    let publisher = try Publisher(session, transport: network, current: { true })
+                    await main.showCustomers(window, publisher)
+                    if session.generation == generation, main.isShowingEmptyState, !Task.isCancelled {
+                        main.serverList.load()
+                    }
                 case .publish:
                     await main.publish(session, transport: network)
                 case .openPublication(let item):
                     try await opener.openPublication(item, account: session, transport: network)
+                case .openDraft(let draft):
+                    try await opener.openDraft(draft, account: session, transport: network)
                 case .openServer(let deck):
                     try await opener.openOwned(deck, account: session, transport: network)
                 case .publishCopy(let id):
@@ -182,6 +235,9 @@ import AppKit
                 }
             } catch {
                 guard !Task.isCancelled else { return }
+                if case .openDraft(let item) = action {
+                    guard session.generation == generation, main.sidebar.gallery.selectedDraft == item else { return }
+                }
                 if case .openPublication(let item) = action {
                     guard session.generation == generation, main.sidebar.gallery.selected == item else { return }
                     switch error as? AccountError {
@@ -301,33 +357,23 @@ import AppKit
         }
     }
 
-    /// 재생 ▸ 휴대폰 리모컨…: only while presenting; the session owns the remote.
-    @objc func showPhoneRemote(_ sender: Any?) { main?.session?.showRemote() }
-
-    /// 재생 ▸ 휴대폰 리모컨 (인터넷 중계)…: never on by itself; needs a platform sign-in.
-    @objc func showPhoneRelay(_ sender: Any?) {
-        guard let account = account, case .signedIn = account.state else { return }
-        let network = relayNetwork
-        let config = RelayHost.Config(base: account.baseURL, token: { fresh in
-            fresh ? try await account.refresh() : try await account.idToken()
-        }, send: { try await network.send($0) })
-        main?.session?.showRemote(relay: config)
-    }
+    @objc func showPhoneRemote(_ sender: Any?) { main?.showPhone(.local(.lan)) }
+    @objc func showPhoneRelay(_ sender: Any?) { main?.connectRelay() }
 
     @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
-        case #selector(showPhoneRemote(_:)): return main?.session != nil
-        case #selector(showPhoneRelay(_:)):
-            guard main?.session != nil, let account = account, case .signedIn = account.state else { return false }
-            return true
+        case #selector(showPhoneRemote(_:)), #selector(showPhoneRelay(_:)):
+            return main?.canConnectPhone == true
         default: return true
         }
     }
 
     /// Ending the session releases the display-sleep assertion and closes the remote's sockets.
     func applicationWillTerminate(_ notification: Notification) {
+        main?.pendingPhone?.end()
         main?.session?.stop()
         PublicationViewer.finishSession()
+        CustomerClipboard.clear()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }

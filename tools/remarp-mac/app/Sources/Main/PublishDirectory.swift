@@ -43,8 +43,16 @@ struct PublishDirectory: Decodable {
         case loaded([Folder])
     }
 
+    struct Draft: Decodable, Equatable {
+        let slug: String
+        let title: String
+        let updatedAt: String
+        let revision: Int
+    }
+
     let canPublish: Bool
     let decks: [Deck]
+    var drafts: [Draft]?
     var customers: [String] = []
     var customerFailure: String?
     var folderLookup = FolderLookup.unsupported
@@ -67,7 +75,7 @@ struct PublishDirectory: Decodable {
 
     func folder(_ id: String) -> Folder? { folders.first { $0.id == id } }
 
-    enum CodingKeys: CodingKey { case canPublish, decks }
+    enum CodingKeys: CodingKey { case canPublish, decks, drafts }
 }
 
 /// A customer and a topic folder can share a name. They are separate cases and never compared as text.

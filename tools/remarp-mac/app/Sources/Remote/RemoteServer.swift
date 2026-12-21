@@ -129,6 +129,9 @@ import Network
         listener?.cancel(); listener = nil
         port = nil
         devices = []
+        lastState = nil
+        lastCompared = nil
+        thumbnail = nil
         onChange?()
     }
 

@@ -123,6 +123,22 @@ enum HomeAudience: Int, CaseIterable {
 
     private(set) var phase: Phase = .signedOut
     private(set) var decks: [PublishDirectory.Deck] = []
+    private(set) var drafts: [PublishDirectory.Draft] = []
+    private var workspaceRead: Task<PublishDirectory, Error>?
+    private(set) var readingWorkspace = false
+
+    /// Customer access comes from the workspace, independently of the optional
+    /// public folder service. Follow a replacement read for the same account.
+    func canBrowseCustomers() async -> Bool? {
+        guard let owner = account else { return nil }
+        while let read = workspaceRead {
+            let listing = try? await read.value
+            guard !Task.isCancelled, owner == account else { return nil }
+            if workspaceRead == read { return listing.map { $0.canPublish || $0.isAdmin } }
+        }
+        return nil
+    }
+
     /// A request is running (rows, if any, are from the previous one).
     private(set) var refreshing = false
     /// The account the rows belong to.
@@ -304,6 +320,10 @@ enum HomeAudience: Int, CaseIterable {
         running?.cancel()
         running = nil
         decks = []
+        drafts = []
+        workspaceRead?.cancel()
+        workspaceRead = nil
+        readingWorkspace = false
         folderLookup = .unsupported
         account = nil
         refreshing = false
@@ -314,20 +334,27 @@ enum HomeAudience: Int, CaseIterable {
     @discardableResult
     func load(refreshCatalog: Bool = true) -> Task<Void, Never>? {
         guard let owner = account, let fetch else { return nil }
+        readingWorkspace = true
         if refreshCatalog { onReloadCatalog?() }
         epoch += 1
         let mine = epoch
         running?.cancel()
+        workspaceRead?.cancel()
+        let read = Task { try await fetch() }
+        workspaceRead = read
         refreshing = true
         if decks.isEmpty && topics == nil { phase = .loading }
         onChange?()
         let task = Task { @MainActor [weak self] in
-            let result: Result<PublishDirectory, Error>
-            do { result = .success(try await fetch()) } catch { result = .failure(error) }
+            let result = await read.result
             guard let self, mine == self.epoch, self.account == owner else { return }
+            self.readingWorkspace = false
             switch result {
             case .success(let listing):
                 self.decks = listing.decks
+                self.drafts = (listing.drafts ?? []).sorted {
+                    $0.updatedAt == $1.updatedAt ? $0.slug < $1.slug : $0.updatedAt > $1.updatedAt
+                }
                 self.phase = .loaded
                 if listing.canPublish || listing.isAdmin, let fetchFolders = self.fetchFolders {
                     // The owned rows are usable immediately, even if the optional folder service stalls.
@@ -349,6 +376,7 @@ enum HomeAudience: Int, CaseIterable {
                     self.folderLookup = .unsupported
                 }
             case .failure(let error):
+                self.drafts = []
                 self.phase = Self.describe(error)
             }
             self.refreshing = false

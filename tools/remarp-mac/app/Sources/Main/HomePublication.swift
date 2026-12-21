@@ -7,6 +7,16 @@ struct HomePublication: Equatable {
     var title: String
     let root: URL
     let viewer: URL
+    // A public entry can have a nested path identical to a customer's viewer URL.
+    struct Identity: Hashable {
+        let root: URL
+        let viewer: URL
+    }
+    var identity: Identity { Identity(root: root, viewer: viewer) }
+
+    // Display metadata only. It never participates in an address or authorization.
+    var folderID: String?
+    var folderName: String?
     var audience: String { target.customer.map { "고객 전용 · " + $0 } ?? "전체 공개" }
 
     static func decode(_ data: Data, customer: String?, base: URL) throws -> [HomePublication] {
@@ -23,7 +33,14 @@ struct HomePublication: Equatable {
             guard parts.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
                   seen.insert(slug).inserted else { return nil }
             let address = parts.reduce(target.address(base)) { $0.appendingPathComponent($1) }
-            return HomePublication(target: target, title: title.isEmpty ? slug : title, root: target.address(base), viewer: address)
+            var item = HomePublication(target: target, title: title.isEmpty ? slug : title, root: target.address(base), viewer: address)
+            if customer == nil, let id = row["folderId"] as? String, PublishDirectory.Folder.valid(id) {
+                item.folderID = id
+                if let name = row["folderName"] as? String {
+                    item.folderName = (try? PublishDirectory.Folder.parse(["id": id, "name": name]))?.name
+                }
+            }
+            return item
         }
     }
 }

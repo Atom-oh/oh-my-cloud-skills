@@ -58,9 +58,17 @@ func check(_ ok: Bool, _ what: String) {
     }
     let controller = MainWindowController(rememberLayout: false)
     let gallery = controller.sidebar.gallery
+    @MainActor func selectPublication(_ index: Int) {
+        guard gallery.rows.indices.contains(index), let row = gallery.tableRow(for: gallery.rows[index].identity) else {
+            check(false, "catalog publication \(index) is visible")
+            return
+        }
+        gallery.table.scrollRowToVisible(row)
+        gallery.table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+    }
     let customer = publication("index.html", customer: "acme")
     let other = publication("index.html", customer: "globex")
-    gallery.fetch = { append in append([customer, other]); return true }
+    gallery.fetch = { append, _ in append([customer, other]); return true }
     controller.serverList.fetch = { PublishDirectory(canPublish: false, decks: []) }
     controller.showWindow(nil)
     defer { controller.setAccount(.signedOut); controller.window?.orderOut(nil) }
@@ -69,6 +77,54 @@ func check(_ ok: Bool, _ what: String) {
     }
     @MainActor func waitFor(_ ready: () -> Bool) async {
         for _ in 0..<100 where !ready() { try? await Task.sleep(nanoseconds: 50_000_000) }
+    }
+    // Use the normal toolbar action and the same QR payload a camera reads. Only the
+    // transport and platform account are synthetic. One gateway per show, on loopback.
+    @MainActor func pairRelay(_ context: String) async -> Phone? {
+        guard let mock = try? MockRelay() else { check(false, "start a loopback relay"); return nil }
+        await waitFor { mock.port != 0 }
+        guard mock.port != 0 else { check(false, "loopback relay is listening"); return nil }
+        controller.relayConfig = {
+            RelayHost.Config(base: mock.base, token: { _ in "id-token-fresh" }, send: { request in
+                try await URLSession.shared.send(request)
+            })
+        }
+        controller.refreshDeckActions()
+        guard let item = controller.toolbar.toolbar.items.first(where: { $0.itemIdentifier == .phone }),
+              item.isEnabled, let action = item.action, NSApp.sendAction(action, to: item.target, from: item) else {
+            check(false, "\(context) dispatches the phone toolbar action")
+            return nil
+        }
+        await waitFor { controller.pendingPhone?.url != nil }
+        guard let remote = controller.pendingPhone, let url = remote.url, remote.relay != nil,
+              remote.panel.qr.image != nil, remote.panel.isVisible, remote.server == nil,
+              let phone = Phone(url, port: mock.port) else {
+            check(false, "\(context) opens a relay QR before Play")
+            return nil
+        }
+        await waitFor { phone.got("ready") && remote.link.listedDevices.count == 1 }
+        phone.hello()
+        await waitFor { !phone.states().isEmpty }
+        check(phone.states().first?["total"] as? Int == 0 && phone.states().first?["notes"] as? String == "" &&
+              phone.thumbs().isEmpty && remote.link.connectedDevices.count == 1 && mock.hostOps == 1,
+              "\(context) pairs before Play with only a waiting card")
+        phone.command("blackout")
+        await waitFor { phone.acks.count >= 2 }
+        check(controller.session == nil && phone.states().allSatisfy { $0["deck"] as? String == "" },
+              "\(context) ignores control while waiting")
+        return phone
+    }
+    @MainActor func control(_ phone: Phone, _ show: PresentationController, _ context: String) async {
+        await waitFor { (phone.states().last?["total"] as? Int ?? 0) > 0 }
+        check(!show.blackout && !phone.closed && phone.badBox == 0 && phone.badSeq == 0,
+              "\(context) receives the first live card on the original phone")
+        phone.command("blackout")
+        await waitFor { phone.states().last?["blackout"] as? Bool == true }
+        check(show.blackout && phone.states().last?["blackout"] as? Bool == true,
+              "\(context) controls the presentation over the original socket")
+        phone.command("blackout")
+        await waitFor { phone.states().last?["blackout"] as? Bool == false }
+        check(!show.blackout, "\(context) returns to the visible slide")
     }
     var deniedAccess = false
     gallery.loadViewer = { item, _ in
@@ -81,24 +137,46 @@ func check(_ ok: Bool, _ what: String) {
         return viewer
     }
     @MainActor func selectCustomer(_ row: Int) async {
-        await waitFor { gallery.rows.count == 2 }
+        await waitFor { gallery.rows.count == 2 && !gallery.refreshingSelection }
         guard gallery.rows.count == 2 else { check(false, "customer rows loaded"); return }
-        gallery.table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        selectPublication(row)
         await waitFor { gallery.artwork.image.image != nil }
         check(gallery.artwork.image.image != nil && gallery.detail.stringValue.contains("Fixture author")
               && controller.window?.attachedSheet == nil, "customer cover \(row) uses the signed-in session without a password sheet")
     }
     controller.setAccount(account("one"))
     await selectCustomer(0)
+    controller.showPhone(.local(.loopback))
+    let deniedPhone = controller.pendingPhone
     deniedAccess = true
     gallery.presentButton.performClick(nil)
     await waitFor { !controller.startingPresentation }
     check(controller.session == nil && gallery.artwork.image.image == nil && !gallery.presentationError.isHidden && controller.window?.attachedSheet == nil,
           "revoked reader access stops playback without falling back to a password")
+    check(deniedPhone?.link.running == false && controller.pendingPhone == nil, "denial cancels the waiting phone")
     deniedAccess = false
     gallery.retryButton.performClick(nil)
     await waitFor { gallery.artwork.image.image != nil }
     controller.refreshDeckActions()
+    let connect = controller.toolbar.toolbar.items.first { $0.itemIdentifier == .phone }
+    check(connect?.isEnabled == true && connect?.action == #selector(DeckActions.connectPhone(_:)),
+          "the selected viewer enables phone pairing next to Play")
+    guard let customerClient = await pairRelay("customer") else { return }
+    let prepared = controller.pendingPhone
+    let selectedID = gallery.selectionID
+    gallery.fetch = { append, _ in
+        append([other])
+        await Task.yield()
+        append([customer])
+        return true
+    }
+    gallery.reload()
+    check(!gallery.presentButton.isEnabled && !controller.canConnectPhone,
+          "a refresh cannot start a show from a stale catalog")
+    await waitFor { !gallery.refreshingSelection }
+    check(gallery.selected == customer && gallery.selectionID == selectedID && controller.pendingPhone === prepared,
+          "a customer in a later batch keeps its pairing after refresh and reorder")
+    gallery.fetch = { append, _ in append([customer, other]); return true }
     guard let play = controller.toolbar.toolbar.items.first(where: { $0.itemIdentifier == .present }),
           let action = play.action, play.isEnabled, NSApp.sendAction(action, to: play.target, from: play) else {
         check(false, "toolbar Play dispatches the selected server deck")
@@ -108,6 +186,8 @@ func check(_ ok: Bool, _ what: String) {
           "toolbar Play immediately reserves the show without a customer password")
     await waitFor { controller.session != nil || !controller.startingPresentation }
     if let show = controller.session {
+        check(prepared != nil && show.remote === prepared && controller.pendingPhone == nil &&
+              prepared?.panel.isVisible == false, "the authenticated viewer adopts its waiting remote")
         check(controller.deck == nil && show.address.host == "127.0.0.1" && show.address == show.entry && show.address != customer.viewer &&
               !show.player.configuration.websiteDataStore.isPersistent &&
               show.player.configuration.websiteDataStore === show.next.configuration.websiteDataStore &&
@@ -115,11 +195,14 @@ func check(_ ok: Bool, _ what: String) {
               "read-only presentation uses both authenticated viewer pages without local notes or a working copy")
         let visible = try? await show.player.evaluateJavaScript("document.body.innerText")
         check((visible as? String)?.contains("Private fixture") == false, "the audience never sees speaker notes")
-        show.advance()
+        await control(customerClient, show, "customer")
+        customerClient.command("next")
         await waitFor { show.slideIndex == 1 }
         let index = try? await show.player.evaluateJavaScript("__remarpApi().currentSlide")
         check(index as? Int == 1, "the show advances past the cover")
         show.stop()
+        await waitFor { customerClient.got("ended") }
+        check(customerClient.got("ended") && prepared?.link.running == false && prepared?.url == nil, "ending the viewer clears the remote")
         check(controller.window?.isVisible == true && gallery.selected == customer && !gallery.preview.isHidden &&
               !controller.home.busy && controller.session == nil && !controller.presentingPublication,
               "stop returns to the same selected preview and releases the session")
@@ -127,9 +210,12 @@ func check(_ ok: Bool, _ what: String) {
     await selectCustomer(1)
     await selectCustomer(0)
     await waitFor { controller.window?.attachedSheet == nil }
+    controller.showPhone(.local(.loopback))
+    let switched = controller.pendingPhone
     controller.presentPublication(nil)
     check(controller.startingPresentation, "preparing another show reserves the window")
     controller.setAccount(account("two"))
+    check(switched?.link.running == false && controller.pendingPhone == nil, "account changes revoke the pending link")
     check(gallery.artwork.image.image == nil && !controller.presentingPublication,
           "changing accounts cancels preparation and clears the previous customer store synchronously")
     await selectCustomer(0)
@@ -145,21 +231,35 @@ func check(_ ok: Bool, _ what: String) {
     check(gallery.rows.isEmpty && gallery.artwork.image.image == nil, "sign-out drops customer covers")
     controller.setAccount(account("two", groups: ["changed"]))
     await selectCustomer(0)
-    gallery.fetch = { append in append([publication("index.html"), publication("bad.html")]); return true }
+    controller.showPhone(.local(.loopback))
+    let removed = controller.pendingPhone
+    var topic = publication("index.html")
+    topic.folderID = "cloud"
+    topic.folderName = "클라우드"
+    gallery.fetch = { append, _ in append([topic, publication("bad.html")]); return true }
     gallery.reload()
-    await waitFor { gallery.rows.count == 2 }
-    gallery.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+    await waitFor { gallery.rows.count == 2 && !gallery.refreshingSelection }
+    check(removed?.link.running == false && controller.pendingPhone == nil && gallery.selected == nil,
+          "a missing customer cannot pass its pairing to a public row with the same slug")
+    selectPublication(0)
+    controller.showPhone(.local(.loopback))
+    let changed = controller.pendingPhone
     controller.presentPublication(nil)
-    gallery.table.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+    selectPublication(1)
+    check(changed?.link.running == false && controller.pendingPhone == nil, "row changes revoke the previous pairing")
     check(!controller.presentingPublication && !controller.home.busy, "switching rows cancels a pending show")
     controller.presentPublication(nil)
     await waitFor { !controller.startingPresentation }
     check(controller.session == nil && !gallery.presentationError.isHidden && gallery.openButton.isEnabled,
           "a block outside the publication fails on Home with the Open action available")
-    gallery.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+    selectPublication(0)
+    guard let publicClient = await pairRelay("public topic") else { return }
+    let publicPhone = controller.pendingPhone
     controller.presentFromStart(nil)
     await waitFor { !controller.startingPresentation }
     if let show = controller.session {
+        await control(publicClient, show, "public topic")
+        check(publicPhone != nil && show.remote === publicPhone, "a public topic hands off its own link")
         let counts = try? await show.player.evaluateJavaScript("__remarpApi().totalSlides")
         check(counts as? Int == 3, "the index presents every block in order")
         show.stop()
@@ -178,11 +278,15 @@ func check(_ ok: Bool, _ what: String) {
             NoteOverrides.store = originalNotes
             UserDefaults.standard.removePersistentDomain(forName: suite)
         }
+        controller.showPhone(.local(.loopback))
+        let beforeEditor = controller.pendingPhone
         guard await opener.open(source, reuseWorkingCopy: true), let deck = controller.deck else {
             check(false, "Open reaches the editor")
             return
         }
         await waitFor { controller.stage.isReady }
+        check(beforeEditor?.link.running == false && controller.pendingPhone == nil,
+              "opening a working copy ends the catalog pairing before local notes can be shared")
         let notes = controller.notesPane.box
         let edited = "수정한 발표 스크립트입니다.↓\n첫째와 둘째를 차례로 설명합니다."
         check(controller.session == nil && controller.stage.isReady && deck.slides.count == 2 &&
@@ -191,25 +295,33 @@ func check(_ ok: Bool, _ what: String) {
         notes.editor.string = edited
         notes.save()
         guard await opener.goHome() else { check(false, "return Home after saving notes"); return }
-        await waitFor { gallery.rows.count == 2 }
-        gallery.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        await waitFor { gallery.rows.count == 2 && !gallery.refreshingSelection }
+        selectPublication(0)
         guard await opener.open(source, reuseWorkingCopy: true) else { check(false, "reopen the working copy"); return }
         await waitFor { controller.stage.isReady }
         notes.beginEditing()
         check(controller.deck?.id == deck.id && notes.editor.string == edited, "the reopened editor retains the saved script")
         do { try await captureEditor(controller) } catch { check(false, "editor snapshot failed: \(error)") }
         notes.save()
+        guard let editorClient = await pairRelay("local editor") else { return }
+        let editorPhone = controller.pendingPhone
         controller.presentFromStart(nil)
         await waitFor { controller.session?.slideIndex == 0 }
+        if let show = controller.session { await control(editorClient, show, "local editor") }
+        check(editorClient.states().last?["notes"] as? String == edited, "the live editor phone receives the saved notes")
+        check(editorPhone != nil && controller.session?.remote === editorPhone, "the editor adopts its own pairing")
         check(controller.session?.box.text == edited && controller.session?.slides.count == 2,
               "Play from the editor uses the saved script on the presenter display")
         controller.session?.stop()
         guard await opener.goHome() else { check(false, "return Home after the edited show"); return }
-        await waitFor { gallery.rows.count == 2 }
-        gallery.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        await waitFor { gallery.rows.count == 2 && !gallery.refreshingSelection }
+        selectPublication(0)
     }
+    controller.showPhone(.local(.loopback))
+    let expiredPhone = controller.pendingPhone
     controller.checkViewerSession = { [weak controller] in controller?.setAccount(.signedOut) }
     controller.presentPublication(nil)
+    check(expiredPhone?.link.running == false && controller.pendingPhone == nil, "expiry ends the pending pairing")
     check(gallery.rows.isEmpty && !controller.presentingPublication, "an expired login cannot launch a cached viewer")
 }
 

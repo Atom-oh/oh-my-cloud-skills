@@ -23,6 +23,26 @@ extension ImportController {
         }
     }
 
+    func openDraft(_ item: PublishDirectory.Draft, account: AccountSession, transport: HTTPTransport) async throws {
+        let gallery = main.sidebar.gallery
+        let selection = gallery.selectionID
+        let generation = account.generation
+        @MainActor func current() -> Bool {
+            account.expireIfNeeded()
+            guard case .signedIn(let user) = account.state else { return false }
+            return !Task.isCancelled && account.generation == generation && user.sub == main.serverList.account &&
+                !main.serverList.readingWorkspace && gallery.selectionID == selection &&
+                gallery.selectedDraft == item && main.serverList.drafts.contains(item) &&
+                main.deck == nil && main.session == nil && !main.startingPresentation
+        }
+        guard isIdle, current() else { return }
+        let publisher = try Publisher(account, transport: transport, stale: Self.libraryChanged, current: current)
+        let draft = try await publisher.privateDraft(item)
+        guard current(), isIdle else { return }
+        let file = try draft.stage(base: account.baseURL, support: downloadSupport)
+        await open(file, reuseWorkingCopy: true, initialNotes: draft.notes, canDisplay: current)
+    }
+
     func openOwned(_ deck: PublishDirectory.Deck, account: AccountSession, transport: HTTPTransport) async throws {
         try await openServerCopy(account, transport: transport) { publisher in
             try await publisher.download(deck, support: downloadSupport)

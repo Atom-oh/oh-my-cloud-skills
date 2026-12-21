@@ -826,6 +826,190 @@ func checkHomeServerDelete() async throws {
     session.onChange = nil
 }
 
+/// An anonymous catalog, then the same slug as a private dashboard draft and a publication.
+@MainActor
+func checkWebDrafts() async throws {
+    let network = FakeTransport(), web = FakeWeb()
+    var now = Date()
+    let credentials = FakeStore()
+    credentials.items[sessionBase.absoluteString] = "stale"
+    let account = AccountSession(baseURL: sessionBase, transport: network, web: web,
+                                 store: credentials, defaults: freshDefaults(), now: { now })
+    let support = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let original = NoteOverrides.store, previousDeck = Settings.lastDeckID
+    let previousAnswer = Dialogs.answer
+    NoteOverrides.store = freshDefaults()
+    Dialogs.answer = { _ in false }
+    defer {
+        NoteOverrides.store = original
+        Settings.lastDeckID = previousDeck
+        Dialogs.answer = previousAnswer
+        try? FileManager.default.removeItem(at: support)
+    }
+    let main = MainWindowController(rememberLayout: false)
+    let opener = ImportController(main: main, downloadSupport: support)
+    let delegate = AppDelegate()
+    defer { withExtendedLifetime(delegate) {} }
+    delegate.attach(opener)
+    delegate.bindAccount(main, session: account, network: network)
+    let gallery = main.sidebar.gallery
+    gallery.render = { _ in HomeCover(image: nil, author: nil) }
+    var owner = "u-1"
+    var revision = 1
+    var replyOwner = owner
+    var replyRevision = 1
+    let notes = "비공개 스크립트 <private>"
+    let stamp = "2026-12-01T10:00:00.000Z"
+    network.handler = platform { request in
+        guard let url = request.url else { throw Unreachable() }
+        switch url.path {
+        case "/oauth2/token":
+            if formFields(request)["grant_type"] == "refresh_token" {
+                return (400, Data(#"{"error":"invalid_grant"}"#.utf8))
+            }
+            return (200, homeToken(owner))
+        case "/oauth2/revoke": return (200, Data())
+        case "/catalog.json":
+            check(request.value(forHTTPHeaderField: "X-Remarp-Token") == nil, "anonymous catalog carries no account token")
+            return (200, Data(#"[{"slug":"shared","title":"게시본","entry":"index.html","folderId":"claude","folderName":"Claude"}]"#.utf8))
+        case "/api/v1/workspace":
+            let item: [String: Any] = ["slug": "shared", "revision": revision, "title": "초안", "updatedAt": stamp]
+            return (200, try JSONSerialization.data(withJSONObject: ["decks": [], "canPublish": false, "drafts": [item]]))
+        case "/api/v1/drafts/shared":
+            check(request.httpMethod == "GET" && request.value(forHTTPHeaderField: "X-Remarp-Token") != nil,
+                  "draft reads use the signed-in account")
+            let draft: [String: Any] = ["slug": "shared", "title": "초안", "updatedAt": stamp,
+                "ownerSub": replyOwner, "revision": replyRevision, "text": "첫 장\n<script>1</script>\r\n---\r\n다음 장", "notes": notes]
+            return (200, try JSONSerialization.data(withJSONObject: draft))
+        default: throw Unreachable()
+        }
+    }
+    gallery.reload()
+    await waitUntil { gallery.rows.count == 1 }
+    check(gallery.rows.first?.folderName == "Claude" && gallery.kinds.isHidden && main.home.customers.isHidden &&
+          network.requests(to: "/api/v1/workspace").isEmpty, "anonymous Home reads only public topics")
+    let anonymousSelection = gallery.selectionID
+    await account.restore()
+    check(credentials.items.isEmpty && network.requests(to: "/catalog.json").count == 1 &&
+          gallery.rows.first?.folderName == "Claude" && anonymousSelection == gallery.selectionID,
+          "a rejected launch restore preserves the live anonymous catalog without a second read")
+    approve(web)
+    try await account.signIn()
+    @MainActor func selectDraft() async -> Bool {
+        await waitUntil {
+            !main.serverList.readingWorkspace && main.serverList.drafts.first?.revision == revision &&
+                gallery.rows.count == 1 && !gallery.refreshingSelection
+        }
+        guard let draft = main.serverList.drafts.first, draft.revision == revision,
+              let row = gallery.entries.firstIndex(of: .draft(draft)) else { return false }
+        gallery.table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        return gallery.selectedDraft == draft && gallery.selected == nil
+    }
+    guard await selectDraft(), let draft = gallery.selectedDraft else { check(false, "draft and publication share one list"); return }
+    check(network.requests(to: "/api/v1/customers").isEmpty && main.home.customers.isHidden && !main.canConnectPhone,
+          "a non-publisher can import private drafts without customer management")
+    let publisher = try Publisher(account, transport: network, current: { true })
+    for stale in ["revision", "owner"] {
+        replyOwner = stale == "owner" ? "other" : owner
+        replyRevision = stale == "revision" ? 2 : 1
+        do { _ = try await publisher.privateDraft(draft); check(false, "reject a different \(stale)") }
+        catch { check(main.deck == nil, "a different \(stale) leaves the local editor closed") }
+    }
+    replyOwner = owner
+    replyRevision = revision
+    gallery.openButton.performClick(nil)
+    await waitUntil { !main.home.busy && main.deck != nil }
+    guard let first = main.deck else { check(false, "open the private draft"); return }
+    let html = try String(contentsOf: first.entry, encoding: .utf8)
+    check(first.isPage && first.slides.count == 2 && !html.contains("비공개 스크립트") && html.contains("&lt;script&gt;") &&
+          NoteOverrides.text(for: first, at: 0) == notes, "plain slide text is escaped and the one private note stays local")
+    main.editNote(0, "내 수정")
+    guard await opener.goHome(), await selectDraft() else { check(false, "return to the draft"); return }
+    gallery.table.onActivate?(gallery.table.selectedRow)
+    await waitUntil { !main.home.busy && main.deck != nil }
+    check(main.deck?.id == first.id && NoteOverrides.text(for: first, at: 0) == "내 수정", "Return resumes the same revision and preserves edits")
+    revision = 2
+    replyRevision = 2
+    // Force the public catalog to finish before the workspace. The cached revision
+    // can remain visible but neither Return nor the button may open it.
+    network.holdWhen = { $0.url?.path == "/api/v1/workspace" }
+    guard await opener.goHome() else { check(false, "return before the changed draft"); return }
+    await waitUntil { network.pending != nil && gallery.rows.count == 1 }
+    let before = network.requests(to: "/api/v1/drafts/shared").count
+    if let row = gallery.entries.firstIndex(of: .draft(draft)) {
+        gallery.table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        gallery.table.onActivate?(row)
+        check(!gallery.openButton.isEnabled && !main.home.busy &&
+              network.requests(to: "/api/v1/drafts/shared").count == before, "a cached draft waits for its current revision")
+    } else { check(false, "a pending workspace retains the previous draft row") }
+    network.holdWhen = nil
+    network.pending?.resume()
+    network.pending = nil
+    guard await selectDraft() else { check(false, "reload the changed draft"); return }
+    gallery.openButton.performClick(nil)
+    await waitUntil { !main.home.busy && main.deck != nil }
+    check(main.deck != nil && main.deck?.id != first.id && NoteOverrides.text(for: first, at: 0) == "내 수정",
+          "a new revision never overwrites the older working copy")
+    guard await opener.goHome(), await selectDraft() else { check(false, "select before sign-out"); return }
+    network.holdWhen = { $0.url?.path == "/api/v1/drafts/shared" }
+    gallery.openButton.performClick(nil)
+    await waitUntil { network.pending != nil }
+    check(network.pending != nil, "the draft response is in flight")
+    network.holdWhen = nil
+    _ = await account.signOut()
+    network.pending?.resume()
+    await waitUntil { !main.home.busy }
+    check(main.deck == nil && main.serverList.drafts.isEmpty && gallery.kinds.isHidden &&
+          !main.home.recents.items.contains { $0.id == first.id }, "sign-out drops drafts, their local rows and a late reply")
+    owner = "u-2"
+    replyOwner = owner
+    try await account.signIn()
+    guard await selectDraft() else { check(false, "another account can select its own draft"); return }
+    gallery.openButton.performClick(nil)
+    await waitUntil { !main.home.busy && main.deck != nil }
+    check(main.deck != nil && main.deck?.id != first.id && !main.canReadCopy(first.origin),
+          "the same slug under another account has its own origin")
+    guard let active = main.deck, let field = main.inspector.textViews.first else {
+        check(false, "the draft has editable text")
+        return
+    }
+    check(main.canReadCopy("/elsewhere/studio.reactive.presenter/WebDrafts/user/file.html"),
+          "an unrelated folder with the same name is a normal local source")
+    field.string = "만료 전 입력"
+    main.inspector.textDidChange(Notification(name: NSText.didChangeNotification, object: field))
+    main.notesPane.box.beginEditing()
+    main.notesPane.box.editor.string = "만료 전 비공개 노트"
+    main.showPhone(.local(.loopback))
+    let waiting = main.pendingPhone
+    now = now.addingTimeInterval(31 * 86400)
+    waiting?.checkAccount?()
+    check(waiting?.link.running == false && main.deck == nil && gallery.selectedDraft == nil &&
+          main.inspector.buffer == nil && !main.canReadCopy(active.origin),
+          "expiry hides the draft and stops pairing synchronously")
+    check(NoteOverrides.text(for: active, at: 0) == "만료 전 비공개 노트",
+          "expiry commits the unfinished note to the owner’s local copy")
+    owner = "u-1"
+    replyOwner = owner
+    try await account.signIn()
+    guard await selectDraft() else { check(false, "select the other account’s draft"); return }
+    gallery.openButton.performClick(nil)
+    await waitUntil { !main.home.busy && main.deck != nil }
+    check(main.deck?.id != active.id && main.inspector.buffer?.texts.first != "만료 전 입력",
+          "an unrelated owner cannot see the interrupted edit")
+    _ = await account.signOut()
+    owner = "u-2"
+    replyOwner = owner
+    try await account.signIn()
+    guard await selectDraft() else { check(false, "reselect after expiry"); return }
+    gallery.openButton.performClick(nil)
+    await waitUntil { !main.home.busy && main.deck != nil }
+    check(main.deck?.id == active.id && main.inspector.buffer?.texts.first == "만료 전 입력" &&
+          main.hasUnsavedEdits, "the same account resumes the interrupted inspector edit")
+    check(await main.saveBeforeLeaving(), "the resumed draft passes through the ordinary save flow")
+    _ = await account.signOut()
+    check(main.deck == nil && gallery.selectedDraft == nil, "an open private draft closes on logout")
+}
+
 /// A reader outside the workspace opens the entire published page, edits a private script,
 /// and returns through the catalog with a fresh grant and the same working-copy identity.
 @MainActor
@@ -859,6 +1043,12 @@ func checkCatalogEditor() async throws {
         guard let url = request.url else { throw Unreachable() }
         if url.path == "/oauth2/token" { return (200, tokenResponse(exp: Date().timeIntervalSince1970 + 900, refresh: "fake")) }
         if url.path == "/oauth2/revoke" { return (200, Data()) }
+        if url.path == "/catalog.json" { return (200, Data("[]".utf8)) }
+        if url.path == "/api/v1/remote/sessions" {
+            check(request.httpMethod == "POST" && request.value(forHTTPHeaderField: "X-Remarp-Token") != nil,
+                  "a relay request uses the current account")
+            return (503, Data())
+        }
         check(request.httpMethod == "GET", "opening and editing never publish")
         if url.host == "test.s3.amazonaws.com", let bytes = objects[String(url.path.dropFirst())] {
             check(request.value(forHTTPHeaderField: "X-Remarp-Token") == nil, "assets never receive platform credentials")
@@ -885,13 +1075,17 @@ func checkCatalogEditor() async throws {
     delegate.bindAccount(main, session: account, network: network)
     let gallery = main.sidebar.gallery
     main.serverList.fetch = { PublishDirectory(canPublish: false, decks: []) }
-    gallery.fetch = { append in append([item]); return true }
+    gallery.fetch = { append, _ in append([item]); return true }
     gallery.render = { _ in HomeCover(image: nil, author: nil) }
     main.show(nil)
     main.setAccount(account.state)
     @MainActor func selectRow() async {
-        await waitUntil { gallery.rows == [item] }
-        gallery.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        await waitUntil { gallery.rows == [item] && !gallery.refreshingSelection }
+        guard let row = gallery.tableRow(for: item.identity) else {
+            check(false, "reader is visible under its customer")
+            return
+        }
+        gallery.table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
         check(gallery.selected == item && main.deck == nil && main.session == nil, "selection alone previews the server deck")
     }
     @MainActor func openSelection(useReturn: Bool) async {
@@ -910,6 +1104,14 @@ func checkCatalogEditor() async throws {
         await waitUntil { !main.home.busy }
     }
     await selectRow()
+    let actions = [#selector(AppDelegate.showPhoneRelay(_:)), #selector(AppDelegate.showPhoneRemote(_:))]
+    check(actions.allSatisfy { delegate.validateMenuItem(NSMenuItem(title: "", action: $0, keyEquivalent: "")) },
+          "selection enables both phone menu actions before playback")
+    main.connectPhone(nil)
+    await waitUntil { !network.requests(to: "/api/v1/remote/sessions").isEmpty }
+    check(main.pendingPhone?.relay != nil && main.pendingPhone?.server == nil &&
+          network.requests(to: "/api/v1/remote/sessions").count == 1, "the toolbar default asks the signed-in platform for a relay")
+    main.pendingPhone?.end()
     await openSelection(useReturn: false)
     guard let deck = main.deck else { check(false, "the reader opens an editor copy"); return }
     check(deck.isPage && deck.slides.count == 2 && deck.slides.first?.notes == "First slide note"

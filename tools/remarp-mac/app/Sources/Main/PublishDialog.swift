@@ -260,12 +260,26 @@ extension MainWindowController {
         }
     }
 
+    func showCustomers(_ parent: NSWindow, _ publisher: Publisher) async {
+        _ = await platformSheet(parent) { finish in
+            CustomerSettings(publisher: publisher) { finish(nil) }
+        }
+    }
+
     private func destination(_ parent: NSWindow, _ publisher: Publisher, _ account: AccountSession,
                              _ previous: PublishTarget?) async -> PublishChoice? {
+        await platformSheet(parent) { finish in
+            PublishBrowser(publisher: publisher, account: account, previous: previous, finish: finish)
+        }
+    }
+
+    private func platformSheet<Content: View>(_ parent: NSWindow,
+                                            content: (@escaping (PublishChoice?) -> Void) -> Content) async -> PublishChoice? {
         let sheet = NSPanel(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
         sheet.isReleasedWhenClosed = false
+        sheet.sharingType = .none
         var result: PublishChoice?
-        let browser = PublishBrowser(publisher: publisher, account: account, previous: previous) { [weak sheet] choice in
+        let browser = content { [weak sheet] choice in
             guard let sheet else { return }
             result = choice
             parent.endSheet(sheet)

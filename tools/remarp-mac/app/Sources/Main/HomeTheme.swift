@@ -64,11 +64,6 @@ final class HomeStack: NSStackView {
         addArrangedSubview(view)
     }
 
-    func insertFullWidth(_ view: NSView, at index: Int) {
-        insets[ObjectIdentifier(view)] = 0
-        insertArrangedSubview(view, at: index)
-    }
-
     override func didAddSubview(_ subview: NSView) {
         super.didAddSubview(subview)
         guard let inset = insets[ObjectIdentifier(subview)] else { return }

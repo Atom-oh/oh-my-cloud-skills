@@ -11,7 +11,7 @@ failed=0
 guards=false
 [[ "${1:-}" == --update-guards ]] && guards=true
 # Checks the update guards must run: a skip there is a failure, never a pass.
-required=(RemoteCheck)
+required=(RemoteCheck RelayCheck PhoneRemoteCheck HomeCheck HomeCheckFolders)
 result() { # name status [reason]
     local status="$2" reason="${3:-}"
     if [[ "$status" == SKIP && "$guards" == true && " ${required[*]} " == *" $1 "* ]]; then
@@ -49,6 +49,16 @@ swift_check() { # name output sources... -- args...
     # Exit 3 means the check decided not to run here; its last line says why.
     local rc=0
     "$out" "${args[@]}" >"$work/$name.log" 2>&1 || rc=$?
+    if [[ "$name" == HomeCheck && "$rc" == 0 ]]; then
+        result HomeCheck PASS
+        name=HomeCheckFolders
+        local suite
+        suite="$(uuidgen)"
+        "$out" --write-folders "$suite" >"$work/$name.log" 2>&1 || rc=$?
+        if [[ "$rc" == 0 ]]; then
+            "$out" --read-folders "$suite" >>"$work/$name.log" 2>&1 || rc=$?
+        fi
+    fi
     if [[ "$rc" -gt 128 ]]; then
         # Killed by a signal (a crash): report it and run no further app checks, so one crash
         # does not repeat across the remaining windows and crash reports.
@@ -206,19 +216,20 @@ REMARP_LIBRARY="$work/edit-select-library" swift_check EditSelectCheck EditSelec
 # HomeCheck runs as a regular app and activates its test window for the mouse/keyboard checks.
 # The home in each state (signed out and in, narrow, offline, system dark mode), drawn by AppKit
 # into PNGs with their measurements: kept under REMARP_EVIDENCE/home, else in the logs folder.
-mkdir -p "$work/HomeCheck.app/Contents/MacOS"
+mkdir -p "$work/HomeCheck.app/Contents/MacOS" "$work/home-preferences"
 cp tests/swift/HomeCheck/Info.plist "$work/HomeCheck.app/Contents/Info.plist"
-REMARP_LIBRARY="$work/home-library" swift_check HomeCheck HomeCheck.app/Contents/MacOS/home-check "${app_sources[@]}" tests/swift/HomeCheck/main.swift -- \
+CFFIXED_USER_HOME="$work/home-preferences" REMARP_LIBRARY="$work/home-library" swift_check HomeCheck HomeCheck.app/Contents/MacOS/home-check "${app_sources[@]}" tests/swift/HomeCheck/main.swift -- \
     "${REMARP_EVIDENCE:-$work/evidence}/home"
 
 swift_check RemoteProtocolCheck remote-protocol-check app/Sources/Remote/*.swift tests/swift/RemoteProtocolCheck/main.swift -- loopback
 phone_remote_check
+swift_check RelayCheck relay-check app/Sources/Remote/*.swift tests/swift/RelayCheck/*.swift -- "$PWD/build/screenshots"
 
 if [[ "$guards" == true ]]; then
     # RemoteCheck (URL decks: opening, reloading, recents and the launch restore racing the home)
     # on the loopback deck site. A site that cannot be prepared fails the guards.
     if start_site; then
-        swift_check RemoteCheck remote-check "${app_sources[@]}" tests/swift/RemoteCheck/main.swift -- "$(head -1 "$work/site.url")" "$site/deck/default.html"
+        swift_check RemoteCheck remote-check "${app_sources[@]}" tests/swift/RelayCheck/RelayFixtures.swift tests/swift/RemoteCheck/main.swift -- "$(head -1 "$work/site.url")" "$site/deck/default.html"
         stop_site
     else
         result RemoteCheck FAIL "could not prepare the fixture site (see $work/site.log)"
@@ -236,11 +247,10 @@ swift_check ThumbCheck thumb-check "${web[@]}" app/Sources/Main/ThumbnailRendere
 swift_check ScreenshotCheck screenshot-check "${app_sources[@]}" tests/swift/ScreenshotCheck/main.swift -- \
     "$PWD/tests/fixtures/steps.remarp.md" "$PWD/build/screenshots"
 swift_check StageKeysCheck stage-keys-check "${app_sources[@]}" tests/swift/StageKeysCheck/main.swift -- "$PWD/tests/fixtures/steps.remarp.md"
-swift_check RelayCheck relay-check app/Sources/Remote/*.swift tests/swift/RelayCheck/main.swift -- "$PWD/build/screenshots"
 if scripts/auth-check.sh >"$work/auth-check.log" 2>&1; then result AuthCheck PASS
 else result AuthCheck FAIL "$(tail -5 "$work/auth-check.log" | tr '\n' ' ')"; fi
 if start_site; then
-    swift_check RemoteCheck remote-check "${app_sources[@]}" tests/swift/RemoteCheck/main.swift -- "$(head -1 "$work/site.url")" "$site/deck/default.html"
+    swift_check RemoteCheck remote-check "${app_sources[@]}" tests/swift/RelayCheck/RelayFixtures.swift tests/swift/RemoteCheck/main.swift -- "$(head -1 "$work/site.url")" "$site/deck/default.html"
     swift_check NotesEditCheck notes-edit-check "${app_sources[@]}" tests/swift/NotesEditCheck/main.swift -- \
         "$PWD/tests/fixtures/steps.remarp.md" "$site/deck/default.html"
     swift_check ForeignDeckCheck foreign-deck-check "${app_sources[@]}" tests/swift/ForeignDeckCheck/main.swift -- "$(head -1 "$work/site.url")" "$PWD/tests/fixtures/foreign"

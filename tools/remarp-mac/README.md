@@ -7,6 +7,25 @@ The window has a sidebar of slide thumbnails, the slide on a stage at its own as
 speaker notes under it, and an editing inspector on the right that stays collapsed until you
 need it. It uses system fonts and colours and follows light and dark appearance.
 
+## 0.3.17 (19) release notes
+
+Home uses the full window for the catalog. Public topics are available before sign-in.
+Sign in to see permitted customers and your private drafts alongside published decks.
+The slide sidebar returns in the editor.
+Click a heading or its arrow to collapse or expand it. The sidebar remembers these choices
+for each account after you quit and reopen the app. Select a cover and press Return to open
+a working copy.
+
+Open remarp ▸ 고객 설정… to check customer routes and view passwords when permitted.
+Administrators can also open 고객 관리… on Home, create a customer path or reset a password.
+The native panel shows a generated password for copying and requests acknowledgment when
+it cannot be retrieved again.
+
+Click 휴대폰 연결 next to ▶ in the editor or on a selected server deck. Sign in on the Mac
+for the default internet relay, then scan the QR code on the phone. Press ▶ to share the
+presentation and notes with the paired phone. For local Wi-Fi use 재생 ▸ 휴대폰 연결
+(같은 네트워크)…. You can still start with ▶ and connect later.
+
 ## 0.3.16 (18) release notes
 
 Select a server deck on Home to preview its cover. Click 열기 or press Return to edit a
@@ -249,8 +268,11 @@ controls (it stays light when macOS uses dark appearance):
   모두 / 작업본 / URL filter. Double-click, Return or 열기 reopens one. 게시… opens the chosen working
   copy and then runs 초안 게시: the same destination browser and final confirmation, so nothing is
   published without that confirmation. Addresses cannot be published.
-- The 서버 발표자료 sidebar browses the public catalog and the customer catalogs available to
-  the signed-in account. Select a row with a click or the arrow keys to preview its first slide.
+- 발표자료 shows the full-width public catalog before sign-in. 전체 groups public decks first,
+  followed by one group per accessible customer. The tabs follow public topic names in Korean
+  order, 미분류 and customer paths. Click a header or arrow to collapse a group in 전체.
+  Each account keeps its disclosure settings across restarts. Select a row to preview its cover.
+  Public playback works before sign-in. Opening an editor copy requires platform sign-in.
   Choose 열기 or press Return to open a local working copy. Edit the script in the notes
   pane, save it and press ▶ to present that copy. Opening the same revision from Home checks
   read access again and resumes the existing copy. If several copies share that verified
@@ -263,7 +285,15 @@ controls (it stays light when macOS uses dark appearance):
   After a denial, check access and refresh the list. Failed loads offer 다시 시도.
   Viewer previews and HTML copies use explicit author metadata in the document head.
   The Markdown front matter author appears in local recents and stays out of the public bundle.
-- 로그인… signs in to the platform, as the remarp menu does. Signed in, 내 서버 발표자료 lists your
+- Filter by 게시본 or 내 초안 to see publications or your private dashboard drafts. Select
+  초안 가져오기 to import a draft as editable slides. The dashboard’s single private note becomes
+  the first slide’s local speaker note. Return opens the same local edits after the app checks
+  the account and revision. A newer server revision gets a separate copy. Signing out closes
+  private draft views and hides their recent items. If the account expires mid-edit, reopening
+  the same working copy with that account restores the interrupted text and local note.
+  Only administrators see 고객 관리…. The customer catalog API requires publisher access
+  or administrator status, matching the platform’s customer reader rule.
+- 로그인… signs in to the platform, as the remarp menu does. Signed in, 내 게시본 관리 lists your
   own published decks (전체 공개 and 고객 전용) with a search field and an audience filter.
   가져와서 열기 downloads the latest revision and opens it as a working copy.
   파일 ▸ 내 발표자료 and the toolbar's 내 발표자료 bring you to this list (saving and closing the
@@ -656,9 +686,18 @@ display by default.
 
 ### Phone remote
 
-재생 ▸ 휴대폰 리모컨… (or 휴대폰 리모컨… in the presenter window) turns on a remote for the
-current presentation. It starts off. A panel shows a QR code and the address. A phone on the
-same Wi‑Fi opens it in its browser; no app is installed. The phone shows large 이전 and 다음 buttons.
+Open a working copy or select a server cover and click 휴대폰 연결 beside ▶. The default
+internet relay requires platform sign-in on the Mac. After signing in, click 휴대폰 연결 again.
+Scan the QR code in the phone browser, even on mobile data. For local Wi‑Fi without platform
+sign-in, choose 재생 ▸ 휴대폰 연결 (같은 네트워크)…. The presenter window’s 휴대폰 리모컨…
+button reopens the current link or starts a new relay.
+
+Before Play, the phone shows a waiting card. 연결 유지하고 QR 숨기기 hides the panel while
+keeping the link. ▶ hides the QR code and starts sharing the presentation with the paired phones.
+Changing the target or account, cancelling preparation or closing the panel ends the pairing.
+You can also press ▶ directly and connect later.
+
+The phone shows large 이전 and 다음 buttons.
 Swipe down for the next step and up to reverse. Left and right swipes also work. On notes or a
 card long enough to scroll, a vertical swipe only scrolls them, even at the top or bottom; use the
 buttons or a left or right swipe there. The presenter card shows the slide number and
@@ -679,7 +718,7 @@ Tapping the time pauses the timer. 처음부터 goes to the first slide at its f
   it does for keys. Notes are the presenter's notes: the Markdown source, a built HTML deck's
   notes, or the edits kept on this Mac. Every deck the app presents works this way, including
   PDF, PPTX and URL decks.
-- The server listens only while the remote is on. It answers only peers whose address is on this Mac
+- In local mode the server listens only while the remote is on. It answers only peers whose address is on this Mac
   or in a private range (RFC 1918 private IPv4, IPv6 unique local `fc00::/7`, link-local and loopback, including
   IPv4-mapped forms), refuses connections over
   this Mac's cellular and VPN tunnel interfaces, and never relays anything outside it. Every
@@ -713,11 +752,8 @@ Tapping the time pauses the timer. 처음부터 goes to the first slide at its f
 
 #### Internet relay
 
-재생 ▸ 휴대폰 리모컨 (인터넷 중계)… connects the phone through the platform's relay instead,
-for a phone that is not on the Mac's network. It is never on by itself: the presenter chooses
-it for one presentation, and the item is available only while presenting and signed in to the
-platform (remarp ▸ 플랫폼에 로그인…). Choosing it turns a local remote off, and the other way round. The
-local mode above is unchanged.
+재생 ▸ 휴대폰 연결 (인터넷 중계)… starts the relay before or during a presentation.
+Switching modes ends the previous link and requires scanning the new QR code.
 
 - The Mac creates a relay session with its platform sign-in (`POST /api/v1/remote/sessions`)
   and opens one outgoing WSS connection. It opens no port and the local listener is not
@@ -855,7 +891,11 @@ scripts/check.sh                                    # WebKit and core checks, sc
   `build/screenshots/`. It shows the window on screen for a few seconds.
 - StageKeysCheck: arrow keys in the main window step through the deck on the stage.
 - AuthCheck (`scripts/auth-check.sh`): the platform sign-in core check, the publish browser
-  (including topic folders) and the home's recent rows and server list (sign-out and account
+  (including topic folders), the customer API client against a fake transport (legacy detection,
+  retrieval, denial, generation, reset, warnings and partial writes), password panel state transitions
+  and explicit copy/clear on a private test pasteboard. These checks do not drive the SwiftUI sheet,
+  wait for the timers, exercise screen sharing or verify cross-device clipboard behavior.
+  AuthCheck also covers the home's recent rows and server list (sign-out and account
   switch clear it, late replies are dropped), renaming and deleting a published deck (the read
   before the DELETE, `baseRev`, 409 `stale_base`, refusals, one send per request with no 401
   resend, the read back and single cleanup-only request only after a 5xx or a lost or timed-out
@@ -863,7 +903,9 @@ scripts/check.sh                                    # WebKit and core checks, sc
   a synthetic API. It also checks AI CLI
   discovery against fake installs in a temporary home (order, nvm version sort over hundreds of
   entries, stale and updated links, the picker's folder); nothing it finds is run.
-- RemoteCheck: checking a deck URL before presenting it, against a site served on 127.0.0.1.
+- RemoteCheck uses a deck site and a mock relay on 127.0.0.1. It pairs a phone from the toolbar
+  before Play for a customer deck, a public topic and an edited local copy, then sends commands
+  over the same socket. It also checks opening and reloading URL decks.
 - NotesEditCheck: editing speaker notes in the notes pane and the presenter window, saved into
   the source or kept on this Mac.
 - RemoteProtocolCheck covers the phone remote's handshake, frames, tokens, address policy,
@@ -924,9 +966,9 @@ GeneralHTMLCheck, PenCheck, EditSelectCheck and HomeCheck snapshots and measurem
 update-test job uploads that folder as the `remarp-check-evidence` artifact.
 
 The release workflow's macOS `update-test` job runs `scripts/check.sh --update-guards`: the
-checks from EditFlowCheck through HomeCheck, then RemoteProtocolCheck, PhoneRemoteCheck and
-RemoteCheck on the loopback deck site. There a site that cannot be prepared, or a skipped RemoteCheck,
-fails the job. The `build` job installs Playwright and Chromium
+checks from EditFlowCheck through HomeCheck, then RemoteProtocolCheck, PhoneRemoteCheck,
+RelayCheck and RemoteCheck on the loopback deck site. Failure to prepare the site or a skipped
+HomeCheck, PhoneRemoteCheck, RelayCheck or RemoteCheck fails the job. The `build` job installs Playwright and Chromium
 and requires the phone browser tests to run. It also runs `scripts/session-store-check.sh`
 separately. SessionStoreCheck reports which branch ran in the log and job summary. Macs with
 Secure Enclave check a round trip, directory permissions, host binding, tamper detection and
@@ -1294,14 +1336,24 @@ Use 취소 or Escape to cancel before upload. The confirmation ignores Return
 and the initial Space press. Choose the publish button explicitly to proceed.
 Customer viewers enter their password in the web browser.
 
-Admins (the platform's admins group) can open 고객 설정 및 추가 even when the
-customer list is empty. The app opens the HTTPS dashboardUrl origin from
-/config.json at /#customers. Older configurations
-use the platform's /login/ redirect. Sign in there and open 고객 관리. When you switch
-back from the settings link, the app refreshes folders and retains valid selections. Use
-새로고침 if the web browser opened in the background or the lookup failed.
+Signed-in users can open 고객 설정 from the remarp menu or 게시 대상. The app
+loads customer routes, deck counts and password status from the platform.
+Use 웹 대시보드 for logo settings or when an older server lacks password management.
+Choose 비밀번호 보기 to fetch a password. Ordinary reads disappear after 60 seconds
+or when the app loses focus. Only administrators can add a path or confirm a reset.
+Both generate a password on the server. Accounts denied retrieval can still receive
+the result of their own authorized write. When the server cannot store a generated
+password or the administrator cannot retrieve it, copy it now and acknowledge the
+copy before closing the sheet. The app keeps this result in memory across refreshes
+and focus changes until acknowledgment, sign-out or exit. After a storage failure,
+reset the password again to make it retrievable.
 
-The sidebar reads public rows from GET /catalog.json without credentials and customer rows
+복사 requests a local-only clipboard copy. After 60 seconds, on sign-out or on normal
+quit, the app clears the copy if the clipboard still holds it. Older customers marked
+확인 불가, 재설정 필요 require a reset before retrieval. Closing settings in 게시 대상
+refreshes the directory and retains valid selections.
+
+The Home catalog reads public rows from GET /catalog.json without credentials and customer rows
 from GET /api/v1/customers/{name}/catalog for names returned by GET /api/v1/customers. These
 two API requests use the signed-in account's ID token. Customer names follow the platform's
 slug rules, including its reserved paths. Invalid customer names produce a partial list.

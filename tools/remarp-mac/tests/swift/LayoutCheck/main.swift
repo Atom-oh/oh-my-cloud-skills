@@ -98,8 +98,7 @@ MainActor.assumeIsolated {
     controller.window?.setFrame(NSRect(x: 0, y: 0, width: 1600, height: 1000), display: true)
     controller.window?.layoutIfNeeded()
     check(controller.inspectorItem.isCollapsed, "the inspector starts collapsed")
-    let sidebar = controller.sidebarItem.viewController.view.frame.width
-    check((140...280).contains(sidebar), "the sidebar is 140…280 wide (\(sidebar))")
+    check(!controller.split.splitViewItems.contains(controller.sidebarItem), "Home uses the full window without a sidebar")
     check(controller.isShowingEmptyState, "with no deck the empty state shows")
     check(controller.window?.toolbar?.items.contains { $0.itemIdentifier == .present } == true, "the toolbar has Present")
     check(controller.window?.frameAutosaveName == "remarp.main", "the window frame is remembered")
@@ -120,6 +119,7 @@ MainActor.assumeIsolated {
     check(home.recentList.shownMessage?.contains("아직 최근 항목이 없습니다") == true, "no recent item says how to add one")
     check(home.serverList.shownMessage?.contains("로그인하면") == true && home.serverList.messageButton.title == "로그인…",
           "signed out, the server list asks to sign in")
+    home.showSection(.recent)
     let copyID = String(repeating: "c", count: 32)
     controller.setRecent([RecentItem(id: copyID, title: "작업본", touched: Date()),
                           RecentItem(id: "url:https://example.com/d/", title: "🌐 웹 덱", touched: Date())])
@@ -172,6 +172,7 @@ MainActor.assumeIsolated {
     home.audienceFilter.selectedSegment = HomeAudience.customer.rawValue
     home.reloadServer()
     check(home.serverList.rows.map(\.id) == ["acme/plan"], "the audience filter shows customer-only decks")
+    home.showSection(.manage)
     home.serverList.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
     var downloaded: [String] = []
     controller.onOpenServerDeck = { downloaded.append($0.slug) }
@@ -212,12 +213,11 @@ MainActor.assumeIsolated {
         window?.contentView?.layoutSubtreeIfNeeded()
     }
     let actionsAndLists: [NSView] = [home.importButton, home.folderButton, home.urlButton, home.signInButton,
-                                     home.openRecentButton, home.publishButton, home.openServerButton,
-                                     home.recentList, home.serverList]
+                                     home.sections, controller.sidebar.gallery, controller.sidebar.gallery.search]
     controller.window?.setContentSize(NSSize(width: 900, height: 640))
     settle(controller.window)
     check(near(controller.window?.contentLayoutRect.width ?? 0, 900), "the home never widens a 900-point window (\(controller.window?.contentLayoutRect.width ?? 0))")
-    check(home.isNarrow && home.bounds.width < HomeView.narrowWidth && actionsAndLists.allSatisfy { within($0, home) },
+    check(home.bounds.width >= 899 && actionsAndLists.allSatisfy { within($0, home) },
           "a narrow home stacks and keeps every action and list inside the window (\(home.bounds.width))")
     // The smallest content pane (420 points) on its own, signed in.
     let pane = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 560), styleMask: [.titled, .resizable],
@@ -225,10 +225,11 @@ MainActor.assumeIsolated {
     let alone = HomeView(frame: NSRect(x: 0, y: 0, width: 420, height: 560))
     pane.contentView = alone
     alone.setAccount(.signedIn(owner))
+    alone.showSection(.manage)
     settle(pane)
     check(near(pane.contentLayoutRect.width, 420) && alone.isNarrow
           && ([alone.importButton, alone.folderButton, alone.urlButton, alone.signOutButton, alone.searchField,
-               alone.audienceFilter, alone.openServerButton, alone.recentList, alone.serverList] as [NSView]).allSatisfy { within($0, alone) },
+               alone.audienceFilter, alone.openServerButton, alone.serverList] as [NSView]).allSatisfy { within($0, alone) },
           "a 420-point home stacks and keeps every control inside (\(pane.contentLayoutRect.width))")
     // With a deck open and the inspector shown, the hidden home does not widen the window either.
     let tiny = try! Deck(["id": String(repeating: "f", count: 32), "title": "t", "generation": String(repeating: "f", count: 32),

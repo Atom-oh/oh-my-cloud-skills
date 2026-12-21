@@ -27,7 +27,7 @@ extension ImportController {
                                         normalize: WorkingCopyName.normalized) else { return false }
         // The dialog is modal, but a launch restore or a drop can still open a deck meanwhile.
         if id != nil {
-            guard isIdle, main.deck == nil else { return false }
+            guard isIdle, main.deck == nil, main.canReadCopy(current.origin) else { return false }
         } else {
             guard isIdle, main.deck?.id == current.id, main.canRenameDeck else { return false }
         }

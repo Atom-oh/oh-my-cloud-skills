@@ -153,6 +153,21 @@ class DeckCardTest(unittest.TestCase):
         self.app.settle()
         return self.app.tick()
 
+    def test_web_draft_uses_static_editor_navigation(self):
+        for count in (1, 3):
+            slides = "".join(f'<div class="slide" data-remarp-id="s{i}"><h2>Slide {i}</h2></div>' for i in range(count))
+            page = self.work / f"private-draft-{count}.html"
+            page.write_text('<html data-remarp-web-draft><style>.slide{display:none}.slide.active{display:flex}</style>'
+                            f'<body><div class="slide-deck">{slides}</div></body></html>', encoding="utf-8")
+            self.page.goto(page.as_uri())
+            self.assertEqual(self.page.evaluate("__remarpApi().totalSlides"), count)
+            for index in range(count):
+                self.page.evaluate("n => __remarpApi().showSlide(n)", index)
+                self.assertEqual(self.page.evaluate("__remarpApi().currentSlide"), index)
+                self.assertEqual(self.page.locator(".slide:visible").all_text_contents(), [f"Slide {index}"])
+            self.page.evaluate("__remarpApi().handleNavigationAction('first')")
+            self.assertEqual(self.page.evaluate("__remarpApi().currentSlide"), 0)
+
     def test_catalog_viewer_uses_all_slides_without_phone_cards(self):
         self.assertEqual(self.page.evaluate("__remarpPresenter.prepareViewer([])"), [5])
         self.assertIsNone(self.app.tick()["card"])
@@ -395,6 +410,8 @@ class PhonePageThemeTest(unittest.TestCase):
 # A WebSocket the test drives: what the page sends is kept, what the Mac sends is pushed in.
 FAKE_SOCKET = """
 window.__sent = [];
+window.__vibrations = [];
+navigator.vibrate = ms => window.__vibrations.push(ms);
 window.WebSocket = function (url) {
   var ws = this; ws.url = url; ws.readyState = 0; window.__ws = ws;
   ws.send = function (text) { window.__sent.push(JSON.parse(text)); };
@@ -448,7 +465,7 @@ class PhonePageTest(unittest.TestCase):
         self.errors = []
         self.page.on("pageerror", lambda error: self.errors.append(str(error)))
         self.page.goto(self.url)
-        self.page.wait_for_function("window.__ws && window.__ws.readyState === 1 && !document.getElementById('go').disabled")
+        self.page.wait_for_function("window.__ws && window.__ws.readyState === 1")
         self.cdp = self.context.new_cdp_session(self.page)
 
     def tearDown(self):
@@ -470,7 +487,7 @@ class PhonePageTest(unittest.TestCase):
                      overflow: n.scrollHeight > n.clientHeight, now: Array.from(n.querySelectorAll('.now')).map(e => e.textContent),
                      marks: n.querySelectorAll('.mark').length }; }""")
 
-    def swipe(self, selector, dx, dy):
+    def swipe(self, selector, dx, dy, during=None):
         box = self.page.locator(selector).bounding_box()
         x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
         before = len(self.commands())
@@ -478,11 +495,90 @@ class PhonePageTest(unittest.TestCase):
         for n in range(1, 11):
             self.cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": x + dx * n / 10, "y": y + dy * n / 10}]})
             self.page.wait_for_timeout(16)
+        if during:
+            during()
         self.cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
         self.page.wait_for_timeout(200)
         return self.commands()[before:]
 
+    def test_button_press_cannot_cross_play_or_reconnect(self):
+        for device in ("touch", "mouse"):
+            for transition in ("play", "reconnect"):
+                with self.subTest(device=device, transition=transition):
+                    self.state(total=0 if transition == "play" else 3, paused=True)
+                    box = self.page.locator("#go").bounding_box()
+                    x, y = box["x"] + box["width"]/2, box["y"] + box["height"]/2
+                    before = self.commands()
+                    vibrations = self.page.evaluate("window.__vibrations.length")
+                    if device == "touch":
+                        self.cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": x, "y": y}]})
+                    else:
+                        self.page.mouse.move(x, y)
+                        self.page.mouse.down()
+                    if transition == "reconnect":
+                        self.page.evaluate("window.__old = window.__ws; window.__old.onclose({code: 1006})")
+                        self.page.wait_for_function("window.__ws !== window.__old && window.__ws.readyState === 1")
+                    self.state()
+                    if device == "touch":
+                        self.cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+                    else:
+                        self.page.mouse.up()
+                    self.page.wait_for_timeout(100)
+                    self.assertEqual(self.commands(), before)
+                    self.assertEqual(self.page.evaluate("window.__vibrations.length"), vibrations)
+                    if device == "touch":
+                        self.page.tap("#go")
+                    else:
+                        self.page.click("#go")
+                    self.assertEqual(self.commands(), before + ["next"])
+        self.page.locator("#prev").focus()
+        self.page.keyboard.press("Enter")
+        self.page.keyboard.press("Space")
+        self.page.locator("#go").evaluate("button => button.click()")
+        self.assertEqual(self.commands()[-3:], ["prev", "prev", "next"])
+
+    def test_first_live_card_gates_input_and_discards_interrupted_swipes(self):
+        def no_input():
+            self.assertEqual(self.page.locator("button:enabled").count(), 0)
+            self.page.locator("button").evaluate_all("buttons => buttons.forEach(b => b.click())")
+            self.assertEqual(self.swipe("#card", -100, 0), [])
+            self.assertEqual(self.page.evaluate("window.__vibrations"), [])
+            self.assertEqual(self.commands(), [])
+
+        no_input()
+        for total in (None, -1, "2", 0):
+            self.state(total=total, paused=True, nextIndex=-1)
+            no_input()
+        self.assertEqual(self.swipe("#card", 100, 0, during=self.state), [])
+
+        def reconnect():
+            self.page.evaluate("window.__old = window.__ws; window.__old.onclose({code: 1006})")
+            self.page.wait_for_function("window.__ws !== window.__old && window.__ws.readyState === 1")
+            self.assertEqual(self.page.locator("button:enabled").count(), 0)
+            self.state()
+
+        self.assertEqual(self.swipe("#card", 100, 0, during=reconnect), [])
+        self.assertEqual(self.page.evaluate("window.__vibrations"), [])
+        self.assertEqual(self.swipe("#card", -100, 0), ["next"])
+        self.assertEqual(self.page.evaluate("window.__vibrations"), [12])
+
+    def test_wait_for_play_and_clear_private_content_on_end(self):
+        self.state(total=0, paused=True, title="발표 시작 대기", nextIndex=-1)
+        self.assertEqual(self.page.inner_text("#title"), "발표 시작 대기")
+        self.assertEqual(self.page.locator("button:enabled").count(), 0)
+        self.assertEqual(self.swipe("#card", 100, 0), [])
+        self.state(notes="private notes", nextThumb=1)
+        self.page.tap("#go")
+        self.assertEqual(self.commands(), ["next"])
+        self.assertIn("private notes", self.notes()["text"])
+        self.page.evaluate("window.__ws.onclose({code: 4000})")
+        self.state(notes="late private notes")
+        self.assertEqual(self.notes()["text"], "")
+        self.assertIsNone(self.page.locator("#thumb").get_attribute("src"))
+        self.assertEqual(self.page.locator("button:enabled").count(), 0)
+
     def test_buttons_say_down_and_send_the_same_commands(self):
+        self.state()
         self.assertEqual(self.page.inner_text("#go"), "↓ 다음 단계")
         self.assertEqual(self.page.inner_text("#prev"), "↑ 이전")
         self.page.tap("#go")
@@ -596,6 +692,7 @@ class PhonePageTest(unittest.TestCase):
                     }"""))
 
     def test_light_theme_in_the_browser(self):
+        self.state()
         colors = self.page.evaluate("""() => ['body', '#notes', '#go', '#prev', '#cue'].map(s => {
             var c = getComputedStyle(document.querySelector(s)); return [c.backgroundColor, c.color]; })""")
         self.assertEqual(colors[0][0], "rgb(245, 247, 250)", "light page")
@@ -634,7 +731,7 @@ class PhonePageTest(unittest.TestCase):
             for blackout in (False, True):
                 with self.subTest(paused=paused, blackout=blackout):
                     self.page.reload()
-                    self.page.wait_for_function("window.__ws && !document.getElementById('go').disabled")
+                    self.page.wait_for_function("window.__ws && window.__ws.readyState === 1")
                     self.state(paused=paused, blackout=blackout)
                     self.page.locator("#timer").click()
                     self.page.locator("#black").click()
@@ -659,11 +756,13 @@ class PhonePageTest(unittest.TestCase):
     def test_transient_disconnect_disables_timer_until_reconnected(self):
         self.state(paused=True, blackout=True)
         enabled = self.page.evaluate("""() => {
-            window.__ws.onclose({code: 1006})
+            window.__old = window.__ws; window.__ws.onclose({code: 1006})
             return document.querySelectorAll('button:enabled').length
         }""")
         self.assertEqual(enabled, 0)
-        self.page.wait_for_function("!document.getElementById('timer').disabled")
+        self.page.wait_for_function("window.__ws !== window.__old && window.__ws.readyState === 1")
+        self.assertEqual(self.page.locator("button:enabled").count(), 0)
+        self.state(paused=True)
         self.page.locator("#timer").click()
         self.assertEqual(self.commands(), ["pause"])
 

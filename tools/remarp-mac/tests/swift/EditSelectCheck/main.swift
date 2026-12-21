@@ -969,14 +969,15 @@ MainActor.assumeIsolated {
         // Keep the same user-positioned divider through a complete home → page → home cycle.
         check(await opener.goHome(), "presentation returns to home")
         main.window?.setContentSize(NSSize(width: 1024, height: 681))
-        main.split.splitView.setPosition(160, ofDividerAt: 0)
         await wait(350)
         @MainActor func checkWindow(_ label: String) {
             main.window?.contentView?.layoutSubtreeIfNeeded()
             let width = main.window?.contentView?.bounds.width ?? 0
             let sidebar = main.sidebar.view.bounds.width
             log[label] = ["width": width, "sidebar": sidebar, "gallery": main.sidebar.gallery.bounds.width]
-            check(abs(width - 1024) <= 1 && abs(sidebar - 160) <= 1,
+            let hasSidebar = main.split.splitViewItems.contains(main.sidebarItem)
+            let expected = main.deck == nil ? !hasSidebar : hasSidebar && abs(sidebar - 160) <= 1
+            check(abs(width - 1024) <= 1 && expected,
                   "\(label): 1024 window and 160 divider stay fixed (\(width), \(sidebar))")
         }
         checkWindow("beforePage")
@@ -984,11 +985,13 @@ MainActor.assumeIsolated {
         main.inspectorItem.isCollapsed = false
         await ready()
         check(main.deck?.isPage == true && !main.inspector.rows.isEmpty, "the page inspector reopened for the transition check")
+        main.split.splitView.setPosition(160, ofDividerAt: 0)
+        await wait(350)
         checkWindow("editingPage")
         check(await opener.goHome(), "editing returns to home")
         await wait(350)
         checkWindow("afterPage")
-        check(abs(main.sidebar.gallery.bounds.width - main.sidebar.view.bounds.width) <= 1, "the gallery fills the restored sidebar")
+        check(main.sidebar.gallery.bounds.width > 900, "the restored catalog fills the home window")
         log["failures"] = failures
         if let evidence, let data = try? JSONSerialization.data(withJSONObject: log, options: [.prettyPrinted, .sortedKeys]) {
             try? data.write(to: evidence.appendingPathComponent("edit-select.json"))

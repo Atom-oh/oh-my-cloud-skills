@@ -123,6 +123,29 @@ func holdsDisplayAwake() -> Bool {
         exit(1)
     }
 
+    var askedToSignIn = false
+    Dialogs.answer = { title in askedToSignIn = title.contains("로그인"); return false }
+    main.connectPhone(nil)
+    check(askedToSignIn && main.pendingPhone == nil, "signed out: relay explains sign-in without opening a local port")
+    Dialogs.answer = { _ in false }
+    var creates = 0
+    main.relayConfig = {
+        RelayHost.Config(base: URL(string: "https://fixture.invalid")!, token: { _ in "fixture" }, send: { _ in
+            creates += 1
+            throw URLError(.notConnectedToInternet)
+        })
+    }
+    main.connectPhone(nil)
+    let attempted = main.pendingPhone
+    main.connectPhone(nil)
+    check(attempted?.relay != nil && attempted?.server == nil && main.pendingPhone === attempted,
+          "the default button reuses one relay even during creation")
+    for _ in 0..<30 where attempted?.link.running == true { await wait(0.05) }
+    check(creates == 1 && attempted?.url == nil && attempted?.panel.status.isHidden == false,
+          "failed relay creation reports the problem and never falls back to LAN")
+    attempted?.panel.performClose(nil)
+    main.relayConfig = nil
+    check(main.pendingPhone == nil, "closing the pairing panel cancels preparation")
     check(!holdsDisplayAwake(), "no display assertion before presenting")
     guard let s = await startSession(main) else { check(false, "the session starts"); return }
     check(holdsDisplayAwake(), "presenting holds PreventUserIdleDisplaySleep \"\(DisplayAwake.reason)\" (\(assertions()))")
@@ -132,7 +155,7 @@ func holdsDisplayAwake() -> Bool {
     for _ in 0..<50 where s.remote?.url == nil { await wait(0.1) }
     guard let remote = s.remote, let page = remote.url else { check(false, "the remote opens an address"); return }
     check(remote.panel.isVisible && remote.panel.qr.image != nil && remote.panel.address.stringValue == page.absoluteString,
-          "the panel shows the QR code and the address (\(page))")
+          "the panel shows the QR code and the address")
     if s.audience.isVisible, let audienceScreen = s.audience.screen, NSScreen.screens.count > 1 {
         check(remote.panel.screen != audienceScreen, "with a second display the QR panel opens away from the audience's")
     } else {
@@ -140,6 +163,13 @@ func holdsDisplayAwake() -> Bool {
     }
     check(page.host == "127.0.0.1" && page.path.hasPrefix("/r/"), "the address carries the pairing token")
     if let shots = shots, let view = remote.panel.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+        let code = remote.panel.qr.image
+        remote.panel.qr.image = nil
+        remote.panel.address.stringValue = "127.0.0.1"
+        defer {
+            remote.panel.qr.image = code
+            remote.panel.address.stringValue = page.absoluteString
+        }
         view.cacheDisplay(in: view.bounds, to: rep)
         try? FileManager.default.createDirectory(at: shots, withIntermediateDirectories: true)
         try? rep.representation(using: .png, properties: [:])?.write(to: shots.appendingPathComponent("phone-remote-panel.png"))
@@ -315,10 +345,32 @@ func holdsDisplayAwake() -> Bool {
         check(closed == nil, "nothing listens after the presentation")
     } else { check(false, "device key") }
 
-    // A second presentation: closing the panel turns only the remote off; stop() releases the rest.
+    // Pair on loopback before Play and keep the same phone through the handoff.
+    main.showPhone(.local(.loopback))
+    for _ in 0..<50 where main.pendingPhone?.url == nil { await wait(0.1) }
+    guard let prepared = main.pendingPhone, let qr = prepared.url, let port = qr.port,
+          let endpoint = URL(string: "ws://127.0.0.1:\(port)/ws/\(qr.lastPathComponent)") else {
+        check(false, "the selected working copy can pair before Play")
+        return
+    }
+    let early = Phone(endpoint)
+    let waiting = await early.state()
+    let key = early.key
+    check(key != nil && waiting?["total"] as? Int == 0 && waiting?["notes"] as? String == "" &&
+          waiting?["deck"] as? String == "" && waiting?["nextThumb"] == nil && prepared.link.thumbnail == nil,
+          "the waiting phone receives no deck, notes or preview")
+    early.send("blackout")
+    await wait(0.2)
+    check(main.session == nil && !holdsDisplayAwake(), "a waiting phone cannot start a presentation")
     guard let s2 = await startSession(main, fromStart: false) else { check(false, "a second session starts"); return }
     check(holdsDisplayAwake(), "a second presentation holds the assertion again")
-    s2.showRemote(bind: .loopback)
+    let firstLive = await early.state { $0["total"] as? Int == 2 }
+    check(firstLive != nil && early.key == key && s2.remote === prepared && main.pendingPhone == nil &&
+          !prepared.panel.isVisible && !s2.remoteState().blackout, "Play hides the QR and hands off the live socket exactly once")
+    early.send("blackout")
+    check(await early.state { $0["blackout"] as? Bool == true } != nil, "the same phone controls the show")
+    s2.openRemote()
+    check(s2.remote === prepared && prepared.panel.isVisible, "the presenter button reopens the current mode")
     for _ in 0..<50 where s2.remote?.url == nil { await wait(0.1) }
     let fresh = s2.remote?.url
     check(fresh != nil && fresh != page, "each presentation gets a new address and token")

@@ -327,6 +327,9 @@ enum RemoteProtocol {
 
 /// The presenter card a phone shows; sent whenever something on it changes.
 struct RemoteState: Codable, Equatable {
+    /// The existing card format also works on the hosted relay page before Play.
+    static let waiting = RemoteState(title: "연결됨 · Mac에서 발표 시작을 기다리는 중", paused: true)
+
     var deck = ""
     var index = 0
     var total = 0

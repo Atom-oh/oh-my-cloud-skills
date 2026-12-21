@@ -24,7 +24,6 @@ import AppKit
     var onDeleteServer: ((PublishDirectory.Deck) -> Void)?
 
     let titleLabel = HomeTheme.label("remarp", font: HomeTheme.titleFont)
-    let subtitle = HomeTheme.label("발표자료를 가져오거나 최근 항목을 다시 여세요.", color: HomeTheme.textSecondary)
     let accountLabel = HomeTheme.label("로그인하지 않음", font: HomeTheme.captionFont, color: HomeTheme.textSecondary)
     let signInButton = NSButton(title: "로그인…", target: nil, action: nil)
     let signOutButton = NSButton(title: "로그아웃", target: nil, action: nil)
@@ -32,8 +31,6 @@ import AppKit
     let importButton = HomeActionButton(title: "파일·HTML 가져오기…")
     let folderButton = NSButton(title: "폴더 가져오기…", target: nil, action: nil)
     let urlButton = NSButton(title: "URL 열기…", target: nil, action: nil)
-    let dropNote = HomeTheme.label("Markdown, HTML, PDF, PPTX 파일이나 프로젝트 폴더, 링크를 창에 끌어다 놓아도 됩니다.",
-                                   font: HomeTheme.captionFont, color: HomeTheme.textSecondary, wraps: true)
     let activitySpinner = NSProgressIndicator()
     let activityLabel = HomeTheme.label("", font: HomeTheme.captionFont, color: HomeTheme.textSecondary)
     private let activityRow = NSStackView()
@@ -59,44 +56,79 @@ import AppKit
     let deleteServerButton = HomeActionButton(title: "삭제…", destructive: true)
 
     private let scroll = NSScrollView()
-    private var documentWidth: NSLayoutConstraint?
-    private var minimumWidth: NSLayoutConstraint?
+    private var catalogWidth: NSLayoutConstraint?
+
+    func setEditing(_ editing: Bool) {
+        // The editor can shrink to 420 pt. The hidden catalog must not impose
+        // its controls’ fitting width on the stage or the inspector.
+        catalogWidth?.isActive = !editing
+        isHidden = editing
+    }
     private let column = HomeStack()
     private weak var gallery: HomeGallery?
 
+    enum Section: Int { case catalog, recent, manage }
+    private(set) var section = Section.catalog
+    let sections = NSSegmentedControl(labels: ["발표자료", "최근 항목", "내 게시본 관리"], trackingMode: .selectOne,
+                                      target: nil, action: nil)
+    let customers = NSButton(title: "고객 관리…", target: nil, action: nil)
+    var onCustomerSettings: (() -> Void)?
+    var draftRoot = WebDraft.root(in: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0])
+
     func attach(_ gallery: HomeGallery) {
         self.gallery = gallery
-        column.insertFullWidth(gallery.preview, at: 1)
-        gallery.onPreview = { [weak self] showing in
-            guard let self else { return }
-            self.dropNote.isHidden = showing
-            self.importHeading.isHidden = showing
-            self.configureActions()
+        gallery.onRefresh = { [weak self] in self?.onRefreshServer?() }
+        gallery.onManage = { [weak self] deck in
+            guard let self, self.server?.decks.contains(deck) == true else { return }
+            self.resetScope()
+            self.collapsed.removeAll()
+            self.audienceFilter.selectedSegment = HomeAudience.all.rawValue
+            self.reloadServer()
+            self.showSection(.manage)
+            if let index = self.serverList.rows.firstIndex(where: { $0.deck == deck }) {
+                self.serverList.table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
+                self.serverList.table.scrollRowToVisible(index)
+                self.window?.makeFirstResponder(self.serverList.table)
+            }
         }
-        gallery.onRecents = { [weak self] in
-            guard let self else { return }
-            self.recentCard.scrollToVisible(self.recentCard.bounds)
-            self.window?.makeFirstResponder(self.recentList.table)
-        }
-        gallery.onLibrary = { [weak self] in self?.focusServerList() }
+        column.addFullWidth(gallery, inset: 0)
+        gallery.setContentHuggingPriority(.init(1), for: .vertical)
+        showSection(.catalog)
     }
+
+    func showSection(_ target: Section) {
+        section = target
+        // The catalog has its own scrolling table. A second legacy scrollbar around
+        // it can leave a phantom gutter after resizing to the minimum height.
+        scroll.hasVerticalScroller = target != .catalog
+        if target != .catalog { gallery?.table.deselectAll(nil) }
+        gallery?.isHidden = target != .catalog
+        recentCard.isHidden = target != .recent
+        serverCard.isHidden = target != .manage
+        sections.selectedSegment = target.rawValue
+        scroll.contentView.scroll(to: .zero)
+        needsLayout = true
+    }
+
+    @objc private func sectionChanged() {
+        guard let next = Section(rawValue: sections.selectedSegment) else { return }
+        showSection(next)
+        switch next {
+        case .catalog: window?.makeFirstResponder(gallery?.table)
+        case .recent: window?.makeFirstResponder(recentList.table)
+        case .manage: focusServerList()
+        }
+    }
+
+    @objc private func customerSettings() { onCustomerSettings?() }
 
     var documentOverflow: CGFloat { (scroll.documentView?.frame.width ?? 0) - scroll.contentView.bounds.width }
 
-    private let importHeading = HomeTheme.label("이 Mac에서 가져오기 · URL 열기", font: HomeTheme.headingFont)
     private let header = NSStackView()
     private let accountRow = NSStackView()
     private let actionRow = NSStackView()
-    private let lists = NSStackView()
-    /// The import and open card: as tall as its rows, never stretched.
-    let actionsCard = HomeCard(label: "이 Mac에서 가져오기 · URL 열기")
     private let recentCard = HomeCard(label: "최근 항목")
     let serverCard = HomeCard(label: "내 서버 발표자료")
-    /// Side by side, both list cards fill the height the home leaves them.
-    private var wideRules: [NSLayoutConstraint] = []
-    /// Stacked, each list card takes the column's width and a fixed height, and the home scrolls.
-    private var narrowRules: [NSLayoutConstraint] = []
-
     private(set) var recents = HomeRecents([])
     private(set) var account: AccountSession.State = .signedOut
     /// The account whose search and audience filter the server card shows.
@@ -111,13 +143,8 @@ import AppKit
     var busy: Bool { opening || platformBusy }
     private var opening = false
     private var platformBusy = false
-    /// True when the home lays its lists out one above the other.
     private(set) var isNarrow = false
-    /// Content widths below this stack the two lists and the actions.
     static let narrowWidth: CGFloat = 760
-    /// The smallest width the side-by-side layout turned out to need (longer labels, larger text).
-    private var wideNeeds: CGFloat = 0
-    private var measuredActions: CGFloat = 0
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -133,41 +160,9 @@ import AppKit
     override var wantsUpdateLayer: Bool { true }
     override func updateLayer() { layer?.backgroundColor = HomeTheme.body.cgColor }
 
-    /// After each layout pass, see whether the side-by-side layout overflowed (`checkOverflow`).
-    override func layout() {
-        super.layout()
-        queueWidthCheck()
-    }
-
-    @objc private func actionResized(_ notification: Notification) {
-        queueWidthCheck()
-    }
-
-    private func queueWidthCheck() {
-        if !overflowCheckQueued && !isHiddenOrHasHiddenAncestor {
-            overflowCheckQueued = true
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.overflowCheckQueued = false
-                self.checkOverflow()
-            }
-        }
-    }
-
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         applyWidth(newSize.width)
-    }
-
-    /// Each time the home shows again it tries the side-by-side layout afresh: the width it was
-    /// seen to need (text size, labels) may have changed meanwhile.
-    override func viewDidUnhide() {
-        super.viewDidUnhide()
-        // Layout passes while hidden skipped the overflow check: the next pass runs it.
-        needsLayout = true
-        guard wideNeeds > 0 else { return }
-        wideNeeds = 0
-        applyWidth(bounds.width)
     }
 
     // MARK: Building
@@ -231,15 +226,6 @@ import AppKit
         activitySpinner.style = .spinning
         activitySpinner.controlSize = .small
         activitySpinner.isDisplayedWhenStopped = false
-        // Above the title stack's own hugging (250), so the subtitle is not cut to the title's
-        // width; below the window's (500), so a narrow window truncates it instead of widening.
-        subtitle.setContentCompressionResistancePriority(.init(260), for: .horizontal)
-
-        // Header: the title, and the account with its sign-in or sign-out.
-        let titles = NSStackView(views: [titleLabel, subtitle])
-        titles.orientation = .vertical
-        titles.alignment = .leading
-        titles.spacing = HomeTheme.space(1)
         accountRow.setViews([accountLabel, signInButton, signOutButton], in: .leading)
         accountRow.orientation = .horizontal
         accountRow.alignment = .centerY
@@ -247,25 +233,28 @@ import AppKit
         accountRow.setAccessibilityElement(true)
         accountRow.setAccessibilityRole(.group)
         accountRow.setAccessibilityLabel("플랫폼 계정")
-        header.setViews([titles, spacer(), accountRow], in: .leading)
+        header.setViews([titleLabel, spacer(), accountRow], in: .leading)
         header.spacing = HomeTheme.space(4)
 
-        // Import and open.
-        let actions = actionsCard
-        actions.content.setHuggingPriority(.defaultHigh, for: .vertical)
-        actions.add(importHeading)
-        actionRow.setViews([importButton, folderButton, urlButton], in: .leading)
+        sections.target = self
+        sections.action = #selector(sectionChanged)
+        sections.setAccessibilityLabel("자료 보기")
+        sections.segmentDistribution = .fit
+        sections.selectedSegment = 0
+        customers.target = self
+        customers.action = #selector(customerSettings)
+        customers.isHidden = true
+        accountRow.insertArrangedSubview(customers, at: 0)
+        for item in [importButton, folderButton, urlButton] as [NSButton] { item.controlSize = .regular }
+        actionRow.setViews([sections, spacer(), importButton, folderButton, urlButton], in: .leading)
         actionRow.spacing = HomeTheme.space(2)
-        actions.add(actionRow)
-        actions.add(dropNote)
         activityRow.setViews([activitySpinner, activityLabel], in: .leading)
         activityRow.spacing = HomeTheme.space(2)
         activityRow.isHidden = true
-        actions.add(activityRow)
 
         // Keep each label's width through stack reflow. On macOS 26 automatic segment
         // widths can collapse even when the control itself has plenty of room.
-        for filter in [recentFilter, audienceFilter] {
+        for filter in [recentFilter, audienceFilter, sections] {
             filter.segmentDistribution = .fit
             let font = filter.font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
             for index in 0..<filter.segmentCount {
@@ -300,7 +289,7 @@ import AppKit
         audienceFilter.setAccessibilityLabel("공개 범위")
         searchField.setContentHuggingPriority(.init(1), for: .horizontal)
         serverStatus.isHidden = true
-        serverCard.add(row([heading("내 서버 발표자료"), spacer(), refreshButton]))
+        serverCard.add(row([heading("내 게시본 관리"), spacer(), refreshButton]))
         serverCard.add(searchField)
         button(newTopicButton, symbol: nil, #selector(createTopic), tip: "전체 공개에 주제 폴더 만들기")
         button(clearScopeButton, symbol: nil, #selector(clearScope), tip: "폴더 검색 범위를 해제하고 검색어 유지")
@@ -337,68 +326,43 @@ import AppKit
         }
         serverList.commands = { [weak self] row in self?.serverCommands(row) ?? [] }
 
-        lists.setViews([recentCard, serverCard], in: .leading)
-        lists.distribution = .fillEqually
-        lists.alignment = .top
-        lists.spacing = HomeTheme.space(4)
-        lists.setContentHuggingPriority(.init(1), for: .vertical)
-        for card in [recentCard, serverCard] {
-            card.heightAnchor.constraint(greaterThanOrEqualToConstant: 300).isActive = true
-            wideRules.append(card.heightAnchor.constraint(equalTo: lists.heightAnchor))
-            narrowRules.append(card.heightAnchor.constraint(equalToConstant: 340))
-            narrowRules.append(card.widthAnchor.constraint(equalTo: lists.widthAnchor))
-        }
-        NSLayoutConstraint.activate(wideRules)
-        // A changed label can redistribute width between the two cards without resizing Home.
-        for item in [recentCard, serverCard, renameRecentButton, publishButton, openRecentButton,
-                     deleteServerButton, renameServerButton, openServerButton] as [NSView] {
-            item.postsFrameChangedNotifications = true
-            NotificationCenter.default.addObserver(self, selector: #selector(actionResized(_:)),
-                                                   name: NSView.frameDidChangeNotification, object: item)
-        }
-
-        column.setViews([header, actions, lists], in: .top)
         column.orientation = .vertical
         column.alignment = .leading
-        column.distribution = .fill
-        column.spacing = HomeTheme.space(4)
-        column.edgeInsets = NSEdgeInsetsZero
-        for view in [header, actions, lists] as [NSView] {
-            view.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
+        column.spacing = 12
+        for view in [header, actionRow, activityRow, recentCard, serverCard] as [NSView] {
+            column.addFullWidth(view, inset: 0)
+        }
+        for card in [recentCard, serverCard] {
+            card.heightAnchor.constraint(greaterThanOrEqualToConstant: 340).isActive = true
+            card.setContentHuggingPriority(.init(1), for: .vertical)
         }
         header.setContentHuggingPriority(.required, for: .vertical)
-        actions.setContentHuggingPriority(.required, for: .vertical)
+        actionRow.setContentHuggingPriority(.required, for: .vertical)
+        showSection(.catalog)
 
         let document = HomeDocument()
         document.translatesAutoresizingMaskIntoConstraints = false
         column.translatesAutoresizingMaskIntoConstraints = false
         document.addSubview(column)
         scroll.drawsBackground = false
-        scroll.hasVerticalScroller = true
-        scroll.hasHorizontalScroller = true
+        scroll.hasVerticalScroller = section != .catalog
+        scroll.hasHorizontalScroller = false
         scroll.autohidesScrollers = true
         scroll.documentView = document
         scroll.translatesAutoresizingMaskIntoConstraints = false
         addSubview(scroll)
-        let inset = HomeTheme.space(6)
+        let inset = HomeTheme.space(4)
         let clip = scroll.contentView
         let centred = column.centerXAnchor.constraint(equalTo: document.centerXAnchor)
         let fill = column.widthAnchor.constraint(equalTo: document.widthAnchor, constant: -2 * inset)
         fill.priority = .init(750)
-        // The document is as tall as the visible area, or taller when the content needs it (the
-        // stacked layout); side by side the lists stretch to its bottom.
+        // Let the current list fill the window and scroll vertically if needed.
         let tall = document.heightAnchor.constraint(equalTo: clip.heightAnchor)
         tall.priority = .init(250)
-        // Let the document grow before compressing the controls. The measured overflow
-        // below includes the space lost to an always-visible vertical scrollbar.
-        let wide = document.widthAnchor.constraint(equalToConstant: clip.bounds.width)
-        wide.priority = .init(490)
-        documentWidth = wide
-        let minimum = document.widthAnchor.constraint(greaterThanOrEqualToConstant: clip.bounds.width)
-        minimumWidth = minimum
-        clip.postsFrameChangedNotifications = true
-        NotificationCenter.default.addObserver(self, selector: #selector(clipResized(_:)),
-                                               name: NSView.frameDidChangeNotification, object: clip)
+        // The single list always fits the live viewport. AppKit may add or remove a
+        // legacy scrollbar after layout, so never cache a measured clip width.
+        let matchWidth = document.widthAnchor.constraint(equalTo: clip.widthAnchor)
+        catalogWidth = matchWidth
         let reach = column.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -inset)
         reach.priority = .init(500)
         NSLayoutConstraint.activate([
@@ -408,13 +372,12 @@ import AppKit
             scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
             document.topAnchor.constraint(equalTo: clip.topAnchor),
             document.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
-            minimum, wide,
+            matchWidth,
             document.heightAnchor.constraint(greaterThanOrEqualTo: clip.heightAnchor),
             tall,
             column.topAnchor.constraint(equalTo: document.topAnchor, constant: inset),
             column.bottomAnchor.constraint(lessThanOrEqualTo: document.bottomAnchor, constant: -inset),
             reach, centred, fill,
-            column.widthAnchor.constraint(lessThanOrEqualToConstant: 1120),
             column.leadingAnchor.constraint(greaterThanOrEqualTo: document.leadingAnchor, constant: inset),
         ])
         setAccessibilityElement(true)
@@ -422,74 +385,14 @@ import AppKit
         setAccessibilityLabel("remarp 홈")
     }
 
-    // NSScrollView can tile its legacy scrollers after the home layout has completed.
-    // Measure the actual viewport after each tile, including changes without a window resize.
-    @objc private func clipResized(_ notification: Notification) {
-        updateDocumentWidth()
-    }
-
-    private func updateDocumentWidth() {
-        let width = scroll.contentView.bounds.width
-        guard width > 0, let documentWidth, abs(documentWidth.constant - width) > 0.5 else { return }
-        minimumWidth?.constant = width
-        documentWidth.constant = width
-        needsLayout = true
-    }
-
-    /// Below `narrowWidth` (or the width the side-by-side layout was seen to need) the header, the
-    /// import buttons and the two lists stack;
-    /// each list then keeps a fixed height and the home scrolls.
     func applyWidth(_ width: CGFloat) {
-        let narrow = width > 0 && width < max(Self.narrowWidth, wideNeeds)
-        // NSView's own init sets the frame before `build` has made the rules.
-        guard !wideRules.isEmpty, narrow != isNarrow else { return }
-        isNarrow = narrow
-        let orientation: NSUserInterfaceLayoutOrientation = narrow ? .vertical : .horizontal
-        configureActions()
-        lists.orientation = orientation
-        lists.alignment = narrow ? .leading : .top
-        lists.distribution = narrow ? .fill : .fillEqually
-        NSLayoutConstraint.deactivate(narrow ? wideRules : narrowRules)
-        NSLayoutConstraint.activate(narrow ? narrowRules : wideRules)
-        needsLayout = true
+        guard width > 0 else { return }
+        isNarrow = width < Self.narrowWidth
+        header.orientation = isNarrow ? .vertical : .horizontal
+        header.alignment = isNarrow ? .leading : .centerY
+        actionRow.orientation = isNarrow ? .vertical : .horizontal
+        actionRow.alignment = isNarrow ? .leading : .centerY
     }
-
-    private func configureActions() {
-        let stacked = isNarrow && gallery?.selected == nil
-        header.orientation = stacked ? .vertical : .horizontal
-        header.alignment = stacked ? .leading : .centerY
-        actionRow.orientation = stacked ? .vertical : .horizontal
-        actionRow.alignment = stacked ? .leading : .centerY
-    }
-
-    /// The side-by-side layout did not fit (longer labels, larger text): the document grew wider
-    /// than the visible area. Remember the width it needed and stack instead. Checked after the
-    /// layout pass, once the scroll view's frames are final.
-    private func checkOverflow() {
-        guard bounds.width > 0, scroll.contentView.bounds.width > 0, column.bounds.width > 0 else { return }
-        updateDocumentWidth()
-        scroll.documentView?.layoutSubtreeIfNeeded()
-        // AppKit can compress a button before widening its stack. Each column must fit the
-        // longer action row at its intrinsic widths, with the spacer and both card insets.
-        let actions = [[renameRecentButton, publishButton, openRecentButton],
-                       [deleteServerButton, renameServerButton, openServerButton]]
-        let widest = actions.map { buttons in
-            buttons.reduce(CGFloat(0)) { $0 + $1.intrinsicContentSize.width + HomeTheme.space(2) }
-        }.max() ?? 0
-        if widest < measuredActions - 0.5 {
-            wideNeeds = 0
-            applyWidth(bounds.width)
-        }
-        measuredActions = widest
-        guard !isNarrow else { return }
-        let needed = 2 * (widest + HomeTheme.space(8)) + lists.spacing
-        let available = min(column.bounds.width, scroll.contentView.bounds.width - 2 * HomeTheme.space(6))
-        let excess = max(documentOverflow, needed - available)
-        guard excess > 0.5 else { return }
-        wideNeeds = bounds.width + excess + HomeTheme.space(1)
-        applyWidth(bounds.width)
-    }
-    private var overflowCheckQueued = false
 
     // MARK: State
 
@@ -509,7 +412,8 @@ import AppKit
             }
             let detail = HomeRecents.copyDetail(item, when: when)
             let byline = item.author.map { "만든 사람 " + $0 + " · " } ?? ""
-            return HomeRow(id: item.id, title: item.title, detail: byline + detail, badge: "작업본")
+            let badge = WebDraft.ownerScope(of: item.origin, under: draftRoot) == nil ? "작업본" : "초안 작업본"
+            return HomeRow(id: item.id, title: item.title, detail: byline + detail, badge: badge)
         }
         recentList.set(shown)
         if !shown.isEmpty {
@@ -538,7 +442,11 @@ import AppKit
             resetScope()
             audienceFilter.selectedSegment = HomeAudience.all.rawValue
         }
+        if filterOwner != owner && section == .manage { showSection(.catalog) }
         filterOwner = owner
+        sections.setEnabled(owner != nil, forSegment: Section.manage.rawValue)
+        if case .signedIn(let user) = state { customers.isHidden = !user.groups.contains("admins") }
+        else { customers.isHidden = true }
         switch state {
         case .signedOut:
             accountLabel.stringValue = "로그인하지 않음"
@@ -562,7 +470,11 @@ import AppKit
     /// Follow `list`: its changes redraw the server card.
     func bind(_ list: HomeServerList) {
         server = list
-        list.onChange = { [weak self] in self?.reloadServer() }
+        gallery?.serverList = list
+        list.onChange = { [weak self] in
+            self?.gallery?.rebuild()
+            self?.reloadServer()
+        }
         reloadServer()
     }
 
@@ -735,8 +647,7 @@ import AppKit
         return row.deck
     }
 
-    /// What 파일 ▸ 이름 변경… renames on the home: the selection of the list with the keyboard
-    /// focus, else the selected working copy, else the selected server deck.
+    /// Only the visible list supplies the target of 파일 ▸ 이름 변경….
     enum RenameTarget: Equatable {
         case copy(String)
         case server(PublishDirectory.Deck)
@@ -744,14 +655,13 @@ import AppKit
 
     var renameTarget: RenameTarget? {
         guard !busy else { return nil }
-        let copy = recentList.selected.flatMap { HomeRecents.isLink($0.id) ? nil : RenameTarget.copy($0.id) }
-        var signedIn = false
-        if case .signedIn = account { signedIn = true }
-        let deck = signedIn ? selectedServerDeck.map(RenameTarget.server) : nil
-        let focus = window?.firstResponder
-        if focus === serverList.table { return deck }
-        if focus === recentList.table { return copy }
-        return copy ?? deck
+        switch section {
+        case .catalog: return nil
+        case .recent: return recentList.selected.flatMap { HomeRecents.isLink($0.id) ? nil : .copy($0.id) }
+        case .manage:
+            guard case .signedIn = account else { return nil }
+            return selectedServerDeck.map(RenameTarget.server)
+        }
     }
 
     func renameSelection() {
@@ -765,6 +675,7 @@ import AppKit
     /// 내 발표자료: bring the server card into view and give its list (or its search field
     /// while there are no rows) the keyboard focus.
     func focusServerList() {
+        showSection(.manage)
         serverCard.scrollToVisible(serverCard.bounds)
         let target: NSView = serverList.rows.isEmpty || serverList.shownMessage != nil ? searchField : serverList.table
         if serverList.table.selectedRow < 0, !serverList.rows.isEmpty {

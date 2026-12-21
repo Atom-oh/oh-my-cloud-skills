@@ -99,6 +99,10 @@
   function detect() {
     staticGroup = false;
     scrollMode = false;
+    if (document.documentElement.hasAttribute('data-remarp-web-draft')) {
+      var draft = Array.from(document.querySelectorAll('.slide-deck > .slide[data-remarp-id]'));
+      if (draft.length) { staticGroup = true; return draft; }
+    }
     var all = document.body ? document.body.getElementsByTagName('*') : [];
     var largest = 0, i, j, k;
     for (i = 0; i < all.length; i++) {
@@ -245,7 +249,11 @@
     }
     if (staticGroup) {
       settled = i;
-      g.forEach(function (el, j) { el.style.setProperty('display', j === i ? '' : 'none', 'important'); });
+      var draft = document.documentElement.hasAttribute('data-remarp-web-draft');
+      g.forEach(function (el, j) {
+        if (draft) el.classList.toggle('active', j === i);
+        el.style.setProperty('display', j === i ? '' : 'none', 'important');
+      });
       window.scrollTo(0, 0);
       return;
     }
