@@ -98,6 +98,9 @@ import AppKit
 
     func showSection(_ target: Section) {
         section = target
+        // The catalog has its own scrolling table. A second legacy scrollbar around
+        // it can leave a phantom gutter after resizing to the minimum height.
+        scroll.hasVerticalScroller = target != .catalog
         if target != .catalog { gallery?.table.deselectAll(nil) }
         gallery?.isHidden = target != .catalog
         recentCard.isHidden = target != .recent
@@ -342,7 +345,7 @@ import AppKit
         column.translatesAutoresizingMaskIntoConstraints = false
         document.addSubview(column)
         scroll.drawsBackground = false
-        scroll.hasVerticalScroller = true
+        scroll.hasVerticalScroller = section != .catalog
         scroll.hasHorizontalScroller = false
         scroll.autohidesScrollers = true
         scroll.documentView = document

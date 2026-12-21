@@ -350,8 +350,11 @@ import Foundation
         guard running else {
             // Turned off: frames still arriving before the socket closes (a command the relay
             // admitted before the end, its data delivered late) do nothing.
-            if op == "ended" { closeSocket() }
-            count("after end")
+            switch op {
+            case "ended": count("ended after stop"); closeSocket()
+            case "data": count("data after stop")
+            default: count("after end")
+            }
             return
         }
         let device = object["device"] as? String

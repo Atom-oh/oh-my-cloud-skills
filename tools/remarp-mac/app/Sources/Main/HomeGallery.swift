@@ -163,7 +163,7 @@ import WebKit
         stack.addFullWidth(status, inset: 0)
         stack.addFullWidth(preview, inset: 0)
         stack.addFullWidth(scroll, inset: 0)
-        scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 168).isActive = true
+        scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 112).isActive = true
         scroll.setContentHuggingPriority(.init(1), for: .vertical)
         table.backgroundColor = HomeTheme.surface
         tabs.sizeToFit()

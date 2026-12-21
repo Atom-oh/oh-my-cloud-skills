@@ -501,13 +501,18 @@ func pause(_ seconds: TimeInterval) async { try? await Task.sleep(nanoseconds: U
     mock.holdData = [phone.device]
     phone.command("prev")
     check(await until({ mock.heldData.count == 1 }), "the relay holds a command admitted just before the end")
-    let endRun = host.commandsRun, endCmds = commands.count, afterEnd = host.dropped["after end", default: 0]
+    let endRun = host.commandsRun, endCmds = commands.count
+    let lateData = host.dropped["data after stop", default: 0]
+    let lateEnd = host.dropped["ended after stop", default: 0]
     host.stop()
     // Released in the same turn, so it reaches the Mac before the relay's ended: the frame is read
     // with the remote already off (one count), then ended (a second count) closes the socket.
     mock.releaseData()
     check(await until({ mock.ops("end").count == 1 && phone.got("ended") }), "turning it off sends end; phones get ended")
-    check(await until({ host.dropped["after end", default: 0] == afterEnd + 2 }) && host.commandsRun == endRun && commands.count == endCmds,
+    // A keepalive reply can also be queued at stop. Count the two relevant frames explicitly.
+    check(await until({ host.dropped["data after stop", default: 0] == lateData + 1 &&
+                        host.dropped["ended after stop", default: 0] == lateEnd + 1 }) &&
+          host.commandsRun == endRun && commands.count == endCmds,
           "a command arriving after the remote was turned off is read and refused, then ended closes the socket; nothing runs")
     mock.holdData = []
     check(await until({ mock.deletes == [mock.sid] }), "and deletes the relay session")
