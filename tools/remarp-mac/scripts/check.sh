@@ -11,7 +11,7 @@ failed=0
 guards=false
 [[ "${1:-}" == --update-guards ]] && guards=true
 # Checks the update guards must run: a skip there is a failure, never a pass.
-required=(RemoteCheck RelayCheck PhoneRemoteCheck HomeCheck HomeCheckFolders)
+required=(RemoteCheck RelayCheck PhoneRemoteCheck HomeCheck HomeCheckFolders HomeCheckCovers)
 result() { # name status [reason]
     local status="$2" reason="${3:-}"
     if [[ "$status" == SKIP && "$guards" == true && " ${required[*]} " == *" $1 "* ]]; then
@@ -86,6 +86,36 @@ swift_check() { # name output sources... -- args...
             cat "$work/$name.log"
             ;;
     esac
+}
+
+# The home's disk caches across a relaunch, independent of the HomeCheck result: two processes of
+# the HomeCheck binary share one cache folder. Its "home metric" lines are fixture timings.
+home_covers_check() {
+    local out="$work/HomeCheck.app/Contents/MacOS/home-check" log="$work/HomeCheckCovers.log" rc=0
+    local covers="$work/home-covers" metrics="${REMARP_EVIDENCE:+$REMARP_EVIDENCE/home}"
+    if [[ ! -x "$out" ]]; then
+        result HomeCheckCovers FAIL "HomeCheck did not compile"
+        return
+    fi
+    CFFIXED_USER_HOME="$work/home-preferences" REMARP_LIBRARY="$work/home-library" \
+        "$out" --covers cold "$covers" ${metrics:+"$metrics"} >"$log" 2>&1 || rc=$?
+    if [[ "$rc" == 0 ]]; then
+        CFFIXED_USER_HOME="$work/home-preferences" REMARP_LIBRARY="$work/home-library" \
+            "$out" --covers warm "$covers" ${metrics:+"$metrics"} >>"$log" 2>&1 || rc=$?
+    fi
+    grep -hE '^     home metric' "$log" 2>/dev/null || true
+    if [[ "$rc" -gt 128 ]]; then
+        result HomeCheckCovers FAIL "terminated by signal $((rc - 128))"
+        cat "$log"
+        echo "stopping: HomeCheckCovers crashed; no further checks run (logs: $work)"
+        exit 1
+    fi
+    if [[ "$rc" == 0 ]]; then
+        result HomeCheckCovers PASS
+    else
+        result HomeCheckCovers FAIL
+        cat "$log"
+    fi
 }
 
 # The phone remote in the app. The binary runs inside a bundle with a test-only identifier and a
@@ -218,8 +248,9 @@ REMARP_LIBRARY="$work/edit-select-library" swift_check EditSelectCheck EditSelec
 # into PNGs with their measurements: kept under REMARP_EVIDENCE/home, else in the logs folder.
 mkdir -p "$work/HomeCheck.app/Contents/MacOS" "$work/home-preferences"
 cp tests/swift/HomeCheck/Info.plist "$work/HomeCheck.app/Contents/Info.plist"
-CFFIXED_USER_HOME="$work/home-preferences" REMARP_LIBRARY="$work/home-library" swift_check HomeCheck HomeCheck.app/Contents/MacOS/home-check "${app_sources[@]}" tests/swift/HomeCheck/main.swift -- \
+CFFIXED_USER_HOME="$work/home-preferences" REMARP_LIBRARY="$work/home-library" swift_check HomeCheck HomeCheck.app/Contents/MacOS/home-check "${app_sources[@]}" tests/swift/HomeCheck/main.swift tests/swift/HomeCheck/CoverCacheCheck.swift -- \
     "${REMARP_EVIDENCE:-$work/evidence}/home"
+home_covers_check
 
 swift_check RemoteProtocolCheck remote-protocol-check app/Sources/Remote/*.swift tests/swift/RemoteProtocolCheck/main.swift -- loopback
 phone_remote_check

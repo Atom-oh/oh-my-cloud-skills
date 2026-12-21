@@ -96,6 +96,13 @@ struct HomeCover {
     let author: String?
     var gated = false
     var retryable = false
+    /// The catalog `updatedAt` of the row this cover was made for (set by the gallery).
+    var version: String?
+    /// A public row's cover: account-independent, so a sign-in or an opened deck keeps it.
+    var shared = false
+
+    /// Kept across a catalog reset: public, made for a known version, and final.
+    var reusable: Bool { shared && version != nil && !gated && !retryable }
 }
 
 /// One ephemeral viewer per capture. It receives neither the API token nor browser cookies.

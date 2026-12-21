@@ -154,10 +154,29 @@ final class FakeTransport: HTTPTransport {
     var handler: (URLRequest) throws -> (Int, Data) = { _ in throw Unreachable() }
     var holdWhen: ((URLRequest) -> Bool)?
     var pending: CheckedContinuation<Void, Never>?
+    /// Nanoseconds to wait before answering, so concurrent requests overlap.
+    var delay: ((URLRequest) -> UInt64)?
+    private(set) var maxInFlight = 0
+    private var inFlight = 0
+    // Customer catalog requests overlap: their task-group children run on the main actor but
+    // interleave at each await, so in-flight counts change between suspensions.
+    private let lock = NSLock()
+    private func locked<T>(_ work: () throws -> T) rethrows -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return try work()
+    }
+    func resetFlight() { locked { maxInFlight = 0 } }
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        requests.append(request)
+        locked {
+            requests.append(request)
+            inFlight += 1
+            maxInFlight = max(maxInFlight, inFlight)
+        }
+        defer { locked { inFlight -= 1 } }
         if holdWhen?(request) == true { await withCheckedContinuation { pending = $0 } }
-        let (status, body) = try handler(request)
+        if let wait = locked({ delay?(request) }), wait > 0 { try await Task.sleep(nanoseconds: wait) }
+        let (status, body) = try locked { try handler(request) }
         return (body, HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
     }
     func requests(to path: String) -> [URLRequest] { requests.filter { $0.url?.path == path } }

@@ -1,4 +1,5 @@
 import AppKit
+import os
 import CryptoKit
 
 /// API tokens and signed PUTs must never follow a redirect into a deck or another origin.
@@ -230,19 +231,53 @@ struct Publication: Codable {
         throw AccountError.server(401)
     }
 
-    static func publicCatalog(base: URL, transport: HTTPTransport) async throws -> [HomePublication] {
-        let (data, response) = try await transport.send(URLRequest(url: base.appendingPathComponent("catalog.json")))
-        guard response.statusCode == 200 else { throw AccountError.server(response.statusCode) }
-        return try HomePublication.decode(data, customer: nil, base: base)
+    /// The anonymous public catalog. With a snapshot, ask whether it changed (`If-None-Match`,
+    /// or `If-Modified-Since` when the server gave no ETag); a 304 reuses the stored body.
+    static func publicCatalog(base: URL, transport: HTTPTransport,
+                              snapshot: HomeCatalogSnapshot? = nil) async throws -> [HomePublication] {
+        let started = ProcessInfo.processInfo.systemUptime
+        let interval = HomeMetrics.signposter.beginInterval("catalog.public", id: HomeMetrics.signposter.makeSignpostID())
+        var source = "error", bytes = 0
+        defer {
+            let elapsed = HomeMetrics.milliseconds(since: started), outcome = source, size = bytes
+            HomeMetrics.signposter.endInterval("catalog.public", interval, "source=\(outcome)")
+            HomeMetrics.log.info("catalog.public source=\(outcome, privacy: .public) bytes=\(size) ms=\(elapsed)")
+        }
+        var request = URLRequest(url: base.appendingPathComponent("catalog.json"))
+        // Only a stored body that still decodes may answer a 304.
+        let stored = snapshot?.base == base ? snapshot?.load() : nil
+        if let etag = stored?.stored.etag {
+            request.setValue(etag, forHTTPHeaderField: "If-None-Match")
+        } else if let modified = stored?.stored.lastModified {
+            request.setValue(modified, forHTTPHeaderField: "If-Modified-Since")
+        }
+        let (data, response) = try await transport.send(request)
+        if response.statusCode == 304, let stored {
+            source = "304"
+            return stored.publications
+        }
+        guard response.statusCode == 200 else {
+            source = "status-\(response.statusCode)"
+            throw AccountError.server(response.statusCode)
+        }
+        let items = try HomePublication.decode(data, customer: nil, base: base)
+        if let snapshot, snapshot.base == base { snapshot.save(data, response: response) }
+        source = "200"
+        bytes = data.count
+        return items
     }
 
+    /// At most this many customer catalogs are requested at once.
+    static let customerCatalogConcurrency = 4
+
     /// Catalogs authorize viewing only. Only the named customer API receives the ID token.
-    func browseCatalogs(allowCustomers: @MainActor () async -> Bool? = { true },
+    /// Customer catalogs are read concurrently and delivered in the directory's order.
+    func browseCatalogs(publicSnapshot: HomeCatalogSnapshot? = nil, allowCustomers: @MainActor () async -> Bool? = { true },
                         onCustomers: ([String]) -> Void = { _ in }, append: ([HomePublication]) -> Void) async throws -> Bool {
         try checkSession()
         var complete = true
         do {
-            let items = try await Self.publicCatalog(base: session.baseURL, transport: transport)
+            let items = try await Self.publicCatalog(base: session.baseURL, transport: transport, snapshot: publicSnapshot)
             try checkSession()
             append(items)
         } catch {
@@ -254,6 +289,7 @@ struct Publication: Codable {
         guard permitted else { return complete }
         try checkSession()
         let customers: [[String: Any]]
+        let listStarted = ProcessInfo.processInfo.systemUptime
         do {
             let reply = try await api("customers")
             guard let rows = reply["customers"] as? [[String: Any]] else { throw AuthError.malformed }
@@ -263,28 +299,70 @@ struct Publication: Codable {
             if error as? AccountError == .server(401) || error as? AccountError == .notSignedIn { throw error }
             return error as? AccountError == .server(403) && complete
         }
+        HomeMetrics.log.info("customers.list count=\(customers.count) ms=\(HomeMetrics.milliseconds(since: listStarted))")
         var seen = Set<String>()
+        var names: [String] = []
         for row in customers {
             guard let name = row["name"] as? String, (try? PublishTarget(slug: name, customer: nil)) != nil else {
                 complete = false
                 continue
             }
-            guard seen.insert(name).inserted else { continue }
-            do {
-                let data = try await apiData("customers/" + name + "/catalog")
-                append(try HomePublication.decode(data, customer: name, base: session.baseURL))
-            } catch {
-                try checkSession()
-                if error as? AccountError == .server(401) { throw error }
-                complete = false
+            if seen.insert(name).inserted { names.append(name) }
+        }
+        let base = session.baseURL
+        let catalogsStarted = ProcessInfo.processInfo.systemUptime
+        try await withThrowingTaskGroup(of: (Int, Result<Data, Error>).self) { group in
+            var next = 0
+            func start() {
+                guard next < names.count else { return }
+                let index = next, name = names[index]
+                next += 1
+                group.addTask { @MainActor [self] in
+                    let interval = HomeMetrics.signposter.beginInterval("customers.catalog", id: HomeMetrics.signposter.makeSignpostID(),
+                                                                        "index=\(index)")
+                    defer { HomeMetrics.signposter.endInterval("customers.catalog", interval) }
+                    do { return (index, .success(try await self.apiData("customers/" + name + "/catalog"))) }
+                    catch { return (index, .failure(error)) }
+                }
+            }
+            for _ in 0..<Self.customerCatalogConcurrency { start() }
+            var results: [Int: Result<Data, Error>] = [:]
+            var delivered = 0
+            while let answer = try await group.next() {
+                results[answer.0] = answer.1
+                // Deliver in order, as soon as every earlier customer has answered.
+                while let ready = results.removeValue(forKey: delivered) {
+                    let name = names[delivered]
+                    delivered += 1
+                    do {
+                        // An empty batch always means an empty public catalog (HomeGallery relies on it).
+                        let rows = try HomePublication.decode(try ready.get(), customer: name, base: base)
+                        if !rows.isEmpty { append(rows) }
+                    } catch {
+                        try checkSession()
+                        if error as? AccountError == .server(401) {
+                            group.cancelAll()
+                            throw error
+                        }
+                        complete = false
+                    }
+                }
+                start()
             }
         }
+        HomeMetrics.log.info("customers.catalogs count=\(names.count) ms=\(HomeMetrics.milliseconds(since: catalogsStarted))")
         try checkSession()
         onCustomers(seen.sorted())
         return complete
     }
 
     private func workspace() async throws -> PublishDirectory {
+        let started = ProcessInfo.processInfo.systemUptime
+        let interval = HomeMetrics.signposter.beginInterval("workspace", id: HomeMetrics.signposter.makeSignpostID())
+        defer {
+            HomeMetrics.signposter.endInterval("workspace", interval)
+            HomeMetrics.log.info("workspace ms=\(HomeMetrics.milliseconds(since: started))")
+        }
         let response = try await api("workspace")
         var listing = try JSONDecoder().decode(PublishDirectory.self, from: JSONSerialization.data(withJSONObject: response))
         guard case .signedIn(let user) = session.state else { throw AccountError.notSignedIn }

@@ -69,6 +69,16 @@ if CommandLine.arguments.count == 3, ["--write-folders", "--read-folders"].conta
     exit(failures == 0 ? 0 : 1)
 }
 
+if CommandLine.arguments.count >= 4, CommandLine.arguments[1] == "--covers", ["cold", "warm"].contains(CommandLine.arguments[2]) {
+    let arguments = CommandLine.arguments
+    MainActor.assumeIsolated {
+        checkCoverCache(phase: arguments[2], directory: URL(fileURLWithPath: arguments[3], isDirectory: true),
+                        evidence: arguments.count > 4 ? URL(fileURLWithPath: arguments[4], isDirectory: true) : nil)
+    }
+    print(failures == 0 ? "HomeCheckCovers \(arguments[2]) PASS" : "HomeCheckCovers \(arguments[2]): \(failures) failed")
+    exit(failures == 0 ? 0 : 1)
+}
+
 guard CommandLine.arguments.count > 1 else {
     print("usage: home-check <evidence dir>")
     exit(2)
@@ -283,7 +293,12 @@ MainActor.assumeIsolated {
         return try await HomeCoverRenderer.capture(item, html: sample)
     }
     anonymous.reload()
-    waitFor { anonymous.rows.count == 2 && anonymous.cachedCount == 2 }
+    // Two real WebKit captures: allow more than the usual two seconds before counting them.
+    for _ in 0..<100 where !(anonymous.rows.count == 2 && anonymous.memoryCoverCount == 2) {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+    }
+    check(anonymous.memoryCoverCount == 2 && anonymous.coverCache == nil && anonymous.diskCoverCount == 0,
+          "without an installed disk cache covers stay in memory only (memory \(anonymous.memoryCoverCount))")
     check(anonymous.tabFolders == [.all, .topic("claude"), .everyone] && anonymous.kinds.isHidden &&
           home.customers.isHidden && !controller.split.splitViewItems.contains(controller.sidebarItem),
           "signed out offers only public groups in the full-width home")
@@ -838,7 +853,7 @@ MainActor.assumeIsolated {
     controller.serverList.fetch = listing
     controller.setAccount(.signedIn(owner))
     check(home.customers.isHidden, "dropping the administrator grant hides customer management")
-    waitFor { gallery.rows.count == 3 && controller.serverList.drafts.isEmpty && gallery.cachedCount > 0 }
+    waitFor { gallery.rows.count == 3 && controller.serverList.drafts.isEmpty && gallery.memoryCoverCount > 0 }
     var rejected = 0
     Task { @MainActor in
         for html in ["<form><input type='password'></form>", "<h1>Server error</h1>"] {
@@ -1092,8 +1107,8 @@ MainActor.assumeIsolated {
     check(nextRender != nil && gallery.artwork.image.image == nil && !gallery.detail.stringValue.contains("late")
           && gallery.selected?.target.slug == "forest", "a late response cannot replace the pending neighbor")
     nextRender?.resume(returning: HomeCover(image: rendered["forest"]?.image, author: "숲과 도시"))
-    waitFor { gallery.cachedCount == 2 }
-    check(deletedRender != nil && deletedRequests == 1 && nextRequests == 1 && gallery.cachedCount == 2
+    waitFor { gallery.memoryCoverCount == 2 }
+    check(deletedRender != nil && deletedRequests == 1 && nextRequests == 1 && gallery.memoryCoverCount == 2 && gallery.diskCoverCount == 0
           && gallery.selected?.target.slug == "forest"
           && gallery.artwork.image.image === rendered["forest"]?.image && gallery.detail.stringValue.contains("숲과 도시"),
           "deleting during capture cannot transfer an image or byline to the next row")
@@ -1249,7 +1264,7 @@ MainActor.assumeIsolated {
     for index in many.indices {
         selectPublication(index)
         waitFor { gallery.artwork.image.image != nil }
-        check(gallery.cachedCount <= 40 && gallery.detail.stringValue.hasSuffix(many[index].title),
+        check(gallery.memoryCoverCount <= 40 && gallery.detail.stringValue.hasSuffix(many[index].title),
               "scrolling keeps the matching cover and bounds the cache at row \(index)")
     }
     gallery.table.scrollRowToVisible(0)
@@ -1267,7 +1282,7 @@ MainActor.assumeIsolated {
     gallery.reload()
     waitFor { !gallery.refreshingSelection && gallery.artwork.image.image != nil }
     check(attempts[many[0].title] == (captures ?? 0) + 1, "refresh recaptures a changed revision at the same URL")
-    log["catalogScroll"] = ["visited": attempts.count, "cached": gallery.cachedCount]
+    log["catalogScroll"] = ["visited": attempts.count, "cached": gallery.memoryCoverCount]
     gallery.fetch = { append, _ in append(publicRows); return true }
     gallery.render = { _ in HomeCover(image: nil, author: nil) }
     controller.serverList.load()
