@@ -78,6 +78,54 @@ func check(_ ok: Bool, _ what: String) {
     @MainActor func waitFor(_ ready: () -> Bool) async {
         for _ in 0..<100 where !ready() { try? await Task.sleep(nanoseconds: 50_000_000) }
     }
+    // Use the normal toolbar action and the same QR payload a camera reads. Only the
+    // transport and platform account are synthetic. One gateway per show, on loopback.
+    @MainActor func pairRelay(_ context: String) async -> Phone? {
+        guard let mock = try? MockRelay() else { check(false, "start a loopback relay"); return nil }
+        await waitFor { mock.port != 0 }
+        guard mock.port != 0 else { check(false, "loopback relay is listening"); return nil }
+        controller.relayConfig = {
+            RelayHost.Config(base: mock.base, token: { _ in "id-token-fresh" }, send: { request in
+                try await URLSession.shared.send(request)
+            })
+        }
+        controller.refreshDeckActions()
+        guard let item = controller.toolbar.toolbar.items.first(where: { $0.itemIdentifier == .phone }),
+              item.isEnabled, let action = item.action, NSApp.sendAction(action, to: item.target, from: item) else {
+            check(false, "\(context) dispatches the phone toolbar action")
+            return nil
+        }
+        await waitFor { controller.pendingPhone?.url != nil }
+        guard let remote = controller.pendingPhone, let url = remote.url, remote.relay != nil,
+              remote.panel.qr.image != nil, remote.panel.isVisible, remote.server == nil,
+              let phone = Phone(url, port: mock.port) else {
+            check(false, "\(context) opens a relay QR before Play")
+            return nil
+        }
+        await waitFor { phone.got("ready") && remote.link.listedDevices.count == 1 }
+        phone.hello()
+        await waitFor { !phone.states().isEmpty }
+        check(phone.states().first?["total"] as? Int == 0 && phone.states().first?["notes"] as? String == "" &&
+              phone.thumbs().isEmpty && remote.link.connectedDevices.count == 1 && mock.hostOps == 1,
+              "\(context) pairs before Play with only a waiting card")
+        phone.command("blackout")
+        await waitFor { phone.acks.count >= 2 }
+        check(controller.session == nil && phone.states().allSatisfy { $0["deck"] as? String == "" },
+              "\(context) ignores control while waiting")
+        return phone
+    }
+    @MainActor func control(_ phone: Phone, _ show: PresentationController, _ context: String) async {
+        await waitFor { (phone.states().last?["total"] as? Int ?? 0) > 0 }
+        check(!show.blackout && !phone.closed && phone.badBox == 0 && phone.badSeq == 0,
+              "\(context) receives the first live card on the original phone")
+        phone.command("blackout")
+        await waitFor { phone.states().last?["blackout"] as? Bool == true }
+        check(show.blackout && phone.states().last?["blackout"] as? Bool == true,
+              "\(context) controls the presentation over the original socket")
+        phone.command("blackout")
+        await waitFor { phone.states().last?["blackout"] as? Bool == false }
+        check(!show.blackout, "\(context) returns to the visible slide")
+    }
     var deniedAccess = false
     gallery.loadViewer = { item, _ in
         // Only acme is revoked. The gallery can prefetch globex while acme is denied.
@@ -113,7 +161,7 @@ func check(_ ok: Bool, _ what: String) {
     let connect = controller.toolbar.toolbar.items.first { $0.itemIdentifier == .phone }
     check(connect?.isEnabled == true && connect?.action == #selector(DeckActions.connectPhone(_:)),
           "the selected viewer enables phone pairing next to Play")
-    controller.showPhone(.local(.loopback))
+    guard let customerClient = await pairRelay("customer") else { return }
     let prepared = controller.pendingPhone
     let selectedID = gallery.selectionID
     gallery.fetch = { append in
@@ -147,12 +195,14 @@ func check(_ ok: Bool, _ what: String) {
               "read-only presentation uses both authenticated viewer pages without local notes or a working copy")
         let visible = try? await show.player.evaluateJavaScript("document.body.innerText")
         check((visible as? String)?.contains("Private fixture") == false, "the audience never sees speaker notes")
-        show.advance()
+        await control(customerClient, show, "customer")
+        customerClient.command("next")
         await waitFor { show.slideIndex == 1 }
         let index = try? await show.player.evaluateJavaScript("__remarpApi().currentSlide")
         check(index as? Int == 1, "the show advances past the cover")
         show.stop()
-        check(prepared?.link.running == false && prepared?.url == nil, "ending the viewer clears the remote")
+        await waitFor { customerClient.got("ended") }
+        check(customerClient.got("ended") && prepared?.link.running == false && prepared?.url == nil, "ending the viewer clears the remote")
         check(controller.window?.isVisible == true && gallery.selected == customer && !gallery.preview.isHidden &&
               !controller.home.busy && controller.session == nil && !controller.presentingPublication,
               "stop returns to the same selected preview and releases the session")
@@ -203,11 +253,12 @@ func check(_ ok: Bool, _ what: String) {
     check(controller.session == nil && !gallery.presentationError.isHidden && gallery.openButton.isEnabled,
           "a block outside the publication fails on Home with the Open action available")
     selectPublication(0)
-    controller.showPhone(.local(.loopback))
+    guard let publicClient = await pairRelay("public topic") else { return }
     let publicPhone = controller.pendingPhone
     controller.presentFromStart(nil)
     await waitFor { !controller.startingPresentation }
     if let show = controller.session {
+        await control(publicClient, show, "public topic")
         check(publicPhone != nil && show.remote === publicPhone, "a public topic hands off its own link")
         let counts = try? await show.player.evaluateJavaScript("__remarpApi().totalSlides")
         check(counts as? Int == 3, "the index presents every block in order")
@@ -252,10 +303,12 @@ func check(_ ok: Bool, _ what: String) {
         check(controller.deck?.id == deck.id && notes.editor.string == edited, "the reopened editor retains the saved script")
         do { try await captureEditor(controller) } catch { check(false, "editor snapshot failed: \(error)") }
         notes.save()
-        controller.showPhone(.local(.loopback))
+        guard let editorClient = await pairRelay("local editor") else { return }
         let editorPhone = controller.pendingPhone
         controller.presentFromStart(nil)
         await waitFor { controller.session?.slideIndex == 0 }
+        if let show = controller.session { await control(editorClient, show, "local editor") }
+        check(editorClient.states().last?["notes"] as? String == edited, "the live editor phone receives the saved notes")
         check(editorPhone != nil && controller.session?.remote === editorPhone, "the editor adopts its own pairing")
         check(controller.session?.box.text == edited && controller.session?.slides.count == 2,
               "Play from the editor uses the saved script on the presenter display")

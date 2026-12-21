@@ -213,13 +213,13 @@ REMARP_LIBRARY="$work/home-library" swift_check HomeCheck HomeCheck.app/Contents
 
 swift_check RemoteProtocolCheck remote-protocol-check app/Sources/Remote/*.swift tests/swift/RemoteProtocolCheck/main.swift -- loopback
 phone_remote_check
-swift_check RelayCheck relay-check app/Sources/Remote/*.swift tests/swift/RelayCheck/main.swift -- "$PWD/build/screenshots"
+swift_check RelayCheck relay-check app/Sources/Remote/*.swift tests/swift/RelayCheck/*.swift -- "$PWD/build/screenshots"
 
 if [[ "$guards" == true ]]; then
     # RemoteCheck (URL decks: opening, reloading, recents and the launch restore racing the home)
     # on the loopback deck site. A site that cannot be prepared fails the guards.
     if start_site; then
-        swift_check RemoteCheck remote-check "${app_sources[@]}" tests/swift/RemoteCheck/main.swift -- "$(head -1 "$work/site.url")" "$site/deck/default.html"
+        swift_check RemoteCheck remote-check "${app_sources[@]}" tests/swift/RelayCheck/RelayFixtures.swift tests/swift/RemoteCheck/main.swift -- "$(head -1 "$work/site.url")" "$site/deck/default.html"
         stop_site
     else
         result RemoteCheck FAIL "could not prepare the fixture site (see $work/site.log)"
@@ -240,7 +240,7 @@ swift_check StageKeysCheck stage-keys-check "${app_sources[@]}" tests/swift/Stag
 if scripts/auth-check.sh >"$work/auth-check.log" 2>&1; then result AuthCheck PASS
 else result AuthCheck FAIL "$(tail -5 "$work/auth-check.log" | tr '\n' ' ')"; fi
 if start_site; then
-    swift_check RemoteCheck remote-check "${app_sources[@]}" tests/swift/RemoteCheck/main.swift -- "$(head -1 "$work/site.url")" "$site/deck/default.html"
+    swift_check RemoteCheck remote-check "${app_sources[@]}" tests/swift/RelayCheck/RelayFixtures.swift tests/swift/RemoteCheck/main.swift -- "$(head -1 "$work/site.url")" "$site/deck/default.html"
     swift_check NotesEditCheck notes-edit-check "${app_sources[@]}" tests/swift/NotesEditCheck/main.swift -- \
         "$PWD/tests/fixtures/steps.remarp.md" "$site/deck/default.html"
     swift_check ForeignDeckCheck foreign-deck-check "${app_sources[@]}" tests/swift/ForeignDeckCheck/main.swift -- "$(head -1 "$work/site.url")" "$PWD/tests/fixtures/foreign"
