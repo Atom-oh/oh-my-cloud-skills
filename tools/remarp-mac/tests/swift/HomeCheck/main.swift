@@ -210,12 +210,25 @@ MainActor.assumeIsolated {
     }
 
     /// The whole window with its title bar and toolbar, drawn by AppKit.
-    @MainActor func captureWindow(_ name: String) {
+    @MainActor func captureWindow(_ name: String, width: CGFloat? = nil) {
         settle()
+        if let width {
+            // The first resize can still be tiling a legacy scrollbar after the
+            // content-size notification. Wait for the layout we actually capture.
+            waitFor {
+                controller.window?.contentView?.layoutSubtreeIfNeeded()
+                return abs(home.bounds.width - width) <= 1 && abs(home.documentOverflow) <= 0.5
+            }
+        }
         guard let frame = controller.window?.contentView?.superview,
               let rep = frame.bitmapImageRepForCachingDisplay(in: frame.bounds) else {
             check(false, "\(name): the window can be drawn")
             return
+        }
+        if let width {
+            check(abs(frame.bounds.width - width) <= 1 && abs(home.bounds.width - width) <= 1 &&
+                  abs(home.documentOverflow) <= 0.5,
+                  "\(name): frame \(frame.bounds.width), Home \(home.bounds.width), overflow \(home.documentOverflow)")
         }
         frame.cacheDisplay(in: frame.bounds, to: rep)
         guard let png = rep.representation(using: .png, properties: [:]) else {
@@ -224,6 +237,7 @@ MainActor.assumeIsolated {
         }
         try? png.write(to: evidence.appendingPathComponent(name + ".png"))
         log[name] = ["window": ["width": frame.bounds.width, "height": frame.bounds.height],
+                     "homeWidth": home.bounds.width, "overflow": home.documentOverflow,
                      "toolbar": controller.window?.toolbar?.visibleItems?.map(\.itemIdentifier.rawValue) ?? []] as [String: Any]
         print("     captured \(name).png")
     }
@@ -252,9 +266,7 @@ MainActor.assumeIsolated {
           "signed out offers only public groups in the full-width home")
     for width in [900, 1024, 1280] {
         size(CGFloat(width), width == 900 ? 600 : 760)
-        check(abs(home.bounds.width - CGFloat(width)) <= 1 && abs(home.documentOverflow) <= 0.5,
-              "anonymous Home fills the requested \(width)-point window")
-        captureWindow("home-public-\(width)")
+        captureWindow("home-public-\(width)", width: CGFloat(width))
     }
     anonymous.selectFolder(.topic("claude"))
     check(anonymous.entries.compactMap(\.item) == [samples[0]], "a topic tab contains only its own publications")
@@ -732,9 +744,7 @@ MainActor.assumeIsolated {
     for width in [900, 1024, 1280] {
         size(CGFloat(width), width == 900 ? 600 : 760)
         gallery.table.scrollRowToVisible(0)
-        check(abs(home.bounds.width - CGFloat(width)) <= 1 && abs(home.documentOverflow) <= 0.5,
-              "signed-in Home fills the requested \(width)-point window")
-        captureWindow("home-unified-\(width)")
+        captureWindow("home-unified-\(width)", width: CGFloat(width))
     }
     gallery.kinds.selectedSegment = 2
     gallery.filterChanged()

@@ -831,8 +831,10 @@ func checkHomeServerDelete() async throws {
 func checkWebDrafts() async throws {
     let network = FakeTransport(), web = FakeWeb()
     var now = Date()
+    let credentials = FakeStore()
+    credentials.items[sessionBase.absoluteString] = "stale"
     let account = AccountSession(baseURL: sessionBase, transport: network, web: web,
-                                 store: FakeStore(), defaults: freshDefaults(), now: { now })
+                                 store: credentials, defaults: freshDefaults(), now: { now })
     let support = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let original = NoteOverrides.store, previousDeck = Settings.lastDeckID
     let previousAnswer = Dialogs.answer
@@ -861,7 +863,11 @@ func checkWebDrafts() async throws {
     network.handler = platform { request in
         guard let url = request.url else { throw Unreachable() }
         switch url.path {
-        case "/oauth2/token": return (200, homeToken(owner))
+        case "/oauth2/token":
+            if formFields(request)["grant_type"] == "refresh_token" {
+                return (400, Data(#"{"error":"invalid_grant"}"#.utf8))
+            }
+            return (200, homeToken(owner))
         case "/oauth2/revoke": return (200, Data())
         case "/catalog.json":
             check(request.value(forHTTPHeaderField: "X-Remarp-Token") == nil, "anonymous catalog carries no account token")
@@ -882,6 +888,11 @@ func checkWebDrafts() async throws {
     await waitUntil { gallery.rows.count == 1 }
     check(gallery.rows.first?.folderName == "Claude" && gallery.kinds.isHidden && main.home.customers.isHidden &&
           network.requests(to: "/api/v1/workspace").isEmpty, "anonymous Home reads only public topics")
+    let anonymousSelection = gallery.selectionID
+    await account.restore()
+    check(credentials.items.isEmpty && network.requests(to: "/catalog.json").count == 1 &&
+          gallery.rows.first?.folderName == "Claude" && anonymousSelection == gallery.selectionID,
+          "a rejected launch restore preserves the live anonymous catalog without a second read")
     approve(web)
     try await account.signIn()
     @MainActor func selectDraft() async -> Bool {

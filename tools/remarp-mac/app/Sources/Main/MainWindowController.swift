@@ -1391,13 +1391,13 @@ import WebKit
         case (.signedIn(let old), .signedIn(let new)) where old.sub == new.sub && Set(old.groups) == Set(new.groups):
             break
         case (.signedOut, .signedOut):
-            break
+            // A rejected stored login can report signedOut again while the anonymous
+            // catalog is loading or already visible. It owns no private state to reset.
+            return
         default:
             pendingPhone?.end()
             session?.remote?.end()
         }
-        let wasSignedOut: Bool
-        if case .signedOut = accountState { wasSignedOut = true } else { wasSignedOut = false }
         accountState = state
         if let deck, !canReadCopy(deck.origin) {
             session?.stop()
@@ -1415,7 +1415,7 @@ import WebKit
         // waits (idle) and loads when the restore ends on the home, or when the home next shows.
         if serverList.accountChanged(state), isShowingEmptyState, !restoring { serverList.load() }
         home.setAccount(state)
-        if case .signedOut = state, !wasSignedOut, isShowingEmptyState, sidebar.gallery.fetchPublic != nil { sidebar.gallery.reload() }
+        if case .signedOut = state, isShowingEmptyState, sidebar.gallery.fetchPublic != nil { sidebar.gallery.reload() }
         let name = AccountMenu.signedInName(state) ?? ""
         status.account.stringValue = name
         status.account.isHidden = name.isEmpty
