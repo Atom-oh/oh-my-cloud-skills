@@ -100,7 +100,7 @@ PLACEHOLDER_VALUE = re.compile(r"example|sample|your[_-]|<[^>]*>|x{3,}|\*{3,}|\.
 RAW_SECRETS = (
     ("aws_access_key", "AWS 액세스 키", re.compile(r"\b(?:AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}\b")),
     ("aws_secret_key", "AWS 비밀 액세스 키",
-     re.compile(r"(?i)aws_?secret_?access_?key\W{0,4}[:=]\s*['\"]?([A-Za-z0-9/+=]{40})\b")),
+     re.compile(r"(?i)aws_?secret_?access_?key\W{0,4}[:=]\s*['\"]?([A-Za-z0-9/+=]{40})(?![A-Za-z0-9/+=])")),
     ("private_key", "개인 키", re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----")),
     ("github_token", "GitHub 토큰", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{36,}\b")),
     ("slack_token", "Slack 토큰", re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}\b")),
@@ -399,11 +399,11 @@ def scan_sensitive(findings, readable, raw_files, public_notes=()):
         digits = re.sub(r"\D", "", match.group(0))
         if re.search(r"0000|1234|5678$|(\d)\1{6,}", digits):
             continue
-        note("phone", "전화번호", "warning", mask_phone(match.group(0)), "본문")
+        note("phone", "전화번호", "warning", mask_phone(match.group(0)), "본문", digits)
     for match in EMAIL.finditer(text):
         if EXAMPLE_DOMAINS.search(match.group(1)):
             continue
-        note("email", "이메일 주소", "warning", mask_email(match.group(0)), "본문")
+        note("email", "이메일 주소", "warning", mask_email(match.group(0)), "본문", match.group(0).lower())
     for match in PRIVATE_IP.finditer(text):
         note("private_ip", "내부 IP 주소", "warning", match.group(1).split(".", 1)[0] + ".*.*.*", "본문", match.group(1))
     for name, raw in raw_files:

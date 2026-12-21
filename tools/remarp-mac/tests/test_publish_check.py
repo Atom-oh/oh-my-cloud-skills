@@ -311,6 +311,19 @@ class Check(unittest.TestCase):
         self.assertEqual(row["slides"], [])
         self.assertEqual(row["count"], 4)
 
+    def test_distinct_phones_with_one_shape_stay_apart(self):
+        numbers = ["010-" + "3141" + "-5926", "010-" + "2718" + "-2826"]
+        result = self.run_check(page(slide("연락처", f"<p>{numbers[0]} · {numbers[1]}</p>"),
+                                     *(slide(f"요점 {i}") for i in range(5))))
+        self.assertEqual(len([f for f in result["findings"] if f["rule"] == "phone"]), 2)
+
+    def test_secret_key_ending_in_a_symbol(self):
+        name = "aws_secret_" + "access_key"
+        value = "wJalrXUtnFEMIK7MDENGbPxRfiCYzz" + "Q7ZRQ7ZR/="
+        result = self.run_check(self.good_deck(), files={"deck.js": f"{name} = '{value}'\n"})
+        self.assertIn("aws_secret_key", self.rules(result))
+        self.assertNotIn(value, json.dumps(result, ensure_ascii=False))
+
     def test_placeholder_text_blocks_good(self):
         html = page(slide("요약", "<p>TODO: 수치 확인</p>"), *(slide(f"요점 {i}") for i in range(5)))
         result = self.run_check(html)
