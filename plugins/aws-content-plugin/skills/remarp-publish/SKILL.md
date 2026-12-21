@@ -76,7 +76,7 @@ kind. Never edit `baseline/`. Never pull into an existing non-empty folder.
 
 | Kind | Edit | Then |
 |------|------|------|
-| `remarp-source` (`.md` with `remarp: true` / `_presentation.md`) | The affected `.md` source only (reactive-presentation REMARP.md rules) | `python3 "$RP/remarp_to_slides.py" validate deck/` (0 CRITICAL), then `sync deck/` |
+| `remarp-source` (`.md` with `remarp: true` / `_presentation.md`) | Text-level change: the `.md` source **and** the same text in every built HTML copy (`index.html`, `NN-block.html`), no rebuild. Structural change: see "Rebuilding" below | `grep` that the old text is gone and the new text is in the `.md` and each HTML copy; `check_deck.py deck/index.html` |
 | `html-v1` (`data-rp-format="1"`) | `index.html` in place; keep every `data-rp-id`; do not touch `_fw/` | `python3 "$RP/remarp_deck.py" ids deck/ --check` |
 | `remarp-built-html` (no sources) | The slide in place, in every copy (`index.html` and its `NN-block.html`) | `python3 "$RP/check_deck.py" deck/` |
 | `plain-html` | Minimal in-place edit of the text or element asked for | Preview only |
@@ -86,10 +86,15 @@ scripts, animations and slide order; add no new styling, framework or dependency
 reformat a file. When the request needs a new slide, copy the structure of the nearest
 existing slide. If the request is ambiguous, ask before editing.
 
-`common/` after a rebuild: the plugin compiler rewrites `common/`. Run Step 6's `changes`. If
-it reports `COMMON CHANGED`, ask the user: (a) keep the deck's framework — copy `common/` back
-from `baseline/` and re-preview; or (b) publish the framework update with
-`--allow-common-changes`. Recommend (a) unless the edit needs the newer framework.
+Rebuilding a `remarp-source` deck: only when the change is structural (new or reordered
+slides, layouts, Canvas, quizzes) and the user agrees. The plugin's current compiler, not the
+one that built the deck, regenerates every block, rewrites `common/` with the current framework
+and links modules the old `common/` does not have, so copying `common/` back from `baseline/`
+breaks the deck. Before rebuilding, tell the user it upgrades the deck's framework and needs
+`--allow-common-changes` at publish. Then `python3 "$RP/remarp_to_slides.py" validate deck/`;
+a deck authored under older rules can fail with CRITICALs the edit did not cause (compare with
+`validate baseline/`). Fixing those restructures slides: ask, and treat it as a substantive
+revision. After `sync deck/`, preview every slide, not only the edited one.
 
 ### Step 5 — Preview and verify
 
@@ -138,6 +143,11 @@ Will run: remarp publish <session>/deck   [+ only the flags the user approved]
 Publish now?
 ```
 
+Ask in the same message whether the deck is also maintained in the Remarp Mac app. If it is,
+say before publishing that the platform guidance is to publish a Mac-managed deck's next change
+from its owning Mac project, and that the app rejects an unexpected server revision after
+another client publishes; publish from here only if the user still wants to.
+
 ### Step 7 — Publish and report
 
 ```bash
@@ -148,15 +158,13 @@ Report the CLI's `Published <slug> rev <n>` and `URL:` lines as they are. On a r
 
 | Exit / message | Meaning | Do |
 |----------------|---------|----|
-| 3, `common/ files differ` | Framework files differ from the head | Step 4's `common/` choice; flag only on approval |
+| 3, `common/ files differ` | Framework files differ from the head | Explain (a rebuild upgraded the framework, or a stray edit); add `--allow-common-changes` only on approval, else revert the edit |
 | 4, `head is rev N` / `not pulled from it` | Someone published since the pull, or the folder was not pulled | Re-run Steps 3–4 on the new head; `--overwrite` only if the user wants to replace the head knowingly |
 | `not signed in` / `session ... has ended` | Sign-in expired (30 days) | Step 1 sign-in, then publish the same folder |
 | `belongs to customer` | Customer mismatch | Do not change customers; ask |
 | `no changes (rev n)` | Identical to the head | Nothing was published |
 
-If the deck is also edited in the Remarp Mac app, tell the user to reopen it from
-서버 발표자료 in the app before editing there again: the app rejects a server revision it
-did not expect. Leave the session folder in place; tell the user its path.
+Leave the session folder in place; tell the user its path.
 
 ## New deck (not pulled)
 

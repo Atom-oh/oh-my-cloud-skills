@@ -23,6 +23,7 @@ import re
 import shutil
 import subprocess
 import sys
+import unicodedata
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -237,7 +238,8 @@ def cmd_cli(args: argparse.Namespace) -> int:
     rest = list(args.rest)
     if rest[:1] == ['--']:
         rest = rest[1:]
-    if rest[:1] == ['login']:
+    words = [w for i, w in enumerate(rest) if not w.startswith('-') and (i == 0 or rest[i - 1] != '--base-url')]
+    if words[:1] == ['login']:
         print('error: `remarp login` reads the password from a terminal; the user runs\n  %s login\n'
               'in their own terminal window' % cli, file=sys.stderr)
         return 2
@@ -360,11 +362,15 @@ def scan(folder: Path) -> Dict[str, str]:
     for root, dirs, files in os.walk(str(folder)):
         dirs[:] = sorted(d for d in dirs if d not in CLI_SKIPS)
         for name in files:
-            if name in CLI_SKIPS or name == '.env' or name.startswith('.env.'):
+            # The same skips as the CLI's manifest.scan_files.
+            if name in CLI_SKIPS or name.endswith('.pyc') or name == '.env' or name.startswith('.env.'):
                 continue
             p = Path(root) / name
-            rel = p.relative_to(folder).as_posix()
-            out[rel] = hashlib.sha256(p.read_bytes()).hexdigest() if not p.is_symlink() else 'symlink'
+            if not p.is_file():
+                continue  # sockets, FIFOs, broken links
+            rel = unicodedata.normalize('NFC', p.relative_to(folder).as_posix())
+            digest = hashlib.sha256(p.read_bytes()).hexdigest()
+            out[rel] = digest if not p.is_symlink() else 'symlink:' + digest
     return out
 
 
@@ -382,7 +388,7 @@ def cmd_changes(args: argparse.Namespace) -> int:
     except (OSError, ValueError):
         pass
     stray = sorted(p for p in now if any(STRAY.search(part) for part in p.split('/')))
-    links = sorted(p for p, h in now.items() if h == 'symlink')
+    links = sorted(p for p, h in now.items() if h.startswith('symlink:'))
     data: Dict[str, object] = {'deck': str(deck), 'pulled': state, 'files': len(now), 'stray': stray,
                                'symlinks': links}
     lines = ['deck: %s (%d files to upload)' % (deck, len(now))]
@@ -409,7 +415,7 @@ def cmd_changes(args: argparse.Namespace) -> int:
     if stray:
         lines.append('STRAY FILES would be uploaded (move them out of the deck): %s' % ', '.join(stray))
     if links:
-        lines.append('SYMLINKS in the deck: %s' % ', '.join(links))
+        lines.append('SYMLINKS in the deck (publish uploads their targets): %s' % ', '.join(links))
     emit(data, args.json, lines)
     return 0
 

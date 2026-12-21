@@ -25,6 +25,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 HELPER = ROOT / 'plugins/aws-content-plugin/skills/remarp-publish/scripts/remarp_publish.py'
 REPO_URL = 'https://github.com/Atom-oh/reactive_presentation.git'
+# The CLI commit this test was verified against; bump it deliberately after re-verifying.
+CLI_COMMIT = '57ae2ed751d67ad77d60cc0b37db85c47301c2e6'
 FAILURES = []
 
 
@@ -65,11 +67,12 @@ def unit_changes(tmp: Path, env: dict):
     (s / 'deck/common/a.css').write_text('b{}')
     (s / 'deck/shot.png.bak').write_text('x')
     (s / 'deck/.env').write_text('SECRET=1')
+    (s / 'deck/x.pyc').write_bytes(b'x')
     r = run(['changes', str(s / 'deck')], env)
     check('modified (2): common/a.css, index.html' in r.stdout, 'changes: modified listed', r.stdout)
     check('COMMON CHANGED' in r.stdout, 'changes: common flagged', r.stdout)
     check('STRAY FILES' in r.stdout and 'shot.png.bak' in r.stdout, 'changes: stray flagged', r.stdout)
-    check('.env' not in r.stdout, 'changes: .env skipped like the CLI', r.stdout)
+    check('.env' not in r.stdout and 'x.pyc' not in r.stdout, 'changes: .env/.pyc skipped like the CLI', r.stdout)
 
 
 def unit_check(tmp: Path, env: dict):
@@ -125,6 +128,8 @@ def unit_install(tmp: Path, env: dict):
     check('v2' in (clone / 'platform/cli/remarp').read_text(), 'install --update: new content')
     r = run(['cli', '--', 'login'], env)
     check(r.returncode == 2 and 'own terminal' in r.stderr, 'cli: login refused', r.stderr)
+    r = run(['cli', '--', '--base-url', 'https://x.test', 'login'], env)
+    check(r.returncode == 2 and 'own terminal' in r.stderr, 'cli: login after --base-url refused', r.stderr)
     # A foreign `remarp` already in ~/.local/bin is left alone.
     shutil.rmtree(str(Path(env['HOME']) / '.local'))
     link.parent.mkdir(parents=True)
@@ -143,11 +148,14 @@ def cli_source(tmp: Path):
     if shutil.which('git') is None:
         return None
     dest = tmp / 'rp'
+    dest.mkdir()
     try:
-        subprocess.run(['git', 'clone', '-q', '--depth', '1', '--filter=blob:none', '--sparse', REPO_URL, str(dest)],
-                       check=True, timeout=90, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        subprocess.run(['git', 'sparse-checkout', 'set', '--no-cone', '/platform/cli/'], cwd=str(dest), check=True,
-                       timeout=90, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for cmd in (['init', '-q'], ['remote', 'add', 'origin', REPO_URL],
+                    ['sparse-checkout', 'set', '--no-cone', '/platform/cli/'],
+                    ['fetch', '-q', '--depth', '1', '--filter=blob:none', 'origin', CLI_COMMIT],
+                    ['checkout', '-q', '--detach', 'FETCH_HEAD']):
+            subprocess.run(['git'] + cmd, cwd=str(dest), check=True, timeout=90,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except (subprocess.SubprocessError, OSError):
         return None
     return dest / 'platform/cli'
@@ -300,6 +308,12 @@ def e2e(tmp: Path, src: Path):
     r = run(['cli', '--', 'publish', str(cdeck)], env)
     check(r.returncode == 0 and 'URL: %s/acme/acme-deck/' % shim.url in r.stdout, 'e2e: customer URL kept',
           r.stdout + r.stderr)
+    # A Remarp source deck is recognised, so the skill picks the source-plus-HTML edit path.
+    platform.seed('src-deck', {'_presentation.md': b'---\nremarp: true\ntitle: "Src"\n---\n',
+                               '01-intro.md': b'---\nremarp: true\nblock: 01-intro\n---\n# Hi\n',
+                               'index.html': b'<h1>Hi</h1>'})
+    r = run(['prepare', 'src-deck', '--workdir', str(tmp / 'work4')], env)
+    check(r.returncode == 0 and 'kind:     remarp-source' in r.stdout, 'e2e: remarp-source kind', r.stdout + r.stderr)
     shim.httpd.shutdown()
 
 

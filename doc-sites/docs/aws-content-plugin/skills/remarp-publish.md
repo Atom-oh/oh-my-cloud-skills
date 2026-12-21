@@ -27,7 +27,7 @@ The first sign-in of a new account asks you to choose a new password there. The 
 
 1. Finds the deck by slug, title or URL, and lists your editable decks when the request is ambiguous.
 2. Pulls it into `~/remarp-work/<slug>-<time>/deck/`, with an untouched `baseline/` copy and a `review/` folder for screenshots.
-3. Edits only what you asked for and keeps the original layout, styles, scripts and slide order. Remarp source decks are edited in their Markdown and rebuilt; HTML decks are edited in place.
+3. Edits only what you asked for and keeps the original layout, styles, scripts and slide order. For a text change in a Remarp source deck it edits the Markdown and the same text in the built pages, without rebuilding; a rebuild happens only for structural changes you approve, because it upgrades the deck's framework. HTML decks are edited in place.
 4. Serves the deck locally, captures the changed slides and compares them with the baseline.
 5. Lists the files that changed and runs the Remarp Mac app's pre-publish score when the app provides it. Otherwise the summary says the score was skipped.
 6. Shows the deck, the changes and the check results, and asks you to confirm.
@@ -37,6 +37,6 @@ The first sign-in of a new account asks you to choose a new password there. The 
 
 A customer deck keeps its customer. The skill does not create customers, change editors or handle customer passwords. It does not add `--overwrite`, `--allow-common-changes` or `--refresh-viewer` without asking you first. If someone published the deck after your pull, or the shared `common/` files would change, nothing is published and the skill asks how to continue. A substantive rewrite needs a content-review PASS before publishing; small fixes such as a typo or a date are exempt.
 
-If you also edit the deck in the Remarp Mac app, reopen it from 서버 발표자료 in the app after publishing from the command line.
+Before publishing, the skill asks whether the deck is maintained in the Remarp Mac app. A Mac-managed deck should normally get its next change from its Mac project, because the app rejects a server version published by another client.
 
 [Skill, helper and safety rules](https://github.com/Atom-oh/oh-my-cloud-skills/blob/main/plugins/aws-content-plugin/skills/remarp-publish/SKILL.md)
