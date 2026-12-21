@@ -269,6 +269,38 @@ fn staging_is_private_and_bounded() {
 }
 
 #[test]
+fn a_slow_import_outlives_the_cleanup_and_a_refused_path_leaves_nothing() {
+    let lib = library("url-slow");
+    let page = build::encode(b"<html><body><div class=\"slide\"><img src=\"img/a.svg\"></div></body></html>");
+    let begin = || {
+        let plan = lib.url_begin(&json!({"url": "https://example.com/deck/", "page": page})).unwrap();
+        lib.root.join(".url-imports").join(plan["staging"].as_str().unwrap())
+    };
+    let age = |dir: &Path| {
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 3600);
+        fs::File::open(dir).unwrap().set_modified(old).unwrap();
+    };
+    let put = |dir: &Path, path: &str| lib.url_put(&json!({
+        "staging": dir.file_name().unwrap().to_str().unwrap(), "path": path, "data": build::encode(b"<svg/>")}));
+    let (slow, abandoned) = (begin(), begin());
+    // A file in a folder that already exists does not change the staging folder's own time.
+    put(&slow, "img/a.svg").unwrap();
+    age(&slow);
+    age(&abandoned);
+    put(&slow, "img/b.svg").unwrap();
+    begin();
+    assert!(slow.join("img/b.svg").is_file(), "an import that is still fetching is kept");
+    assert!(!abandoned.exists(), "one that stopped over an hour ago is removed");
+
+    // A path that leaves the staging folder through a link is refused before a folder is made.
+    let outside = temp_dir("url-slow-outside");
+    fs::create_dir_all(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, slow.join("link")).unwrap();
+    assert!(put(&slow, "link/deep/a.svg").is_err());
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+}
+
+#[test]
 fn only_allowed_addresses_and_foreign_pages_are_staged() {
     let lib = library("url-refuse");
     let page = build::encode(b"<html><body><div class=\"slide\">x</div></body></html>");

@@ -862,12 +862,15 @@ impl Library {
         let target = dir.join(rel);
         if let Some(parent) = target.parent() {
             use std::os::unix::fs::DirBuilderExt;
-            fs::DirBuilder::new().recursive(true).mode(0o700).create(parent).map_err(io)?;
-            if !inside_dir(&dir, parent) {
+            // Checked on the nearest folder that exists, so a refused path leaves none behind.
+            if !parent.ancestors().find(|p| p.exists()).is_some_and(|p| inside_dir(&dir, p)) {
                 return Err(format!("허용되지 않는 리소스 경로: {path}"));
             }
+            fs::DirBuilder::new().recursive(true).mode(0o700).create(parent).map_err(io)?;
         }
         write_private(&target, &data)?;
+        // `url_cache` removes folders by age, and a file in a subfolder does not change this one's.
+        fs::File::open(&dir).and_then(|d| d.set_modified(std::time::SystemTime::now())).map_err(io)?;
         Ok(Value::Null)
     }
 
@@ -950,7 +953,7 @@ impl Library {
     }
 
     /// `<root>/.url-imports`, private to this user, with staging folders of imports that never
-    /// finished (older than an hour) removed.
+    /// finished (no file received for an hour) removed.
     fn url_cache(&self) -> Result<PathBuf, String> {
         use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
         fs::create_dir_all(&self.root).map_err(io)?;
