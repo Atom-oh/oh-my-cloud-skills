@@ -94,8 +94,9 @@ PLACEHOLDERS = tuple(re.compile(p) for p in (
 ))
 
 # Values that look like secrets but are documentation examples or obvious placeholders.
-PLACEHOLDER_VALUE = re.compile(r"example|sample|your[_-]|<[^>]*>|x{3,}|\*{3,}|\.\.\.|placeholder|dummy|changeme|"
-                               r"^0+$|^1234|password$", re.I)
+# A run of `x` counts only in lower case or as the whole tail: real keys can contain `XXX`.
+PLACEHOLDER_VALUE = re.compile(r"(?i:example|sample|your[_-]|placeholder|dummy|changeme|password$)|<[^>]*>|x{3,}|"
+                               r"[xX]{4,}$|\*{3,}|\.\.\.|^0+$|^1234")
 
 RAW_SECRETS = (
     ("aws_access_key", "AWS 액세스 키", re.compile(r"\b(?:AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}\b")),
@@ -110,7 +111,8 @@ RAW_SECRETS = (
 PASSWORD_RULE = re.compile(r"(?i)(?:password|passwd|pwd|비밀번호|패스워드)\s*[:=：]\s*['\"]?([^\s'\"<>,;]{4,})")
 RRN = re.compile(r"(?<![\d-])\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])-[1-4]\d{6}(?![\d-])")
 PHONE = re.compile(r"(?<![\d-])(?:01[016789]|0(?:2|[3-6][1-5]))[-. ]\d{3,4}[-. ]\d{4}(?![\d-])")
-EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})\b")
+# Explicit edges rather than `\b`: Hangul is a word character, so `문의hong@corp.kr` has no boundary.
+EMAIL = re.compile(r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})(?![A-Za-z0-9-])")
 PRIVATE_IP = re.compile(r"(?<![\d.])(10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|"
                         r"192\.168\.\d{1,3}\.\d{1,3})(?!\.?\d|/\d)")
 ACCOUNT_ARN = re.compile(r"arn:aws[a-z-]*:[a-z0-9-]*:[a-z0-9-]*:(\d{12}):")
@@ -190,6 +192,8 @@ class Page(HTMLParser):
         self.heading_text = []
         self.panel = None
         self.panel_depth = None
+        self.panel_container = False  # the open panel is a `.tab-content` that may hold `.tab-pane`s
+        self.outer_panels = []
 
     def _hidden(self):
         return any(flags.get("hidden") for _, flags in self.stack)
@@ -218,10 +222,16 @@ class Page(HTMLParser):
             self.slides.append(self.current)
             self.slide_depth = len(self.stack)
         target = self.current
-        if target is not None and self.panel is None and (PANEL_CLASSES & set(classes) or attrs.get("role") == "tabpanel"):
+        is_panel = bool(PANEL_CLASSES & set(classes)) or attrs.get("role") == "tabpanel"
+        # Remarp's `.tab-content` is one pane; Bootstrap's wraps the `.tab-pane`s, which then open their own.
+        inner = is_panel and self.panel_container and ("tab-pane" in classes or attrs.get("role") == "tabpanel")
+        if target is not None and is_panel and (self.panel is None or inner):
+            if self.panel is not None:
+                self.outer_panels.append((self.panel, self.panel_depth))
             self.panel = [[], [], 0]
             target.panels.append(self.panel)
             self.panel_depth = len(self.stack)
+            self.panel_container = "tab-content" in classes and not inner
         # An element's own `hidden` (`<img hidden>`) hides it too, void elements included.
         if not self._hidden() and not flags.get("hidden"):
             style = attrs.get("style") or ""
@@ -262,8 +272,8 @@ class Page(HTMLParser):
                 self.current.title = " ".join(" ".join(self.heading_text).split())
             self.heading_depth = None
         if self.panel_depth is not None and len(self.stack) <= self.panel_depth:
-            self.panel = None
-            self.panel_depth = None
+            self.panel, self.panel_depth = self.outer_panels.pop() if self.outer_panels else (None, None)
+            self.panel_container = self.panel is not None  # only a `.tab-content` ever holds an inner pane
         if self.slide_depth is not None and len(self.stack) <= self.slide_depth:
             self.current = None
             self.slide_depth = None
@@ -406,7 +416,7 @@ def scan_sensitive(findings, readable, raw_files, public_notes=()):
         note("email", "이메일 주소", "warning", mask_email(match.group(0)), "본문", match.group(0).lower())
     for match in PRIVATE_IP.finditer(text):
         note("private_ip", "내부 IP 주소", "warning", match.group(1).split(".", 1)[0] + ".*.*.*", "본문", match.group(1))
-    for name, raw in raw_files:
+    for name, raw in raw_files + [("노트", "\n".join(public_notes))]:
         for match in ACCOUNT_ARN.finditer(raw):
             if match.group(1) not in EXAMPLE_ACCOUNTS:
                 note("account_id", "AWS 계정 ID", "warning", match.group(1)[:4] + "********", name, match.group(1))
@@ -571,7 +581,8 @@ def check(request):
     marked = [i for i, s in enumerate(slides) if any(p.search(s.plain) or p.search(s.title) for p in PLACEHOLDERS)]
     share_rule(findings, "placeholder", "polish", marked, max(total, 1), "임시 문구(TODO, TBD, lorem ipsum 등)가 남은 슬라이드 {n}장")
     if skipped:
-        findings.add("unscanned", "sensitive", "info", f"크기 제한으로 검사하지 못한 파일 {len(skipped)}개")
+        # A key in an unread file is still published, so the category is not a pass.
+        findings.add("unscanned", "sensitive", "warning", f"크기 제한으로 검사하지 못한 파일 {len(skipped)}개")
 
     return score(findings, measured, total, from_app)
 

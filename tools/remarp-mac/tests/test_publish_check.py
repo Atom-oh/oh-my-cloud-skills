@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 APP = Path(__file__).resolve().parents[1] / "app"
@@ -99,6 +100,7 @@ class Check(unittest.TestCase):
         self.assertEqual(missing["slides"], [10])
         self.assertGreater(missing["deduction"], 0)
         self.assertLess(result["score"], 100)
+        self.assertEqual(result["grade"], "good")
 
     def test_notes_inside_the_bundle_count(self):
         body = BODY + f'<aside class="notes">{NOTE}</aside>'
@@ -323,6 +325,35 @@ class Check(unittest.TestCase):
         result = self.run_check(self.good_deck(), files={"deck.js": f"{name} = '{value}'\n"})
         self.assertIn("aws_secret_key", self.rules(result))
         self.assertNotIn(value, json.dumps(result, ensure_ascii=False))
+
+    def test_bootstrap_panes_inside_a_tab_content_are_separate(self):
+        pane = "<p>" + "가" * 300 + "</p>"
+        tabs = '<div class="tab-content">' + "".join(f'<div class="tab-pane">{pane}</div>' for _ in range(3)) + "</div>"
+        result = self.run_check(page(slide("탭", tabs), *(slide(f"요점 {i}") for i in range(5))))
+        self.assertFalse({"wall_of_text", "dense_text"} & self.rules(result), result["findings"])
+
+    def test_email_right_after_hangul(self):
+        address = "hong" + "@" + "corp.kr"
+        result = self.run_check(page(slide("문의", f"<p>문의{address}로 연락</p>"), *(slide(f"요점 {i}") for i in range(5))))
+        self.assertIn("email", self.rules(result))
+
+    def test_real_key_containing_xxx_is_found(self):
+        key = "AKIA" + "Q7XXXZR9" * 2
+        result = self.run_check(self.good_deck(), files={"deck.js": f"const key = '{key}';"})
+        self.assertIn("aws_access_key", self.rules(result))
+
+    def test_account_id_in_published_notes(self):
+        arn = "arn:aws:iam::" + "3141" + "59265358:role/x"
+        notes = [f"{NOTE} {arn}"] + [NOTE] * 5
+        result = self.run_check(self.good_deck(), notes=notes, public_notes=notes)
+        self.assertIn("account_id", self.rules(result))
+
+    def test_unscanned_files_are_a_warning(self):
+        with mock.patch.object(publish_check, "SCAN_FILE_LIMIT", 100_000):
+            result = self.run_check(self.good_deck(), files={"deck.js": "// " + "a" * 200_000})
+        row = next(f for f in result["findings"] if f["rule"] == "unscanned")
+        self.assertEqual(row["severity"], "warning")
+        self.assertLess(next(c for c in result["categories"] if c["id"] == "sensitive")["score"], 20)
 
     def test_placeholder_text_blocks_good(self):
         html = page(slide("요약", "<p>TODO: 수치 확인</p>"), *(slide(f"요점 {i}") for i in range(5)))

@@ -399,7 +399,7 @@ wait.
 After you choose a destination and before the final confirmation, publishing scores the
 working copy's `public/` folder, which is the folder whose files are uploaded. The status bar
 shows 게시 전 자동 점검 중… until the check ends. The confirmation's text then starts with
-`게시 전 자동 점검 N점 (등급) · 경고 M건`, after the speaker-notes exposure warning when that applies. A card above the address shows the score and up to four
+`게시 전 자동 점검 N점 (등급) · 경고 M건` (`… · 위험 K건 · 경고 M건` when a critical finding exists), after the speaker-notes exposure warning when that applies. A card above the address shows the score and up to four
 findings with their slide numbers. A critical finding turns the confirmation into a critical alert.
 The score never changes the confirmation's title or buttons, and it never blocks publishing.
 If the check fails, takes longer than 20 seconds or Python is missing, the card says 게시 전 자동 점검을 실행하지
@@ -424,13 +424,13 @@ checks are reported as not measured.
 | Category (points) | Findings |
 |---|---|
 | 구성 (20) | empty slide (no text and no image, canvas, SVG or media), slide without an `h1`–`h3` title, fewer than 3 slides, average under 40 characters per slide with no images |
-| 텍스트 분량 (20) | over 450 or over 800 characters shown at once, more than 10 list items. Code counts half, and only the largest tab panel (`.tab-content`, `.tab-panel`, `.tab-pane`, `role="tabpanel"`) counts |
+| 텍스트 분량 (20) | over 450 or over 800 characters shown at once, more than 10 list items. Code counts half, and only the largest tab panel (`.tab-content`, `.tab-panel`, `.tab-pane`, `role="tabpanel"`; panes inside a Bootstrap-style `.tab-content` are separate) counts |
 | 발표자 노트 (15) | slide without notes, notes under 20 characters (v1 `<aside class="notes">` included) |
 | 이미지·리소스 (15) | image missing from the bundle, remote image, image without `alt` (an empty `alt` is decorative and allowed), image over 5 MB, bundle over 60 MB |
-| 민감 정보 (20) | critical: AWS access or secret key, private key block, GitHub, Slack or AI API token, password value. Warning: resident registration number, phone number, email, private IPv4 address (CIDR notation excluded), AWS account ID in an ARN |
+| 민감 정보 (20) | critical: AWS access or secret key, private key block, GitHub, Slack or AI API token, password value. Warning: resident registration number, phone number, email, private IPv4 address (CIDR notation excluded), AWS account ID in an ARN, a text file over 4 MB (or past 48 MB in total) that was not scanned |
 | 마무리 (10) | `TODO`, `TBD`, `FIXME`, `XXX`, lorem ipsum and Korean input placeholders. Titles over 60 characters |
 
-Documentation examples are not findings: `AKIA…EXAMPLE` keys, `example.com` and similar
+Documentation examples are not findings: `AKIA…EXAMPLE` keys, values with `xxx` or ending in `XXXX`, `example.com` and similar
 domains, `YOUR_…` and `<…>` values, `${…}`, `$NAME`, path and URL password references,
 `123456789012`-style example accounts, and phone numbers that contain `0000` or `1234`, end in
 `5678` or repeat one digit seven times. Findings show a masked shape (for example `AKIA…(20자)`,

@@ -133,7 +133,8 @@ mkdir -p "$smoke/public"
 cp -R "$smoke/out/common" "$smoke/public/common"
 cp "$smoke/out/$(python3 -B -c 'import json, sys; print(json.load(open(sys.argv[1]))["html"])' "$smoke/reply.json")" "$smoke/public/index.html"
 python3 -B -c 'import json, sys; print(json.dumps({"folder": sys.argv[1], "slides": None}))' "$smoke/public" |
-    python3 -B "$dest/Contents/Resources/app/compile.py" publish-check > "$smoke/check.json"
+    python3 -B "$dest/Contents/Resources/app/compile.py" publish-check > "$smoke/check.json" ||
+    { echo "bundle check: the publish check does not run from the bundle" >&2; exit 1; }
 python3 -B -c 'import json, sys
 reply = json.load(open(sys.argv[1]))
 assert reply["max"] == 100 and reply["slides"] > 0 and 0 <= reply["score"] <= 100, "publish check"' \
