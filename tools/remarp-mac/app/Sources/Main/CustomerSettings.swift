@@ -111,6 +111,7 @@ import SwiftUI
     }
 
     private func clearEditor() {
+        saved = nil
         reset = nil
         input = ""
         reveal = false
@@ -205,7 +206,6 @@ import SwiftUI
                 Button("재설정…") {
                     panel.dismissIfRecoverable()
                     clearEditor()
-                    saved = nil
                     notice = nil
                     warningText = nil
                     reset = customer.name
@@ -315,6 +315,7 @@ import SwiftUI
                 let reason: String
                 let status = error as? AccountError
                 if status == .server(400), let problem = CustomerPasswordChoice.message(for: publisher.lastErrorCode) {
+                    // Validation did not change the list. Keep the draft available for correction.
                     passwordError = problem
                     return
                 }
