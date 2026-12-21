@@ -1,0 +1,42 @@
+---
+sidebar_position: 11
+title: "Remarp publish skill"
+---
+
+# Remarp publish skill
+
+Change a deck that is already published on the Remarp platform (`presentation.atomai.click`) and publish it again as its next version. The skill wraps the `remarp` command-line client: it pulls the deck into a new folder, makes the requested edit, previews it, shows a pre-publish summary and publishes only after you confirm.
+
+Ask in plain words, for example "fix the date on slide 3 of the EKS deck and publish it" or "이 Remarp 덱 고쳐서 게시해".
+
+## Install the CLI {#install-the-cli}
+
+The skill looks for `remarp` on `PATH`, in `~/.local/bin/` and in its own managed copy. When none is found it asks before installing a sparse copy of the public client in `~/.local/share/remarp-cli/` and linking `~/.local/bin/remarp`. A later update is a fast-forward of that copy; the skill reports when one is available. It needs `git` and Python 3.9 or later.
+
+## Sign in {#sign-in}
+
+The skill never asks for your password. When you are not signed in it shows the command to run in your own terminal window:
+
+```bash
+~/.local/bin/remarp login
+```
+
+The first sign-in of a new account asks you to choose a new password there. The session lasts up to 30 days.
+
+## What happens {#what-happens}
+
+1. Finds the deck by slug, title or URL, and lists your editable decks when the request is ambiguous.
+2. Pulls it into `~/remarp-work/<slug>-<time>/deck/`, with an untouched `baseline/` copy and a `review/` folder for screenshots.
+3. Edits only what you asked for and keeps the original layout, styles, scripts and slide order. Remarp source decks are edited in their Markdown and rebuilt; HTML decks are edited in place.
+4. Serves the deck locally, captures the changed slides and compares them with the baseline.
+5. Lists the files that changed and runs the Remarp Mac app's pre-publish score when the app provides it. Otherwise the summary says the score was skipped.
+6. Shows the deck, the changes and the check results, and asks you to confirm.
+7. Publishes and reports the new version and its URL.
+
+## Safety {#safety}
+
+A customer deck keeps its customer. The skill does not create customers, change editors or handle customer passwords. It does not add `--overwrite`, `--allow-common-changes` or `--refresh-viewer` without asking you first. If someone published the deck after your pull, or the shared `common/` files would change, nothing is published and the skill asks how to continue. A substantive rewrite needs a content-review PASS before publishing; small fixes such as a typo or a date are exempt.
+
+If you also edit the deck in the Remarp Mac app, reopen it from 서버 발표자료 in the app after publishing from the command line.
+
+[Skill, helper and safety rules](https://github.com/Atom-oh/oh-my-cloud-skills/blob/main/plugins/aws-content-plugin/skills/remarp-publish/SKILL.md)

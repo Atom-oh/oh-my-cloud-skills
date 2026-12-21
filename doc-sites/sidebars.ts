@@ -51,6 +51,7 @@ const sidebars: SidebarsConfig = {
         'aws-content-plugin/skills/sketch-diagram',
         'aws-content-plugin/skills/line-art-scene',
         'aws-content-plugin/skills/slide-fix',
+        'aws-content-plugin/skills/remarp-publish',
         'aws-content-plugin/skills/gitbook',
         'aws-content-plugin/skills/brochure',
         'aws-content-plugin/skills/gh-home',
