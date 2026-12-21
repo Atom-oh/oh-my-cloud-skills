@@ -77,8 +77,8 @@ are disabled. The timer and blackout button keep their last known state colors.
 
 ## 0.3.11 (13) release notes
 
-Organize your published decks on Home. Under 내 서버 발표자료, click a heading or use the
-left and right arrows to fold or expand 전체 공개 (미분류 and public topics) and 고객 전용
+Organize your published decks on Home. Under 내 서버 발표자료, click a heading to select it.
+Double-click it, click its arrow or use the left and right keys to fold or expand 전체 공개 (미분류 and public topics) and 고객 전용
 (one folder per customer). Counts reflect the current search. Searching by folder, title,
 address or customer reveals matching rows. Clearing the search restores the folded groups.
 
@@ -270,7 +270,7 @@ controls (it stays light when macOS uses dark appearance):
   published without that confirmation. Addresses cannot be published.
 - 발표자료 shows the full-width public catalog before sign-in. 전체 groups public decks first,
   followed by one group per accessible customer. The tabs follow public topic names in Korean
-  order, 미분류 and customer paths. Click a header to select it. Double-click the header or click its arrow to toggle the group in 전체.
+  order, 미분류 and customer paths. Click a gallery header or its arrow to toggle the group once in 전체.
   Each account keeps its disclosure settings across restarts. Select a row to preview its cover.
   Public playback works before sign-in. Opening an editor copy requires platform sign-in.
   Choose 열기 or press Return to open a local working copy. Edit the script in the notes

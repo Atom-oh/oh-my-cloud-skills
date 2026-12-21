@@ -115,6 +115,17 @@ MainActor.assumeIsolated {
             RunLoop.main.run(until: Date().addingTimeInterval(0.1)) // the home's overflow check runs after layout
         }
     }
+    @MainActor func clickHome(at point: NSPoint, in window: NSWindow, count: Int = 1) {
+        // NSTableView tracks the press synchronously. Queue the release with a later timestamp.
+        let pressed = ProcessInfo.processInfo.systemUptime
+        for type in [NSEvent.EventType.leftMouseUp, .leftMouseDown] {
+            let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: pressed + (type == .leftMouseUp ? 0.05 : 0),
+                                          windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: count, pressure: 1)!
+            if type == .leftMouseUp { app.postEvent(event, atStart: true) }
+            else { app.sendEvent(event) }
+        }
+        settle()
+    }
     @MainActor func waitFor(_ done: () -> Bool) {
         for _ in 0..<40 where !done() { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
     }
@@ -535,7 +546,16 @@ MainActor.assumeIsolated {
     check(changes == [.move(publicRow.deck!, .topic("cloud")), .create("새 폴더")],
           "confirmed move and create each send one request")
     home.onOrganize = nil
-    table.onActivate?(topic)
+    let topicRow = table.rows.firstIndex { $0.group == topic.group }!
+    table.table.scrollRowToVisible(topicRow)
+    settle()
+    if let cell = table.table.view(atColumn: 0, row: topicRow, makeIfNecessary: true) as? HomeRowCell {
+        let point = cell.convert(NSPoint(x: cell.bounds.midX, y: cell.bounds.midY), to: nil)
+        clickHome(at: point, in: controller.window!)
+        check(table.selected?.group == topic.group && table.selected?.expanded == true,
+              "one management heading click selects without folding")
+        clickHome(at: point, in: controller.window!, count: 2)
+    } else { check(false, "management heading is visible") }
     check(!table.rows.contains { $0.deck?.slug == "eks-intro" }, "folding hides the group's contents")
     for query in ["cloud", "전체 공개", "고객 전용"] {
         home.searchField.stringValue = query
@@ -871,17 +891,6 @@ MainActor.assumeIsolated {
     settle()
     check(!home.isNarrow && abs(home.documentOverflow) <= 0.5, "the catalog reclaims the management scrollbar width at 1024")
     capture("home-catalog")
-    @MainActor func clickGallery(at point: NSPoint, in window: NSWindow, count: Int = 1) {
-        // NSTableView tracks the press synchronously. Queue the release with a later timestamp.
-        let pressed = ProcessInfo.processInfo.systemUptime
-        for type in [NSEvent.EventType.leftMouseUp, .leftMouseDown] {
-            let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: pressed + (type == .leftMouseUp ? 0.05 : 0),
-                                          windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: count, pressure: 1)!
-            if type == .leftMouseUp { app.postEvent(event, atStart: true) }
-            else { app.sendEvent(event) }
-        }
-        settle()
-    }
     gallery.table.scrollRowToVisible(0)
     settle()
     if let window = controller.window,
@@ -891,16 +900,16 @@ MainActor.assumeIsolated {
               && heading.bounds.contains(heading.convert(heading.badge.bounds, from: heading.badge)),
               "the public heading exposes its count, state and action in the narrow sidebar")
         let point = heading.convert(NSPoint(x: heading.bounds.midX, y: heading.bounds.midY), to: nil)
-        clickGallery(at: point, in: window)
-        check(gallery.table.selectedRow == 0 && gallery.entries.compactMap({ $0.item }).count == 3,
-              "one heading click selects without folding")
-        clickGallery(at: point, in: window, count: 2)
+        clickHome(at: point, in: window)
+        check(gallery.table.selectedRow == -1 && gallery.entries.compactMap({ $0.item }) == privateRows,
+              "one gallery heading click folds without selecting")
+        clickHome(at: point, in: window, count: 2)
         check(gallery.entries.compactMap({ $0.item }) == privateRows && gallery.selected == nil && opened.isEmpty,
               "a double click folds the public section once without opening a publication")
         if let folded = gallery.table.view(atColumn: 0, row: 0, makeIfNecessary: true) as? HomeRowCell {
             let arrow = folded.title.convert(NSPoint(x: 4, y: folded.title.bounds.midY), to: nil)
-            clickGallery(at: arrow, in: window)
-            clickGallery(at: arrow, in: window, count: 2)
+            clickHome(at: arrow, in: window)
+            clickHome(at: arrow, in: window, count: 2)
             check(gallery.entries.compactMap({ $0.item }).count == 3, "clicking the arrow expands the same header")
         } else { check(false, "folded public header is visible") }
     } else { check(false, "public folder header is visible") }
@@ -927,7 +936,7 @@ MainActor.assumeIsolated {
         check(active && keyWindow, "\(record): active \(active), key \(keyWindow)")
         check(clicked == row && (hit === gallery.table || hit?.isDescendant(of: gallery.table) == true),
               "\(record): the click lands inside row \(row) (\(String(describing: hit)))")
-        clickGallery(at: point, in: window)
+        clickHome(at: point, in: window)
         let calls = opened.count - beforeClick
         log[record] = ["active": active, "keyWindow": keyWindow, "clicked": clicked,
                        "target": artwork ? "cover" : "title", "selected": gallery.table.selectedRow,
@@ -1120,9 +1129,31 @@ MainActor.assumeIsolated {
           && gallery.selected == privateRows.first && gallery.selectionID == keptSelection
           && gallery.artwork.image.image === rendered["forest"]?.image && !gallery.detail.stringValue.contains("late"),
           "a customer keeps the correct selection and image when preceding rows disappear")
-    check(gallery.table.onHeadingClick?(0) == true && gallery.table.onHeadingClick?(0) == true &&
-          keptPhone?.link.running == true && controller.pendingPhone === keptPhone && gallery.selectionID == keptSelection,
-          "clicking a different folder twice preserves the paired customer")
+    keptPhone?.panel.orderOut(nil)
+    controller.window?.makeKeyAndOrderFront(nil)
+    gallery.table.scrollRowToVisible(0)
+    settle()
+    var viewerPending: CheckedContinuation<Void, Never>?
+    gallery.loadViewer = { _, _ in
+        await withCheckedContinuation { viewerPending = $0 }
+        throw CancellationError()
+    }
+    controller.presentPublication(nil)
+    waitFor { viewerPending != nil }
+    for expanded in [true, false] {
+        gallery.table.scrollRowToVisible(0)
+        settle()
+        guard let heading = gallery.table.view(atColumn: 0, row: 0, makeIfNecessary: true) as? HomeRowCell else {
+            check(false, "public heading remains available during presentation preparation")
+            break
+        }
+        let point = heading.convert(NSPoint(x: heading.bounds.midX, y: heading.bounds.midY), to: nil)
+        clickHome(at: point, in: controller.window!)
+        check(gallery.entries.first?.heading?.expanded == expanded && gallery.selected == privateRows.first &&
+              keptPhone?.link.running == true && controller.pendingPhone === keptPhone && gallery.selectionID == keptSelection &&
+              viewerPending != nil && controller.presentingPublication && controller.startingPresentation,
+              "gallery heading click preserves paired customer and pending presentation")
+    }
     let beforeFolder = opened.count
     gallery.table.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
     if let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
@@ -1130,7 +1161,9 @@ MainActor.assumeIsolated {
                                  charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36) {
         gallery.table.keyDown(with: key)
     }
-    check(keptPhone?.link.running == false && controller.pendingPhone == nil,
+    viewerPending?.resume()
+    gallery.loadViewer = nil
+    check(keptPhone?.link.running == false && controller.pendingPhone == nil && !controller.presentingPublication,
           "selecting a heading explicitly ends the customer pairing")
     check(gallery.selected == nil && opened.count == beforeFolder && !gallery.openButton.isEnabled
           && !gallery.presentButton.isEnabled && gallery.entries.compactMap({ $0.item }) == coupang,

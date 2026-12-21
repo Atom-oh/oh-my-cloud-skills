@@ -40,11 +40,15 @@ final class HomeTable: NSTableView {
         if row >= 0, let cell = view(atColumn: 0, row: row, makeIfNecessary: false) as? HomeRowCell,
            let disclosureEnd = cell.disclosureEnd {
             window?.makeFirstResponder(self)
-            if cell.convert(point, from: self).x <= disclosureEnd {
-                if event.clickCount == 1 { _ = onHeadingClick?(row) }
+            if let onHeadingClick {
+                // Gallery headings are disclosure controls. Selecting one would
+                // invalidate the preview and its pending phone or presentation.
+                if event.clickCount == 1 { _ = onHeadingClick(row) }
+            } else if cell.convert(point, from: self).x <= disclosureEnd {
+                if event.clickCount == 1 { onActivate?(row) }
             } else {
                 selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-                if event.clickCount == 2 { _ = onHeadingClick?(row) }
+                if event.clickCount == 2 { onActivate?(row) }
             }
             return
         }
@@ -206,10 +210,6 @@ final class HomeRowCell: NSTableCellView {
         table.dataSource = self
         table.delegate = self
         table.target = self
-        table.onHeadingClick = { [weak self] index in
-            self?.activate(index)
-            return true
-        }
         table.doubleAction = #selector(doubleClicked)
         table.onActivate = { [weak self] index in self?.activate(index) }
         table.setAccessibilityLabel(label)
