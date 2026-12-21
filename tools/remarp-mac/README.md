@@ -430,9 +430,11 @@ findings that hold the score at 30 or less:
 - `index.html` is missing, or shows no text, image, canvas, SVG or media and loads no script
   (빈 화면). The editor's own slide texts never stand in for a blank page.
 - Half or more of the slides are empty (대부분 빈 슬라이드).
-- A local `<script src>` or `<link rel="stylesheet">` that is not in the bundle, or that uses a
-  site-root path (`/…`) (없는 스크립트, 없는 스타일시트). Without the framework scripts a Remarp
-  deck shows no slide.
+- A local `<script src>` or `<link rel="stylesheet">` that is not in the bundle (없는 스크립트,
+  없는 스타일시트). Without the framework scripts a Remarp deck shows no slide. The app's own
+  build copies every referenced file into `public/` and refuses one that is missing, so this
+  finds bundles changed by hand. A site-root path (`/…`) is a warning, since it depends on where
+  the platform serves the deck.
 
 A start page that draws everything from a script cannot be judged without running it: it is a
 warning, and the structure and text categories earn no points.
@@ -475,8 +477,10 @@ Scoring is fixed so the same folder always gets the same score:
   40% of its weight or less, or when the deck has an empty slide, a broken image, placeholder
   text, a resident registration number, fewer than 3 slides or almost no content. So a clean
   total cannot hide one wiped-out category.
-- The score stops at 69 when any finding is critical, or when 구성, 텍스트 분량 or 이미지·리소스 is
-  at 20% of its weight or less (every image broken, every slide a wall of text).
+- The score stops at 69 when any finding is critical, or when what a viewer sees failing (empty
+  slides, overflowing text or too many list items, broken images) alone takes a category to 20%
+  of its weight or less. Missing titles or `alt` text cost points but do not trigger this cap.
+- The tightest of these limits is listed first; the card shows it.
 - The score stops at 30 when the deck renders blank or broken (the list above).
 
 ## Present from a URL

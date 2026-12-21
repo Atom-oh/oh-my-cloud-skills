@@ -567,6 +567,28 @@ class Check(unittest.TestCase):
         self.assertEqual(result["grade"], "risk")
         self.assertLess(result["score"], publish_check.REVIEW)
 
+    def test_missing_alt_or_titles_are_not_a_failed_screen(self):
+        bodies = [BODY + '<img src="img/a.png">' if i % 3 == 0 else BODY for i in range(9)]
+        (self.folder / "img").mkdir()
+        (self.folder / "img" / "a.png").write_bytes(b"\x89PNG")
+        result = self.run_check(page(*(slide(f"그림 {i}", b) for i, b in enumerate(bodies))))
+        self.assertIn("missing_alt", self.rules(result))
+        self.assertGreaterEqual(result["score"], publish_check.REVIEW)
+        untitled = self.run_check(page(*(slide("") for _ in range(6))))
+        self.assertIn("no_title", self.rules(untitled))
+        self.assertGreaterEqual(untitled["score"], publish_check.REVIEW)
+
+    def test_tightest_cap_comes_first(self):
+        result = self.run_check(page(*(['<section class="slide"></section>'] * 6)))
+        self.assertTrue(result["caps"][0].startswith("화면이 비거나 깨져"), result["caps"])
+
+    def test_site_root_script_is_a_warning(self):
+        head = '<script src="/assets/app.js"></script>'
+        result = self.run_check(page(*(slide(f"요점 {i}") for i in range(6)), head=head))
+        row = next(f for f in result["findings"] if f["rule"] == "root_resource")
+        self.assertEqual(row["severity"], "warning")
+        self.assertNotIn("missing_script", self.rules(result))
+
     def test_unmeasured_notes_are_not_scaled_up(self):
         result = self.run_check(self.good_deck(), notes=False)
         self.assertEqual(result["score"], 85)
@@ -577,8 +599,9 @@ class Check(unittest.TestCase):
         self.assertNotIn("placeholder", self.rules(result))
 
     def test_large_text_files_are_checked_quickly(self):
-        lines = "var a = 'lorem';\n" * 60000
-        files = {f"lib{i}.js": lines for i in range(8)}  # about 8 MB of script without secrets
+        # Library-like text that contains every pattern's hint, so each pattern really runs.
+        lines = "var task-id = mask-x; // secret AKIA ghp_ xox sk- arn:aws PRIVATE KEY lorem\n" * 13000
+        files = {f"lib{i}.js": lines for i in range(8)}  # about 8 MB
         start = time.monotonic()
         self.run_check(self.good_deck(), files=files)
         self.assertLess(time.monotonic() - start, 2.0)

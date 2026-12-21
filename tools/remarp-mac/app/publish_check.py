@@ -48,10 +48,11 @@ SLOPE = 2.0
 DECK_WARNING = 0.25
 # A category at or below this share of its weight keeps the deck from GOOD, whatever the total.
 WEAK_CATEGORY = 0.4
-# A category at or below this share of what is shown on screen (structure, text, images) has
-# failed outright, and the deck cannot score above REVIEW - 1.
+# What a viewer sees failing: empty slides, text that overflows, broken images. When these alone
+# take a category to this share of its weight or less, the deck cannot score above REVIEW - 1.
+# Missing titles or `alt` text cost points but are not a screen that fails.
 FAILED_CATEGORY = 0.2
-SCREEN = ("structure", "density", "assets")
+SCREEN_RULES = {"empty_slide", "wall_of_text", "dense_text", "many_bullets", "broken_image"}
 # A deck that renders blank or broken: the score is held at FATAL_CAP whatever else passes.
 FATAL = {"blank_page": "빈 화면", "blank_deck": "대부분 빈 슬라이드", "missing_script": "없는 스크립트",
          "missing_style": "없는 스타일시트"}
@@ -622,20 +623,17 @@ def check(request):
             blank = True
             findings.add("script_only", "structure", "warning",
                          "시작 페이지에 정적 내용이 없고 스크립트로만 그려져 화면 내용을 확인하지 못했습니다 (구성·텍스트 분량 점수 없음).")
-    missing_scripts, missing_styles = set(), set()
+    missing_scripts, missing_styles, rooted_files = set(), set(), set()
     for name, page in parsed.items():
-        for ref in page.scripts:
-            target = resolve(name, ref)
-            if target in ("remote", None):
-                continue
-            if target == "root" or target not in files:
-                missing_scripts.add(ref if target == "root" else target)
-        for ref in page.styles:
-            target = resolve(name, ref)
-            if target in ("remote", None):
-                continue
-            if target == "root" or target not in files:
-                missing_styles.add(ref if target == "root" else target)
+        for refs, missing in ((page.scripts, missing_scripts), (page.styles, missing_styles)):
+            for ref in refs:
+                target = resolve(name, ref)
+                if target in ("remote", None):
+                    continue
+                if target == "root":
+                    rooted_files.add(ref)  # depends on where the platform serves the deck
+                elif target not in files:
+                    missing.add(target)
     if missing_scripts:
         findings.add("missing_script", "assets", "critical",
                      f"번들에 없는 스크립트 {len(missing_scripts)}개 (슬라이드가 표시되지 않거나 동작하지 않음)",
@@ -643,6 +641,10 @@ def check(request):
     if missing_styles:
         findings.add("missing_style", "assets", "critical",
                      f"번들에 없는 스타일시트 {len(missing_styles)}개 (화면 배치가 깨짐)", count=len(missing_styles))
+    if rooted_files:
+        findings.add("root_resource", "assets", "warning",
+                     f"사이트 루트 기준 경로(/…)로 불러오는 스크립트·스타일시트 {len(rooted_files)}개 (게시 주소 아래에서 깨질 수 있음)",
+                     count=len(rooted_files))
 
     # Without slide elements in the bundle, fall back to the app's own slide texts: never for a
     # page that shows nothing, since the editor's text is not what the viewer gets.
@@ -817,32 +819,32 @@ def score(findings, measured, total, from_app):
     # A category that was not checked earns nothing: the score is never scaled up to hide it.
     value = round(earned)
     partial = coverage < 1
-    caps = []
-    ceiling = 100
+    limits = []  # (ceiling, message): the card shows the first, so the tightest comes first
     if coverage < COVERAGE_FOR_GOOD:
-        caps.append("검사하지 못한 항목이 많아 양호 등급을 줄 수 없습니다.")
-        ceiling = GOOD - 1
+        limits.append((GOOD - 1, "검사하지 못한 항목이 많아 양호 등급을 줄 수 없습니다."))
     weak = [c["name"] for c in categories if c["measured"] and c["score"] <= c["max"] * WEAK_CATEGORY]
     if weak:
-        caps.append(f"배점의 {WEAK_CATEGORY:.0%} 이하인 항목이 있어 양호 등급을 줄 수 없습니다: {', '.join(weak)}")
-        ceiling = min(ceiling, GOOD - 1)
+        limits.append((GOOD - 1, f"배점의 {WEAK_CATEGORY:.0%} 이하인 항목이 있어 양호 등급을 줄 수 없습니다: {', '.join(weak)}"))
     defects = sorted({DEFECTS[f["rule"]] for f in findings.items if f["rule"] in DEFECTS})
     if defects:
-        caps.append(f"다음 결함이 있어 양호 등급을 줄 수 없습니다: {', '.join(defects)}")
-        ceiling = min(ceiling, GOOD - 1)
-    failed = [c["name"] for c in categories if c["id"] in SCREEN and c["measured"] and c["score"] <= c["max"] * FAILED_CATEGORY]
+        limits.append((GOOD - 1, f"다음 결함이 있어 양호 등급을 줄 수 없습니다: {', '.join(defects)}"))
+    failed = []
+    for c in categories:
+        on_screen = [f for f in findings.items if f["category"] == c["id"] and f["rule"] in SCREEN_RULES]
+        if c["measured"] and on_screen and c["max"] - sum(deduction(f) for f in on_screen) <= c["max"] * FAILED_CATEGORY:
+            failed.append(c["name"])
     if failed:
-        caps.append(f"화면에 보이는 항목이 사실상 실패해 {REVIEW - 1}점 이하로 제한합니다: {', '.join(failed)}")
-        ceiling = min(ceiling, REVIEW - 1)
+        limits.append((REVIEW - 1, f"화면에서 보이는 문제가 커서 {REVIEW - 1}점 이하로 제한합니다: {', '.join(failed)}"))
     critical = sum(1 for f in findings.items if f["severity"] == "critical")
     if critical:
-        caps.append(f"위험 항목이 있어 {REVIEW - 1}점 이하로 제한합니다.")
-        ceiling = min(ceiling, REVIEW - 1)
+        limits.append((REVIEW - 1, f"위험 항목이 있어 {REVIEW - 1}점 이하로 제한합니다."))
     fatal = sorted({FATAL[f["rule"]] for f in findings.items if f["rule"] in FATAL})
     if fatal:
-        caps.append(f"화면이 비거나 깨져 보일 수 있어 {FATAL_CAP}점 이하로 제한합니다: {', '.join(fatal)}")
-        ceiling = min(ceiling, FATAL_CAP)
-    value = min(value, ceiling)
+        limits.append((FATAL_CAP, f"화면이 비거나 깨져 보일 수 있어 {FATAL_CAP}점 이하로 제한합니다: {', '.join(fatal)}"))
+    limits.sort(key=lambda limit: limit[0])
+    caps = [message for _, message in limits]
+    if limits:
+        value = min(value, limits[0][0])
     warnings = sum(1 for f in findings.items if f["severity"] == "warning")
     if critical:
         grade, label = "risk", "위험"
