@@ -32,7 +32,9 @@ func checkCustomers() async throws {
         let response: [String: Any]
         switch request.url?.path {
         case "/api/v1/customers":
-            if oldServer { return (200, Data(#"{"customers":[]}"#.utf8)) }
+            if oldServer {
+                return (200, Data(#"{"customers":[{"name":"legacy"},{"name":"legacy"},{"name":"bad/path"}]}"#.utf8))
+            }
             response = ["canViewPasswords": allowed, "customers": [["name": "acme", "decks": 2, "password": "stored"],
                                       ["name": "old", "decks": 1, "password": "reset_required"],
                                       ["name": "unset", "decks": 0]]]
@@ -56,7 +58,9 @@ func checkCustomers() async throws {
     try await session.signIn()
     let reader = try Publisher(session, transport: network, current: { true })
     oldServer = true
-    check(try await reader.customerList().supportsPasswords == false, "legacy server uses dashboard")
+    let old = try await reader.customerList()
+    check(!old.supportsPasswords && old.customers.map(\.name) == ["legacy"] && old.customers.first?.decks == nil,
+          "legacy name-only list uses dashboard and skips invalid or repeated paths")
     oldServer = false
     let listing = try await reader.customerList()
     check(listing.supportsPasswords, "password support detected")

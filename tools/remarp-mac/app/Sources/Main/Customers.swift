@@ -12,7 +12,7 @@ struct CustomerList: Decodable {
 
 struct Customer: Decodable, Identifiable {
     let name: String
-    let decks: Int
+    let decks: Int?
     var password: String?
     var id: String { name }
 
@@ -81,10 +81,10 @@ extension Publisher {
     func customerList() async throws -> CustomerList {
         let data = try await apiData("customers")
         var listing = try JSONDecoder().decode(CustomerList.self, from: data)
-        let rows = listing.customers
-        guard rows.allSatisfy({ Customer.valid($0.name) && $0.decks >= 0 }),
-              Set(rows.map(\.name)).count == rows.count else { throw AuthError.malformed }
-        listing.customers.sort { $0.name < $1.name }
+        var seen = Set<String>()
+        listing.customers = listing.customers.filter { row in
+            Customer.valid(row.name) && (row.decks ?? 0) >= 0 && seen.insert(row.name).inserted
+        }.sorted { $0.name < $1.name }
         return listing
     }
 

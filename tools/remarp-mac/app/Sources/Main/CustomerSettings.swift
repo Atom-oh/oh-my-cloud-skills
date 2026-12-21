@@ -84,6 +84,9 @@ import SwiftUI
             panel.dismissIfRecoverable()
         }
         .onDisappear { active = false; panel = CustomerPasswordPanel() }
+        .onReceive(NotificationCenter.default.publisher(for: CustomerClipboard.cleared)) { _ in
+            panel.copied = false
+        }
         .onReceive(NotificationCenter.default.publisher(for: Self.signedOut)) { _ in
             panel = CustomerPasswordPanel()
             customers = nil
@@ -135,7 +138,7 @@ import SwiftUI
             VStack(alignment: .leading, spacing: 4) {
                 Text("/" + customer.name).font(.headline).lineLimit(2)
                 HStack {
-                    Text("자료 \(customer.decks)개")
+                    if let count = customer.decks { Text("자료 \(count)개") }
                     if denied {
                         Text("비밀번호 보기 권한 없음").foregroundStyle(.secondary)
                     } else {
@@ -250,7 +253,9 @@ import SwiftUI
                 }
             } catch {
                 let reason: String
-                switch publisher.lastErrorCode {
+                let status = error as? AccountError
+                let pathFailure = status == .server(400) || status == .server(409)
+                switch pathFailure ? publisher.lastErrorCode : nil {
                 case "reserved": reason = "예약된 경로입니다. 다른 경로를 입력하세요."
                 case "deck_route", "route_taken": reason = "사용 중인 경로입니다. 다른 경로를 입력하세요."
                 case "customer_exists": reason = "이미 등록된 고객입니다. 목록에서 재설정하세요."
@@ -258,8 +263,7 @@ import SwiftUI
                 case "weak_password", "password_too_long": reason = "웹 대시보드에서 고객 비밀번호를 설정하세요."
                 default: reason = message(error, write: true)
                 }
-                let status = error as? AccountError
-                if create, status == .server(400) || status == .server(409) {
+                if create && pathFailure {
                     pathError = reason
                 } else {
                     notice = "/\(customer) · " + reason
@@ -307,6 +311,7 @@ import SwiftUI
 
 /// Keep only the pasteboard revision. A later copy, including one by another app, wins.
 @MainActor enum CustomerClipboard {
+    static let cleared = Notification.Name("CustomerClipboardCleared")
     private static var revision: Int?
 
     static func copy(_ value: String, to board: NSPasteboard = .general) -> Bool {
@@ -332,5 +337,6 @@ import SwiftUI
         guard let copied = revision else { return }
         revision = nil
         if board.changeCount == copied { board.clearContents() }
+        NotificationCenter.default.post(name: cleared, object: nil)
     }
 }
