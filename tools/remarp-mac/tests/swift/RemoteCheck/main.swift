@@ -108,6 +108,11 @@ func check(_ ok: Bool, _ what: String) {
         check(phone.states().first?["total"] as? Int == 0 && phone.states().first?["notes"] as? String == "" &&
               phone.thumbs().isEmpty && remote.link.connectedDevices.count == 1 && mock.hostOps == 1,
               "\(context) pairs before Play with only a waiting card")
+        remote.panel.performClose(nil)
+        check(!remote.panel.isVisible && controller.pendingPhone === remote && remote.link.running,
+              "\(context) closing the paired QR keeps the waiting link")
+        controller.connectPhone(nil)
+        check(remote.panel.isVisible && mock.hostOps == 1, "\(context) toolbar reopens the same relay")
         phone.command("blackout")
         await waitFor { phone.acks.count >= 2 }
         check(controller.session == nil && phone.states().allSatisfy { $0["deck"] as? String == "" },
@@ -196,10 +201,15 @@ func check(_ ok: Bool, _ what: String) {
         let visible = try? await show.player.evaluateJavaScript("document.body.innerText")
         check((visible as? String)?.contains("Private fixture") == false, "the audience never sees speaker notes")
         await control(customerClient, show, "customer")
+        show.openRemote()
+        check(prepared?.panel.isVisible == true, "reopen the paired QR during playback")
+        prepared?.panel.performClose(nil)
+        check(prepared?.panel.isVisible == false && show.remote === prepared && prepared?.link.running == true,
+              "closing the QR keeps the active relay")
         customerClient.command("next")
         await waitFor { show.slideIndex == 1 }
         let index = try? await show.player.evaluateJavaScript("__remarpApi().currentSlide")
-        check(index as? Int == 1, "the show advances past the cover")
+        check(index as? Int == 1, "next after closing the QR advances past the cover")
         show.stop()
         await waitFor { customerClient.got("ended") }
         check(customerClient.got("ended") && prepared?.link.running == false && prepared?.url == nil, "ending the viewer clears the remote")

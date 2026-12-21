@@ -270,7 +270,7 @@ controls (it stays light when macOS uses dark appearance):
   published without that confirmation. Addresses cannot be published.
 - 발표자료 shows the full-width public catalog before sign-in. 전체 groups public decks first,
   followed by one group per accessible customer. The tabs follow public topic names in Korean
-  order, 미분류 and customer paths. Click a header or arrow to collapse a group in 전체.
+  order, 미분류 and customer paths. Click a header to select it. Double-click the header or click its arrow to toggle the group in 전체.
   Each account keeps its disclosure settings across restarts. Select a row to preview its cover.
   Public playback works before sign-in. Opening an editor copy requires platform sign-in.
   Choose 열기 or press Return to open a local working copy. Edit the script in the notes
@@ -692,9 +692,11 @@ Scan the QR code in the phone browser, even on mobile data. For local Wi‑Fi wi
 sign-in, choose 재생 ▸ 휴대폰 연결 (같은 네트워크)…. The presenter window’s 휴대폰 리모컨…
 button reopens the current link or starts a new relay.
 
-Before Play, the phone shows a waiting card. 연결 유지하고 QR 숨기기 hides the panel while
-keeping the link. ▶ hides the QR code and starts sharing the presentation with the paired phones.
-Changing the target or account, cancelling preparation or closing the panel ends the pairing.
+Before Play, the phone shows a waiting card. Closing the QR panel or choosing 연결 유지하고 QR 숨기기
+keeps the link running, even while waiting for the first scan. The toolbar shows the waiting
+status or connected phone count. Click it to reopen the QR panel. ▶ hides the QR code and starts
+sharing the presentation with paired phones. During playback the presenter window shows the count.
+Changing the target ends the pairing. Account changes also end relay links and private previews.
 You can also press ▶ directly and connect later.
 
 The phone shows large 이전 and 다음 buttons.
@@ -730,7 +732,7 @@ Tapping the time pauses the timer. 처음부터 goes to the first slide at its f
   the list until it reconnects by itself, and its key keeps working. In relay mode the heading
   is 등록된 기기 and also lists paired phones that are offline, marked 오프라인. 끊기 disconnects
   one: its key stops working and the QR code changes, while the other devices stay connected.
-- 리모컨 끄기 or closing the panel turns the remote off, and ending the presentation does too.
+- 리모컨 끄기 turns the remote off. Ending the presentation also disconnects every phone.
   In local mode the phone then stops reconnecting and says which happened: "Mac에서 리모컨을
   껐습니다" when only the remote was turned off (close code 4003), "발표가 끝났습니다" when the
   presentation ended (4000). The relay has a single `end`, so a relay phone cannot tell the two
@@ -809,7 +811,7 @@ Switching modes ends the previous link and requires scanning the new QR code.
   here and the QR code changes. Choosing the menu item again shows the same panel while the
   relay runs, and starts a new session once the relay has turned itself off (a refused login,
   failed retries or an expired session).
-- 끊기 revokes the device at the relay and forgets its key here. 리모컨 끄기, closing the panel
+- 끊기 revokes the device at the relay and forgets its key here. 리모컨 끄기
   or ending the presentation sends `end`, deletes the relay session and forgets every key. A
   dropped connection is reopened with the same session; the phones keep their keys.
 - A frame the relay admitted before a revoke or end can still arrive after it. Once a device is

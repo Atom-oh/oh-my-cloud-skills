@@ -114,7 +114,7 @@ import WebKit
             onStatus?(connected)
         }
         panel.waiting = session == nil && link.running
-        let waiting = panel.waiting ? connected + " · Mac에서 ▶를 누르면 발표와 노트 공유가 시작됩니다. 창을 닫으면 연결이 해제됩니다." : nil
+        let waiting = panel.waiting ? connected + " · Mac에서 ▶를 누르면 발표와 노트 공유가 시작됩니다. 창을 닫아도 연결은 유지됩니다." : nil
         var shown = problem
         url = nil
         var alternatives: [URL] = []
@@ -198,7 +198,8 @@ import WebKit
     }
 
     func windowWillClose(_ notification: Notification) {
-        guard notification.object as? NSWindow === panel else { return }
+        // The window is reusable. Only discard a failed attempt with no live link.
+        guard notification.object as? NSWindow === panel, !link.running else { return }
         panel.delegate = nil
         finish(ended: false)
     }
