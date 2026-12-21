@@ -35,7 +35,7 @@ import WebKit
                 self.prepare(store: .nonPersistent(), finish: finish)
             } catch {
                 guard let self, !Task.isCancelled else { return }
-                self.transferMessage = (error as? Publisher.TransferError)?.localizedDescription
+                self.transferMessage = (error as? Publisher.TransferError)?.localizedDescription ?? (error as? CoreError)?.localizedDescription
                 let failure = error as? AccountError
                 self.denied = failure == .server(403) || failure == .server(404)
                 self.onFailure?()

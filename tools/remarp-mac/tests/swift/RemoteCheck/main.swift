@@ -72,7 +72,8 @@ func check(_ ok: Bool, _ what: String) {
     }
     var deniedAccess = false
     gallery.loadViewer = { item, _ in
-        if deniedAccess { throw AccountError.server(403) }
+        // Only acme is revoked. The gallery can prefetch globex while acme is denied.
+        if deniedAccess && item == customer { throw AccountError.server(403) }
         let viewer = try await PublicationViewer.stage(item, entry: "index.html")
         try FileManager.default.createDirectory(at: viewer.directory, withIntermediateDirectories: true)
         let (bytes, _) = try await URLSession.shared.data(from: publication("first.html").viewer)
@@ -85,7 +86,7 @@ func check(_ ok: Bool, _ what: String) {
         gallery.table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
         await waitFor { gallery.artwork.image.image != nil }
         check(gallery.artwork.image.image != nil && gallery.detail.stringValue.contains("Fixture author")
-              && controller.window?.attachedSheet == nil, "customer cover uses the signed-in session without a password sheet")
+              && controller.window?.attachedSheet == nil, "customer cover \(row) uses the signed-in session without a password sheet")
     }
     controller.setAccount(account("one"))
     await selectCustomer(0)

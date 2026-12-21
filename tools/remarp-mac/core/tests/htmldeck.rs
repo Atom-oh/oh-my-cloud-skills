@@ -383,7 +383,10 @@ fn cover_follows_only_the_first_block_and_its_static_artwork() {
 fn foreign_card_links_still_use_the_page_probe() {
     let page = foreign_page("foreign-card-link", "");
     let html = read(&page).replace("</body>", r#"<a class="block-card" href="https://example.com">Site</a></body>"#);
-    fs::write(&page, html).unwrap();
-    let deck = library("foreign-card").import_path(&page).unwrap();
-    assert!(deck["probe"].is_object());
+    fs::write(page.with_file_name("details.html"), "<h1>More information</h1>").unwrap();
+    for link in ["https://example.com", "details.html", "missing.html"] {
+        fs::write(&page, html.replace("https://example.com", link)).unwrap();
+        let deck = library("foreign-card").import_path(&page).unwrap();
+        assert!(deck["probe"].is_object());
+    }
 }

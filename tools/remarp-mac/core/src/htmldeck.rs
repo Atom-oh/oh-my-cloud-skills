@@ -81,7 +81,7 @@ pub fn block_package(path: &Path, text: &str) -> Result<Option<(Files, Value)>, 
         if !matches!(token.kind, Kind::Start { ref name, .. } if name == "a") {
             continue;
         }
-        let attrs = build::html_attributes(&text[token.start..token.end]);
+        let attrs = build::html_attributes(&text[token.start + 2..token.end]);
         if !attrs.get("class").is_some_and(|classes| classes.split_whitespace().any(|c| c == "block-card" || c == "block-link")) {
             continue;
         }
@@ -102,14 +102,18 @@ pub fn block_package(path: &Path, text: &str) -> Result<Option<(Files, Value)>, 
     if blocks.is_empty() { return Ok(None); }
     let folder = path.parent().ok_or("폴더를 찾을 수 없습니다.")?;
     let page = with_policy(&strip_remote_imports(text));
-    let mut files = build::resource_files_with_blocks(folder, folder, &page, true, &blocks)?;
+    // A foreign page can also have local HTML cards. If the linked pages cannot
+    // form an offline slide deck, let the existing probe inspect the page itself.
+    let Ok(mut files) = build::resource_files_with_blocks(folder, folder, &page, true, &blocks) else {
+        return Ok(None);
+    };
     let mut slides = Vec::new();
     let mut manifest = Vec::new();
     for link in blocks {
         let name = build::percent_decode(&link);
         let bytes = files.get_mut(&name).ok_or("블록 파일을 찾을 수 없습니다.")?;
         let html = std::str::from_utf8(bytes).map_err(|_| "블록 파일 인코딩을 확인하세요.")?;
-        let mut rows = html_slides(html)?;
+        let Ok(mut rows) = html_slides(html) else { return Ok(None) };
         let rows = rows.as_array_mut().ok_or("블록 슬라이드를 확인하세요.")?;
         manifest.push(json!({"path": link, "count": rows.len()}));
         slides.append(rows);

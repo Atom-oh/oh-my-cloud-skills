@@ -370,7 +370,7 @@ pub fn cover_references(path: &str, text: &str, allow_block: bool) -> Result<Vec
         let mut end = text.len();
         for token in tokenize(text)? {
             let Kind::Start { name, .. } = token.kind else { continue };
-            let attrs = html_attributes(&text[token.start..token.end]);
+            let attrs = html_attributes(&text[token.start + 1 + name.len()..token.end]);
             let class = |value| attrs.get("class").is_some_and(|s| s.split_whitespace().any(|c| c == value));
             if class("slide") || (name == "section" && sections) {
                 slides += 1;

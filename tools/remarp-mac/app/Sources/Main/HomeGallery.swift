@@ -30,6 +30,7 @@ import WebKit
     private var rendering: Task<Void, Never>?
     private var epoch = 0
     private(set) var selectionID = UUID()
+    private var selectedViewer: URL?
     private var renderID: UUID?
     private var removingRow = false
     var fetch: (@MainActor (@escaping ([HomePublication]) -> Void) async throws -> Bool)?
@@ -146,6 +147,7 @@ import WebKit
 
     func reset() {
         epoch += 1
+        selectedViewer = nil
         selectionID = UUID()
         onInvalidatePresentation?()
         loading?.cancel()
@@ -286,10 +288,13 @@ import WebKit
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
-        selectionID = UUID()
-        onInvalidatePresentation?()
+        if selectedViewer != selected?.viewer {
+            selectedViewer = selected?.viewer
+            selectionID = UUID()
+            onInvalidatePresentation?()
+        }
         presentationError.isHidden = true
-        if covers[table.selectedRow]?.retryable == true {
+        if covers[table.selectedRow]?.retryable == true || covers[table.selectedRow]?.gated == true {
             covers[table.selectedRow] = nil
             refreshCell(table.selectedRow)
         }

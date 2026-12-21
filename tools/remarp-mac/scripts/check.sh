@@ -22,6 +22,8 @@ result() { # name status [reason]
     return 0
 }
 
+# The sibling macOS build job runs cargo test (including viewer leases and block
+# imports). This job links the release core into the AppKit and WebKit checks.
 if ! MACOSX_DEPLOYMENT_TARGET=13.0 cargo build --release --quiet --manifest-path core/Cargo.toml; then
     result core FAIL "cargo build"
     exit 1
