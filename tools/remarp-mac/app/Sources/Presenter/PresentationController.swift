@@ -7,11 +7,16 @@ class AudienceWindow: NSWindow {
     override var canBecomeKey: Bool { true }
 
     /// AppKit can still report a visible window on an inactive desktop. Only query our window.
-    /// Missing WindowServer information is inconclusive, so leave a visible window alone.
-    var reportedOnScreen: Bool? {
-        guard let id = CGWindowID(exactly: windowNumber) else { return nil }
+    var windowInfo: [String: Any]? {
+        guard let id = CGWindowID(exactly: windowNumber), id != kCGNullWindowID else { return nil }
         let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]]
-        return info?.first?[kCGWindowIsOnscreen as String] as? Bool
+        return info?.first
+    }
+
+    var reportedOnScreen: Bool? {
+        // An unavailable record is inconclusive. An off-screen record can omit the flag.
+        guard let info = windowInfo else { return nil }
+        return info[kCGWindowIsOnscreen as String] as? Bool ?? false
     }
 }
 
@@ -332,7 +337,7 @@ class AudienceWindow: NSWindow {
     }
 
     /// Coalesce changes and let WindowServer settle. A failed first order gets one retry.
-    private func scheduleAudienceCheck() {
+    func scheduleAudienceCheck() {
         audienceCheck?.cancel()
         guard !ended, player.window === audience else { return }
         audienceCheck = Task { @MainActor [weak self] in
@@ -343,6 +348,9 @@ class AudienceWindow: NSWindow {
                 guard !self.audience.isVisible || self.audience.reportedOnScreen == false else { return }
                 // Keep the current app and its key window (including a notes editor) in focus.
                 self.audience.orderFrontRegardless()
+                if NSApp.isActive && NSApp.keyWindow == nil && !self.presenter.isVisible {
+                    self.audience.makeKey()
+                }
             }
         }
     }

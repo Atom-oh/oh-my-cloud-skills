@@ -2,6 +2,7 @@
 // Both configurations exercise audience recovery and session teardown.
 // Run by scripts/check.sh: rehearsal-check <deck.remarp.md>
 import AppKit
+import CoreGraphics
 
 var failures = 0
 func check(_ ok: Bool, _ what: String) {
@@ -15,11 +16,11 @@ func check(_ ok: Bool, _ what: String) {
 
 // Keep a real, ordered AppKit window while simulating WindowServer reports.
 final class ProbeWindow: AudienceWindow {
-    var report: Bool? = false
+    var report: [String: Any]? = [kCGWindowIsOnscreen as String: false]
     var queries = 0, orders = 0
     var recoverOnOrder = false
 
-    override var reportedOnScreen: Bool? {
+    override var windowInfo: [String: Any]? {
         queries += 1
         return report
     }
@@ -27,7 +28,7 @@ final class ProbeWindow: AudienceWindow {
     override func orderFrontRegardless() {
         orders += 1
         super.orderFrontRegardless()
-        if recoverOnOrder { report = true }
+        if recoverOnOrder { report = [kCGWindowIsOnscreen as String: true] }
     }
 }
 
@@ -46,35 +47,39 @@ final class ProbeWindow: AudienceWindow {
     let probe = ProbeWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
     let session = PresentationController(entry: entry, address: address, slides: [], audience: probe) {}
     session.presenterEnabled = false
-    session.start()
+    // Exercise the same initial arrangement without registering for unrelated desktop events.
+    // The main-window sessions below exercise the notification observers.
+    session.arrange()
     probe.orders = 0
     check(probe.isVisible, "AppKit sees the full-screen audience window at startup")
     try? await Task.sleep(nanoseconds: 1_200_000_000)
     check(probe.queries == 2 && probe.orders == 2, "off-screen report triggers startup recovery and exactly one retry")
 
-    probe.report = true
+    probe.report = [kCGWindowIsOnscreen as String: true]
     probe.queries = 0
     probe.orders = 0
-    reactivate()
+    session.scheduleAudienceCheck()
     await settle()
     check(probe.queries == 1 && probe.orders == 0, "an on-screen audience is left alone")
     probe.report = nil
-    reactivate()
+    session.scheduleAudienceCheck()
     await settle()
     check(probe.queries == 2 && probe.orders == 0, "unavailable WindowServer information leaves a visible window alone")
 
-    probe.report = false
+    probe.report = [kCGWindowNumber as String: probe.windowNumber]
     probe.recoverOnOrder = true
     probe.queries = 0
-    changeSpace()
-    reactivate()
+    // A burst of notifications must still create only one recovery sequence.
+    session.scheduleAudienceCheck()
+    session.scheduleAudienceCheck()
     await settle()
-    check(probe.queries == 2 && probe.orders == 1, "a successful restore suppresses a second order")
+    check(probe.queries == 2 && probe.orders == 1,
+          "an omitted on-screen flag triggers recovery and a successful restore stops the retry")
 
-    probe.report = false
+    probe.report = [kCGWindowIsOnscreen as String: false]
     probe.recoverOnOrder = false
     probe.orders = 0
-    changeSpace()
+    session.scheduleAudienceCheck()
     for _ in 0..<100 where probe.orders == 0 { try? await Task.sleep(nanoseconds: 20_000_000) }
     check(probe.orders == 1, "first recovery precedes stop")
     session.stop()
