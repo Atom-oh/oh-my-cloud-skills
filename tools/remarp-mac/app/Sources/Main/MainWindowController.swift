@@ -10,6 +10,8 @@ import WebKit
     let inspector = InspectorViewController()
     var store: DeckStore = LocalDeckStore()
     let sidebarItem: NSSplitViewItem, contentItem: NSSplitViewItem, inspectorItem: NSSplitViewItem
+    private var sidebarCollapsed = false
+    private var sidebarToggleIndex: Int?
     let toolbar = MainToolbar()
     let status = StatusBar()
     /// Shown while no deck is open (see HomeView).
@@ -338,17 +340,23 @@ import WebKit
         if pairing?.target != phoneTarget { pendingPhone?.end() }
         home.setEditing(deck != nil)
         if deck == nil {
-            if split.splitViewItems.contains(sidebarItem) { split.removeSplitViewItem(sidebarItem) }
+            if split.splitViewItems.contains(sidebarItem) {
+                sidebarCollapsed = sidebarItem.isCollapsed
+                sidebarToggleIndex = toolbar.toolbar.items.firstIndex { $0.itemIdentifier == .toggleSidebar }
+                split.removeSplitViewItem(sidebarItem)
+            }
             if let index = toolbar.toolbar.items.firstIndex(where: { $0.itemIdentifier == .toggleSidebar }) {
                 toolbar.toolbar.removeItem(at: index)
             }
-            home.showSection(.catalog)
+            home.showSection(home.section)
         } else if !split.splitViewItems.contains(sidebarItem) {
             sidebar.gallery.reset()
             sidebar.gallery.isHidden = true
             split.insertSplitViewItem(sidebarItem, at: 0)
-            sidebarItem.isCollapsed = false
-            toolbar.toolbar.insertItem(withItemIdentifier: .toggleSidebar, at: 0)
+            sidebarItem.isCollapsed = sidebarCollapsed
+            if let index = sidebarToggleIndex {
+                toolbar.toolbar.insertItem(withItemIdentifier: .toggleSidebar, at: min(index, toolbar.toolbar.items.count))
+            }
         }
         // Back on the home, or an account signed in while a deck was shown: the list loads once.
         if deck == nil, returning || serverList.phase == .idle {
@@ -1398,12 +1406,16 @@ import WebKit
             // catalog is loading or already visible. It owns no private state to reset.
             return
         default:
-            if case .signedIn = accountState {
+            if case .signedIn(let old) = accountState {
                 CustomerClipboard.clear()
-                NotificationCenter.default.post(name: CustomerSettings.signedOut, object: nil)
+                let sameOwner: Bool
+                if case .signedIn(let next) = state { sameOwner = old.sub == next.sub }
+                else { sameOwner = false }
+                NotificationCenter.default.post(name: CustomerSettings.signedOut, object: nil,
+                                                userInfo: ["reload": sameOwner])
             }
-            pendingPhone?.end()
-            session?.remote?.end()
+            if let phone = pendingPhone, phone.relay != nil { phone.end() }
+            if let phone = session?.remote, phone.relay != nil { phone.end() }
         }
         accountState = state
         // Closing a private working copy reloads Home. Invalidate the outgoing
@@ -1426,7 +1438,9 @@ import WebKit
         // waits (idle) and loads when the restore ends on the home, or when the home next shows.
         if changed && alreadyHome && !restoring { serverList.load() }
         home.setAccount(state)
-        if case .signedOut = state, alreadyHome, sidebar.gallery.fetchPublic != nil { sidebar.gallery.reload() }
+        if case .signedOut = state, alreadyHome, sidebar.gallery.fetchPublic != nil, sidebar.gallery.rows.isEmpty {
+            sidebar.gallery.reload()
+        }
         let name = AccountMenu.signedInName(state) ?? ""
         status.account.stringValue = name
         status.account.isHidden = name.isEmpty

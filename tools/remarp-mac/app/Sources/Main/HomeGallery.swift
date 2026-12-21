@@ -325,8 +325,12 @@ import WebKit
                 self.customerNames = names
                 if self.refreshingSelection {
                     self.refreshingSelection = false
+                    let previous = Dictionary(self.rows.map { ($0.identity, $0) }, uniquingKeysWith: { first, _ in first })
+                    let unchanged = Set(replacement.filter { previous[$0.identity] == $0 }.map(\.identity))
+                    self.covers = self.covers.filter { identity, cover in
+                        unchanged.contains(identity) && !cover.retryable && !cover.gated
+                    }
                     self.rows = replacement
-                    self.covers.removeAll()
                     self.rebuild()
                     self.showSelection()
                     self.schedule()

@@ -883,7 +883,8 @@ impl Library {
         }
         let page = (|| -> Result<String, String> {
             let text = fs::read_to_string(&origin).map_err(|_| format!("원본 HTML({})을 찾을 수 없습니다.", origin.display()))?;
-            if build::with_policy(&build::strip_remote_imports(&text)) != public {
+            let stripped = build::strip_remote_imports(&text);
+            if build::with_policy(&stripped) != public && build::legacy_with_policy(&stripped) != public {
                 return Err("이 작업본을 만든 뒤 원본 HTML이 바뀌었습니다.".into());
             }
             htmledit::analyze(&text)?;

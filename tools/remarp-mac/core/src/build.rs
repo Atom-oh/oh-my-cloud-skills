@@ -33,7 +33,62 @@ macro_rules! regex {
     }};
 }
 
+/// Publish the app policy once, before any scripts. Ignore examples in comments,
+/// raw text, templates and the body, and keep every other byte of the page.
 pub fn with_policy(html: &str) -> String {
+    use crate::htmledit::{tokenize, Kind};
+    let meta = format!(r#"<meta http-equiv="Content-Security-Policy" content="{POLICY}">"#);
+    let Ok(tokens) = tokenize(html) else {
+        // Read-only imports can have malformed markup. Keep the original insertion
+        // rule and recognize its own exact output on the next pass.
+        let at = regex!(r"(?i)<head\b[^>]*>").find(html).map(|head| head.end());
+        if at.is_some_and(|at| html[at..].starts_with(&meta)) {
+            return html.to_owned();
+        }
+        return legacy_with_policy(html);
+    };
+    let mut at = 0;
+    let mut has_head = false;
+    let mut remove = Vec::new();
+    let mut templates = 0;
+    for token in tokens {
+        match token.kind {
+            Kind::Start { name, .. } if name == "template" => templates += 1,
+            Kind::End { name } if name == "template" && templates > 0 => templates -= 1,
+            _ if templates > 0 => continue,
+            Kind::Start { name, .. } if name == "html" && at == 0 && remove.is_empty() => at = token.end,
+            Kind::Start { name, .. } if name == "head" && !has_head && remove.is_empty() => {
+                at = token.end;
+                has_head = true;
+            }
+            Kind::Start { name, .. } if name == "meta" => {
+                let attrs = html_attributes(&html[token.start..token.end]);
+                if attrs.get("http-equiv").is_some_and(|s| s.trim().eq_ignore_ascii_case("Content-Security-Policy")) {
+                    remove.push(token.start..token.end);
+                }
+            }
+            Kind::Start { name, .. } if !matches!(name.as_str(),
+                "base" | "link" | "title" | "style" | "script" | "noscript" | "noframes") => break,
+            Kind::End { name } if name == "head" => break,
+            Kind::Text if !html[token.start..token.end].trim_start_matches('\u{feff}').trim().is_empty() => break,
+            _ => {}
+        }
+    }
+    let mut out = String::with_capacity(html.len() + meta.len());
+    out.push_str(&html[..at]);
+    if !has_head { out.push_str("<head>"); }
+    out.push_str(&meta);
+    if !has_head { out.push_str("</head>"); }
+    for range in remove {
+        out.push_str(&html[at..range.start]);
+        at = range.end;
+    }
+    out.push_str(&html[at..]);
+    out
+}
+
+/// Reproduce the exact bytes stored by earlier releases for legacy copy comparisons.
+pub(crate) fn legacy_with_policy(html: &str) -> String {
     let meta = format!(r#"<meta http-equiv="Content-Security-Policy" content="{POLICY}">"#);
     // Any head tag, with or without attributes; a page without one gets a head of its own.
     if let Some(head) = regex!(r"(?i)<head\b[^>]*>").find(html) {

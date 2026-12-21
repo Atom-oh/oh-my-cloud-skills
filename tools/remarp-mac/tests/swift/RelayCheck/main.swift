@@ -137,13 +137,17 @@ func pause(_ seconds: TimeInterval) async { try? await Task.sleep(nanoseconds: U
     config.tick = 0.05
     config.silence = 5
     config.retry = { _ in 0.2 }
-    let host = RelayHost(config)
+    let remote = PhoneRemote(mode: .relay(config))
+    guard let host = remote.relay else { check(false, "relay link"); return }
     var commands: [RemoteProtocol.Command] = []
     var problems: [String?] = []
     host.onCommand = { commands.append($0) }
     host.onFail = { problems.append($0) }
     check(!host.running && host.inviteURL == nil, "the relay is off until it is chosen")
-    host.start()
+    remote.start()
+    remote.showPanel()
+    remote.panel.performClose(nil)
+    check(host.running && !remote.panel.isVisible, "closing the unpaired QR keeps the pending invitation")
 
     // Session and pairing.
     check(await until({ host.inviteURL != nil }), "the Mac makes a session, connects out and shows a QR code")
@@ -202,8 +206,12 @@ func pause(_ seconds: TimeInterval) async { try? await Task.sleep(nanoseconds: U
     let renewed = host.inviteURL
 
     // Commands, duplicates and replays.
+    remote.showPanel()
+    check(remote.panel.isVisible && mock.hostOps == 1, "the QR reopens on the same relay session")
+    remote.panel.performClose(nil)
     let id = phone.command("next")
-    check(await until({ commands == [.next] }), "a command runs through the same path as the keyboard")
+    check(await until({ commands == [.next] }) && host.connectedDevices.count == 1 && !remote.panel.isVisible,
+          "next reaches the relay host after closing the paired QR")
     phone.command("next", id: id)
     check(await until({ host.dropped["duplicate"] == 1 }) && commands == [.next], "a resend with the same id (new seq) runs once")
     let (seq, box) = phone.say(["type": "command", "command": "prev", "id": R.base64url(R.random(16))])

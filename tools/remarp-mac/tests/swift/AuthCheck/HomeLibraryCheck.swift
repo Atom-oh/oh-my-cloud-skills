@@ -2,6 +2,7 @@
 // (fakes only). A list belongs to one account; signing out or switching clears it at once and a
 // reply to an earlier request is dropped.
 import AppKit
+import SwiftUI
 import Foundation
 
 private func homeToken(_ sub: String, life: TimeInterval = 900) -> Data {
@@ -53,10 +54,12 @@ func checkHomeRecents() {
 
 @MainActor
 func checkHomeServerList() async throws {
+    try await checkCustomerGrantRefresh()
     let network = FakeTransport(), web = FakeWeb()
     let session = makeSession(network, web, FakeStore())
     var sub = "u-1"
     var customerStatus = 403
+    var singleCustomer = false
     var workspace: [[String: Any]] = [
         ["owned": true, "slug": "intro", "title": "소개", "headRev": 2, "editable": true],
         ["owned": true, "slug": "plan", "title": "고객 계획", "headRev": 1, "editable": true, "customer": "acme"],
@@ -71,6 +74,7 @@ func checkHomeServerList() async throws {
             check(request.value(forHTTPHeaderField: "X-Remarp-Token") == nil, "public catalog gets no account token")
             return (200, Data(#"[{"slug":"shared","title":"Read only","entry":"part/첫 장.html"},{"slug":"bad","title":"Bad","entry":"../outside.html"},{"slug":"gone","title":"Gone","entry":"index.html","takenDown":true}]"#.utf8))
         case "/api/v1/customers":
+            if singleCustomer && customerStatus == 200 { return (200, Data(#"{"customers":[{"name":"acme"}]}"#.utf8)) }
             return customerStatus == 200 ? (200, Data(#"{"customers":[{"name":"acme"},{"name":"other"}]}"#.utf8)) : (customerStatus, Data())
         case "/api/v1/customers/acme/catalog":
             check(request.value(forHTTPHeaderField: "X-Remarp-Token") != nil, "customer catalog requires the API token")
@@ -187,6 +191,20 @@ func checkHomeServerList() async throws {
     await list.load()?.value
     check(list.phase == .failed("서버가 목록을 보내지 못했습니다 (HTTP 500). 잠시 후 새로고침하세요."),
           "a server failure is described in Korean")
+    let reader = try Publisher(session, transport: network, current: { true })
+    singleCustomer = true
+    visible = []
+    let independent = try await reader.browseCatalogs(allowCustomers: { await list.shouldRequestCustomerCatalog() }) {
+        visible += $0
+    }
+    check(independent && visible.map(\.title) == ["Read only", "Private"],
+          "workspace failure leaves the separately authorized customer catalog complete")
+    customerStatus = 403
+    visible = []
+    let denied = try await reader.browseCatalogs(allowCustomers: { await list.shouldRequestCustomerCatalog() }) {
+        visible += $0
+    }
+    check(denied && visible.map(\.title) == ["Read only"], "customer denial after workspace failure stays public only")
     list.fetch = working
 
     // Two requests: only the last one's reply is used.
@@ -1267,4 +1285,35 @@ func checkCatalogTransfers() async throws {
     } catch is CancellationError {
         check(try staged() == before, "failed and cancelled viewers release partial snapshots")
     }
+}
+
+@MainActor
+private func checkCustomerGrantRefresh() async throws {
+    let network = FakeTransport(), web = FakeWeb()
+    let session = makeSession(network, web, FakeStore())
+    var groups = ["admins"]
+    network.handler = platform { request in
+        if request.url?.path == "/oauth2/token" {
+            return (200, tokenResponse(exp: Date().timeIntervalSince1970 + 900, refresh: "fake", groups: groups))
+        }
+        return (200, Data(#"{"customers":[{"name":"acme"}]}"#.utf8))
+    }
+    approve(web)
+    try await session.signIn()
+    let controller = MainWindowController(rememberLayout: false)
+    controller.setAccount(session.state)
+    session.onChange = { state in controller.setAccount(state) }
+    let publisher = try Publisher(session, transport: network, current: { true })
+    let window = NSWindow(contentViewController: NSHostingController(rootView: CustomerSettings(publisher: publisher) {}))
+    window.orderFront(nil)
+    defer { window.orderOut(nil) }
+    let path = "/api/v1/customers"
+    await waitUntil { network.requests(to: path).count == 1 }
+    groups = ["admins", "other"]
+    _ = try await session.refresh()
+    await waitUntil { network.requests(to: path).count == 2 }
+    check(network.requests(to: path).count == 2, "same-owner grant change reloads open customer settings")
+    controller.setAccount(.signedOut)
+    await Task.yield()
+    check(network.requests(to: path).count == 2, "sign-out clears customer settings without a new request")
 }

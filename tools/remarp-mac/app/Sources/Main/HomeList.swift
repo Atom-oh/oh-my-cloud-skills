@@ -35,9 +35,21 @@ final class HomeTable: NSTableView {
     var onHeadingClick: ((Int) -> Bool)?
 
     override func mouseDown(with event: NSEvent) {
-        let row = self.row(at: convert(event.locationInWindow, from: nil))
-        if onHeadingClick?(row) == true {
+        let point = convert(event.locationInWindow, from: nil)
+        let row = self.row(at: point)
+        if row >= 0, let cell = view(atColumn: 0, row: row, makeIfNecessary: false) as? HomeRowCell,
+           let disclosureEnd = cell.disclosureEnd {
             window?.makeFirstResponder(self)
+            if let onHeadingClick {
+                // Gallery headings are disclosure controls. Selecting one would
+                // invalidate the preview and its pending phone or presentation.
+                if event.clickCount == 1 { _ = onHeadingClick(row) }
+            } else if cell.convert(point, from: self).x <= disclosureEnd {
+                if event.clickCount == 1 { onActivate?(row) }
+            } else {
+                selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+                if event.clickCount == 2 { onActivate?(row) }
+            }
             return
         }
         super.mouseDown(with: event)
@@ -103,6 +115,7 @@ final class HomeRowCell: NSTableCellView {
     let detail = NSTextField(labelWithString: "")
     let badge = HomeBadge()
     private var indent: NSLayoutConstraint!
+    private(set) var disclosureEnd: CGFloat?
     private lazy var countAlignment = badge.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -HomeTheme.space(2))
 
     override init(frame frameRect: NSRect) {
@@ -146,6 +159,7 @@ final class HomeRowCell: NSTableCellView {
         // directly so reuse and indentation never change which side takes the extra space.
         countAlignment.isActive = row.group != nil
         indent.constant = HomeTheme.space(2) + CGFloat(row.level) * HomeTheme.space(3)
+        disclosureEnd = row.group == nil ? nil : indent.constant + HomeTheme.space(3)
         let prefix = row.group == nil ? "" : (row.expanded ? "▾  " : "▸  ")
         title.stringValue = prefix + row.title
         detail.stringValue = row.detail
@@ -196,7 +210,6 @@ final class HomeRowCell: NSTableCellView {
         table.dataSource = self
         table.delegate = self
         table.target = self
-        table.action = #selector(clicked)
         table.doubleAction = #selector(doubleClicked)
         table.onActivate = { [weak self] index in self?.activate(index) }
         table.setAccessibilityLabel(label)
@@ -325,11 +338,6 @@ final class HomeRowCell: NSTableCellView {
     private func activate(_ index: Int) {
         guard rows.indices.contains(index) else { return }
         onActivate?(rows[index])
-    }
-
-    @objc private func clicked() {
-        let index = table.clickedRow
-        if rows.indices.contains(index), rows[index].group != nil { activate(index) }
     }
 
     @objc private func doubleClicked() {

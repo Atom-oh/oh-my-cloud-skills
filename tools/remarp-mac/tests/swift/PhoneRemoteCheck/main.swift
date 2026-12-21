@@ -145,7 +145,7 @@ func holdsDisplayAwake() -> Bool {
           "failed relay creation reports the problem and never falls back to LAN")
     attempted?.panel.performClose(nil)
     main.relayConfig = nil
-    check(main.pendingPhone == nil, "closing the pairing panel cancels preparation")
+    check(main.pendingPhone == nil, "closing a failed attempt discards its inactive link")
     check(!holdsDisplayAwake(), "no display assertion before presenting")
     guard let s = await startSession(main) else { check(false, "the session starts"); return }
     check(holdsDisplayAwake(), "presenting holds PreventUserIdleDisplaySleep \"\(DisplayAwake.reason)\" (\(assertions()))")
@@ -194,6 +194,8 @@ func holdsDisplayAwake() -> Bool {
     } else { check(false, "the thumbnail downloads with the device key") }
 
     // Next takes the presenter's path: the slide's two click steps first, then the next slide.
+    remote.panel.performClose(nil)
+    check(!remote.panel.isVisible && s.remote === remote && remote.link.running, "closing the QR keeps the LAN connection")
     phone.send("next")
     let step = await phone.state { $0["step"] as? Int == 1 }
     let slide = try? await s.player.evaluateJavaScript("deck.currentSlide") as? Int
@@ -376,14 +378,18 @@ func holdsDisplayAwake() -> Bool {
     check(fresh != nil && fresh != page, "each presentation gets a new address and token")
     if let fresh = fresh { web.load(URLRequest(url: fresh)) }
     for _ in 0..<60 where await js(web, "document.getElementById('dot').className") as? String != "on" { await wait(0.1) }
-    s2.remote?.panel.performClose(nil)
+    prepared.panel.performClose(nil)
+    s2.openRemote()
+    check(s2.remote === prepared && prepared.panel.isVisible && prepared.url == fresh,
+          "reopening the QR preserves the LAN address and session")
+    prepared.panel.onTurnOff?()
     await wait(0.3)
     for _ in 0..<30 where !(await text("banner")).contains("리모컨을 껐습니다") { await wait(0.1) }
     let offBanner = await text("banner")
     let offTimer = await js(web, "document.getElementById('timer').disabled") as? Bool
     check(offBanner.hasPrefix("Mac에서 리모컨을 껐습니다") && offTimer == true,
           "turning the remote off tells the phone so, not that the presentation ended (\(offBanner))")
-    check(s2.remote == nil && main.session === s2 && holdsDisplayAwake(), "closing the panel turns the remote off and the show goes on")
+    check(s2.remote == nil && main.session === s2 && holdsDisplayAwake(), "explicit turn-off disconnects the remote and the show goes on")
     if let fresh = fresh {
         let gone = try? await URLSession.shared.data(from: fresh)
         check(gone == nil, "the closed remote no longer answers")

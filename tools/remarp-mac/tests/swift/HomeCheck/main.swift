@@ -115,6 +115,29 @@ MainActor.assumeIsolated {
             RunLoop.main.run(until: Date().addingTimeInterval(0.1)) // the home's overflow check runs after layout
         }
     }
+    @MainActor func activateWindow() {
+        controller.window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        // This command-line check normally pumps just the run loop. Dispatch AppKit activation
+        // events as well, so the synthetic mouse down reaches the key window as a selection.
+        let deadline = Date().addingTimeInterval(5)
+        while (!app.isActive || controller.window?.isKeyWindow != true) && Date() < deadline {
+            if let event = app.nextEvent(matching: .any, until: Date().addingTimeInterval(0.05), inMode: .default, dequeue: true) {
+                app.sendEvent(event)
+            }
+        }
+    }
+    @MainActor func clickHome(at point: NSPoint, in window: NSWindow, count: Int = 1) {
+        // NSTableView tracks the press synchronously. Queue the release with a later timestamp.
+        let pressed = ProcessInfo.processInfo.systemUptime
+        for type in [NSEvent.EventType.leftMouseUp, .leftMouseDown] {
+            let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: pressed + (type == .leftMouseUp ? 0.05 : 0),
+                                          windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: count, pressure: 1)!
+            if type == .leftMouseUp { app.postEvent(event, atStart: true) }
+            else { app.sendEvent(event) }
+        }
+        settle()
+    }
     @MainActor func waitFor(_ done: () -> Bool) {
         for _ in 0..<40 where !done() { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
     }
@@ -264,6 +287,17 @@ MainActor.assumeIsolated {
     check(anonymous.tabFolders == [.all, .topic("claude"), .everyone] && anonymous.kinds.isHidden &&
           home.customers.isHidden && !controller.split.splitViewItems.contains(controller.sidebarItem),
           "signed out offers only public groups in the full-width home")
+    if let row = anonymous.tableRow(for: samples[0].identity) {
+        anonymous.table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        controller.showPhone(.local(.loopback))
+        let waiting = controller.pendingPhone
+        controller.setAccount(.signingIn)
+        controller.setAccount(.signedOut)
+        check(waiting?.link.running == true && controller.pendingPhone === waiting && anonymous.selected == samples[0],
+              "cancelled sign-in keeps the anonymous catalog pairing")
+        waiting?.end()
+        anonymous.table.deselectAll(nil)
+    }
     for width in [900, 1024, 1280] {
         size(CGFloat(width), width == 900 ? 600 : 760)
         captureWindow("home-public-\(width)", width: CGFloat(width))
@@ -524,7 +558,20 @@ MainActor.assumeIsolated {
     check(changes == [.move(publicRow.deck!, .topic("cloud")), .create("새 폴더")],
           "confirmed move and create each send one request")
     home.onOrganize = nil
-    table.onActivate?(topic)
+    activateWindow()
+    home.serverCard.scrollToVisible(home.serverCard.bounds)
+    let topicRow = table.rows.firstIndex { $0.group == topic.group }!
+    table.table.scrollRowToVisible(topicRow)
+    settle()
+    if let cell = table.table.view(atColumn: 0, row: topicRow, makeIfNecessary: true) as? HomeRowCell {
+        let point = cell.convert(NSPoint(x: cell.bounds.midX, y: cell.bounds.midY), to: nil)
+        check(app.isActive && controller.window?.isKeyWindow == true && cell.visibleRect.contains(cell.convert(point, from: nil)),
+              "management heading receives mouse events in the active window")
+        clickHome(at: point, in: controller.window!)
+        check(table.selected?.group == topic.group && table.selected?.expanded == true,
+              "one management heading click selects without folding")
+        clickHome(at: point, in: controller.window!, count: 2)
+    } else { check(false, "management heading is visible") }
     check(!table.rows.contains { $0.deck?.slug == "eks-intro" }, "folding hides the group's contents")
     for query in ["cloud", "전체 공개", "고객 전용"] {
         home.searchField.stringValue = query
@@ -802,16 +849,7 @@ MainActor.assumeIsolated {
     }
     for _ in 0..<60 where rejected != 2 { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
     check(rejected == 2, "login and error pages never become covers")
-    controller.window?.makeKeyAndOrderFront(nil)
-    NSApp.activate(ignoringOtherApps: true)
-    // This command-line check normally pumps just the run loop. Dispatch AppKit activation
-    // events as well, so the synthetic mouse down reaches the key window as a selection.
-    let deadline = Date().addingTimeInterval(5)
-    while (!app.isActive || controller.window?.isKeyWindow != true) && Date() < deadline {
-        if let event = app.nextEvent(matching: .any, until: Date().addingTimeInterval(0.05), inMode: .default, dequeue: true) {
-            app.sendEvent(event)
-        }
-    }
+    activateWindow()
     @MainActor func previewWindow(_ width: CGFloat, _ height: CGFloat) {
         size(width, height)
         size(width, height)
@@ -860,17 +898,6 @@ MainActor.assumeIsolated {
     settle()
     check(!home.isNarrow && abs(home.documentOverflow) <= 0.5, "the catalog reclaims the management scrollbar width at 1024")
     capture("home-catalog")
-    @MainActor func clickGallery(at point: NSPoint, in window: NSWindow) {
-        // NSTableView tracks the press synchronously. Queue the release with a later timestamp.
-        let pressed = ProcessInfo.processInfo.systemUptime
-        for type in [NSEvent.EventType.leftMouseUp, .leftMouseDown] {
-            let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: pressed + (type == .leftMouseUp ? 0.05 : 0),
-                                          windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
-            if type == .leftMouseUp { app.postEvent(event, atStart: true) }
-            else { app.sendEvent(event) }
-        }
-        settle()
-    }
     gallery.table.scrollRowToVisible(0)
     settle()
     if let window = controller.window,
@@ -880,12 +907,16 @@ MainActor.assumeIsolated {
               && heading.bounds.contains(heading.convert(heading.badge.bounds, from: heading.badge)),
               "the public heading exposes its count, state and action in the narrow sidebar")
         let point = heading.convert(NSPoint(x: heading.bounds.midX, y: heading.bounds.midY), to: nil)
-        clickGallery(at: point, in: window)
+        clickHome(at: point, in: window)
+        check(gallery.table.selectedRow == -1 && gallery.entries.compactMap({ $0.item }) == privateRows,
+              "one gallery heading click folds without selecting")
+        clickHome(at: point, in: window, count: 2)
         check(gallery.entries.compactMap({ $0.item }) == privateRows && gallery.selected == nil && opened.isEmpty,
-              "one click folds the public section without opening a publication")
+              "a double click folds the public section once without opening a publication")
         if let folded = gallery.table.view(atColumn: 0, row: 0, makeIfNecessary: true) as? HomeRowCell {
             let arrow = folded.title.convert(NSPoint(x: 4, y: folded.title.bounds.midY), to: nil)
-            clickGallery(at: arrow, in: window)
+            clickHome(at: arrow, in: window)
+            clickHome(at: arrow, in: window, count: 2)
             check(gallery.entries.compactMap({ $0.item }).count == 3, "clicking the arrow expands the same header")
         } else { check(false, "folded public header is visible") }
     } else { check(false, "public folder header is visible") }
@@ -912,7 +943,7 @@ MainActor.assumeIsolated {
         check(active && keyWindow, "\(record): active \(active), key \(keyWindow)")
         check(clicked == row && (hit === gallery.table || hit?.isDescendant(of: gallery.table) == true),
               "\(record): the click lands inside row \(row) (\(String(describing: hit)))")
-        clickGallery(at: point, in: window)
+        clickHome(at: point, in: window)
         let calls = opened.count - beforeClick
         log[record] = ["active": active, "keyWindow": keyWindow, "clicked": clicked,
                        "target": artwork ? "cover" : "title", "selected": gallery.table.selectedRow,
@@ -1033,11 +1064,13 @@ MainActor.assumeIsolated {
     check(gallery.rows.isEmpty && gallery.preview.isHidden && gallery.artwork.image.image == nil,
           "switching account synchronously clears the selection and image")
     var deletedRender: CheckedContinuation<HomeCover, Never>?
+    let retainedCustomerCover = NSImage(size: NSSize(width: 160, height: 90))
     var deletedRequests = 0
     var nextRender: CheckedContinuation<HomeCover, Never>?
     var nextRequests = 0
     gallery.fetch = { append, _ in append(publicRows + privateRows); return true }
     gallery.render = { item in
+        if item == privateRows.first { return HomeCover(image: retainedCustomerCover, author: item.title) }
         if item.target.slug == "ocean" {
             deletedRequests += 1
             if deletedRequests == 1 { return await withCheckedContinuation { deletedRender = $0 } }
@@ -1103,11 +1136,33 @@ MainActor.assumeIsolated {
     settle()
     check(delayedCover != nil && gallery.table.onDisclosure?(0, false) == true
           && gallery.selected == privateRows.first && gallery.selectionID == keptSelection
-          && gallery.artwork.image.image === rendered["forest"]?.image && !gallery.detail.stringValue.contains("late"),
-          "a customer keeps the correct selection and image when preceding rows disappear")
-    check(gallery.table.onHeadingClick?(0) == true && gallery.table.onHeadingClick?(0) == true &&
-          keptPhone?.link.running == true && controller.pendingPhone === keptPhone && gallery.selectionID == keptSelection,
-          "clicking a different folder twice preserves the paired customer")
+          && gallery.artwork.image.image === retainedCustomerCover && !gallery.detail.stringValue.contains("late"),
+          "a customer keeps its cached image across refresh and folding preceding rows")
+    keptPhone?.panel.orderOut(nil)
+    controller.window?.makeKeyAndOrderFront(nil)
+    gallery.table.scrollRowToVisible(0)
+    settle()
+    var viewerPending: CheckedContinuation<Void, Never>?
+    gallery.loadViewer = { _, _ in
+        await withCheckedContinuation { viewerPending = $0 }
+        throw CancellationError()
+    }
+    controller.presentPublication(nil)
+    waitFor { viewerPending != nil }
+    for expanded in [true, false] {
+        gallery.table.scrollRowToVisible(0)
+        settle()
+        guard let heading = gallery.table.view(atColumn: 0, row: 0, makeIfNecessary: true) as? HomeRowCell else {
+            check(false, "public heading remains available during presentation preparation")
+            break
+        }
+        let point = heading.convert(NSPoint(x: heading.bounds.midX, y: heading.bounds.midY), to: nil)
+        clickHome(at: point, in: controller.window!)
+        check(gallery.entries.first?.heading?.expanded == expanded && gallery.selected == privateRows.first &&
+              keptPhone?.link.running == true && controller.pendingPhone === keptPhone && gallery.selectionID == keptSelection &&
+              viewerPending != nil && controller.presentingPublication && controller.startingPresentation,
+              "gallery heading click preserves paired customer and pending presentation")
+    }
     let beforeFolder = opened.count
     gallery.table.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
     if let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
@@ -1115,7 +1170,9 @@ MainActor.assumeIsolated {
                                  charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36) {
         gallery.table.keyDown(with: key)
     }
-    check(keptPhone?.link.running == false && controller.pendingPhone == nil,
+    viewerPending?.resume()
+    gallery.loadViewer = nil
+    check(keptPhone?.link.running == false && controller.pendingPhone == nil && !controller.presentingPublication,
           "selecting a heading explicitly ends the customer pairing")
     check(gallery.selected == nil && opened.count == beforeFolder && !gallery.openButton.isEnabled
           && !gallery.presentButton.isEnabled && gallery.entries.compactMap({ $0.item }) == coupang,
@@ -1200,6 +1257,16 @@ MainActor.assumeIsolated {
     waitFor { gallery.artwork.image.image != nil }
     check(gallery.detail.stringValue.hasSuffix(many[0].title) && attempts.count == many.count,
           "the first preview is correct after scrolling beyond the cache")
+    let captures = attempts[many[0].title]
+    gallery.reload()
+    waitFor { !gallery.refreshingSelection && gallery.artwork.image.image != nil }
+    check(attempts[many[0].title] == captures, "refresh reuses an unchanged selected cover")
+    var revised = many
+    revised[0].revision = 2
+    gallery.fetch = { append, _ in append(revised); return true }
+    gallery.reload()
+    waitFor { !gallery.refreshingSelection && gallery.artwork.image.image != nil }
+    check(attempts[many[0].title] == (captures ?? 0) + 1, "refresh recaptures a changed revision at the same URL")
     log["catalogScroll"] = ["visited": attempts.count, "cached": gallery.cachedCount]
     gallery.fetch = { append, _ in append(publicRows); return true }
     gallery.render = { _ in HomeCover(image: nil, author: nil) }
@@ -1251,6 +1318,29 @@ MainActor.assumeIsolated {
     check(!controller.split.splitViewItems.contains(controller.sidebarItem), "going home removes the editor sidebar")
     checkCatalogWidth("returned")
     capture("home-after-deck")
+
+    for section in [HomeView.Section.recent, .manage] {
+        home.showSection(section)
+        let list = section == .recent ? home.recentList : home.serverList
+        list.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        let selected = list.selected?.id
+        controller.show(restored)
+        if section == .recent {
+            controller.sidebarItem.isCollapsed = true
+            let toolbar = controller.toolbar.toolbar
+            if let index = toolbar.items.firstIndex(where: { $0.itemIdentifier == .toggleSidebar }) {
+                toolbar.removeItem(at: index)
+            }
+        } else {
+            check(controller.sidebarItem.isCollapsed &&
+                  !controller.toolbar.toolbar.items.contains(where: { $0.itemIdentifier == .toggleSidebar }),
+                  "reopening keeps the collapsed sidebar and omitted toolbar toggle")
+        }
+        controller.closeDeck()
+        waitFor { !controller.serverList.refreshing }
+        check(home.section == section && selected != nil && list.selected?.id == selected,
+              "closing a deck restores the selected home row in \(section)")
+    }
 
     controller.setAccount(.signedOut)
     check(home.serverList.rows.isEmpty && !home.signInButton.isHidden, "signing out clears the list and offers sign-in again")

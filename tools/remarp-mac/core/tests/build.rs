@@ -196,7 +196,34 @@ fn an_empty_presenter_notes_block_strips_nothing_after_it() {
 fn policy_goes_into_any_head_tag() {
     for page in ["<html><head lang=\"ko\"><title>t</title></head></html>", "<html><body>x</body></html>", "<p>bare</p>"] {
         let out = with_policy(page);
+        assert_eq!(with_policy(&out), out);
         assert_eq!(out.matches("Content-Security-Policy").count(), 1, "{out}");
         assert!(out.find("Content-Security-Policy").unwrap() < out.find("</head>").unwrap_or(usize::MAX).min(out.len()), "{out}");
     }
+}
+
+#[test]
+fn republishing_replaces_existing_policy_once() {
+    let meta = format!(r#"<meta http-equiv="Content-Security-Policy" content="{POLICY}">"#);
+    let head = r#"<HTML><HEAD data-label="a > b">"#;
+    let other = r#"<meta charset="utf-8"><meta http-equiv="Content-Security-Policy-Report-Only" content="report">"#;
+    let old = r#"<META content="old > value" HTTP-EQUIV = 'content-security-policy' />"#;
+    let tail = r#"</HEAD><body>발표</body></HTML>"#;
+    for existing in [old.to_string(), format!("{meta}{meta}"), "<meta http-equiv=Content-Security-Policy content=old>".into()] {
+        let once = with_policy(&format!("{head}{other}{existing}{tail}"));
+        assert_eq!(once, format!("{head}{meta}{other}{tail}"));
+        assert_eq!(with_policy(&once), once);
+    }
+}
+
+#[test]
+fn policy_examples_are_preserved() {
+    let example = r#"<meta http-equiv="Content-Security-Policy" content="sample">"#;
+    let examples = format!("<!--{example}--><script>let text = '{example}'</script><template>{example}</template>");
+    let page = format!("<head>{examples}</head><body>{example}</body>");
+    let once = with_policy(&page);
+    assert!(once.contains(&examples));
+    assert!(once.contains(&format!("<body>{example}</body>")));
+    assert_eq!(once.matches(POLICY).count(), 1);
+    assert_eq!(with_policy(&once), once);
 }

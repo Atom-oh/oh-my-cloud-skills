@@ -420,3 +420,22 @@ fn write_copy_saves_the_page_elsewhere_and_never_over_the_original() {
     let err = lib.write_copy(&json!({"id": deck["id"], "generation": deck["generation"], "path": dir.join("other.html").to_str().unwrap()})).unwrap_err();
     assert_eq!(err, STALE);
 }
+
+#[test]
+fn published_page_round_trips_and_legacy_duplicate_still_upgrades() {
+    let lib = library("page-policy");
+    let html = fixture("page-policy");
+    let first = remarp_core::build::with_policy(&read(&html));
+    fs::write(&html, &first).unwrap();
+    let deck = lib.import_path(&html).unwrap();
+    let page = entry(&deck);
+    let second = read(&page);
+    assert_eq!(first, second);
+    assert_eq!(second.matches("Content-Security-Policy").count(), 1);
+    make_legacy(&lib, &deck);
+    let tag = format!(r#"<meta http-equiv="Content-Security-Policy" content="{}">"#, remarp_core::build::POLICY);
+    fs::write(&page, second.replacen("<head>", &format!("<head>{tag}"), 1)).unwrap();
+    let upgraded = lib.open(deck["id"].as_str().unwrap()).unwrap();
+    assert_eq!(upgraded["editable"], true);
+    assert_eq!(read(&entry(&upgraded)), first);
+}

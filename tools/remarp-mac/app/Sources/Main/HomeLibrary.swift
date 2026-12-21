@@ -127,14 +127,19 @@ enum HomeAudience: Int, CaseIterable {
     private var workspaceRead: Task<PublishDirectory, Error>?
     private(set) var readingWorkspace = false
 
-    /// Customer access comes from the workspace, independently of the optional
+    /// Skip known non-publishers without waiting for the optional
     /// public folder service. Follow a replacement read for the same account.
-    func canBrowseCustomers() async -> Bool? {
+    func shouldRequestCustomerCatalog() async -> Bool? {
         guard let owner = account else { return nil }
         while let read = workspaceRead {
             let listing = try? await read.value
             guard !Task.isCancelled, owner == account else { return nil }
-            if workspaceRead == read { return listing.map { $0.canPublish || $0.isAdmin } }
+            if workspaceRead == read {
+                // When workspace is unavailable the authenticated customer endpoint
+                // enforces the same publisher/admin gate (403 means public only).
+                guard let listing else { return true }
+                return listing.canPublish || listing.isAdmin
+            }
         }
         return nil
     }
@@ -315,7 +320,8 @@ enum HomeAudience: Int, CaseIterable {
     }
 
     private func reset(_ next: Phase) {
-        onResetCatalog?()
+        // An anonymous sign-in attempt and its cancellation own no private rows.
+        if account != nil || next == .idle { onResetCatalog?() }
         epoch += 1
         running?.cancel()
         running = nil

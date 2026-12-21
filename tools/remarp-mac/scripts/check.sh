@@ -223,7 +223,7 @@ CFFIXED_USER_HOME="$work/home-preferences" REMARP_LIBRARY="$work/home-library" s
 
 swift_check RemoteProtocolCheck remote-protocol-check app/Sources/Remote/*.swift tests/swift/RemoteProtocolCheck/main.swift -- loopback
 phone_remote_check
-swift_check RelayCheck relay-check app/Sources/Remote/*.swift tests/swift/RelayCheck/*.swift -- "$PWD/build/screenshots"
+swift_check RelayCheck relay-check "${app_sources[@]}" tests/swift/RelayCheck/*.swift -- "$PWD/build/screenshots"
 
 if [[ "$guards" == true ]]; then
     # RemoteCheck (URL decks: opening, reloading, recents and the launch restore racing the home)
