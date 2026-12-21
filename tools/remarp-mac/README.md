@@ -455,11 +455,15 @@ findings that hold the score at 30 or less:
   (빈 화면). The editor's own slide texts never stand in for a blank page.
 - Half or more of the slides are empty (대부분 빈 슬라이드).
 - A local `<script src>` or `<link rel="stylesheet">` that is not in the bundle (없는 스크립트,
-  없는 스타일시트), or is there but empty or only whitespace (빈 스크립트 파일, 빈 스타일시트
+  없는 스타일시트), or a local script that is there but empty or only whitespace (빈 스크립트
   파일). Without the framework scripts a Remarp deck shows no slide. The app's own
   build copies every referenced file into `public/` and refuses one that is missing, so this
   finds bundles changed by hand. A site-root path (`/…`) is a warning, since it depends on where
-  the platform serves the deck.
+  the platform serves the deck. An empty local stylesheet (빈 스타일시트 파일) is a warning that
+  keeps the deck from 양호, not a critical finding: when it blanks the screen or hides slides,
+  the browser check below already holds the score at 30. Note that the browser check counts
+  slides that are laid out, not slides laid out correctly; with the deck's stylesheets emptied,
+  slides can stack on one page and still count as shown.
 - The browser showed no slide (브라우저 화면에 슬라이드 없음), or fewer than half of the slides
   expected (표시되지 않는 슬라이드). Expected is the larger of the runtime's slide count and the
   app's. Some, but not that many, missing is a warning that keeps the deck from 양호.

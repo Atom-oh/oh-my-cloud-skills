@@ -683,17 +683,39 @@ class Check(unittest.TestCase):
 
 
     # --- the offscreen browser's measurement, empty resources and undecodable images ---
-    def test_empty_script_or_style_file_is_risk(self):
+    def test_empty_script_file_is_risk(self):
         html = page(*(slide(f"요점 {i}") for i in range(6)),
                     head='<link rel="stylesheet" href="common/theme.css"><script src="common/slide-framework.js"></script>')
-        for files, rule in (({"common/theme.css": "body{}", "common/slide-framework.js": b""}, "empty_script"),
-                            ({"common/theme.css": " \n\t", "common/slide-framework.js": "deck()"}, "empty_style")):
-            result = self.run_check(html, files=files)
-            self.assertIn(rule, self.rules(result))
-            self.assertEqual(result["grade"], "risk")
-            self.assertLessEqual(result["score"], publish_check.FATAL_CAP)
+        result = self.run_check(html, files={"common/theme.css": "body{}", "common/slide-framework.js": b""})
+        self.assertIn("empty_script", self.rules(result))
+        self.assertEqual(result["grade"], "risk")
+        self.assertLessEqual(result["score"], publish_check.FATAL_CAP)
         intact = self.run_check(html, files={"common/theme.css": "body{}", "common/slide-framework.js": "deck()"})
         self.assertFalse({"empty_script", "empty_style"} & self.rules(intact))
+        self.assertEqual(intact["grade"], "good")
+
+    def test_empty_style_file_is_a_warning_that_keeps_the_deck_from_good(self):
+        html = page(*(slide(f"요점 {i}") for i in range(6)),
+                    head='<link rel="stylesheet" href="common/theme.css"><script src="common/slide-framework.js"></script>')
+        for empty in (" \n\t", b"", b"\xef\xbb\xbf"):
+            result = self.run_check(html, files={"common/theme.css": empty, "common/slide-framework.js": "deck()"})
+            found = [f for f in result["findings"] if f["rule"] == "empty_style"]
+            self.assertEqual([f["severity"] for f in found], ["warning"])
+            self.assertEqual(result["grade"], "review")
+            self.assertLessEqual(result["score"], publish_check.GOOD - 1)
+            self.assertGreater(result["score"], publish_check.FATAL_CAP)
+            self.assertTrue(any("빈 스타일시트 파일" in cap for cap in result["caps"]))
+
+    def test_empty_style_that_blanks_the_screen_is_still_risk(self):
+        html = page(*(slide(f"요점 {i}") for i in range(6)),
+                    head='<link rel="stylesheet" href="common/theme.css"><script src="common/slide-framework.js"></script>')
+        files = {"common/theme.css": b"", "common/slide-framework.js": "deck()"}
+        for render, rule in (({"measured": True, "total": 6, "visible": 0}, "render_blank"),
+                             ({"measured": True, "total": 6, "visible": 2, "hidden": [2, 3, 4, 5]}, "render_missing")):
+            result = self.run_check(html, files=files, render=render)
+            self.assertTrue({"empty_style", rule} <= self.rules(result))
+            self.assertEqual(result["grade"], "risk")
+            self.assertLessEqual(result["score"], publish_check.FATAL_CAP)
 
     def test_images_that_do_not_decode_are_broken(self):
         truncated = PNG[:40] + PNG[-12:]  # header intact, pixels cut

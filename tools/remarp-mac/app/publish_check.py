@@ -58,7 +58,7 @@ FAILED_CATEGORY = 0.2
 SCREEN_RULES = {"empty_slide", "wall_of_text", "dense_text", "many_bullets", "broken_image", "render_partial"}
 # A deck that renders blank or broken: the score is held at FATAL_CAP whatever else passes.
 FATAL = {"blank_page": "빈 화면", "blank_deck": "대부분 빈 슬라이드", "missing_script": "없는 스크립트",
-         "missing_style": "없는 스타일시트", "empty_script": "빈 스크립트 파일", "empty_style": "빈 스타일시트 파일",
+         "missing_style": "없는 스타일시트", "empty_script": "빈 스크립트 파일",
          "render_blank": "브라우저 화면에 슬라이드 없음", "render_missing": "표시되지 않는 슬라이드"}
 FATAL_CAP = 30
 # The app opens the bundle in an offscreen browser before the check and passes what it measured
@@ -72,9 +72,12 @@ RENDER_DEFAULT = "브라우저로 화면을 여는 검사를 하지 못해 화�
 RENDER_SHORTFALL = 0.5
 # The sensitive scan stops reading further files after this many seconds; those files are unscanned.
 SCAN_SECONDS = 8.0
-# Plain defects, not estimates: any one of them keeps the deck from GOOD.
+# Plain defects, not estimates: any one of them keeps the deck from GOOD. An empty stylesheet is
+# one, not FATAL: when it leaves the screen blank or drops slides, render_blank or render_missing
+# already holds the score at FATAL_CAP; an empty override file alone is not a deck that fails.
 DEFECTS = {"empty_slide": "빈 슬라이드", "broken_image": "깨진 이미지", "placeholder": "임시 문구",
            "script_error": "스크립트 오류", "render_partial": "표시되지 않는 슬라이드",
+           "empty_style": "빈 스타일시트 파일",
            "rrn": "주민등록번호", "thin_deck": "적은 슬라이드 수", "sparse_deck": "적은 내용"}
 
 # Grade bands. They mirror the content-review-agent numbers so the scale reads the same, but
@@ -765,8 +768,9 @@ def check(request):
                      f"내용이 비어 있는 스크립트 파일 {len(empty_scripts)}개 (슬라이드가 표시되지 않거나 동작하지 않음)",
                      count=len(empty_scripts))
     if empty_styles:
-        findings.add("empty_style", "assets", "critical",
-                     f"내용이 비어 있는 스타일시트 파일 {len(empty_styles)}개 (화면 배치가 깨짐)", count=len(empty_styles))
+        findings.add("empty_style", "assets", "warning",
+                     f"내용이 비어 있는 스타일시트 파일 {len(empty_styles)}개 (화면 배치가 깨질 수 있음)",
+                     count=len(empty_styles))
     if rooted_files:
         findings.add("root_resource", "assets", "warning",
                      f"사이트 루트 기준 경로(/…)로 불러오는 스크립트·스타일시트 {len(rooted_files)}개 (게시 주소 아래에서 깨질 수 있음)",
