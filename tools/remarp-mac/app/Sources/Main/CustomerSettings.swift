@@ -343,6 +343,10 @@ import SwiftUI
             let listing = try await publisher.customerList()
             customers = listing.customers
             supported = listing.supportsPasswords
+            if let reset, !supported || !listing.customers.contains(where: { $0.name == reset }) {
+                clearEditor()
+                notice = notice ?? "/\(reset) 고객을 재설정할 수 없습니다. 고객 목록을 확인하세요."
+            }
             if listing.canViewPasswords == false {
                 denyViewing()
             } else if !keepingDenial {
