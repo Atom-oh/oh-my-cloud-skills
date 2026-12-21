@@ -37,6 +37,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Publishing such a copy shows its source and preselects no public destination. The Markdown way
   now says that the theme, layout and animation are lost.
 
+- aws-content-plugin: the `remarp-publish` skill ("이 Remarp 덱 고쳐서 게시해"). It wraps the `remarp` CLI
+  from Atom-oh/reactive_presentation `platform/cli`: sign-in check (the user runs `remarp login` in their own
+  terminal), deck lookup by slug or title through `/api/v1/workspace`, pull into a session folder with a baseline
+  copy, in-place edits that keep the original design, local preview, a changed-file and stray-file report, the
+  Remarp Mac app's `publish_check.py` score when installed (skipped otherwise), and publish only after the user
+  confirms. It never adds `--overwrite`, `--allow-common-changes` or `--refresh-viewer` unasked and keeps a
+  deck's customer. A missing CLI is installed on request as a sparse clone in `~/.local/share/remarp-cli/` linked
+  from `~/.local/bin/remarp`. `tests/structure/remarp_publish_test.py` runs the real CLI against a loopback
+  shim around the CLI's own `fake_platform.py`.
+
 - remarp-mac: public topic folders in the publish sheet. 모든 폴더 lists 미분류 and each topic folder
   under 전체 공개, separately from 고객 전용; publishers search, create (server-issued id) and choose a
   folder, and move an editable public deck with 다른 폴더로 이동 (PUT /decks/{slug}/folder). A folder

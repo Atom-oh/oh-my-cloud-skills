@@ -63,6 +63,7 @@ fn dispatch(request: &Value) -> Result<Value, String> {
         "delete" => library::Library::from_env().delete(&text("id")),
         "rename" => library::Library::from_env().rename(&text("id"), &text("name")),
         "read_html" => htmldeck::read_html(&text("text")),
+        "publish_check" => library::Library::from_env().publish_check(request),
         "commit_probe" => library::Library::from_env().commit_probe(&text("id"), &text("generation"), &request["slides"], &request["texts"]),
         "import_url_begin" => library::Library::from_env().url_begin(request),
         "import_url_put" => library::Library::from_env().url_put(request),

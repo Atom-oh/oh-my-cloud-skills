@@ -1427,9 +1427,10 @@ Task { @MainActor in
     do { try await checkHomeServerList() } catch { check(false, "home server list failed \(error)") }
     do { try await checkHomeServerRename() } catch { check(false, "home server rename failed \(error)") }
     do { try await checkHomeServerDelete() } catch { check(false, "home server delete failed \(error)") }
+    do { try await checkPublishQuality() } catch { check(false, "publish quality failed \(error)") }
     sessionChecksDone = true
 }
-let sessionDeadline = Date().addingTimeInterval(90)
+let sessionDeadline = Date().addingTimeInterval(150)
 while !sessionChecksDone && Date() < sessionDeadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
 check(sessionChecksDone, "the session checks finish before the timeout")
 check(menuChecksDone, "the menu checks ran")

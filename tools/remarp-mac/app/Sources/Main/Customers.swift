@@ -33,6 +33,27 @@ struct Customer: Decodable, Identifiable {
     }
 }
 
+enum CustomerPasswordChoice {
+    case manual(String)
+    case generate
+
+    static func issue(_ input: String) -> String? {
+        if input.unicodeScalars.count > 128 { return message(for: "password_too_long") }
+        if input.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count < 8 {
+            return message(for: "weak_password")
+        }
+        return nil
+    }
+
+    static func message(for code: String?) -> String? {
+        switch code {
+        case "weak_password": return "앞뒤 공백을 제외하고 비밀번호를 8자 이상 입력하세요."
+        case "password_too_long": return "공백을 포함해 비밀번호를 128자 이하로 입력하세요."
+        default: return nil
+        }
+    }
+}
+
 struct CustomerPassword {
     let name: String
     let value: String?
@@ -108,17 +129,33 @@ extension Publisher {
         }
     }
 
-    func generatePassword(_ name: String, create: Bool) async throws -> CustomerPassword {
+    func setPassword(_ name: String, create: Bool, choice: CustomerPasswordChoice) async throws -> CustomerPassword {
         guard customerAdmin else { throw AccountError.server(403) }
         guard Customer.valid(name) else { throw AuthError.malformed }
-        var body = ["generate": true]
+        var body: [String: Any]
+        switch choice {
+        case .manual(let input):
+            guard CustomerPasswordChoice.issue(input) == nil else { throw AuthError.malformed }
+            body = ["password": input]
+        case .generate:
+            body = ["generate": true]
+        }
         if create { body["create"] = true }
         let data = try await apiData("admin/customers/" + name, body, method: "PUT", customerWrite: true)
         let reply = try JSONDecoder().decode(PasswordReply.self, from: data)
         let failed = reply.code == "password_not_stored"
-        guard reply.customer == name, failed || (reply.generated == true && reply.password?.isEmpty == false)
-        else { throw AuthError.malformed }
-        return CustomerPassword(name: name, value: reply.password, updated: nil, storageFailed: failed,
+        guard reply.customer == name else { throw AuthError.malformed }
+        let value: String?
+        switch choice {
+        case .manual:
+            guard failed || reply.created != nil else { throw AuthError.malformed }
+            value = failed ? reply.password : nil
+        case .generate:
+            guard failed || (reply.generated == true && reply.password?.isEmpty == false)
+            else { throw AuthError.malformed }
+            value = reply.password
+        }
+        return CustomerPassword(name: name, value: value, updated: nil, storageFailed: failed,
                                 warnings: reply.warnings ?? [])
     }
 }
@@ -128,6 +165,7 @@ private struct PasswordReply: Decodable {
     let status: String?
     let password: String?
     let updatedAt: String?
+    let created: Bool?
     let generated: Bool?
     let code: String?
     let warnings: [String]?
