@@ -116,11 +116,11 @@ import AppKit
         controller.sidebar.gallery.fetchPublic = {
             try await Publisher.publicCatalog(base: session.baseURL, transport: network)
         }
-        controller.sidebar.gallery.fetch = { [weak controller] append in
+        controller.sidebar.gallery.fetch = { [weak controller] append, customers in
             guard let controller else { return false }
             return try await Publisher(session, transport: network, current: { true }).browseCatalogs(
                 allowCustomers: { await controller.serverList.canBrowseCustomers() },
-                onCustomers: { controller.sidebar.gallery.customerNames = $0 }, append: append)
+                onCustomers: customers, append: append)
         }
         controller.sidebar.gallery.onDraft = { [weak self] draft in
             self?.usePlatform(session, network, .openDraft(draft))

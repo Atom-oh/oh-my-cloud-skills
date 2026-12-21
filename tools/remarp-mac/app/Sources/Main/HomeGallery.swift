@@ -9,7 +9,7 @@ import WebKit
     let search = NSSearchField()
     let refresh = NSButton(title: "새로고침", target: nil, action: nil)
     var onRefresh: (() -> Void)?
-    var customerNames: [String] = []
+    private var customerNames: [String] = []
     private(set) var tabFolders: [PublishFolder] = [.all]
     private var filter: PublishFolder = .all
     private var currentDraft: PublishDirectory.Draft?
@@ -80,7 +80,8 @@ import WebKit
     private var renderID: UUID?
     private var rebuilding = false
     private(set) var refreshingSelection = false
-    var fetch: (@MainActor (@escaping ([HomePublication]) -> Void) async throws -> Bool)?
+    typealias Fetch = @MainActor (@escaping ([HomePublication]) -> Void, ([String]) -> Void) async throws -> Bool
+    var fetch: Fetch?
     var render: (@MainActor (HomePublication) async throws -> HomeCover)?
     var cachedCount: Int { covers.count }
     var onOpen: ((HomePublication) -> Void)?
@@ -244,7 +245,6 @@ import WebKit
     }
 
     func reset() {
-        customerNames = []
         filter = .all
         tabFolders = [.all]
         tabs.segmentCount = 1
@@ -269,6 +269,7 @@ import WebKit
 
     private func clearCatalog() {
         cancelRequests()
+        customerNames = []
         refreshingSelection = false
         selectedIdentity = nil
         currentDraft = nil
@@ -284,10 +285,9 @@ import WebKit
     }
 
     func reload() {
-        customerNames = []
-        let request: @MainActor (@escaping ([HomePublication]) -> Void) async throws -> Bool
+        let request: Fetch
         if serverList?.account == nil, let fetchPublic {
-            request = { append in append(try await fetchPublic()); return true }
+            request = { append, _ in append(try await fetchPublic()); return true }
         } else if let fetch {
             request = fetch
         } else {
@@ -297,9 +297,9 @@ import WebKit
         if let disclosureKey {
             collapsed = Set(disclosureDefaults.stringArray(forKey: disclosureKey) ?? [])
         }
-        // A customer can arrive several batches after the public catalog. Keep the selected
-        // row until the replacement is complete, but never launch from the old listing.
-        if selected != nil || selectedDraft != nil {
+        // Public rows arrive before customer rows. Keep both a selected row and
+        // a tab with no selection until the entire replacement catalog is ready.
+        if filter != .all || selected != nil || selectedDraft != nil {
             cancelRequests()
             refreshingSelection = true
             updatePlayback()
@@ -311,7 +311,8 @@ import WebKit
         loading = Task { [weak self] in
             do {
                 var replacement: [HomePublication] = []
-                let complete = try await request { [weak self] batch in
+                var names: [String] = []
+                let complete = try await request({ [weak self] batch in
                     guard let self, self.epoch == current, !batch.isEmpty else { return }
                     if self.refreshingSelection {
                         replacement.append(contentsOf: batch)
@@ -319,8 +320,9 @@ import WebKit
                         self.rows.append(contentsOf: batch)
                         self.rebuild()
                     }
-                }
+                }, { names = $0 })
                 guard let self, self.epoch == current else { return }
+                self.customerNames = names
                 if self.refreshingSelection {
                     self.refreshingSelection = false
                     self.rows = replacement
@@ -510,7 +512,11 @@ import WebKit
     func numberOfRows(in tableView: NSTableView) -> Int { entries.count }
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { HomeRowView() }
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-        entry(at: row)?.heading == nil ? tableView.rowHeight : 34
+        switch entry(at: row) {
+        case .heading?: return 34
+        case .draft?: return 54
+        default: return tableView.rowHeight
+        }
     }
 
     func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {

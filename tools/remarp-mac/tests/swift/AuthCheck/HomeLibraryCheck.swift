@@ -1075,7 +1075,7 @@ func checkCatalogEditor() async throws {
     delegate.bindAccount(main, session: account, network: network)
     let gallery = main.sidebar.gallery
     main.serverList.fetch = { PublishDirectory(canPublish: false, decks: []) }
-    gallery.fetch = { append in append([item]); return true }
+    gallery.fetch = { append, _ in append([item]); return true }
     gallery.render = { _ in HomeCover(image: nil, author: nil) }
     main.show(nil)
     main.setAccount(account.state)

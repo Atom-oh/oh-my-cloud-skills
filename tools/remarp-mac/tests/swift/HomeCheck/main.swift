@@ -31,7 +31,7 @@ func check(_ ok: Bool, _ what: String) {
     let catalog = Data(#"[{"slug":"deck","title":"Fixture","entry":"index.html"}]"#.utf8)
     let groups: [String?] = [nil, "coupang", "hana"]
     let rows = groups.flatMap { try! HomePublication.decode(catalog, customer: $0, base: base) }
-    gallery.fetch = { append in append(write ? rows : Array(rows.reversed())); return true }
+    gallery.fetch = { append, _ in append(write ? rows : Array(rows.reversed())); return true }
     gallery.render = { _ in HomeCover(image: nil, author: nil) }
     @MainActor func load(_ user: String) {
         gallery.reset()
@@ -701,7 +701,7 @@ MainActor.assumeIsolated {
             """,
         "brief": "<form id='gate-form'><input type='password'></form><div class='slide-deck'><div class='slide'>Gate</div></div>"
     ]
-    gallery.fetch = { append in append(publicRows + privateRows); return true }
+    gallery.fetch = { append, _ in append(publicRows + privateRows); return true }
     var rendered: [String: HomeCover] = [:]
     gallery.render = { item in
         let result = try await HomeCoverRenderer.capture(item, html: pages[item.target.slug]!)
@@ -735,7 +735,7 @@ MainActor.assumeIsolated {
     let latest = PublishDirectory.Draft(slug: "ocean", title: "바다 발표 준비", updatedAt: "2026-12-15T12:00:00Z", revision: 4)
     let earlier = PublishDirectory.Draft(slug: "notes", title: "발표 연습", updatedAt: "2026-12-10T12:00:00Z", revision: 2)
     controller.serverList.fetch = { PublishDirectory(canPublish: true, decks: [], drafts: [earlier, latest]) }
-    gallery.fetch = { append in append([claude, publicRows[1]] + clients); return true }
+    gallery.fetch = { append, _ in append([claude, publicRows[1]] + clients); return true }
     gallery.render = { item in rendered[item.target.slug] ?? HomeCover(image: rendered["forest"]?.image, author: nil) }
     controller.serverList.load()
     waitFor { gallery.rows.count == 4 && controller.serverList.drafts.count == 2 }
@@ -756,6 +756,30 @@ MainActor.assumeIsolated {
     gallery.selectFolder(.customer("hana"))
     check(gallery.selectedDraft == nil && gallery.entries.compactMap(\.item) == [clients[0]],
           "a customer tab clears the previous draft selection")
+    let completeFetch = gallery.fetch
+    var resumeCatalog: CheckedContinuation<Void, Never>?
+    gallery.fetch = { append, customers in
+        append([claude, publicRows[1]])
+        await withCheckedContinuation { resumeCatalog = $0 }
+        append(clients)
+        customers(["hana", "coupang", "empty"])
+        return true
+    }
+    controller.serverList.load()
+    waitFor { resumeCatalog != nil }
+    check(resumeCatalog != nil && gallery.refreshingSelection && gallery.tabs.selectedSegment == 4 &&
+          gallery.entries.compactMap(\.item) == [clients[0]], "the public batch cannot displace a customer tab")
+    resumeCatalog?.resume()
+    waitFor { !gallery.refreshingSelection }
+    check(gallery.tabFolders.indices.contains(gallery.tabs.selectedSegment) &&
+          gallery.tabFolders[gallery.tabs.selectedSegment] == .customer("hana") &&
+          gallery.entries.compactMap(\.item) == [clients[0]], "a refreshed customer tab follows the path, not the index")
+    gallery.selectFolder(.customer("empty"))
+    gallery.fetch = completeFetch
+    gallery.reload()
+    waitFor { !gallery.refreshingSelection }
+    check(gallery.tabs.selectedSegment == 0 && !gallery.tabFolders.contains(.customer("empty")),
+          "only a completed listing that removed the customer falls back to all")
     gallery.selectFolder(.all)
     controller.setAccount(.signedIn(IdClaims(sub: owner.sub, name: owner.name, email: owner.email,
                                               groups: ["admins"], exp: owner.exp)))
@@ -1004,7 +1028,7 @@ MainActor.assumeIsolated {
     check(gallery.selected == nil && gallery.preview.isHidden && gallery.rows.count == 2,
           "deleting the selected publication clears its preview")
     selectPublication(0)
-    gallery.fetch = { _ in true }
+    gallery.fetch = { _, _ in true }
     controller.setAccount(.signedIn(other))
     check(gallery.rows.isEmpty && gallery.preview.isHidden && gallery.artwork.image.image == nil,
           "switching account synchronously clears the selection and image")
@@ -1012,7 +1036,7 @@ MainActor.assumeIsolated {
     var deletedRequests = 0
     var nextRender: CheckedContinuation<HomeCover, Never>?
     var nextRequests = 0
-    gallery.fetch = { append in append(publicRows + privateRows); return true }
+    gallery.fetch = { append, _ in append(publicRows + privateRows); return true }
     gallery.render = { item in
         if item.target.slug == "ocean" {
             deletedRequests += 1
@@ -1045,7 +1069,7 @@ MainActor.assumeIsolated {
     let filed = try! HomePublication.decode(Data(#"[{"slug":"ocean","title":"공개 자료","entry":"index.html","folderId":"acme","folderName":"클라우드"}]"#.utf8), customer: nil, base: base)
     let coupang = try! HomePublication.decode(Data(#"[{"slug":"brief","title":"다른 고객","entry":"index.html","folderId":"acme"}]"#.utf8), customer: "coupang", base: base)
     var delayedCover: CheckedContinuation<HomeCover, Never>?
-    gallery.fetch = { append in
+    gallery.fetch = { append, _ in
         append([publicRows[1]] + filed)
         append(coupang + privateRows)
         return true
@@ -1119,7 +1143,7 @@ MainActor.assumeIsolated {
     recreated.disclosureDefaults = UserDefaults(suiteName: disclosureSuite)!
     let hana = try! HomePublication.decode(Data(#"[{"slug":"demo","title":"자료","entry":"index.html"}]"#.utf8),
                                            customer: "hana", base: base)
-    recreated.fetch = { append in append(hana + coupang + filed + privateRows); return true }
+    recreated.fetch = { append, _ in append(hana + coupang + filed + privateRows); return true }
     recreated.render = { _ in HomeCover(image: nil, author: nil) }
     @MainActor func restoreFolders(_ account: IdClaims) {
         recreated.reset()
@@ -1140,7 +1164,7 @@ MainActor.assumeIsolated {
     check(recreated.entries.compactMap({ $0.item }) == hana, "switching back restores only this account’s preferences")
     _ = gallery.table.onDisclosure?(0, true)
     var late: CheckedContinuation<HomeCover, Never>?
-    gallery.fetch = { append in append(publicRows); return true }
+    gallery.fetch = { append, _ in append(publicRows); return true }
     gallery.render = { _ in await withCheckedContinuation { late = $0 } }
     controller.serverList.load()
     waitFor { late != nil }
@@ -1153,7 +1177,7 @@ MainActor.assumeIsolated {
         HomePublication(target: try! PublishTarget(slug: "demo-\(index)", customer: nil), title: "자료 \(index)",
                         root: base.appendingPathComponent("demo-\(index)"), viewer: base.appendingPathComponent("demo-\(index)/index.html"))
     }
-    gallery.fetch = { append in append(many); return true }
+    gallery.fetch = { append, _ in append(many); return true }
     var attempts: [String: Int] = [:]
     gallery.render = { item in
         attempts[item.title, default: 0] += 1
@@ -1177,7 +1201,7 @@ MainActor.assumeIsolated {
     check(gallery.detail.stringValue.hasSuffix(many[0].title) && attempts.count == many.count,
           "the first preview is correct after scrolling beyond the cache")
     log["catalogScroll"] = ["visited": attempts.count, "cached": gallery.cachedCount]
-    gallery.fetch = { append in append(publicRows); return true }
+    gallery.fetch = { append, _ in append(publicRows); return true }
     gallery.render = { _ in HomeCover(image: nil, author: nil) }
     controller.serverList.load()
     waitFor { gallery.rows.count == 2 && home.serverList.rows.count == 4 }

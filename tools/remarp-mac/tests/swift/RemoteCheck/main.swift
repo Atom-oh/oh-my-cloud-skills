@@ -68,7 +68,7 @@ func check(_ ok: Bool, _ what: String) {
     }
     let customer = publication("index.html", customer: "acme")
     let other = publication("index.html", customer: "globex")
-    gallery.fetch = { append in append([customer, other]); return true }
+    gallery.fetch = { append, _ in append([customer, other]); return true }
     controller.serverList.fetch = { PublishDirectory(canPublish: false, decks: []) }
     controller.showWindow(nil)
     defer { controller.setAccount(.signedOut); controller.window?.orderOut(nil) }
@@ -164,7 +164,7 @@ func check(_ ok: Bool, _ what: String) {
     guard let customerClient = await pairRelay("customer") else { return }
     let prepared = controller.pendingPhone
     let selectedID = gallery.selectionID
-    gallery.fetch = { append in
+    gallery.fetch = { append, _ in
         append([other])
         await Task.yield()
         append([customer])
@@ -176,7 +176,7 @@ func check(_ ok: Bool, _ what: String) {
     await waitFor { !gallery.refreshingSelection }
     check(gallery.selected == customer && gallery.selectionID == selectedID && controller.pendingPhone === prepared,
           "a customer in a later batch keeps its pairing after refresh and reorder")
-    gallery.fetch = { append in append([customer, other]); return true }
+    gallery.fetch = { append, _ in append([customer, other]); return true }
     guard let play = controller.toolbar.toolbar.items.first(where: { $0.itemIdentifier == .present }),
           let action = play.action, play.isEnabled, NSApp.sendAction(action, to: play.target, from: play) else {
         check(false, "toolbar Play dispatches the selected server deck")
@@ -236,7 +236,7 @@ func check(_ ok: Bool, _ what: String) {
     var topic = publication("index.html")
     topic.folderID = "cloud"
     topic.folderName = "클라우드"
-    gallery.fetch = { append in append([topic, publication("bad.html")]); return true }
+    gallery.fetch = { append, _ in append([topic, publication("bad.html")]); return true }
     gallery.reload()
     await waitFor { gallery.rows.count == 2 && !gallery.refreshingSelection }
     check(removed?.link.running == false && controller.pendingPhone == nil && gallery.selected == nil,
