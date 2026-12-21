@@ -742,7 +742,6 @@ import WebKit
             // goes to the shared cache, a customer row to the signed-in account's own, where a
             // denial removes the entry rather than storing it.
             if item.target.customer == nil { self.coverCache?.store(cover, for: item) }
-            else if cover.gated { self.accountStore?.covers.remove(item) }
             else { self.accountStore?.covers.store(cover, for: item) }
             self.keep(cover, for: item, source: .render)
             self.renderID = nil

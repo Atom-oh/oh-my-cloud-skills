@@ -162,6 +162,8 @@ func checkHomeAccountCache() async throws {
     check(list.account == "u-1" && list.store?.customerCatalogs().isEmpty == true && list.store?.covers.count == 0
           && list.store?.drafts()?.count == 2 && list.drafts.count == 2,
           "a grant change removes the stored customer lists and covers, not the drafts")
+    // As the window does after an account change: the workspace first, then the catalogs.
+    await list.load()?.value
     try await browse(session, list)
     check(list.store?.customerCatalogs().count == 2, "the new grants' customer lists are stored again")
     // The same change made while the app was closed applies on the next open.

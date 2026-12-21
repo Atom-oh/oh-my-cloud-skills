@@ -118,8 +118,11 @@ final class HomeCoverCache {
     @discardableResult
     func store(_ cover: HomeCover, for item: HomePublication) -> Bool {
         // A private (customer) cache never keeps a denial: a 403 removes the entry instead.
-        guard !cover.retryable, !(customers && cover.gated), let key = key(for: item), let version = item.updatedAt,
-              prepare() else { return false }
+        if customers && cover.gated {
+            remove(item)
+            return false
+        }
+        guard !cover.retryable, let key = key(for: item), let version = item.updatedAt, prepare() else { return false }
         let (metaURL, imageURL) = files(key)
         var outcome = cover.gated ? "gated" : "none"
         if !cover.gated, let image = cover.image {
