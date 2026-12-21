@@ -400,7 +400,9 @@ Publishing scores the working copy's `public/` folder, which is the folder whose
 uploaded. The check starts in the background as soon as you choose 게시, while the destination
 sheet is open, and runs beside the app's other core calls. If it is still running after you
 choose a destination, the status bar shows 게시 전 자동 점검 중… with its elapsed seconds and its
-limit (the browser check's 15 seconds plus the static check's 20) until it ends. The result is
+usual limit, 보통 최대 35초 (the browser check's 15 seconds plus the static check's 20), until it
+ends. That is not a hard end-to-end deadline: reading the folder's digest around the check, and
+the one re-check below, come on top of it. The result is
 used only for the files it read: the folder's digest (every path and content hash, through the
 upload snapshot's own walk) is taken before and after the check and compared with the upload
 snapshot. If the folder changed, the check runs once more; if it still differs, the card
@@ -417,12 +419,16 @@ First the app opens `index.html` from the core's loopback server in a hidden 128
 window (`PublishRender`), as a viewer's browser would: no native message handler, no stored
 data, navigation kept inside the deck's folder. After the page loads and settles it walks every
 slide through the deck's own runtime (`deck.showSlide`) or the app's adapter for other HTML
-decks (`compat.js`, which also listed the draft's slides), and counts a slide as shown when it is
-laid out (not `display: none` or `visibility: hidden`, a nonzero box) and has text or media in
-it. Opacity is ignored, since WebKit holds entry fades in an unpainted window. A page with no
-runtime counts its `.slide` elements as they stand, or itself as one screen; a compiler index
-of block pages is measured block by block. It also counts uncaught script errors and rejected
-promises and images that loaded but do not decode, as numbers only, never their text. A page
+decks (`compat.js`, which also listed the draft's slides), and counts a slide as shown when it
+has a nonzero box and text or media in it that overlaps the viewport, is `visibility: visible`
+and has no fully transparent (`opacity: 0`) ancestor. This is a geometry and style reading, not
+pixel analysis: content clipped by an ancestor or drawn in the page's own colors still counts.
+Running fades are finished before each reading, since WebKit holds them in an unpainted window
+and they would read as transparent; a `.fragment` waiting for its click is not counted as
+transparent. A page with no runtime scrolls each `.slide` element into view (one left of or
+above the page stays out of it), or counts itself as one screen; a compiler index of block
+pages is measured block by block. It also counts uncaught script errors and rejected promises
+and, by slide, images that loaded but do not decode, as numbers only, never their text. A page
 that does not load, leaves its folder or does not finish within 15 seconds is not measured.
 Like a viewer's browser, this window fetches the remote scripts, images and fonts the deck
 names, before you confirm publishing. The pause after each slide shrinks with the deck's size,
@@ -482,7 +488,7 @@ keeps the deck from 양호.
 | 구성 (20) | empty slide (no text and no image, canvas, SVG or media), slide without an `h1`–`h3` title, fewer than 3 slides, average under 40 characters per slide with no images |
 | 텍스트 분량 (20) | over 450 or over 800 characters shown at once, more than 10 list items. Code counts half, and only the largest tab panel (`.tab-content`, `.tab-panel`, `.tab-pane`, `role="tabpanel"`; panes inside a Bootstrap-style `.tab-content` are separate) counts |
 | 발표자 노트 (15) | slide without notes, notes under 20 characters (v1 `<aside class="notes">` included) |
-| 이미지·리소스 (15) | critical: missing or empty script or stylesheet (above). Warning: image missing from the bundle, with an empty or absent `src`, or that does not decode (an empty file, a header that is not the format's, PNG pixels that do not inflate to the stated size, a JPEG without a frame or end marker; the browser's count of images it could not show covers other formats) (inline `background: url(…)` and the deck's own stylesheets included), remote image, site-root path (`/img/…`, which breaks under the deck's own address), image without `alt` (an empty `alt` is decorative and allowed), image over 5 MB, bundle over 60 MB |
+| 이미지·리소스 (15) | critical: missing or empty script or stylesheet (above). Warning: image missing from the bundle, with an empty or absent `src`, or that does not decode (an empty file, a header that is not the format's, PNG pixels that do not inflate to the stated size, a JPEG without a frame or end marker; the browser's images it could not show cover other formats and inline data). Each slide with a broken image counts once, from the files or the browser; when the browser's slide count differs from this check's, the larger of the two counts stands (inline `background: url(…)` and the deck's own stylesheets included), remote image, site-root path (`/img/…`, which breaks under the deck's own address), image without `alt` (an empty `alt` is decorative and allowed), image over 5 MB, bundle over 60 MB |
 | 민감 정보 (20) | critical: AWS access or secret key, private key block, GitHub, Slack or AI API token, password value. Warning: resident registration number, phone number, email, private IPv4 address (CIDR notation excluded), AWS account ID in an ARN. A text file over 4 MB (or past 48 MB in total), or one not reached within 8 seconds, is not scanned, and then the whole category earns no points |
 | 마무리 (10) | `TODO`, `TBD`, `FIXME`, `XXX`, lorem ipsum and Korean input placeholders outside code. Titles over 60 characters |
 
@@ -1041,7 +1047,10 @@ scripts/check.sh                                    # WebKit and core checks, sc
 - PublishQualityCheck (run by AuthCheck): the pre-publish score through the real core and
   `compile.py` on synthetic folders under the library, each opened in the offscreen browser (a
   clean deck and a one-slide-at-a-time runtime in the good band, a failing or zero-byte runtime
-  and slides hidden by an attribute at 30 or less, an image that does not decode, a block index,
+  and slides hidden by an attribute at 30 or less, fades through a transition or keyframes and
+  the Remarp runtime and theme with fragments all shown, a page moved out of view or fully
+  transparent and slides left of the page or transparent showing nothing, an image that does not
+  decode, broken images of two kinds counted once per slide, a block index,
   a page stuck in a loop that times out as not measured, a seeded key masked and critical, a
   blank bundle at 30 or less), the folder digest against the upload snapshot, the card above the
   address, and failed checks that show a fixed reason and leave publishing available.

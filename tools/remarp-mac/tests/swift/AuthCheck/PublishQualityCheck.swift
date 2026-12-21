@@ -119,7 +119,83 @@ func checkPublishQuality() async throws {
     let (imageRoot, _) = try deck("image", ["<img src=\"a.png\" alt=\"그림\">"] + Array(repeating: list, count: 5),
                                   notes: Array(repeating: note, count: 6), files: ["a.png": Data()])
     let pictured = await PublishRender.measure(folder: imageRoot)
-    check(pictured.measured && pictured.brokenImages == 1, "an image that does not decode is counted (\(pictured))")
+    check(pictured.measured && pictured.brokenImages == 1 && pictured.brokenSlides == [0] && pictured.brokenOutside == 0,
+          "an image that does not decode is counted on its slide (\(pictured))")
+
+    // Broken images of two kinds, a zero-byte file and corrupt inline data: each slide counted once.
+    let corrupt = "data:image/png;base64,iVBORw0KGgoAAAAN"
+    let (mixedRoot, mixedDeck) = try deck("mixed-images", ["<img src=\"a.png\" alt=\"그림\">"] +
+                                          Array(repeating: "<img src=\"\(corrupt)\" alt=\"그림\">\(list)", count: 3) +
+                                          Array(repeating: list, count: 2),
+                                          notes: Array(repeating: note, count: 6), files: ["a.png": Data()])
+    let mixedRender = await PublishRender.measure(folder: mixedRoot)
+    check(mixedRender.measured && mixedRender.brokenSlides.sorted() == [0, 1, 2, 3],
+          "the browser names the slides of broken images of either kind (\(mixedRender))")
+    if case .scored(let mixed) = await PublishCheck.run(folder: mixedRoot, draft: mixedDeck) {
+        check(mixed.findings.contains { $0.rule == "broken_image" && $0.message.hasSuffix(" 4곳") },
+              "the file check and the browser are counted together, once per slide (\(mixed.findings.map(\.message)))")
+    } else {
+        check(false, "the core scores a deck with broken images of two kinds")
+    }
+
+    // A deck that fades its slides in: the fade is read at its end, whether or not the window painted.
+    let fades = [
+        ("transition", "<style>.slide{position:absolute;inset:0;opacity:0;transition:opacity .4s}.slide.active{opacity:1}</style>"),
+        ("keyframes", "<style>.slide{display:none}.slide.active{display:block;animation:rise .4s ease both}" +
+                      "@keyframes rise{from{opacity:0}to{opacity:1}}</style>"),
+    ]
+    for (kind, style) in fades {
+        let (fadeRoot, _) = try deck("fade-\(kind)", Array(repeating: list, count: 6), notes: Array(repeating: note, count: 6),
+                                     head: style + "<script src=\"common/slide-framework.js\"></script>",
+                                     files: ["common/slide-framework.js": Data(runtime.utf8)])
+        let faded = await PublishRender.measure(folder: fadeRoot)
+        check(faded.measured && faded.total == 6 && faded.visible == 6, "a deck that fades in by \(kind) shows every slide (\(faded))")
+    }
+
+    // The Remarp runtime and theme themselves, fragments included.
+    if let assets = ProcessInfo.processInfo.environment["REMARP_DECK_ASSETS"].map(URL.init(fileURLWithPath:)),
+       let theme = try? Data(contentsOf: assets.appendingPathComponent("theme.css")),
+       let tokens = try? Data(contentsOf: assets.appendingPathComponent("design-tokens.css")),
+       let framework = try? Data(contentsOf: assets.appendingPathComponent("slide-framework.js")) {
+        let (remarpRoot, _) = try deck("remarp", [], notes: [], files: [
+            "common/theme.css": theme, "common/design-tokens.css": tokens, "common/slide-framework.js": framework,
+        ])
+        let slides = (0..<6).map { n in
+            "<div class=\"slide\"><h2>요점 \(n + 1)</h2><ul><li class=\"fragment\">하나씩 보이는 요점</li><li>늘 보이는 요점</li></ul></div>"
+        }.joined()
+        try Data(("<!DOCTYPE html><html lang=\"ko\"><head><meta charset=\"utf-8\"><link rel=\"stylesheet\" href=\"common/design-tokens.css\">" +
+                  "<link rel=\"stylesheet\" href=\"common/theme.css\"></head><body><div class=\"slide-deck\">\(slides)</div>" +
+                  "<script src=\"common/slide-framework.js\"></script><script>const deck = new SlideFramework({});</script></body></html>").utf8)
+            .write(to: remarpRoot.appendingPathComponent("index.html"))
+        let remarp = await PublishRender.measure(folder: remarpRoot)
+        check(remarp.measured && remarp.total == 6 && remarp.visible == 6 && remarp.errors == 0,
+              "a deck on the Remarp runtime and theme shows every slide (\(remarp))")
+    } else {
+        check(false, "the Remarp runtime and theme are available (REMARP_DECK_ASSETS)")
+    }
+
+    // Slides that are moved out of the viewport or fully transparent show nothing.
+    let unseenStyles = [
+        ("the page moved out of view", "<style>body{transform:translateX(-200vw)}</style>"),
+        ("a transparent page", "<style>body{opacity:0}</style>"),
+        ("slides left of the page", "<style>.slide{position:relative;left:-5000px}</style>"),
+        ("transparent slides", "<style>.slide{opacity:0}</style>"),
+    ]
+    for (n, (label, style)) in unseenStyles.enumerated() {
+        let (unseenRoot, _) = try deck("unseen-\(n)", Array(repeating: list, count: 6), notes: Array(repeating: note, count: 6),
+                                       head: style)
+        let gone = await PublishRender.measure(folder: unseenRoot)
+        check(gone.measured && gone.total == 6 && gone.visible == 0, "\(label) shows no slide (\(gone))")
+    }
+    let (offRoot, offDeck) = try deck("offscreen-runtime", Array(repeating: list, count: 6), notes: Array(repeating: note, count: 6),
+                                      head: paged + "<style>body{transform:translateX(-200vw)}</style>",
+                                      files: ["common/slide-framework.js": Data(runtime.utf8)])
+    if case .scored(let off) = await PublishCheck.run(folder: offRoot, draft: offDeck) {
+        check(off.score <= 30 && off.findings.contains { $0.rule == "render_blank" },
+              "a runtime deck moved out of view is risk at 30 or less (\(off.score))")
+    } else {
+        check(false, "the core scores a deck moved out of view")
+    }
 
     // A compiler index of block pages is measured block by block.
     let blockHTML = { (count: Int) -> Data in

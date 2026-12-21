@@ -898,14 +898,23 @@ def check(request):
                 broken.add(where)  # present but empty, not an image, or pixels that do not decode
         if alt is None:
             no_alt.add(where)
-    if broken:
-        findings.add("broken_image", "assets", "warning",
-                     f"번들에 없거나 주소가 비었거나 손상된 이미지가 있는 곳 {len(broken)}곳",
-                     slide_numbers(sorted(i for i in broken if i >= 0)), len(broken) / max(total, 1), len(broken))
-    elif rendered:
-        # Images the browser loaded and could not show, in a format this check does not decode.
-        findings.add("broken_image", "assets", "warning", f"브라우저에서 표시되지 않은 이미지 {rendered}개",
-                     None, rendered / max(total, 1), rendered)
+    # Places (slides, or -1 outside every slide) with a broken image, from the files and from the
+    # browser, each counted once. The browser numbers the runtime's slides: when its count is not
+    # this check's, the two cannot be matched and the larger of the two counts stands.
+    places = set(broken)
+    count = len(places)
+    if rendered is not None:
+        shown = rendered["places"]
+        if shown is not None and rendered["total"] == total:
+            places |= shown
+            count = len(places)
+        else:
+            count = max(count, len(shown) if shown is not None else rendered["count"])
+    if count:
+        message = ("번들에 없거나 주소가 비었거나 손상된 이미지가 있는 곳" if count == len(broken)
+                   else "번들에 없거나 손상됐거나 브라우저에서 표시되지 않은 이미지가 있는 곳")
+        findings.add("broken_image", "assets", "warning", f"{message} {count}곳",
+                     slide_numbers(sorted(i for i in places if i >= 0)), count / max(total, 1), count)
     if remote:
         findings.add("remote_image", "assets", "warning",
                      f"외부 주소 이미지를 쓰는 슬라이드 {len(remote)}곳 (네트워크·차단 시 깨짐)",
@@ -957,7 +966,8 @@ def is_count(value):
 
 def judge_render(findings, render, app_count):
     """The app's offscreen browser measurement: slides a viewer can see and uncaught script errors.
-    Returns the number of images the browser could not decode, or None when nothing was measured."""
+    Returns the images the browser could not show ({total, places, count}), or None when nothing
+    was measured."""
     if not render or render.get("measured") is not True:
         reason = render.get("reason") if render else None
         findings.add("render_unmeasured", "structure", "warning", RENDER_UNMEASURED.get(reason, RENDER_DEFAULT))
@@ -984,7 +994,13 @@ def judge_render(findings, render, app_count):
         findings.add("script_error", "structure", "warning",
                      f"페이지를 여는 동안 스크립트 오류 {errors}건이 발생했습니다 (일부 화면이 동작하지 않을 수 있음).",
                      count=errors)
-    return count_of(render.get("broken_images"))
+    # Images the browser loaded and could not show: the slides they are on (-1 for outside every
+    # slide), or only their number from a measurement without slide numbers.
+    places = render.get("broken_slides")
+    places = {i for i in places if is_count(i)} if isinstance(places, list) else None
+    if places is not None and count_of(render.get("broken_outside")):
+        places.add(-1)
+    return {"total": count_of(render.get("total")), "places": places, "count": count_of(render.get("broken_images"))}
 
 
 def is_empty(path):

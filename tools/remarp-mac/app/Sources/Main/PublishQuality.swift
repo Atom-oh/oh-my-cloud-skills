@@ -84,9 +84,10 @@ struct CheckedBundle: Equatable {
     static var runner: ([String: Any]) async throws -> Any = { try await CoreBridge.call("publish_check", $0) }
     /// Replaced by the checks to observe the offscreen browser measurement or stand in for it.
     static var renderer: (URL) async -> PublishRenderResult = { await PublishRender.measure(folder: $0) }
-    /// Shown when the folder kept changing while it was checked.
-    /// The longest the check can take: the browser measurement and the core's 20-second limit.
+    /// The usual longest wait: the browser measurement and the core's 20-second limit. The folder
+    /// digests around them and a re-check after a change are outside it.
     static var limit: Int { Int(PublishRender.budget) + 20 }
+    /// Shown when the folder kept changing while it was checked.
     static let changedReason = "점검하는 동안 게시할 파일이 바뀌어, 점검한 파일과 올릴 파일이 같지 않습니다."
 
     /// The deck's own notes ship in the bundle (the confirmation warns about the same decks).

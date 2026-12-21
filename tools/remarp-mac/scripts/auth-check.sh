@@ -19,7 +19,8 @@ if ! xcrun swiftc -swift-version 5 -target "${arch}-apple-macosx13.0" \
     exit 1
 fi
 # The pre-publish check opens decks in an offscreen browser with the app's HTML deck adapter.
-export REMARP_LIBRARY="$work/library" REMARP_COMPILE_PY="$PWD/app/compile.py" REMARP_COMPAT_JS="$PWD/app/compat.js"
+export REMARP_LIBRARY="$work/library" REMARP_COMPILE_PY="$PWD/app/compile.py" REMARP_COMPAT_JS="$PWD/app/compat.js" \
+  REMARP_DECK_ASSETS="$PWD/../../plugins/aws-content-plugin/skills/reactive-presentation/assets"
 if "$work/auth-check"; then
     echo "AuthCheck PASS"
 else

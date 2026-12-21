@@ -62,4 +62,10 @@ fn the_browser_measurement_reaches_the_check() {
     let shown = lib.publish_check(&json!({"folder": folder, "slides": deck["slides"],
                                           "render": {"measured": true, "total": 2, "visible": 2, "errors": 0}})).unwrap();
     assert_eq!(shown["rendered"], true);
+    // The slides the browser found a broken image on reach the check: one place each.
+    let pictured = lib.publish_check(&json!({"folder": folder, "slides": deck["slides"],
+        "render": {"measured": true, "total": 2, "visible": 2, "errors": 0, "broken_images": 3,
+                   "broken_slides": [0, 1], "broken_outside": 1}})).unwrap();
+    let row = pictured["findings"].as_array().unwrap().iter().find(|f| f["rule"] == "broken_image").cloned();
+    assert_eq!(row.map(|f| f["count"].clone()), Some(json!(3)), "{pictured}");
 }

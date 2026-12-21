@@ -212,8 +212,10 @@ impl Library {
         let count = |key: &str| render[key].as_u64().map_or(Value::Null, |n| json!(n));
         let render = if render["measured"] == true {
             let hidden: Vec<u64> = render["hidden"].as_array().into_iter().flatten().filter_map(Value::as_u64).take(8).collect();
+            let broken: Vec<u64> = render["broken_slides"].as_array().into_iter().flatten().filter_map(Value::as_u64).take(1000).collect();
             json!({"measured": true, "total": count("total"), "visible": count("visible"), "errors": count("errors"),
-                   "broken_images": count("broken_images"), "hidden": hidden})
+                   "broken_images": count("broken_images"), "hidden": hidden, "broken_slides": broken,
+                   "broken_outside": count("broken_outside")})
         } else {
             json!({"measured": false, "reason": render["reason"].as_str().filter(|r| ["timeout", "load"].contains(r))})
         };

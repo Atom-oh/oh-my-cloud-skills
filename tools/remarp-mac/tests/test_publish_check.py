@@ -762,6 +762,40 @@ class Check(unittest.TestCase):
         self.assertIn("broken_image", self.rules(result))
         self.assertLess(result["score"], publish_check.GOOD)
 
+    def test_broken_images_of_both_kinds_are_counted_once_each(self):
+        corrupt = "data:image/png;base64,iVBORw0KGgoAAAAN"  # a PNG signature, then nothing
+        every = {"measured": True, "total": 10, "visible": 10, "broken_images": 10, "broken_slides": list(range(10))}
+        def deck(sources):
+            return page(*(slide(f"그림 {i}", BODY + f'<img src="{src}" alt="그림">') for i, src in enumerate(sources)))
+        local = self.run_check(deck([f"img/{i}.png" for i in range(10)]),
+                               files={f"img/{i}.png": b"" for i in range(10)}, render=every)
+        inline = self.run_check(deck([corrupt] * 10), render=every)
+        mixed = self.run_check(deck(["img/0.png"] + [corrupt] * 9), files={"img/0.png": b""}, render=every)
+        for result in (local, inline, mixed):
+            row = next(f for f in result["findings"] if f["rule"] == "broken_image")
+            self.assertEqual(row["count"], 10, row)
+            self.assertEqual(row["slides"], publish_check.slide_numbers(range(10)))
+        self.assertEqual(local["score"], inline["score"])
+        self.assertEqual(local["score"], mixed["score"])
+        self.assertLess(mixed["score"], publish_check.REVIEW)
+
+    def test_broken_images_the_browser_numbers_differently_take_the_larger_count(self):
+        html = page(*(slide(f"그림 {i}", BODY + f'<img src="img/{i}.png" alt="그림">') for i in range(4)),
+                    *(slide(f"요점 {i}") for i in range(6)))
+        # The runtime lists 12 slides, this check 10: its numbers cannot be matched with these.
+        result = self.run_check(html, files={f"img/{i}.png": b"" for i in range(4)},
+                                render={"measured": True, "total": 12, "visible": 12, "broken_images": 6,
+                                        "broken_slides": [0, 1, 2, 3, 4, 5]})
+        row = next(f for f in result["findings"] if f["rule"] == "broken_image")
+        self.assertEqual(row["count"], 6)
+        self.assertEqual(row["slides"], [1, 2, 3, 4])
+
+    def test_a_broken_image_outside_every_slide_is_one_place(self):
+        result = self.run_check(self.good_deck(), render={"measured": True, "total": 6, "visible": 6, "broken_images": 2,
+                                                          "broken_slides": [], "broken_outside": 1})
+        row = next(f for f in result["findings"] if f["rule"] == "broken_image")
+        self.assertEqual((row["count"], row["slides"]), (1, []))
+
     def test_an_unread_start_page_earns_no_page_points(self):
         rows = [{"title": f"요점 {i}", "notes": NOTE, "text": "본문 " * 20} for i in range(10)]
         with mock.patch.object(publish_check, "SCAN_FILE_LIMIT", 1000):

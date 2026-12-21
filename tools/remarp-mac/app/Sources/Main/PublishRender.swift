@@ -14,7 +14,13 @@ struct PublishRenderResult: Equatable {
     /// 0-based numbers of the first slides that did not show.
     var hidden: [Int] = []
     var errors = 0
+    /// Images that loaded and could not be shown, the 0-based slides they are on, and how many
+    /// pages had one outside every slide.
     var brokenImages = 0
+    var brokenSlides: [Int] = []
+    var brokenOutside = 0
+    /// Slide numbers with a broken image passed on, at most (the core keeps as many).
+    static let brokenLimit = 1000
 
     static func unmeasured(_ reason: String) -> PublishRenderResult { PublishRenderResult(measured: false, reason: reason) }
 
@@ -22,15 +28,17 @@ struct PublishRenderResult: Equatable {
     var request: [String: Any] {
         guard measured else { return ["measured": false, "reason": reason ?? "load"] }
         return ["measured": true, "total": total, "visible": visible, "hidden": Array(hidden.prefix(8)),
-                "errors": errors, "broken_images": brokenImages]
+                "errors": errors, "broken_images": brokenImages,
+                "broken_slides": Array(brokenSlides.prefix(Self.brokenLimit)), "broken_outside": brokenOutside]
     }
 }
 
 /// Opens the audience folder's `index.html` from the core's loopback server in a hidden window,
 /// as a viewer's browser would, and walks its slides through the deck's own runtime (or the app's
 /// adapter for other HTML decks, the same one that listed the draft's slides). A slide counts as
-/// shown when it is laid out (not `display: none`, not `visibility: hidden`, a nonzero box) and has
-/// text or media in it. Opacity is ignored: WebKit holds entry fades in a window it has not painted.
+/// shown when it has a nonzero box and text or media in it that overlaps the viewport, is
+/// `visibility: visible` and has no fully transparent ancestor. Running fades are finished first:
+/// WebKit holds them in a window it has not painted, and they would read as transparent.
 /// The page gets no handler for native code; navigation stays inside the deck's folder.
 @MainActor final class PublishRender: NSObject, WKNavigationDelegate {
     /// The whole measurement, loading included. Past it the result is not measured, never a pass.
@@ -77,22 +85,71 @@ struct PublishRenderResult: Equatable {
     const MEDIA = 'img,canvas,svg,video,picture,iframe,object,embed';
     const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
     const errors = () => (typeof window.__remarpCheckErrors === 'function' ? window.__remarpCheckErrors() : 0);
-    function laidOut(el) {
-      const r = el.getBoundingClientRect();
-      if (!(r.width >= 1 && r.height >= 1)) return false;
-      const cs = getComputedStyle(el);
-      return cs.display !== 'none' && cs.visibility !== 'hidden';
-    }
-    function shows(el) {
-      if (!el || !el.isConnected || !laidOut(el)) return false;
-      if ((el.innerText || '').trim()) return true;
-      return Array.from(el.querySelectorAll(MEDIA)).some(laidOut);
-    }
-    const broken = new Set();
-    function images() {
-      for (const img of document.images) {
-        if (img.getAttribute('src') && img.complete && img.naturalWidth === 0) broken.add(img);
+    // A fade the window has not painted yet (WebKit holds animations there) is read at its end.
+    function settle() {
+      if (typeof document.getAnimations !== 'function') return;
+      for (const a of document.getAnimations()) {
+        try {
+          const timing = a.effect && a.effect.getComputedTiming ? a.effect.getComputedTiming() : null;
+          if (a.playState !== 'finished' && !(timing && timing.iterations === Infinity)) a.finish();
+        } catch (e) {}
       }
+    }
+    function onScreen(r) {
+      return r.width >= 1 && r.height >= 1 && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
+    }
+    // Neither the element nor an ancestor fully transparent. A fragment the deck reveals on a
+    // click is not a transparent screen.
+    function opaque(el, memo) {
+      if (!el || el.nodeType !== 1) return true;
+      if (memo.has(el)) return memo.get(el);
+      const cs = getComputedStyle(el);
+      const own = !(Number(cs.opacity) <= 0) || el.classList.contains('fragment');
+      const value = own && opaque(el.parentElement, memo);
+      memo.set(el, value);
+      return value;
+    }
+    function seen(el, memo) {
+      return getComputedStyle(el).visibility === 'visible' && opaque(el, memo);
+    }
+    // Shown: text or media inside it that overlaps the viewport, visible and not transparent.
+    function shows(el) {
+      if (!el || !el.isConnected) return false;
+      if (el !== document.body) {
+        const r = el.getBoundingClientRect();
+        if (!(r.width >= 1 && r.height >= 1)) return false;
+      }
+      const memo = new Map();
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      let looked = 0;
+      for (let node = walker.nextNode(); node && looked < 400; node = walker.nextNode()) {
+        if (!node.parentElement || !node.data.trim()) continue;
+        looked++;
+        range.selectNodeContents(node);
+        if (Array.from(range.getClientRects()).some(onScreen) && seen(node.parentElement, memo)) return true;
+      }
+      let media = 0;
+      for (const m of el.querySelectorAll(MEDIA)) {
+        if (++media > 200) break;
+        if (onScreen(m.getBoundingClientRect()) && seen(m, memo)) return true;
+      }
+      return false;
+    }
+    // Images that loaded and could not be shown, by slide (-1 outside every slide).
+    const broken = new Set();
+    const brokenAt = new Set();
+    function images(slides) {
+      for (const img of document.images) {
+        if (broken.has(img) || !img.getAttribute('src') || !img.complete || img.naturalWidth !== 0) continue;
+        broken.add(img);
+        brokenAt.add(slides.findIndex(el => el && el.contains(img)));
+      }
+    }
+    function report(total, visible, hidden) {
+      const at = Array.from(brokenAt);
+      return { total, visible, hidden, errors: errors(), broken: broken.size,
+               brokenSlides: at.filter(i => i >= 0).slice(0, 1000), brokenOutside: at.includes(-1) ? 1 : 0 };
     }
     let api = null;
     try {
@@ -104,6 +161,8 @@ struct PublishRenderResult: Equatable {
       if (!Number.isFinite(total)) total = api.slides ? api.slides.length : 0;
       total = Math.min(Math.max(0, Math.floor(total)), 1000);
       const at = i => (typeof window.__remarpSlideAt === 'function' ? window.__remarpSlideAt(i) : (api.slides || [])[i]);
+      const slides = [];
+      for (let i = 0; i < total; i++) { try { slides.push(at(i)); } catch (e) { slides.push(null); } }
       let visible = 0;
       const hidden = [];
       // Up to 30 ms per slide (150 ms more for one not shown yet), less for a long deck, so that
@@ -114,12 +173,13 @@ struct PublishRenderResult: Equatable {
         if (performance.now() > end) return { timeout: true };
         try { if (api.hideSidebar) api.hideSidebar(); api.showSlide(i, false); } catch (e) {}
         await pause(step);
-        if (!shows(at(i))) await pause(retry);
+        settle();
+        if (!shows(at(i))) { await pause(retry); settle(); }
         if (shows(at(i))) visible++; else if (hidden.length < 8) hidden.push(i);
-        images();
+        images(slides);
       }
       try { api.showSlide(0, false); } catch (e) {}
-      return { total, visible, hidden, errors: errors(), broken: broken.size };
+      return report(total, visible, hidden);
     }
     // No runtime: a compiler index of block pages, measured page by page.
     const folder = new URL('.', location.href).href;
@@ -134,15 +194,26 @@ struct PublishRenderResult: Equatable {
     }
     blocks = Array.from(new Set(blocks.map(href => href.split('#')[0])));
     if (blocks.length) return { blocks, errors: errors() };
-    // Slides the page marks but nothing drives, or the page itself as one screen.
-    images();
+    // Slides the page marks but nothing drives, each scrolled into view (a slide left of or above
+    // the page stays out of it), or the page itself as one screen.
+    settle();
     const marked = Array.from(document.querySelectorAll('.slide')).filter(el => !el.parentElement || !el.parentElement.closest('.slide'));
+    images(marked);
     if (marked.length) {
+      const html = document.documentElement;
+      const smooth = html.style.scrollBehavior;
+      html.style.scrollBehavior = 'auto';
+      let visible = 0;
       const hidden = [];
-      marked.forEach((el, i) => { if (!shows(el) && hidden.length < 8) hidden.push(i); });
-      return { total: marked.length, visible: marked.filter(shows).length, hidden, errors: errors(), broken: broken.size };
+      marked.forEach((el, i) => {
+        try { el.scrollIntoView({ block: 'start', inline: 'start' }); } catch (e) {}
+        if (shows(el)) visible++; else if (hidden.length < 8) hidden.push(i);
+      });
+      scrollTo(0, 0);
+      html.style.scrollBehavior = smooth;
+      return report(marked.length, visible, hidden);
     }
-    return { total: 1, visible: document.body && shows(document.body) ? 1 : 0, hidden: [], errors: errors(), broken: broken.size };
+    return report(1, document.body && shows(document.body) ? 1 : 0, []);
     """
 
     private func run(_ address: URL, deadline: Date) async -> PublishRenderResult {
@@ -197,8 +268,12 @@ struct PublishRenderResult: Equatable {
             }
             hub = false
             let total = reply["total"] as? Int ?? 0
+            // Slide numbers of a block page continue from the blocks before it.
             let hidden = (reply["hidden"] as? [Int] ?? []).map { $0 + result.total }
             result.hidden.append(contentsOf: hidden.prefix(max(0, 8 - result.hidden.count)))
+            let brokenSlides = (reply["brokenSlides"] as? [Int] ?? []).filter { $0 >= 0 && $0 < total }.map { $0 + result.total }
+            result.brokenSlides.append(contentsOf: brokenSlides.prefix(max(0, PublishRenderResult.brokenLimit - result.brokenSlides.count)))
+            result.brokenOutside += reply["brokenOutside"] as? Int ?? 0
             result.total += total
             result.visible += min(reply["visible"] as? Int ?? 0, total)
             result.brokenImages += reply["broken"] as? Int ?? 0
