@@ -247,6 +247,32 @@ class Check(unittest.TestCase):
         self.assertEqual(next(f for f in result["findings"] if f["rule"] == "empty_slide")["slides"], [1])
         self.assertNotIn("no_title", self.rules(result))
 
+    def test_hidden_detail_bodies_do_not_count_but_hidden_slides_do(self):
+        store = '<div class="rp-detail-store" hidden><section>' + "숨은 상세 설명입니다. " * 120 + "</section></div>"
+        html = page(slide("상세", BODY + store), *(slide(f"요점 {i}", extra=" hidden") for i in range(5)))
+        result = self.run_check(html)
+        self.assertFalse({"wall_of_text", "dense_text", "empty_slide"} & self.rules(result), result["findings"])
+        self.assertEqual(result["slides"], 6)
+
+    def test_distinct_keys_with_one_shape_stay_apart(self):
+        keys = ["AKIA" + "Q7ZR" * 4, "AKIA" + "Q7ZS" * 4]
+        result = self.run_check(page(slide("키", f"<pre>{keys[0]} {keys[1]}</pre>"), *(slide(f"요점 {i}") for i in range(5))))
+        self.assertEqual(len([f for f in result["findings"] if f["rule"] == "aws_access_key"]), 2)
+
+    def test_private_ip_at_sentence_end(self):
+        result = self.run_check(page(slide("서버", "<p>서버는 10.1.2.3.</p>"), *(slide(f"요점 {i}") for i in range(5))))
+        self.assertIn("private_ip", self.rules(result))
+
+    def test_empty_slide_list_leaves_notes_unmeasured(self):
+        result = self.run_check(self.good_deck(), slides=[])
+        self.assertFalse(next(c for c in result["categories"] if c["id"] == "notes")["measured"])
+
+    def test_password_references_are_not_leaks(self):
+        word = "pass" + "word"
+        body = f"<p>{word}: ${{DB_PASSWORD}} · {word}: https://vault.internal/db · {word}: $DB_PASS</p>"
+        result = self.run_check(page(slide("설정", body), *(slide(f"요점 {i}") for i in range(5))))
+        self.assertNotIn("password", self.rules(result))
+
     def test_placeholder_text_blocks_good(self):
         html = page(slide("요약", "<p>TODO: 수치 확인</p>"), *(slide(f"요점 {i}") for i in range(5)))
         result = self.run_check(html)

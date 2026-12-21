@@ -111,7 +111,7 @@ RRN = re.compile(r"(?<![\d-])\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])-[1-4]
 PHONE = re.compile(r"(?<![\d-])(?:01[016789]|0(?:2|[3-6][1-5]))[-. ]\d{3,4}[-. ]\d{4}(?![\d-])")
 EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})\b")
 PRIVATE_IP = re.compile(r"(?<![\d.])(10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|"
-                        r"192\.168\.\d{1,3}\.\d{1,3})(?![\d.]|/\d)")
+                        r"192\.168\.\d{1,3}\.\d{1,3})(?!\.?\d|/\d)")
 ACCOUNT_ARN = re.compile(r"arn:aws[a-z-]*:[a-z0-9-]*:[a-z0-9-]*:(\d{12}):")
 EXAMPLE_DOMAINS = re.compile(r"(?:^|\.)(?:example\.(?:com|org|net)|example|test|invalid|localhost|domain\.com|email\.com|"
                              r"company\.com|corp\.com)$", re.I)
@@ -200,7 +200,10 @@ class Page(HTMLParser):
         attrs = dict(attrs)
         classes = (attrs.get("class") or "").split()
         flags = {}
-        if tag in HIDDEN:
+        opens_slide = self.current is None and "slide" in classes and tag not in VOID and not self._hidden()
+        # `hidden` content (Remarp's `.rp-detail-store` detail bodies, for one) is not on the slide.
+        # A slide's own `hidden` is the deck showing one slide at a time, so it does not count.
+        if tag in HIDDEN or (not opens_slide and ("hidden" in attrs or "rp-detail-store" in classes)):
             flags["hidden"] = True
         if tag == "aside" and "notes" in classes:
             flags["notes"] = True
@@ -209,7 +212,7 @@ class Page(HTMLParser):
                 self.readable.append(attrs[key])
         if tag == "meta" and (attrs.get("name") or "").lower() in ("description", "author", "rp:description", "rp:footer"):
             self.readable.append(attrs.get("content") or "")
-        if self.current is None and "slide" in classes and tag not in VOID and not self._hidden():
+        if opens_slide:
             self.current = Slide(self.file)
             self.slides.append(self.current)
             self.slide_depth = len(self.stack)
@@ -325,7 +328,7 @@ def resolve(base, ref):
         return None
     if re.match(r"^[a-z][a-z0-9+.-]*:|^//", ref, re.I):
         return "remote"
-    ref = re.split(r"[?#]", ref, 1)[0]
+    ref = re.split(r"[?#]", ref, maxsplit=1)[0]
     from urllib.parse import unquote
     ref = unquote(ref)
     parts = [] if ref.startswith("/") else list(Path(base).parent.parts)
@@ -352,8 +355,9 @@ def share_rule(findings, rule, category, indices, total, message):
 
 
 def looks_like_secret(value):
-    """A password value, not prose: no Hangul, and a digit, a symbol or mixed case."""
-    if re.search(r"[\uac00-\ud7a3\u3131-\u318e]", value):
+    """A password value, not prose or a reference: no Hangul, no `${…}`, `{{…}}`, `$NAME` or URL,
+    and a digit, a symbol or mixed case."""
+    if re.search(r"[\uac00-\ud7a3\u3131-\u318e]", value) or re.match(r"\$|%\(|\{\{", value) or "://" in value:
         return False
     return bool(re.search(r"\d|[^\w]", value) or (re.search(r"[a-z]", value) and re.search(r"[A-Z]", value)))
 
@@ -379,7 +383,7 @@ def scan_sensitive(findings, readable, raw_files):
                 value = match.group(match.lastindex or 0)
                 if PLACEHOLDER_VALUE.search(value) or "EXAMPLE" in value:
                     continue
-                note(rule, label, "critical", mask(value), name)
+                note(rule, label, "critical", mask(value), name, value)
     text = "\n".join(readable)
     for match in PASSWORD_RULE.finditer(text):
         value = match.group(1)
@@ -410,7 +414,8 @@ def check(request):
     if not folder.is_dir():
         raise ValueError("게시할 폴더를 찾을 수 없습니다.")
     app_slides = request.get("slides")
-    app_slides = app_slides if isinstance(app_slides, list) else None
+    # An empty list says as little about the notes as no list at all.
+    app_slides = app_slides if isinstance(app_slides, list) and app_slides else None
     public_notes = request.get("public_notes")
     public_notes = [str(n) for n in public_notes] if isinstance(public_notes, list) else []
     files = list_files(folder)

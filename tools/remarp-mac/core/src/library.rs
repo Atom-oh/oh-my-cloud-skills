@@ -29,6 +29,8 @@ pub const ORIGIN_METADATA: &str = "원본 HTML의 파일 속성을 그대로 보
 pub const NO_ORIGIN: &str = "원본 위치가 기록되지 않은 작업본입니다. 원본 파일을 다시 가져오세요.";
 /// The longest working-copy name the app accepts, in characters.
 pub const NAME_LIMIT: usize = 120;
+/// How long the pre-publish check may take before the confirmation opens without a score.
+pub const PUBLISH_CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
 pub struct Library {
     pub root: PathBuf,
@@ -206,7 +208,11 @@ impl Library {
         })).collect());
         let public_notes: Vec<&str> = request["public_notes"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
         let input = json!({"folder": folder, "slides": slides, "public_notes": public_notes});
-        self.python(&["publish-check"], Some(&input.to_string()))
+        // A short deadline of its own: the confirmation waits for this check, and a check that
+        // takes longer is reported as not run rather than holding publishing back.
+        let script = self.compile_py.to_string_lossy().into_owned();
+        let reply = python::run(&["-B", script.as_str(), "publish-check"], Some(&input.to_string()), PUBLISH_CHECK_TIMEOUT)?;
+        serde_json::from_str(&reply).map_err(|_| "점검 결과를 읽지 못했습니다.".into())
     }
 
     /// The private sources of an `.md` file or a block project folder.

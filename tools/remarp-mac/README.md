@@ -402,7 +402,7 @@ shows 게시 전 자동 점검 중…. The confirmation's text then starts with
 `게시 전 자동 점검 N점 (등급) · 경고 M건`. A card above the address shows the score and up to four
 findings with their slide numbers. A critical finding turns the confirmation into a critical alert.
 The score never changes the confirmation's title or buttons, and it never blocks publishing.
-If the check fails, times out or Python is missing, the card says 게시 전 자동 점검을 실행하지
+If the check fails, takes longer than 20 seconds or Python is missing, the card says 게시 전 자동 점검을 실행하지
 못했습니다 and you can publish as before.
 
 The check (`app/publish_check.py`, run as `compile.py publish-check` through the core's
@@ -415,8 +415,10 @@ case the confirmation warns about. This is not the content-review-agent gate. It
 accuracy, terminology, language or message clarity, and its text-density rules estimate
 overflow from character counts.
 
-Slides are the outermost elements with the class `slide` (Remarp builds and format v1). A
-page without them uses the slide texts the app found. If neither exists, the structure and text
+Slides are the outermost elements with the class `slide` (Remarp builds and format v1). Text
+inside a slide that is `hidden`, such as Remarp's `.rp-detail-store` detail bodies, is not
+counted; a slide's own `hidden` is ignored because decks hide the slides they do not show. A
+page without slide elements uses the slide texts the app found. If neither exists, the structure and text
 checks are reported as not measured.
 
 | Category (points) | Findings |
