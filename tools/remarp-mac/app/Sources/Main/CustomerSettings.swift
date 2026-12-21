@@ -11,6 +11,7 @@ import SwiftUI
 
     @State private var action: Action? = .reload
     @State private var customers: [Customer]?
+    @State private var denied = false
     @State private var path = ""
     @State private var pathError: String?
     @State private var notice: String?
@@ -40,11 +41,15 @@ import SwiftUI
                 Text("고객 추가와 비밀번호 재설정은 관리자에게 요청하세요.")
                     .foregroundStyle(Color(nsColor: HomeTheme.textSecondary))
             }
+            if denied {
+                Text("이 계정은 고객 비밀번호를 볼 수 없습니다. 권한이 있는 계정으로 로그인하세요.")
+                    .foregroundStyle(warning)
+            }
             if let notice {
                 Text(notice).foregroundStyle(Color(nsColor: HomeTheme.textError))
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if let result { passwordPanel(result) }
+            if !denied, let result { passwordPanel(result) }
             ScrollView {
                 LazyVStack(spacing: 8) {
                     if customers?.isEmpty == true { Text("등록된 고객이 없습니다.").padding() }
@@ -126,7 +131,7 @@ import SwiftUI
                 }
             }
             Spacer()
-            if customer.password != "reset_required" {
+            if !denied && customer.password != "reset_required" {
                 Button("비밀번호 보기") { start(.view(customer.name)) }
             }
             if publisher.customerAdmin {
@@ -197,6 +202,8 @@ import SwiftUI
                         customers?[index].password = "reset_required"
                     }
                 }
+            } catch AccountError.server(403) where publisher.lastErrorCode == "password_view_denied" {
+                denyViewing()
             } catch { notice = message(error) }
             return
         case .create(let customer), .reset(let customer):
@@ -204,7 +211,7 @@ import SwiftUI
             do {
                 let reply = try await publisher.generatePassword(customer, create: create)
                 if create { path = "" }
-                if active && !Task.isCancelled && reply.value != nil { result = reply }
+                if !denied && active && !Task.isCancelled && reply.value != nil { result = reply }
                 if reply.storageFailed {
                     notice = "/\(customer)의 새 비밀번호를 서버에 저장하지 못했습니다. 목록에서 다시 재설정하세요."
                 } else if !active {
@@ -221,11 +228,23 @@ import SwiftUI
             }
         }
         do {
-            customers = try await publisher.customerList()
+            let listing = try await publisher.customerList()
+            customers = listing.customers
+            if listing.canViewPasswords == false {
+                denyViewing()
+            } else if listing.canViewPasswords == true {
+                denied = false
+            }
         } catch {
             customers = nil
             notice = [notice, "목록을 불러오지 못했습니다. " + message(error)].compactMap { $0 }.joined(separator: " ")
         }
+    }
+
+    private func denyViewing() {
+        denied = true
+        hide()
+        CustomerClipboard.clear()
     }
 
     private func message(_ error: Error) -> String {

@@ -1,5 +1,10 @@
 import Foundation
 
+struct CustomerList: Decodable {
+    var customers: [Customer]
+    let canViewPasswords: Bool?
+}
+
 struct Customer: Decodable, Identifiable {
     let name: String
     let decks: Int
@@ -28,13 +33,14 @@ struct CustomerPassword {
 }
 
 extension Publisher {
-    func customerList() async throws -> [Customer] {
-        struct Listing: Decodable { let customers: [Customer] }
+    func customerList() async throws -> CustomerList {
         let data = try await apiData("customers")
-        let rows = try JSONDecoder().decode(Listing.self, from: data).customers
+        var listing = try JSONDecoder().decode(CustomerList.self, from: data)
+        let rows = listing.customers
         guard rows.allSatisfy({ Customer.valid($0.name) && $0.decks >= 0 }),
               Set(rows.map(\.name)).count == rows.count else { throw AuthError.malformed }
-        return rows.sorted { $0.name < $1.name }
+        listing.customers.sort { $0.name < $1.name }
+        return listing
     }
 
     func customerPassword(_ name: String) async throws -> CustomerPassword {

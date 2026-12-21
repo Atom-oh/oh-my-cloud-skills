@@ -19,6 +19,7 @@ func checkCustomers() async throws {
     var status = 200
     var code = ""
     var legacy = false
+    var allowed = true
     var create = false
     network.handler = platform { request in
         if request.url?.path == "/oauth2/token" {
@@ -29,10 +30,11 @@ func checkCustomers() async throws {
         let response: [String: Any]
         switch request.url?.path {
         case "/api/v1/customers":
-            response = ["customers": [["name": "acme", "decks": 2, "password": "stored"],
+            response = ["canViewPasswords": allowed, "customers": [["name": "acme", "decks": 2, "password": "stored"],
                                       ["name": "old", "decks": 1, "password": "reset_required"],
                                       ["name": "unset", "decks": 0]]]
         case "/api/v1/customers/acme/password":
+            if !allowed { return (403, Data(#"{"code":"password_view_denied"}"#.utf8)) }
             response = legacy ? ["customer": "acme", "status": "reset_required", "reason": "out_of_sync"]
                 : ["customer": "acme", "status": "available", "password": generated, "updatedAt": "2026-01-01T00:00:00Z"]
         case "/api/v1/admin/customers/acme":
@@ -47,7 +49,7 @@ func checkCustomers() async throws {
     approve(web)
     try await session.signIn()
     let reader = try Publisher(session, transport: network, current: { true })
-    let rows = try await reader.customerList()
+    let rows = try await reader.customerList().customers
     check(rows.map(\.password) == ["stored", "reset_required", nil] && rows.first?.decks == 2, "three password states")
     check(Customer.issue("acme", in: rows) != nil && Customer.issue("ACME", in: rows)?.contains("/acme") == true &&
           Customer.issue("한글", in: rows) != nil && Customer.issue("a-1", in: rows) == nil, "path validation")
@@ -58,6 +60,15 @@ func checkCustomers() async throws {
         _ = try await reader.generatePassword("acme", create: false)
         check(false, "non-admin write rejected")
     } catch AccountError.server(403) {}
+    allowed = false
+    check(try await reader.customerList().canViewPasswords == false, "list exposes view denial")
+    do {
+        _ = try await reader.customerPassword("acme")
+        check(false, "password denied")
+    } catch AccountError.server(403) {
+        check(reader.lastErrorCode == "password_view_denied", "permission changed after list")
+    }
+    allowed = true
     admin = true
     let manager = makeSession(network, web, FakeStore())
     try await manager.signIn()
