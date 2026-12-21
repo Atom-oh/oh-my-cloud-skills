@@ -1487,7 +1487,10 @@ loads customer routes, deck counts and password status from the platform.
 Use 웹 대시보드 for logo settings or when an older server lacks password management.
 Choose 비밀번호 보기 to fetch a password. Ordinary reads disappear after 60 seconds
 or when the app loses focus. Only administrators can add a path or confirm a reset.
-Both generate a password on the server. Accounts denied retrieval can still receive
+Enter a password by default, or choose 자동 생성 before saving. The minimum is eight
+Unicode code points after trimming surrounding whitespace. The 128-code-point maximum
+includes whitespace, and the app submits the original input. Use 비밀번호 보기 to fetch
+a saved password again. Accounts denied retrieval can still receive
 the result of their own authorized write. When the server cannot store a generated
 password or the administrator cannot retrieve it, copy it now and acknowledge the
 copy before closing the sheet. The app keeps this result in memory across refreshes
