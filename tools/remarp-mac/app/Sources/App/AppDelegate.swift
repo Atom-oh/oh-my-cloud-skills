@@ -81,9 +81,8 @@ import os
             await session.restore()
             HomeMetrics.signposter.endInterval("account.restore", interval)
             HomeMetrics.log.info("account.restore ms=\(HomeMetrics.milliseconds(since: started))")
-            // No session to restore (signed out elsewhere, expired or rejected): nobody owns the
-            // stored private lists any more. A transient failure keeps the stored session and them.
-            if case .signedOut = session.state, !session.hasStoredSession { accounts.removeAll() }
+            // A launch that found no session reports no change, so settle the stored lists here too.
+            accounts.sessionChanged(session.state, hasStoredSession: session.hasStoredSession)
         }
     }
 
@@ -104,8 +103,13 @@ import os
             }, send: { try await network.send($0) })
         }
         controller.platformBase = session.baseURL
-        session.onChange = { [weak controller, weak self] state in
+        session.onChange = { [weak controller, weak self, weak session] state in
             controller?.setAccount(state)
+            // Not through setAccount: it ignores a repeated signedOut, which is what signing out
+            // after an offline launch reports.
+            if let session {
+                controller?.serverList.accountCache?.sessionChanged(state, hasStoredSession: session.hasStoredSession)
+            }
             Task { await self?.opener?.refreshRecent() }
         }
         controller.onSignIn = {

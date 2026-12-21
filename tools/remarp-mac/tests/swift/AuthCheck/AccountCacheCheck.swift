@@ -3,6 +3,7 @@
 // account never sees them, signing out and a grant change remove them, and a refusal from the
 // server removes that list. Fakes only; the cache lives in a temporary folder.
 import AppKit
+import AuthenticationServices
 import Foundation
 
 private func accountToken(_ sub: String, groups: [String]) -> Data {
@@ -45,6 +46,7 @@ func checkHomeAccountCache() async throws {
     let network = FakeTransport(), web = FakeWeb(), keychain = FakeStore()
     var sub = "u-1"
     var groups: [String] = []
+    var tokenStatus = 200
     var workspaceStatus = 200
     var directoryStatus = 200
     var betaStatus = 200
@@ -54,7 +56,9 @@ func checkHomeAccountCache() async throws {
     ]
     network.handler = platform { request in
         switch request.url?.path ?? "" {
-        case "/oauth2/token": return (200, accountToken(sub, groups: groups))
+        case "/oauth2/token":
+            guard tokenStatus == 200 else { return (tokenStatus, Data(#"{"error":"invalid_grant"}"#.utf8)) }
+            return (200, accountToken(sub, groups: groups))
         case "/catalog.json": return (200, Data("[]".utf8))
         case "/api/v1/workspace":
             guard workspaceStatus == 200 else { return (workspaceStatus, Data()) }
@@ -79,7 +83,13 @@ func checkHomeAccountCache() async throws {
         let list = HomeServerList()
         list.accountCache = HomeAccountCache(base: sessionBase, root: root)
         list.fetch = { try await Publisher(session, transport: network, current: { true }).ownedLibrary() }
-        session.onChange = { state in list.accountChanged(state) }
+        // As the app wires it: the window skips a repeated signedOut, the cache does not.
+        var shown = AccountSession.State.signedOut
+        session.onChange = { [unowned session] state in
+            if case .signedOut = shown, case .signedOut = state {} else { list.accountChanged(state) }
+            shown = state
+            list.accountCache?.sessionChanged(state, hasStoredSession: session.hasStoredSession)
+        }
         return (session, list)
     }
     /// The gallery's catalog load: what the customer side learned goes to the account's store.
@@ -144,12 +154,18 @@ func checkHomeAccountCache() async throws {
     betaStatus = 200
     try await browse(session, list)
 
-    // A sign-in started and cancelled while signed out (before a restore) leaves the stored lists.
-    let idle = HomeServerList()
-    idle.accountCache = accounts
-    idle.accountChanged(.signingIn)
-    idle.accountChanged(.signedOut)
-    check(accounts.accountCount == 1, "cancelling a sign-in that started signed out keeps a restorable account's lists")
+    // A launch that cannot reach the server shows nothing, and keeps the stored lists while the
+    // stored session may still be restored; so does a sign-in cancelled in that state.
+    tokenStatus = 503
+    (session, list) = launch()
+    await session.restore()
+    check(list.store == nil && list.drafts.isEmpty && session.hasStoredSession && accounts.accountCount == 1,
+          "a transient restore failure shows no private list and keeps the stored ones")
+    web.respond = { _ in throw NSError(domain: ASWebAuthenticationSessionErrorDomain, code: ASWebAuthenticationSessionError.Code.canceledLogin.rawValue) }
+    try await session.signIn(interactive: true)
+    check(list.store == nil && accounts.accountCount == 1, "cancelling a sign-in that started signed out keeps a restorable account's lists")
+    approve(web)
+    tokenStatus = 200
 
     // A relaunch of the same account: nothing shows before the restore confirms the account,
     // then the stored lists show before any request of the new launch.
@@ -213,6 +229,27 @@ func checkHomeAccountCache() async throws {
     (session, list) = launch()
     await session.restore()
     check(list.store == nil && list.drafts.isEmpty && accounts.accountCount == 0, "after a sign-out a relaunch shows no private list")
+
+    // Losing the session after a launch that never reached the server removes the lists as well,
+    // although the window already showed the signed-out state.
+    for rejected in [false, true] {
+        try await session.signIn(interactive: true)
+        await list.load()?.value
+        tokenStatus = 503
+        (session, list) = launch()
+        await session.restore()
+        check(list.store == nil && accounts.accountCount == 1, "an offline launch keeps the stored private lists")
+        if rejected {
+            tokenStatus = 400
+            _ = try? await session.refresh()
+        } else {
+            _ = await session.signOut()
+        }
+        check(accounts.accountCount == 0 && !session.hasStoredSession,
+              rejected ? "a session rejected after an offline launch removes the stored private lists"
+                       : "signing out after an offline launch removes the stored private lists")
+        tokenStatus = 200
+    }
 
     // A list that expired is not shown.
     let aged = accounts.open("u-3", grants: [])

@@ -6,7 +6,8 @@ import os
 /// It holds lists and first-slide covers only: no draft or deck body, token, password or customer
 /// password. `HomeServerList` opens an account's store only once the session reports that account
 /// signed in (a restore has refreshed its tokens), and removes every other account's folder then.
-/// Signing out removes every account of the base. Folders are 0700 and files 0600.
+/// Losing the session (`sessionChanged`) removes every account of the base. Folders are 0700 and
+/// files 0600.
 final class HomeAccountCache {
     let base: URL
     /// The folder of this base's accounts.
@@ -41,7 +42,15 @@ final class HomeAccountCache {
         return store
     }
 
-    /// Every account of this base: signing out, or a launch that found no stored session.
+    /// Follow every state the session reports, repeated ones included. Signed out with no session
+    /// left to restore (a sign-out, expiry or rejection, even after a launch that never reached the
+    /// server) means nobody owns the stored lists. A cancelled sign-in or a transient restore
+    /// failure still holds the stored session, so its lists stay.
+    func sessionChanged(_ state: AccountSession.State, hasStoredSession: Bool) {
+        if case .signedOut = state, !hasStoredSession { removeAll() }
+    }
+
+    /// Every account of this base.
     func removeAll() {
         let count = accountCount
         try? FileManager.default.removeItem(at: directory)

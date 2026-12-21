@@ -225,6 +225,7 @@ private let fixtureCatalog = Data("""
         check(customerRowsShown() == 0 && renders["acme/brief"] == nil, "the other account's own load shows no customer rows")
         // Signing out removes every stored private list of the base.
         list.accountChanged(.signedOut)
+        accounts.sessionChanged(.signedOut, hasStoredSession: false)
         gallery.reset()
         check(accounts.accountCount == 0 && !manager.fileExists(atPath: accounts.directory.path),
               "signing out removes the stored private lists")
