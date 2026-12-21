@@ -107,8 +107,15 @@ func checkHomeAccountCache() async throws {
     check(stored?.customerCatalogs().map(\.name) == ["acme", "beta"]
           && stored?.customerRows("acme")?.map(\.title) == ["고객 브리핑"], "customer catalogs are stored after the catalog read")
     let catalogFiles = (try? FileManager.default.contentsOfDirectory(atPath: stored!.folder.appendingPathComponent("customers").path)) ?? []
-    let raw = catalogFiles.compactMap { try? Data(contentsOf: stored!.folder.appendingPathComponent("customers/" + $0)) }
-    check(!raw.isEmpty && !raw.contains { String(decoding: $0, as: UTF8.self).contains("secret-owner") },
+    // Each file holds the kept rows (base64 in JSON); read them back as the cache wrote them.
+    let kept = catalogFiles.compactMap { name -> [[String: Any]]? in
+        guard let data = try? Data(contentsOf: stored!.folder.appendingPathComponent("customers/" + name)),
+              let file = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let encoded = file["rows"] as? String, let rows = Data(base64Encoded: encoded) else { return nil }
+        return try? JSONSerialization.jsonObject(with: rows) as? [[String: Any]]
+    }
+    check(kept.count == 2 && kept.allSatisfy { $0.allSatisfy { Set($0.keys).isSubset(of: HomeAccountStore.catalogFields) } }
+          && kept.flatMap { $0 }.contains { $0["slug"] as? String == "brief" },
           "a stored catalog keeps only the row fields the home reads")
     check(stored!.covers.store(HomeCover(image: coverImage(), author: nil), for: acmeRow)
           && stored!.covers.store(HomeCover(image: coverImage(), author: nil), for: betaRow) && stored!.covers.count == 2,
