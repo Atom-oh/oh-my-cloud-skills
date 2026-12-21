@@ -40,6 +40,7 @@ Create web presentations, editable PowerPoint decks, diagrams, documents, brochu
 | Product/solution landing page | [brochure](/docs/aws-content-plugin/skills/brochure) |
 | Personal profile/portfolio | [gh-home](/docs/aws-content-plugin/skills/gh-home) |
 | Remarp issue annotations | [slide-fix](/docs/aws-content-plugin/skills/slide-fix) |
+| Edit and republish a deck on the Remarp platform | [remarp-publish](/docs/aws-content-plugin/skills/remarp-publish) |
 
 Choose reactive-presentation for a web deck or aws-light-fcd for an editable PowerPoint. Static diagrams use Draw.io; complex architecture inside a web slide uses HTML/CSS; small linear sequences can use Canvas. For a friendly opener use the hand-drawn sketch-diagram, and for a flow explained one key press at a time use line-art-scene. An external Archify composition can be embedded as an artifact, but Archify is not an additional bundled marketplace plugin.
 

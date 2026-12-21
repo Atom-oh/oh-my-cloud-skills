@@ -62,5 +62,8 @@ not waive a required CI check.
 - Secret-pattern tests are the safety net for the `secret-scan.sh` PreToolUse hook: every new
   detection pattern needs a true-positive fixture in `secret-samples.txt` **and** a
   false-positive guard in `false-positives.txt`.
+- `structure/remarp_publish_test.py` runs the remarp CLI end to end. It uses `REMARP_CLI_SRC` (a
+  `platform/cli` directory) or fetches the pinned `CLI_COMMIT` of the public reactive_presentation
+  repository; without either (offline) it reports a TAP SKIP, and its unit checks still run.
 - Plugin-structure tests mirror the `plugin.json` reference checks in the root `CLAUDE.md`
   (every `agents[]`/`skills[]` path must resolve).

@@ -142,6 +142,8 @@ Use [Remarp quick start](doc-sites/docs/remarp-guide/quick-start.md),
 current syntax and runtime behavior. The
 [VS Code extension](doc-sites/docs/remarp-guide/vscode-extension.md) supplies preview,
 source navigation, build, and issue annotations; `slide-fix` applies those annotations.
+`remarp-publish` edits a deck already on the Remarp platform (`presentation.atomai.click`)
+and publishes the next version through the `remarp` CLI after a confirmed pre-publish summary.
 
 PPTX theme extraction applies a supplied brand to web slides. Screenshot-based
 PPTX export captures a built deck; native editable PowerPoint uses

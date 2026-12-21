@@ -40,6 +40,7 @@ title: "AWS 콘텐츠 플러그인"
 | 제품·솔루션 소개 페이지 | [brochure](/docs/aws-content-plugin/skills/brochure) |
 | 개인 프로필·포트폴리오 | [gh-home](/docs/aws-content-plugin/skills/gh-home) |
 | Remarp 이슈 주석 반영 | [slide-fix](/docs/aws-content-plugin/skills/slide-fix) |
+| Remarp 플랫폼 덱 수정 후 다시 게시 | [remarp-publish](/docs/aws-content-plugin/skills/remarp-publish) |
 
 웹 발표 자료에는 reactive-presentation을, 편집 가능한 PowerPoint에는 aws-light-fcd를 선택하세요. 정적 다이어그램에는 Draw.io를, 웹 슬라이드의 복잡한 아키텍처에는 HTML/CSS를 사용합니다. 작은 선형 흐름에는 Canvas를 사용할 수 있습니다. 가벼운 도입부에는 손그림 스타일의 sketch-diagram을, 키를 누를 때마다 한 단계씩 설명하는 흐름에는 line-art-scene을 사용합니다. 외부 Archify 결과물을 삽입할 수 있지만, Archify가 마켓플레이스에 추가로 포함된 플러그인은 아닙니다.
 

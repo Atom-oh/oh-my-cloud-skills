@@ -93,6 +93,13 @@
       ]
     },
     {
+      "name": "remarp-publish",
+      "path": ".codex-plugin/skills/remarp-publish/SKILL.md",
+      "sources": [
+        "skills/remarp-publish/SKILL.md"
+      ]
+    },
+    {
       "name": "sketch-diagram",
       "path": ".codex-plugin/skills/sketch-diagram/SKILL.md",
       "sources": [
