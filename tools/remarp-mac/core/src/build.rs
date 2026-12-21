@@ -289,6 +289,12 @@ fn script_references(script: &str) -> Vec<(String, bool)> {
     links
 }
 
+/// The string form of CSS `@import "x.css"` / `@import 'x.css'` (the `url()` form is in `css_urls`).
+fn css_imports(text: &str) -> Vec<String> {
+    let text = regex!(r"(?s)/\*.*?\*/").replace_all(text, "");
+    regex!(r#"@import\s+["']([^"']+)["']"#).captures_iter(&text).map(|c| c[1].to_string()).collect()
+}
+
 fn css_urls(text: &str) -> Vec<String> {
     regex!(r#"url\(\s*['"]?([^'"()]+?)['"]?\s*\)"#).captures_iter(text).map(|c| c[1].to_string()).collect()
 }
@@ -326,6 +332,42 @@ pub fn resource_files(output: &Path, source: &Path, html: &str, allow_notes: boo
 
 pub(crate) fn resource_files_with_blocks(output: &Path, source: &Path, html: &str, allow_notes: bool,
                                          blocks: &[String]) -> Result<Files, String> {
+    collect(output, source, html, allow_notes, blocks, None)
+}
+
+/// References a page fetched from a web address could not bring along. A fetched copy keeps
+/// them in its markup as they were; the offline policy blocks the remote ones when it is shown.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Skipped {
+    /// On another site (a scheme or `//`): never fetched.
+    pub remote: Vec<String>,
+    /// Same site but outside the page's folder: root-relative (`/img/a.png`) or above it (`../`).
+    pub outside: Vec<String>,
+    /// A local reference of a type the bundle does not carry.
+    pub unsupported: Vec<String>,
+    /// A local reference that is not in the folder (not fetched, or its fetch failed).
+    pub missing: Vec<String>,
+}
+
+impl Skipped {
+    fn add(list: &mut Vec<String>, item: &str) {
+        if !list.iter().any(|known| known == item) {
+            list.push(item.to_string());
+        }
+    }
+}
+
+/// Every file a fetched page reaches in `folder`, like [`resource_files`], but a reference the
+/// folder cannot supply is listed in the returned [`Skipped`] instead of refusing the page.
+/// CSS `@import "x.css"` (the string form) is followed as well.
+pub fn fetched_files(folder: &Path, html: &str) -> Result<(Files, Skipped), String> {
+    let mut skipped = Skipped::default();
+    let files = collect(folder, folder, html, true, &[], Some(&mut skipped))?;
+    Ok((files, skipped))
+}
+
+fn collect(output: &Path, source: &Path, html: &str, allow_notes: bool, blocks: &[String],
+           mut lenient: Option<&mut Skipped>) -> Result<Files, String> {
     let mut files = Files::new();
     // Each pending file carries the HTML page that loads it, for page-relative script paths.
     let mut pending: Vec<(String, Vec<u8>, String)> = vec![("index.html".into(), html.as_bytes().to_vec(), "index.html".into())];
@@ -348,14 +390,32 @@ pub(crate) fn resource_files_with_blocks(output: &Path, source: &Path, html: &st
             links.extend(blocks.iter().map(|path| (path.clone(), false)));
         }
         if ["html", "css", "svg", "js", "mjs"].contains(&ext.as_str()) {
-            let text = std::str::from_utf8(&data).map_err(|_| format!("UTF-8 텍스트가 아닙니다: {name}"))?;
+            // A fetched site's stylesheet or script in another encoding is still carried as it is;
+            // its references are read from the UTF-8 that decodes.
+            let lossy;
+            let text = match std::str::from_utf8(&data) {
+                Ok(text) => text,
+                Err(_) if lenient.is_some() => {
+                    lossy = String::from_utf8_lossy(&data).into_owned();
+                    lossy.as_str()
+                }
+                Err(_) => return Err(format!("UTF-8 텍스트가 아닙니다: {name}")),
+            };
             if ext == "html" {
                 let (found, scripts) = html_references(text, allow_notes)?;
                 links.extend(found.into_iter().map(|l| (l, false)));
                 links.extend(script_references(&scripts));
+                if lenient.is_some() {
+                    for c in regex!(r"(?is)<style\b[^>]*>(.*?)</style\s*>").captures_iter(text) {
+                        links.extend(css_imports(&c[1]).into_iter().map(|l| (l, false)));
+                    }
+                }
             }
             if ["css", "svg"].contains(&ext.as_str()) {
                 links.extend(css_urls(text).into_iter().map(|l| (l, false)));
+                if lenient.is_some() {
+                    links.extend(css_imports(text).into_iter().map(|l| (l, false)));
+                }
             }
             if ext == "js" || ext == "mjs" {
                 links.extend(script_references(text));
@@ -372,10 +432,30 @@ pub(crate) fn resource_files_with_blocks(output: &Path, source: &Path, html: &st
             if !has_scheme && !link.starts_with("//") && path.is_empty() {
                 continue;
             }
+            if let Some(skipped) = lenient.as_deref_mut() {
+                if has_scheme || link.starts_with("//") {
+                    Skipped::add(&mut skipped.remote, link);
+                    continue;
+                }
+                if path.starts_with('/') {
+                    Skipped::add(&mut skipped.outside, link);
+                    continue;
+                }
+            }
             if has_scheme || link.starts_with("//") || path.starts_with('/') {
                 return Err(format!("오프라인 재생을 위해 리소스를 프로젝트 안에 저장하세요: {link}"));
             }
             let normalized = join_normalized(if page_relative { &page } else { &name }, &percent_decode(path));
+            if let Some(skipped) = lenient.as_deref_mut() {
+                if safe(&normalized).is_err() {
+                    Skipped::add(&mut skipped.outside, link);
+                    continue;
+                }
+                if !ext_allowed(&normalized) {
+                    Skipped::add(&mut skipped.unsupported, &normalized);
+                    continue;
+                }
+            }
             let reference = safe(&normalized)?.to_string();
             if !ext_allowed(&reference) && reference != "_fw/4.0/contract.json" {
                 return Err(format!("지원하지 않는 공개 리소스: {reference}"));
@@ -385,7 +465,8 @@ pub(crate) fn resource_files_with_blocks(output: &Path, source: &Path, html: &st
             if scanned.contains(&key) || queued {
                 continue;
             }
-            let found = if reference.starts_with("_fw/") {
+            // A fetched page's own `_fw/` folder is its own; only a build uses the pinned framework.
+            let found = if reference.starts_with("_fw/") && lenient.is_none() {
                 framework_file(&reference)
             } else {
                 [output, source].into_iter().find_map(|folder| {
@@ -402,7 +483,10 @@ pub(crate) fn resource_files_with_blocks(output: &Path, source: &Path, html: &st
                     }
                     pending.push((reference, payload, page.clone()));
                 }
-                None => return Err(format!("리소스를 찾을 수 없습니다: {reference}")),
+                None => match lenient.as_deref_mut() {
+                    Some(skipped) => Skipped::add(&mut skipped.missing, &reference),
+                    None => return Err(format!("리소스를 찾을 수 없습니다: {reference}")),
+                },
             }
         }
     }

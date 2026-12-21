@@ -1,0 +1,3 @@
+/* @import "never.css"; is a comment */
+@import 'parts.css';
+.slide{background-image:url(../img/bg2.svg)}

@@ -29,6 +29,17 @@ pub const ORIGIN_METADATA: &str = "원본 HTML의 파일 속성을 그대로 보
 pub const NO_ORIGIN: &str = "원본 위치가 기록되지 않은 작업본입니다. 원본 파일을 다시 가져오세요.";
 /// The longest working-copy name the app accepts, in characters.
 pub const NAME_LIMIT: usize = 120;
+/// A working copy fetched from a web address has no file to write back to or read again.
+pub const REMOTE_ORIGIN: &str = "웹 주소에서 가져온 작업본은 원본 HTML에 쓸 수 없습니다. 다른 이름으로 저장하세요.";
+pub const REMOTE_RELOAD: &str = "웹 주소에서 가져온 작업본은 원본에서 새로고침하지 않습니다. 새로 가져오려면 URL을 다시 열고 편집 가능한 사본을 만드세요.";
+/// The largest page or file one web-address import accepts (the app's page limit, 20 MB).
+pub const URL_FILE_LIMIT: usize = 20 << 20;
+/// All files of one web-address import together, the page included.
+pub const URL_TOTAL_LIMIT: usize = 200 << 20;
+/// How many files one web-address import may fetch besides the page.
+pub const URL_FILES: usize = 400;
+/// A staging folder older than this is left over from an import that never finished.
+const URL_STAGING_AGE: std::time::Duration = std::time::Duration::from_secs(3600);
 
 pub struct Library {
     pub root: PathBuf,
@@ -78,6 +89,59 @@ fn is_generation(name: &str) -> bool {
 
 fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// An address the app may fetch: https anywhere, http only to this Mac (as `URLInspector.allowed`).
+fn allowed_url(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    if let Some(rest) = lower.strip_prefix("https://") {
+        return !rest.is_empty() && !rest.starts_with('/');
+    }
+    let Some(rest) = lower.strip_prefix("http://") else { return false };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = if authority.starts_with('[') {
+        authority.split(']').next().map(|h| format!("{h}]")).unwrap_or_default()
+    } else {
+        authority.rsplit_once(':').map_or(authority, |(h, _)| h).to_string()
+    };
+    ["localhost", "127.0.0.1", "[::1]"].contains(&host.as_str())
+}
+
+/// Create `path` (which must not exist yet) readable by this user only.
+fn write_private(path: &Path, data: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)
+        .map_err(|e| if e.kind() == std::io::ErrorKind::AlreadyExists { "이미 받은 리소스입니다.".to_string() } else { e.to_string() })?;
+    file.write_all(data).map_err(io)
+}
+
+/// Whether `path` resolves inside `folder`.
+fn inside_dir(folder: &Path, path: &Path) -> bool {
+    match (folder.canonicalize(), path.canonicalize()) {
+        (Ok(f), Ok(p)) => p.starts_with(f),
+        _ => false,
+    }
+}
+
+/// The number of files in a staging folder besides the page, and their size with the page.
+fn usage(dir: &Path) -> Result<(usize, u64), String> {
+    let (mut count, mut total) = (0usize, 0u64);
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(next) = stack.pop() {
+        for entry in fs::read_dir(&next).map_err(io)?.flatten() {
+            let info = entry.metadata().map_err(io)?;
+            if info.is_dir() {
+                stack.push(entry.path());
+            } else {
+                total += info.len();
+                if entry.path() != dir.join("index.html") {
+                    count += 1;
+                }
+            }
+        }
+    }
+    Ok((count, total))
 }
 
 fn digest(files: &Files) -> String {
@@ -266,6 +330,9 @@ impl Library {
         }
         let _lock = Lock::exclusive(&folder.join("lock"))?;
         let meta = read_json(&folder.join("head.json"))?;
+        if meta["origin_url"].is_string() {
+            return Err(REMOTE_RELOAD.into());
+        }
         let origin = meta["origin"].as_str().filter(|o| !o.is_empty()).ok_or(NO_ORIGIN)?.to_string();
         self.import_into(Path::new(&origin), Some((folder, meta)))
     }
@@ -433,6 +500,9 @@ impl Library {
         if request["generation"].as_str() != Some(generation.as_str()) {
             return Err(STALE.into());
         }
+        if meta["origin_url"].is_string() {
+            return Err(REMOTE_ORIGIN.into());
+        }
         let data = read_json(&folder.join(&generation).join("data.json"))?;
         let page = data["private"]["page"].as_str().ok_or("원본 HTML에 쓸 수 있는 덱이 아닙니다.")?.to_string();
         let origin = PathBuf::from(meta["origin"].as_str().filter(|o| !o.is_empty()).ok_or(NO_ORIGIN)?);
@@ -598,16 +668,22 @@ impl Library {
     /// its slides in that copy, then commits it (`commit_probe`) or discards it (`discard_probe`).
     fn stage_probe(&self, path: &Path, text: &str, existing: Option<(PathBuf, Value)>) -> Result<Value, String> {
         let files = htmldeck::foreign_package(path, text)?;
-        let (folder, mut meta, fresh) = self.target(path, existing)?;
+        let (folder, meta, fresh) = self.target(path, existing)?;
+        self.stage(&folder, meta, fresh, &files, text)
+    }
+
+    /// Write `files` as a pending generation of `folder` with `meta` and the original page.
+    fn stage(&self, folder: &Path, mut meta: Value, fresh: bool, files: &Files, text: &str) -> Result<Value, String> {
+        let folder = folder.to_path_buf();
         let generation = uuid::Uuid::new_v4().simple().to_string();
         let written = (|| -> Result<(), String> {
             let stage = folder.join(&generation);
-            for (name, data) in &files {
+            for (name, data) in files {
                 let file = stage.join("public").join(build::safe(name)?);
                 fs::create_dir_all(file.parent().unwrap()).map_err(io)?;
                 fs::write(&file, data).map_err(io)?;
             }
-            meta["hash"] = json!(digest(&files));
+            meta["hash"] = json!(digest(files));
             meta["base"] = json!(sha256_hex(text.as_bytes()));
             // The original page, read only: the text the app may edit in place after the probe.
             fs::write(stage.join("source.html"), text).map_err(io)?;
@@ -698,7 +774,12 @@ impl Library {
                    index: usize, edits: &[Value]) -> Result<Value, String> {
         let layout = htmlpage::Layout::from_json(layout_json)?;
         let list = htmlpage::nodes(page)?;
-        let files = htmldeck::foreign_page_package(resources, page)?;
+        // A copy fetched from a web address keeps the references it could not bring along.
+        let files = if meta["origin_url"].is_string() {
+            htmldeck::fetched_page_package(resources, page)?
+        } else {
+            htmldeck::foreign_page_package(resources, page)?
+        };
         let mut rows = previous.as_array().cloned().ok_or("슬라이드를 확인하세요.")?;
         let fresh = htmlpage::texts(&layout, &list);
         for (k, (row, t)) in rows.iter_mut().zip(fresh).enumerate() {
@@ -715,6 +796,187 @@ impl Library {
             row["texts"] = t;
         }
         self.commit_generation(folder, meta, &files, Some(json!({"page": page, "sizes": {}, "layout": layout_json})), Value::Array(rows))
+    }
+
+    /// Start importing a page fetched from `url` (`page`, base64 of the bytes the app received):
+    /// a private staging folder (0700) holds the page as `index.html` and, as the app fetches
+    /// them, the same-origin files it refers to under the same relative paths. The reply names
+    /// the folder (`staging`) and the first files to fetch (see [`Library::url_plan`]).
+    pub fn url_begin(&self, request: &Value) -> Result<Value, String> {
+        let url = request["url"].as_str().unwrap_or("");
+        if !allowed_url(url) {
+            return Err("https 주소만 가져올 수 있습니다. http는 이 Mac 안의 주소(localhost)만 됩니다.".into());
+        }
+        let page = build::decode(request["page"].as_str().ok_or("페이지 내용이 없습니다.")?)?;
+        if page.len() > URL_FILE_LIMIT {
+            return Err("페이지가 너무 큽니다 (최대 20 MB).".into());
+        }
+        let text = std::str::from_utf8(&page).map_err(|_| "UTF-8로 된 HTML만 가져올 수 있습니다.".to_string())?;
+        if htmldeck::is_v1(text) || htmldeck::is_remarp_html(text) {
+            return Err("Remarp로 만든 HTML은 웹 주소에서 작업본으로 가져오지 않습니다. HTML 파일을 내려받아 가져오세요.".into());
+        }
+        let cache = self.url_cache()?;
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let dir = cache.join(&id);
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            fs::DirBuilder::new().mode(0o700).create(&dir).map_err(io)?;
+        }
+        let written = write_private(&dir.join("index.html"), &page).and_then(|_| self.url_plan_in(&dir, &[]));
+        match written {
+            Ok(mut plan) => {
+                plan["staging"] = json!(id);
+                Ok(plan)
+            }
+            Err(e) => {
+                let _ = fs::remove_dir_all(&dir);
+                Err(e)
+            }
+        }
+    }
+
+    /// Store one fetched file (`data`, base64) at its relative `path` in a staging folder. Only a
+    /// plain relative path of a type the bundle carries is accepted, each file at most
+    /// `URL_FILE_LIMIT`, at most `URL_FILES` files and `URL_TOTAL_LIMIT` bytes in all.
+    pub fn url_put(&self, request: &Value) -> Result<Value, String> {
+        let dir = self.url_staging(request["staging"].as_str().unwrap_or(""))?;
+        let path = request["path"].as_str().unwrap_or("");
+        let rel = build::safe(path).map_err(|_| format!("허용되지 않는 리소스 경로: {path}"))?;
+        if !build::ext_allowed(rel) || rel == "index.html" {
+            return Err(format!("허용되지 않는 리소스 경로: {path}"));
+        }
+        let data = build::decode(request["data"].as_str().unwrap_or(""))?;
+        if data.len() > URL_FILE_LIMIT {
+            return Err(format!("리소스가 너무 큽니다 (파일마다 최대 20 MB): {rel}"));
+        }
+        let (count, total) = usage(&dir)?;
+        if count >= URL_FILES {
+            return Err(format!("가져올 리소스가 너무 많습니다 (최대 {URL_FILES}개)."));
+        }
+        if total + data.len() as u64 > URL_TOTAL_LIMIT as u64 {
+            return Err("가져올 리소스가 너무 큽니다 (페이지와 리소스를 합쳐 최대 200 MB).".into());
+        }
+        let target = dir.join(rel);
+        if let Some(parent) = target.parent() {
+            use std::os::unix::fs::DirBuilderExt;
+            fs::DirBuilder::new().recursive(true).mode(0o700).create(parent).map_err(io)?;
+            if !inside_dir(&dir, parent) {
+                return Err(format!("허용되지 않는 리소스 경로: {path}"));
+            }
+        }
+        write_private(&target, &data)?;
+        Ok(Value::Null)
+    }
+
+    /// The files the staged page and the files fetched so far still refer to, minus the ones
+    /// the app could not fetch (`failed`); an empty `fetch` means the import can finish.
+    pub fn url_plan(&self, request: &Value) -> Result<Value, String> {
+        let dir = self.url_staging(request["staging"].as_str().unwrap_or(""))?;
+        let failed: Vec<String> = request["failed"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect();
+        self.url_plan_in(&dir, &failed)
+    }
+
+    fn url_plan_in(&self, dir: &Path, failed: &[String]) -> Result<Value, String> {
+        let text = fs::read_to_string(dir.join("index.html")).map_err(io)?;
+        let skipped = htmldeck::fetched_report(dir, &text)?;
+        let fetch: Vec<&String> = skipped.missing.iter().filter(|m| !failed.contains(m)).collect();
+        Ok(json!({"fetch": fetch, "remote": skipped.remote.len(), "outside": skipped.outside.len(),
+                  "limits": {"file": URL_FILE_LIMIT, "total": URL_TOTAL_LIMIT, "files": URL_FILES}}))
+    }
+
+    /// Stage the fetched page as a new working copy, as [`Library::import_html`] stages a local
+    /// page Remarp did not build (the app then probes and commits it, kind "html" or "foreign").
+    /// Its metadata records where it came from: `origin_url`, `fetched_at`, the response's `etag`
+    /// and `last_modified`, and the page's `page_sha256`; `origin` stays empty, so the copy is
+    /// never written back or read again from a file. The staging folder is removed either way.
+    /// `warnings` says what the copy does not carry: references to other sites, paths outside the
+    /// page's folder, and files the app could not fetch (`failed`: path and reason).
+    pub fn import_url(&self, request: &Value) -> Result<Value, String> {
+        let dir = self.url_staging(request["staging"].as_str().unwrap_or(""))?;
+        let _staging = Scratch(dir.clone());
+        let url = request["url"].as_str().unwrap_or("");
+        if !allowed_url(url) {
+            return Err("https 주소만 가져올 수 있습니다. http는 이 Mac 안의 주소(localhost)만 됩니다.".into());
+        }
+        let raw = fs::read(dir.join("index.html")).map_err(io)?;
+        let text = String::from_utf8(raw.clone()).map_err(|_| "UTF-8로 된 HTML만 가져올 수 있습니다.".to_string())?;
+        let skipped = htmldeck::fetched_report(&dir, &text)?;
+        let files = htmldeck::fetched_page_package(&dir, &text)?;
+        let text_field = |key: &str| request[key].as_str().filter(|v| !v.trim().is_empty()).map(|v| json!(v.trim())).unwrap_or(Value::Null);
+        let title = request["title"].as_str().map(str::trim).filter(|t| !t.is_empty()).unwrap_or(url);
+        let meta = json!({"version": 0, "title": title, "origin": "", "edited": false, "origin_url": url,
+                          "fetched_at": text_field("fetched_at"), "etag": text_field("etag"),
+                          "last_modified": text_field("last_modified"), "page_sha256": sha256_hex(&raw)});
+        let folder = self.create_folder()?;
+        let mut staged = self.stage(&folder, meta, true, &files, &text)?;
+        let mut failed: Vec<String> = request["failed"].as_array().into_iter().flatten().filter_map(|f| {
+            let path = f["path"].as_str()?;
+            Some(format!("{path} ({})", f["reason"].as_str().unwrap_or("받지 못함")))
+        }).collect();
+        let reported: Vec<&str> = request["failed"].as_array().into_iter().flatten().filter_map(|f| f["path"].as_str()).collect();
+        failed.extend(skipped.missing.iter().filter(|m| !reported.contains(&m.as_str())).map(|m| format!("{m} (받지 않음)")));
+        let mut warnings = Vec::new();
+        if !skipped.remote.is_empty() {
+            warnings.push(format!("원격 리소스 {}개는 가져오지 않았습니다. 다른 사이트의 CSS, 스크립트, 이미지, 글꼴은 이 작업본에서 보이지 않을 수 있습니다.", skipped.remote.len()));
+        }
+        if !skipped.outside.is_empty() {
+            warnings.push(format!("페이지 폴더 밖의 경로(/ 또는 ../로 시작)를 가리키는 리소스 {}개는 가져오지 않았습니다.", skipped.outside.len()));
+        }
+        if !skipped.unsupported.is_empty() {
+            warnings.push(format!("지원하지 않는 형식의 리소스 {}개는 가져오지 않았습니다.", skipped.unsupported.len()));
+        }
+        if !failed.is_empty() {
+            let mut line = format!("가져오지 못한 리소스 {}개: {}", failed.len(), failed.iter().take(5).cloned().collect::<Vec<_>>().join(", "));
+            if failed.len() > 5 {
+                line.push_str(&format!(" 외 {}개", failed.len() - 5));
+            }
+            warnings.push(line);
+        }
+        staged["warnings"] = json!(warnings);
+        staged["skipped"] = json!({"remote": skipped.remote.len(), "outside": skipped.outside.len(),
+                                   "unsupported": skipped.unsupported.len(), "failed": failed.len()});
+        Ok(staged)
+    }
+
+    /// Remove a staging folder whose import was cancelled or failed.
+    pub fn url_discard(&self, staging: &str) -> Result<Value, String> {
+        if let Ok(dir) = self.url_staging(staging) {
+            fs::remove_dir_all(&dir).map_err(io)?;
+        }
+        Ok(Value::Null)
+    }
+
+    /// `<root>/.url-imports`, private to this user, with staging folders of imports that never
+    /// finished (older than an hour) removed.
+    fn url_cache(&self) -> Result<PathBuf, String> {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        fs::create_dir_all(&self.root).map_err(io)?;
+        let cache = self.root.join(".url-imports");
+        fs::DirBuilder::new().recursive(true).mode(0o700).create(&cache).map_err(io)?;
+        let info = fs::symlink_metadata(&cache).map_err(io)?;
+        if !info.is_dir() {
+            return Err("가져오기 임시 폴더를 확인하세요.".into());
+        }
+        if info.permissions().mode() & 0o077 != 0 {
+            fs::set_permissions(&cache, fs::Permissions::from_mode(0o700)).map_err(io)?;
+        }
+        for entry in fs::read_dir(&cache).into_iter().flatten().flatten() {
+            let old = entry.metadata().and_then(|m| m.modified()).ok()
+                .and_then(|t| t.elapsed().ok()).map_or(false, |age| age > URL_STAGING_AGE);
+            if old && entry.file_name().to_str().is_some_and(is_generation) {
+                let _ = fs::remove_dir_all(entry.path());
+            }
+        }
+        Ok(cache)
+    }
+
+    fn url_staging(&self, id: &str) -> Result<PathBuf, String> {
+        let dir = self.root.join(".url-imports").join(id);
+        let real = fs::symlink_metadata(&dir).map(|m| m.is_dir()).unwrap_or(false);
+        if !is_generation(id) || !real || !dir.join("index.html").is_file() {
+            return Err("가져오는 중인 페이지를 찾을 수 없습니다.".into());
+        }
+        Ok(dir)
     }
 
     /// Drop a probed generation; a fresh import (no working copy yet) leaves no folder behind.
@@ -805,6 +1067,10 @@ impl Library {
             "origin": meta["origin"].as_str().unwrap_or(""), "edited": meta["edited"].as_bool() == Some(true),
             "kind": meta["kind"].as_str().unwrap_or(""),
             "reason": meta["reason"].as_str().unwrap_or(""),
+            "source": if meta["origin_url"].is_string() {
+                json!({"url": meta["origin_url"], "fetched_at": meta["fetched_at"], "etag": meta["etag"],
+                       "last_modified": meta["last_modified"], "page_sha256": meta["page_sha256"]})
+            } else { Value::Null },
         });
         if deck["sizes"].is_null() {
             deck["sizes"] = json!({});

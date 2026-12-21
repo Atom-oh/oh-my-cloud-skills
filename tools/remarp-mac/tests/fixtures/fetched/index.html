@@ -1,0 +1,21 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>가져온 덱</title>
+<link rel="preconnect" href="https://fonts.gstatic.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;700&display=swap">
+<link rel="stylesheet" href="css/deck.css">
+<style>
+@import "css/theme.css";
+:root{--bg:#05070D;--coral:#FF7A5C}
+body{margin:0;background:var(--bg) url(img/bg.svg);color:#fff;font-family:"Noto Sans KR","Apple SD Gothic Neo",sans-serif}
+#slides{position:absolute;left:0;top:0;width:1280px;height:720px}
+.slide{position:absolute;inset:0;opacity:0;transition:opacity .3s linear}.slide.on{opacity:1}
+</style></head><body>
+<div id="slides">
+<div class="slide on"><h1>첫 장</h1><p class="lead">원본 디자인 그대로</p><img src="img/a.svg" alt=""></div>
+<div class="slide"><h1>둘째 장</h1><img src="https://cdn.example.com/remote.png" alt=""><img src="/rooted.svg" alt=""></div>
+<div class="slide"><h1>셋째 장</h1><img src="img/missing.png" alt=""><img src="img/dot.png" alt=""></div>
+</div>
+<script>(function(){var s=[].slice.call(document.querySelectorAll('.slide')),i=0;
+function go(n){i=Math.max(0,Math.min(s.length-1,n));s.forEach(function(x,j){x.classList.toggle('on',j===i)});history.replaceState(null,'','#'+(i+1))}
+addEventListener('keydown',function(e){if(e.key==='ArrowRight')go(i+1);else if(e.key==='ArrowLeft')go(i-1);else if(e.key==='Home')go(0)});
+addEventListener('hashchange',function(){go((parseInt(location.hash.slice(1))||1)-1)})})();</script>
+</body></html>

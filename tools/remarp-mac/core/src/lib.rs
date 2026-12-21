@@ -64,6 +64,11 @@ fn dispatch(request: &Value) -> Result<Value, String> {
         "rename" => library::Library::from_env().rename(&text("id"), &text("name")),
         "read_html" => htmldeck::read_html(&text("text")),
         "commit_probe" => library::Library::from_env().commit_probe(&text("id"), &text("generation"), &request["slides"], &request["texts"]),
+        "import_url_begin" => library::Library::from_env().url_begin(request),
+        "import_url_put" => library::Library::from_env().url_put(request),
+        "import_url_plan" => library::Library::from_env().url_plan(request),
+        "import_url" => library::Library::from_env().import_url(request),
+        "import_url_discard" => library::Library::from_env().url_discard(&text("staging")),
         "discard_probe" => library::Library::from_env().discard_probe(&text("id"), &text("generation")),
         "cover_references" => Ok(json!(build::cover_references(&text("path"), &text("text"), request["index"] == true)?)),
         "clean_viewers" => {
