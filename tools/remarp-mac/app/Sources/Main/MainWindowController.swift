@@ -70,6 +70,7 @@ import WebKit
     var onRebuild: (() -> Void)?
     var onMyDecks: (() -> Void)?
     var onPublish: (() -> Void)?
+    var onCustomers: (() -> Void)?
     var onSignIn: (() -> Void)?
     var hasStoredSession: (() -> Bool)?
     var onSignOut: (() -> Void)?
@@ -1235,6 +1236,7 @@ import WebKit
         }
     }
     func publishDraft(_ sender: Any?) { onPublish?() }
+    func manageCustomers(_ sender: Any?) { onCustomers?() }
     func signIn(_ sender: Any?) { onSignIn?() }
     func signOut(_ sender: Any?) { onSignOut?() }
     func accountInfo(_ sender: Any?) {}
@@ -1292,6 +1294,9 @@ import WebKit
         case #selector(goHome(_:)): return canGoHome
         case #selector(publishDraft(_:)):
             return deck != nil && deck?.remote == nil && session == nil && !startingPresentation
+        case #selector(manageCustomers(_:)):
+            return AccountMenu.signedInName(accountState) != nil && session == nil &&
+                platformBusy?() != true && window?.attachedSheet == nil
         case #selector(signIn(_:)), #selector(signOut(_:)): return AccountMenu.isEnabled(item.action!, state: accountState, hasStoredSession: hasStoredSession?() ?? false)
         case #selector(accountInfo(_:)):
             item.isHidden = AccountMenu.signedInName(accountState) == nil

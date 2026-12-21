@@ -1398,6 +1398,7 @@ Task { @MainActor in
 var sessionChecksDone = false
 Task { @MainActor in
     await runSessionChecks()
+    do { try await checkCustomers() } catch { check(false, "customer API contract") }
     do { try await checkPublishing() } catch { check(false, "publication failed \(error)") }
     do { try await checkPublishFolders() } catch { check(false, "topic folders failed \(error)") }
     do { try await checkCatalogEditor() } catch { check(false, "catalog editor failed \(error)") }

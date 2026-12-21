@@ -192,7 +192,7 @@ extension MainWindowController {
             let publisher = try Publisher(account, transport: transport, current: current)
             var previous = try? JSONDecoder().decode(PublishTarget.self, from: Data(contentsOf: preference))
             while current(), !Task.isCancelled, let window,
-                  let choice = await destination(window, publisher, account, previous) {
+                  let choice = await destination(window, publisher, previous) {
                 guard current(), !Task.isCancelled else { return }
                 var target = choice.target
                 let address = target.address(account.baseURL)
@@ -260,12 +260,25 @@ extension MainWindowController {
         }
     }
 
-    private func destination(_ parent: NSWindow, _ publisher: Publisher, _ account: AccountSession,
+    func showCustomers(_ parent: NSWindow, _ publisher: Publisher) async {
+        _ = await platformSheet(parent) { finish in
+            CustomerSettings(publisher: publisher) { finish(nil) }
+        }
+    }
+
+    private func destination(_ parent: NSWindow, _ publisher: Publisher,
                              _ previous: PublishTarget?) async -> PublishChoice? {
+        await platformSheet(parent) { finish in
+            PublishBrowser(publisher: publisher, previous: previous, finish: finish)
+        }
+    }
+
+    private func platformSheet<Content: View>(_ parent: NSWindow,
+                                            content: (@escaping (PublishChoice?) -> Void) -> Content) async -> PublishChoice? {
         let sheet = NSPanel(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
         sheet.isReleasedWhenClosed = false
         var result: PublishChoice?
-        let browser = PublishBrowser(publisher: publisher, account: account, previous: previous) { [weak sheet] choice in
+        let browser = content { [weak sheet] choice in
             guard let sheet else { return }
             result = choice
             parent.endSheet(sheet)

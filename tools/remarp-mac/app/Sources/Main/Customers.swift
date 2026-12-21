@@ -1,0 +1,78 @@
+import Foundation
+
+struct Customer: Decodable, Identifiable {
+    let name: String
+    let decks: Int
+    var password: String?
+    var id: String { name }
+
+    static func valid(_ name: String) -> Bool {
+        name.range(of: #"\A[a-z0-9][a-z0-9-]{1,62}\z"#, options: .regularExpression) != nil
+    }
+
+    static func issue(_ name: String, in customers: [Customer]) -> String? {
+        if !valid(name) {
+            let suggestion = name.lowercased()
+            if valid(suggestion) { return "소문자로 입력하세요. 추천 경로 /" + suggestion }
+            return "영문 소문자 또는 숫자로 시작하는 2~63자의 영문 소문자, 숫자, 하이픈을 입력하세요."
+        }
+        return customers.contains { $0.name == name } ? "이미 등록된 고객입니다. 목록에서 재설정하세요." : nil
+    }
+}
+
+struct CustomerPassword {
+    let name: String
+    let value: String?
+    let updated: String?
+    let storageFailed: Bool
+}
+
+extension Publisher {
+    func customerList() async throws -> [Customer] {
+        struct Listing: Decodable { let customers: [Customer] }
+        let data = try await apiData("customers")
+        let rows = try JSONDecoder().decode(Listing.self, from: data).customers
+        guard rows.allSatisfy({ Customer.valid($0.name) && $0.decks >= 0 }),
+              Set(rows.map(\.name)).count == rows.count else { throw AuthError.malformed }
+        return rows.sorted { $0.name < $1.name }
+    }
+
+    func customerPassword(_ name: String) async throws -> CustomerPassword {
+        guard Customer.valid(name) else { throw AuthError.malformed }
+        let data = try await apiData("customers/\(name)/password")
+        let reply = try JSONDecoder().decode(PasswordReply.self, from: data)
+        guard reply.customer == name else { throw AuthError.malformed }
+        switch reply.status {
+        case "available":
+            guard let value = reply.password, !value.isEmpty, let updated = reply.updatedAt else {
+                throw AuthError.malformed
+            }
+            return CustomerPassword(name: name, value: value, updated: updated, storageFailed: false)
+        case "reset_required":
+            return CustomerPassword(name: name, value: nil, updated: nil, storageFailed: false)
+        default: throw AuthError.malformed
+        }
+    }
+
+    func generatePassword(_ name: String, create: Bool) async throws -> CustomerPassword {
+        guard customerAdmin else { throw AccountError.server(403) }
+        guard Customer.valid(name) else { throw AuthError.malformed }
+        var body = ["generate": true]
+        if create { body["create"] = true }
+        let data = try await apiData("admin/customers/" + name, body, method: "PUT", customerWrite: true)
+        let reply = try JSONDecoder().decode(PasswordReply.self, from: data)
+        let failed = reply.code == "password_not_stored"
+        guard reply.customer == name, failed || (reply.generated == true && reply.password?.isEmpty == false)
+        else { throw AuthError.malformed }
+        return CustomerPassword(name: name, value: reply.password, updated: nil, storageFailed: failed)
+    }
+}
+
+private struct PasswordReply: Decodable {
+    let customer: String
+    let status: String?
+    let password: String?
+    let updatedAt: String?
+    let generated: Bool?
+    let code: String?
+}

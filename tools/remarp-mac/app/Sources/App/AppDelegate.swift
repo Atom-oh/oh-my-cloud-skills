@@ -91,6 +91,7 @@ import AppKit
         }
         controller.onRenameServerDeck = { [weak self] deck in self?.renameServer(deck, session) }
         controller.onDeleteServerDeck = { [weak self] deck in self?.deleteServer(deck, session) }
+        controller.onCustomers = { [weak self] in self?.usePlatform(session, network, .customers) }
         controller.onPublish = { [weak self] in self?.usePlatform(session, network, .publish) }
         controller.onOpenServerDeck = { [weak self] deck in self?.usePlatform(session, network, .openServer(deck)) }
         controller.onPublishCopy = { [weak self] id in self?.usePlatform(session, network, .publishCopy(id)) }
@@ -140,7 +141,7 @@ import AppKit
     /// downloads and opens as a working copy, and a working copy opens and then goes through the
     /// destination browser and the final confirmation like 초안 게시.
     private enum PlatformAction {
-        case library, publish
+        case library, publish, customers
         case openServer(PublishDirectory.Deck)
         case openPublication(HomePublication)
         case publishCopy(String)
@@ -169,6 +170,10 @@ import AppKit
                     guard main.deck == nil, main.isShowingEmptyState else { return }
                     if main.serverList.phase == .idle { main.serverList.load() }
                     main.home.focusServerList()
+                case .customers:
+                    guard let window = main.window, window.attachedSheet == nil else { return }
+                    let publisher = try Publisher(session, transport: network, current: { true })
+                    await main.showCustomers(window, publisher)
                 case .publish:
                     await main.publish(session, transport: network)
                 case .openPublication(let item):

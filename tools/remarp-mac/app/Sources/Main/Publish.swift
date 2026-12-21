@@ -166,6 +166,11 @@ struct Publication: Codable {
         self.stale = stale
     }
 
+    var customerAdmin: Bool {
+        guard case .signedIn(let user) = session.state else { return false }
+        return user.groups.contains("admins")
+    }
+
     private func checkSession() throws {
         try Task.checkCancellation()
         session.expireIfNeeded()
@@ -180,7 +185,8 @@ struct Publication: Codable {
         return result
     }
 
-    private func apiData(_ suffix: String, _ body: [String: Any]? = nil, method: String? = nil, revision: Int? = nil) async throws -> Data {
+    func apiData(_ suffix: String, _ body: [String: Any]? = nil, method: String? = nil,
+                 revision: Int? = nil, customerWrite: Bool = false) async throws -> Data {
         lastErrorCode = nil
         try checkSession()
         var token = try await session.idToken()
@@ -209,6 +215,9 @@ struct Publication: Codable {
             guard (200...201).contains(response.statusCode) else {
                 let error = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
                 lastErrorCode = (error?["code"] as? String).flatMap { $0.count <= 64 ? $0 : nil }
+                if customerWrite, response.statusCode == 503, lastErrorCode == "password_not_stored" {
+                    return data
+                }
                 throw AccountError.server(response.statusCode)
             }
             return data

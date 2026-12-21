@@ -1294,12 +1294,14 @@ Use 취소 or Escape to cancel before upload. The confirmation ignores Return
 and the initial Space press. Choose the publish button explicitly to proceed.
 Customer viewers enter their password in the web browser.
 
-Admins (the platform's admins group) can open 고객 설정 및 추가 even when the
-customer list is empty. The app opens the HTTPS dashboardUrl origin from
-/config.json at /#customers. Older configurations
-use the platform's /login/ redirect. Sign in there and open 고객 관리. When you switch
-back from the settings link, the app refreshes folders and retains valid selections. Use
-새로고침 if the web browser opened in the background or the lookup failed.
+Signed-in users can open 고객 설정 from the remarp menu or 게시 대상. The app
+loads customer routes, deck counts and password status from the platform. Choose
+비밀번호 보기 to fetch a password. The panel closes after 60 seconds or when
+you leave the app. 복사 clears the clipboard after 60 seconds if it still holds
+that copy. Only administrators can add a path or confirm a password reset.
+Both actions generate a password on the server. Older customers marked 확인 불가,
+재설정 필요 require a reset before retrieval. Closing settings in 게시 대상 refreshes
+the directory and retains valid selections.
 
 The sidebar reads public rows from GET /catalog.json without credentials and customer rows
 from GET /api/v1/customers/{name}/catalog for names returned by GET /api/v1/customers. These

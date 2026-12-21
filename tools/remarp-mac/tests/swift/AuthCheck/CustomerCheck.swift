@@ -1,0 +1,72 @@
+import Foundation
+
+@MainActor
+func checkCustomers() async throws {
+    let network = FakeTransport(), web = FakeWeb()
+    let session = makeSession(network, web, FakeStore())
+    let generated = UUID().uuidString
+    var admin = false
+    var status = 200
+    var code = ""
+    var legacy = false
+    var create = false
+    network.handler = platform { request in
+        if request.url?.path == "/oauth2/token" {
+            return (200, tokenResponse(exp: Date().timeIntervalSince1970 + 900,
+                                       refresh: "fake", groups: admin ? ["admins"] : []))
+        }
+        check(request.value(forHTTPHeaderField: "X-Remarp-Token")?.isEmpty == false, "authenticated customer API")
+        let response: [String: Any]
+        switch request.url?.path {
+        case "/api/v1/customers":
+            response = ["customers": [["name": "acme", "decks": 2, "password": "stored"],
+                                      ["name": "old", "decks": 1, "password": "reset_required"],
+                                      ["name": "unset", "decks": 0]]]
+        case "/api/v1/customers/acme/password":
+            response = legacy ? ["customer": "acme", "status": "reset_required", "reason": "out_of_sync"]
+                : ["customer": "acme", "status": "available", "password": generated, "updatedAt": "2026-01-01T00:00:00Z"]
+        case "/api/v1/admin/customers/acme":
+            let body = try JSONDecoder().decode([String: Bool].self, from: request.httpBody ?? Data())
+            check(request.httpMethod == "PUT" && body == (create ? ["generate": true, "create": true] : ["generate": true]),
+                  "create-only flag never sent on reset")
+            response = ["customer": "acme", "generated": true, "created": create, "password": generated, "code": code]
+        default: throw Unreachable()
+        }
+        return (status, try JSONSerialization.data(withJSONObject: response))
+    }
+    approve(web)
+    try await session.signIn()
+    let reader = try Publisher(session, transport: network, current: { true })
+    let rows = try await reader.customerList()
+    check(rows.map(\.password) == ["stored", "reset_required", nil] && rows.first?.decks == 2, "three password states")
+    check(Customer.issue("acme", in: rows) != nil && Customer.issue("ACME", in: rows)?.contains("/acme") == true &&
+          Customer.issue("한글", in: rows) != nil && Customer.issue("a-1", in: rows) == nil, "path validation")
+    check(try await reader.customerPassword("acme").value == generated, "ordinary account reads server password")
+    legacy = true
+    check(try await reader.customerPassword("acme").value == nil, "out of sync requires reset")
+    do {
+        _ = try await reader.generatePassword("acme", create: false)
+        check(false, "non-admin write rejected")
+    } catch AccountError.server(403) {}
+    admin = true
+    let manager = makeSession(network, web, FakeStore())
+    try await manager.signIn()
+    let writer = try Publisher(manager, transport: network, current: { true })
+    create = true
+    check(try await writer.generatePassword("acme", create: true).value == generated, "generated on create")
+    create = false
+    status = 503
+    code = "password_not_stored"
+    let partial = try await writer.generatePassword("acme", create: false)
+    check(partial.storageFailed && partial.value == generated, "partial write permits recovery")
+    for (http, reason) in [(400, "reserved"), (409, "customer_exists"), (409, "deck_route"), (409, "route_taken"), (403, "forbidden")] {
+        status = http
+        code = reason
+        do {
+            _ = try await writer.generatePassword("acme", create: false)
+            check(false, "write failure rejected")
+        } catch AccountError.server(let value) {
+            check(value == http && writer.lastErrorCode == reason, "customer write error code")
+        }
+    }
+}
