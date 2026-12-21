@@ -1348,11 +1348,11 @@ Task { @MainActor in
           "파일 has 내 발표자료 (no chooser, so no ellipsis) and 이름 변경… (\(fileTitles))")
     let remarpMenu = bar.items.first?.submenu
     let titles = remarpMenu?.items.map(\.title) ?? []
-    let afterSettings = titles.drop { $0 != "AI 설정…" }.prefix(4).map { $0 }
-    check(afterSettings.count == 4 && afterSettings[1] == "플랫폼에 로그인…" && afterSettings[2] == "로그아웃",
-          "the remarp menu has 플랫폼에 로그인… then 로그아웃 right after AI 설정…")
+    let afterSettings = titles.drop { $0 != "AI 설정…" }.prefix(5).map { $0 }
+    check(afterSettings.prefix(4) == ["AI 설정…", "플랫폼에 로그인…", "고객 설정…", "로그아웃"],
+          "customer settings is available between sign-in and sign-out")
     let identity = remarpMenu?.items.first { $0.action == #selector(DeckActions.accountInfo(_:)) }
-    check(identity != nil && afterSettings.count == 4 && afterSettings[3] == identity?.title && identity?.isHidden == true,
+    check(identity != nil && afterSettings.count == 5 && afterSettings[4] == identity?.title && identity?.isHidden == true,
           "the signed-in item follows 로그아웃 and starts hidden")
     let claims = IdClaims(sub: "u", name: "Owner", email: "o@example.com", groups: [], exp: Date())
     let signIn = #selector(DeckActions.signIn(_:)), signOut = #selector(DeckActions.signOut(_:))
@@ -1398,6 +1398,7 @@ Task { @MainActor in
 var sessionChecksDone = false
 Task { @MainActor in
     await runSessionChecks()
+    do { try await checkCustomers() } catch { check(false, "customer API contract failed (\(type(of: error)))") }
     do { try await checkPublishing() } catch { check(false, "publication failed \(error)") }
     do { try await checkPublishFolders() } catch { check(false, "topic folders failed \(error)") }
     do { try await checkWebDrafts() } catch { check(false, "web drafts failed \(error)") }

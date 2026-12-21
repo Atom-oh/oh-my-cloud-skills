@@ -16,6 +16,11 @@ Click a heading or its arrow to collapse or expand it. The sidebar remembers the
 for each account after you quit and reopen the app. Select a cover and press Return to open
 a working copy.
 
+Open remarp ▸ 고객 설정… to check customer routes and view passwords when permitted.
+Administrators can also open 고객 관리… on Home, create a customer path or reset a password.
+The native panel shows a generated password for copying and requests acknowledgment when
+it cannot be retrieved again.
+
 Click 휴대폰 연결 next to ▶ in the editor or on a selected server deck. Sign in on the Mac
 for the default internet relay, then scan the QR code on the phone. Press ▶ to share the
 presentation and notes with the paired phone. For local Wi-Fi use 재생 ▸ 휴대폰 연결
@@ -886,7 +891,11 @@ scripts/check.sh                                    # WebKit and core checks, sc
   `build/screenshots/`. It shows the window on screen for a few seconds.
 - StageKeysCheck: arrow keys in the main window step through the deck on the stage.
 - AuthCheck (`scripts/auth-check.sh`): the platform sign-in core check, the publish browser
-  (including topic folders) and the home's recent rows and server list (sign-out and account
+  (including topic folders), the customer API client against a fake transport (legacy detection,
+  retrieval, denial, generation, reset, warnings and partial writes), password panel state transitions
+  and explicit copy/clear on a private test pasteboard. These checks do not drive the SwiftUI sheet,
+  wait for the timers, exercise screen sharing or verify cross-device clipboard behavior.
+  AuthCheck also covers the home's recent rows and server list (sign-out and account
   switch clear it, late replies are dropped), renaming and deleting a published deck (the read
   before the DELETE, `baseRev`, 409 `stale_base`, refusals, one send per request with no 401
   resend, the read back and single cleanup-only request only after a 5xx or a lost or timed-out
@@ -1327,14 +1336,24 @@ Use 취소 or Escape to cancel before upload. The confirmation ignores Return
 and the initial Space press. Choose the publish button explicitly to proceed.
 Customer viewers enter their password in the web browser.
 
-Admins (the platform's admins group) can open 고객 설정 및 추가 even when the
-customer list is empty. The app opens the HTTPS dashboardUrl origin from
-/config.json at /#customers. Older configurations
-use the platform's /login/ redirect. Sign in there and open 고객 관리. When you switch
-back from the settings link, the app refreshes folders and retains valid selections. Use
-새로고침 if the web browser opened in the background or the lookup failed.
+Signed-in users can open 고객 설정 from the remarp menu or 게시 대상. The app
+loads customer routes, deck counts and password status from the platform.
+Use 웹 대시보드 for logo settings or when an older server lacks password management.
+Choose 비밀번호 보기 to fetch a password. Ordinary reads disappear after 60 seconds
+or when the app loses focus. Only administrators can add a path or confirm a reset.
+Both generate a password on the server. Accounts denied retrieval can still receive
+the result of their own authorized write. When the server cannot store a generated
+password or the administrator cannot retrieve it, copy it now and acknowledge the
+copy before closing the sheet. The app keeps this result in memory across refreshes
+and focus changes until acknowledgment, sign-out or exit. After a storage failure,
+reset the password again to make it retrievable.
 
-The sidebar reads public rows from GET /catalog.json without credentials and customer rows
+복사 requests a local-only clipboard copy. After 60 seconds, on sign-out or on normal
+quit, the app clears the copy if the clipboard still holds it. Older customers marked
+확인 불가, 재설정 필요 require a reset before retrieval. Closing settings in 게시 대상
+refreshes the directory and retains valid selections.
+
+The Home catalog reads public rows from GET /catalog.json without credentials and customer rows
 from GET /api/v1/customers/{name}/catalog for names returned by GET /api/v1/customers. These
 two API requests use the signed-in account's ID token. Customer names follow the platform's
 slug rules, including its reserved paths. Invalid customer names produce a partial list.

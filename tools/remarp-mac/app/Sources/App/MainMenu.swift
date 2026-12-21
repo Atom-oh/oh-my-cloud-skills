@@ -19,6 +19,7 @@ import AppKit
     func largerNotes(_ sender: Any?)
     func smallerNotes(_ sender: Any?)
     func showAgentSettings(_ sender: Any?)
+    func manageCustomers(_ sender: Any?)
     func signIn(_ sender: Any?)
     func signOut(_ sender: Any?)
     func accountInfo(_ sender: Any?)
@@ -38,6 +39,7 @@ import AppKit
             .separator(),
             item("AI 설정…", #selector(DeckActions.showAgentSettings(_:)), ","),
             item("플랫폼에 로그인…", #selector(DeckActions.signIn(_:))),
+            item("고객 설정…", #selector(DeckActions.manageCustomers(_:))),
             item("로그아웃", #selector(DeckActions.signOut(_:))),
             signedInItem(),
             .separator(),

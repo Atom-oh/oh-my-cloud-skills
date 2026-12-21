@@ -106,6 +106,7 @@ import AppKit
         }
         controller.onRenameServerDeck = { [weak self] deck in self?.renameServer(deck, session) }
         controller.onDeleteServerDeck = { [weak self] deck in self?.deleteServer(deck, session) }
+        controller.onCustomers = { [weak self] in self?.usePlatform(session, network, .customers) }
         controller.onPublish = { [weak self] in self?.usePlatform(session, network, .publish) }
         controller.onOpenServerDeck = { [weak self] deck in self?.usePlatform(session, network, .openServer(deck)) }
         controller.onPublishCopy = { [weak self] id in self?.usePlatform(session, network, .publishCopy(id)) }
@@ -124,10 +125,10 @@ import AppKit
         controller.sidebar.gallery.onDraft = { [weak self] draft in
             self?.usePlatform(session, network, .openDraft(draft))
         }
-        controller.home.onCustomerSettings = {
+        controller.home.onCustomerSettings = { [weak controller] in
             session.expireIfNeeded()
             guard case .signedIn(let user) = session.state, user.groups.contains("admins") else { return }
-            NSWorkspace.shared.open(session.customerSettings ?? session.baseURL.appendingPathComponent("login", isDirectory: true))
+            controller?.manageCustomers(nil)
         }
         controller.checkViewerSession = { session.expireIfNeeded() }
         controller.sidebar.gallery.loadViewer = { publication, cover in
@@ -181,6 +182,7 @@ import AppKit
         case openServer(PublishDirectory.Deck)
         case openPublication(HomePublication)
         case publishCopy(String)
+        case customers
     }
 
     private func usePlatform(_ session: AccountSession, _ network: HTTPTransport, _ action: PlatformAction) {
@@ -188,6 +190,7 @@ import AppKit
         let scoped: Bool
         switch action {
         case .openPublication, .openDraft: scoped = true; main.beginCatalogOpen()
+        case .customers: scoped = true
         default: scoped = false
         }
         let original = main.deck
@@ -210,6 +213,13 @@ import AppKit
                     guard main.deck == nil, main.isShowingEmptyState else { return }
                     if main.serverList.phase == .idle { main.serverList.load() }
                     main.home.focusServerList()
+                case .customers:
+                    guard let window = main.window, window.attachedSheet == nil else { return }
+                    let publisher = try Publisher(session, transport: network, current: { true })
+                    await main.showCustomers(window, publisher)
+                    if session.generation == generation, main.isShowingEmptyState, !Task.isCancelled {
+                        main.serverList.load()
+                    }
                 case .publish:
                     await main.publish(session, transport: network)
                 case .openPublication(let item):
@@ -363,6 +373,7 @@ import AppKit
         main?.pendingPhone?.end()
         main?.session?.stop()
         PublicationViewer.finishSession()
+        CustomerClipboard.clear()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }

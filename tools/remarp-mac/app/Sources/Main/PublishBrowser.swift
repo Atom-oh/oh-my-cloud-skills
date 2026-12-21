@@ -11,8 +11,7 @@ import SwiftUI
     @State private var request = 0
     @State private var loading = true
     @State private var failure: String?
-    @State private var returning = false
-    @State private var settingsError = false
+    @State private var managing = false
     @State private var newFolder = ""
     @State private var working = false
     @State private var actionNotice: String?
@@ -20,23 +19,26 @@ import SwiftUI
     @State private var moveTarget: PublishFolder?
 
     var body: some View {
+        if managing {
+            CustomerSettings(publisher: publisher) {
+                reload()
+                managing = false
+            }
+        } else {
+            browser
+        }
+    }
+
+    private var browser: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("게시 대상").font(.title2.bold())
                 Spacer()
-                if selection.directory?.isAdmin == true && failure == nil {
-                    Button("고객 설정 및 추가…", action: settings)
-                        .disabled(loading)
-                }
+                Button("고객 설정…") { managing = true }.disabled(loading || working)
                 Button("새로고침") {
                     actionNotice = nil
                     reload()
                 }.disabled(loading || working)
-            }
-            if settingsError {
-                notice("브라우저를 열 수 없습니다. 고객 설정을 다시 시도하세요.")
-            } else if returning {
-                notice("웹에서 로그인 후 고객 관리 탭을 여세요. 돌아와 목록이 그대로면 새로고침하세요.")
             }
             if let actionNotice { notice(actionNotice) }
             if loading {
@@ -92,9 +94,6 @@ import SwiftUI
                     ? "게시 대상 목록을 볼 권한이 없습니다. 관리자에게 권한을 요청하세요." : "게시 대상 목록을 불러오지 못했습니다. " + AccountMenu.failureMessage(error))
                 loading = false
             }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            if returning && !working { reload() }
         }
         // The destination is captured when the alert is built, so dismissal cannot drop it.
         .alert("폴더 이동", isPresented: Binding(get: { moveTarget != nil }, set: { if !$0 { moveTarget = nil } }),
@@ -176,17 +175,9 @@ import SwiftUI
     }
 
     private func reload() {
-        returning = false
-        settingsError = false
         loading = true
         failure = nil
         request += 1
-    }
-
-    private func settings() {
-        let url = account.customerSettings ?? account.baseURL.appendingPathComponent("login", isDirectory: true)
-        returning = NSWorkspace.shared.open(url)
-        settingsError = !returning
     }
 
     private func folders(_ directory: PublishDirectory) -> some View {
