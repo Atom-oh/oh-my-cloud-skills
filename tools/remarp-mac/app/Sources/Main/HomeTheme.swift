@@ -16,6 +16,8 @@ enum HomeTheme {
     static let textSecondary = hex(0x536279)
     static let textError = hex(0xad303c)
     static let errorSurface = hex(0xfdecef)
+    static let textWarning = hex(0x894a0b)     // --color-text-warning
+    static let warningSurface = hex(0xfff3df)  // --color-background-orange
     static let accent = hex(0x2454d6)
     static let selection = hex(0xe8efff)
     static let selectionText = hex(0x1d43ad)

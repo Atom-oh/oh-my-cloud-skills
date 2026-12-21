@@ -277,6 +277,8 @@ class Page(HTMLParser):
         if self.slide_depth is not None and len(self.stack) <= self.slide_depth:
             self.current = None
             self.slide_depth = None
+            # Malformed HTML can close a slide with panels still open; none outlives its slide.
+            self.panel, self.panel_depth, self.panel_container, self.outer_panels = None, None, False, []
 
     def handle_data(self, data):
         if not data.strip():
@@ -287,11 +289,12 @@ class Page(HTMLParser):
         if tag in ("script", "style"):
             return
         self.readable.append(data)
-        if hidden:
-            return
+        # Notes count even under a hidden ancestor: they ship with the page either way.
         if in_notes:
             if self.current is not None:
                 self.current.notes.append(data)
+            return
+        if hidden:
             return
         if self.current is not None:
             self.current.text.append(data)
@@ -334,16 +337,18 @@ def read_text(path, budget):
 
 
 def resolve(base, ref):
-    """The bundle path an `src` names, or None for data, remote and anchor references."""
+    """The bundle path an `src` names; "remote" or "root" for remote and site-root references; None for data and anchors."""
     ref = html_mod.unescape(ref).strip()
     if not ref or ref.startswith(("data:", "blob:", "#", "javascript:")):
         return None
     if re.match(r"^[a-z][a-z0-9+.-]*:|^//", ref, re.I):
         return "remote"
+    if ref.startswith("/"):
+        return "root"  # names the site root, not the deck: the deck is served under its own path
     ref = re.split(r"[?#]", ref, maxsplit=1)[0]
     from urllib.parse import unquote
     ref = unquote(ref)
-    parts = [] if ref.startswith("/") else list(Path(base).parent.parts)
+    parts = list(Path(base).parent.parts)
     for piece in ref.split("/"):
         if piece in ("", "."):
             continue
@@ -383,11 +388,16 @@ def scan_sensitive(findings, readable, raw_files, public_notes=()):
         # Distinct values stay distinct even when their masked shapes match; the value stays here.
         key = (rule, value if value is not None else shown)
         if key in seen:
-            seen[key]["count"] += 1
+            item, places = seen[key]
+            item["count"] += 1
+            if where not in places:
+                places.append(where)
+                more = f" 외 {len(places) - 3}곳" if len(places) > 3 else ""
+                item["message"] = f"{label} 의심 · {shown} ({', '.join(places[:3])}{more})"
             return
         item = {"rule": rule, "category": "sensitive", "severity": severity,
                 "message": f"{label} 의심 · {shown} ({where})", "slides": [], "share": None, "count": 1}
-        seen[key] = item
+        seen[key] = (item, [where])
         findings.items.append(item)
 
     for name, text in raw_files + [("노트", "\n".join(public_notes))]:
@@ -493,12 +503,12 @@ def check(request):
         def titled(i, s):
             if s.title:
                 return True
-            if from_app or aligned:
+            if aligned:
                 own = str((app_slides[i] if aligned and app_slides else {}).get("title") or s.title or "").strip()
                 return bool(own) and not GENERIC_TITLE.match(own)
             return False
-        untitled = [i for i, s in enumerate(slides) if i not in empty and not titled(i, s)]
-        if not from_app:
+        if not from_app:  # the app's own slide list has no title markup to judge
+            untitled = [i for i, s in enumerate(slides) if i not in empty and not titled(i, s)]
             share_rule(findings, "no_title", "structure", untitled, total, "제목(h1~h3)이 없는 슬라이드 {n}장")
         if total < THIN_DECK:
             findings.add("thin_deck", "structure", "warning", f"슬라이드가 {total}장뿐입니다. 게시할 내용이 충분한지 확인하세요.")
@@ -545,12 +555,14 @@ def check(request):
     # --- assets ---
     image_rows = [(s.file, src, alt, i) for i, s in enumerate(slides) for src, alt in s.images] + \
                  [(name, src, alt, None) for name, src, alt in loose_images]
-    broken, remote, no_alt = set(), set(), set()
+    broken, remote, rooted, no_alt = set(), set(), set(), set()
     for file, src, alt, index in image_rows:
         target = resolve(file, src)
         where = index if index is not None else -1
         if target == "remote":
             remote.add(where)
+        elif target == "root":
+            rooted.add(where)
         elif target is not None and target not in files:
             broken.add(where)
         if alt is None:
@@ -563,6 +575,10 @@ def check(request):
         findings.add("remote_image", "assets", "warning",
                      f"외부 주소 이미지를 쓰는 슬라이드 {len(remote)}곳 (네트워크·차단 시 깨짐)",
                      slide_numbers(sorted(i for i in remote if i >= 0)), None, len(remote))
+    if rooted:
+        findings.add("root_image", "assets", "warning",
+                     f"사이트 루트 기준 경로(/…)로 쓴 이미지가 있는 슬라이드 {len(rooted)}곳 (게시 주소 아래에서 깨질 수 있음)",
+                     slide_numbers(sorted(i for i in rooted if i >= 0)), None, len(rooted))
     if no_alt and image_rows:
         findings.add("missing_alt", "assets", "warning",
                      f"대체 텍스트(alt)가 없는 이미지가 있는 슬라이드 {len(no_alt)}곳",

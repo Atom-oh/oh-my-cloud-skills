@@ -355,6 +355,63 @@ class Check(unittest.TestCase):
         self.assertEqual(row["severity"], "warning")
         self.assertLess(next(c for c in result["categories"] if c["id"] == "sensitive")["score"], 20)
 
+    def test_notes_under_a_hidden_ancestor_count(self):
+        body = BODY + f'<div hidden><aside class="notes">{NOTE}</aside></div>'
+        result = self.run_check(page(*(slide(f"요점 {i}", body) for i in range(4))), notes=False)
+        self.assertNotIn("missing_notes", self.rules(result))
+        self.assertTrue(next(c for c in result["categories"] if c["id"] == "notes")["measured"])
+
+    def test_panels_left_open_do_not_outlive_their_slide(self):
+        pane = "<p>" + "가" * 300 + "</p>"
+        # The inner pane is never closed before the slide ends.
+        broken = '<section class="slide"><h2>탭</h2><div class="tab-content"><div class="tab-pane">' + pane + "</section>"
+        # The next slide's text comes before any end tag that could close the stale panel.
+        result = self.run_check(page(broken, slide("", "<p>" + "나" * 500 + "</p>"),
+                                     *(slide(f"요점 {i}") for i in range(4))))
+        dense = next(f for f in result["findings"] if f["rule"] == "dense_text")
+        self.assertEqual(dense["slides"], [2])
+
+    def test_one_key_in_two_files_names_both(self):
+        result = self.run_check(self.good_deck(), files={"deck.js": f"'{FAKE_KEY}'", "data.json": f'"{FAKE_KEY}"'})
+        row = next(f for f in result["findings"] if f["rule"] == "aws_access_key")
+        self.assertEqual(row["count"], 2)
+        self.assertIn("deck.js", row["message"])
+        self.assertIn("data.json", row["message"])
+
+    def test_root_relative_images_are_flagged(self):
+        (self.folder / "img").mkdir()
+        (self.folder / "img" / "a.png").write_bytes(b"\x89PNG")
+        html = page(slide("그림", BODY + '<img src="/img/a.png" alt="a">'), *(slide(f"요점 {i}") for i in range(5)))
+        result = self.run_check(html)
+        row = next(f for f in result["findings"] if f["rule"] == "root_image")
+        self.assertEqual(row["slides"], [1])
+        self.assertNotIn("broken_image", self.rules(result))
+
+    def test_long_title(self):
+        result = self.run_check(page(slide("가" * 70), *(slide(f"요점 {i}") for i in range(5))))
+        self.assertIn("long_title", self.rules(result))
+
+    def test_large_image_and_bundle(self):
+        with mock.patch.object(publish_check, "LARGE_IMAGE", 1000), mock.patch.object(publish_check, "LARGE_BUNDLE", 2000):
+            result = self.run_check(self.good_deck(), files={"img/big.png": b"\x89PNG" + b"0" * 3000})
+        self.assertTrue({"large_image", "large_bundle"} <= self.rules(result), result["findings"])
+
+    def test_private_key_and_tokens_are_critical_and_masked(self):
+        values = {
+            "private_key": "-----BEGIN RSA " + "PRIVATE KEY-----",
+            "slack_token": "xox" + "b-" + "31415926535-8979323846",
+            "ai_api_key": "sk-" + "ant-" + "Zq7Yw3Tx" * 5,
+        }
+        script = "\n".join(f"const v{i} = '{v}';" for i, v in enumerate(values.values()))
+        result = self.run_check(self.good_deck(), files={"deck.js": script})
+        rows = {f["rule"]: f for f in result["findings"]}
+        for rule in values:
+            self.assertEqual(rows[rule]["severity"], "critical", rule)
+        dumped = json.dumps(result, ensure_ascii=False)
+        self.assertNotIn(values["slack_token"], dumped)
+        self.assertNotIn(values["ai_api_key"][7:], dumped)
+        self.assertEqual(result["grade"], "risk")
+
     def test_placeholder_text_blocks_good(self):
         html = page(slide("요약", "<p>TODO: 수치 확인</p>"), *(slide(f"요점 {i}") for i in range(5)))
         result = self.run_check(html)

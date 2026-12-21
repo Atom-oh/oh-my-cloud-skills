@@ -72,6 +72,8 @@ enum PublishCheckOutcome: Equatable {
 
 @MainActor enum PublishCheck {
     /// Replaced by the checks to observe or fail the core call.
+    /// Runs on the core's serial queue, so other core requests wait for it (at most 20 s). Publishing
+    /// already holds edits back while it runs, and the agent queue would wait behind a long assist.
     static var runner: ([String: Any]) async throws -> Any = { try await CoreBridge.call("publish_check", $0) }
 
     /// The deck's own notes ship in the bundle (the confirmation warns about the same decks).
@@ -219,7 +221,7 @@ enum PublishCheckOutcome: Equatable {
     static func tone(_ grade: String) -> (NSColor, NSColor) {
         switch grade {
         case "good": return (HomeTheme.selection, HomeTheme.selectionText)
-        case "review": return (HomeTheme.hex(0xfff4dc), HomeTheme.hex(0x8a5300))
+        case "review": return (HomeTheme.warningSurface, HomeTheme.textWarning)
         default: return (HomeTheme.errorSurface, HomeTheme.textError)
         }
     }
