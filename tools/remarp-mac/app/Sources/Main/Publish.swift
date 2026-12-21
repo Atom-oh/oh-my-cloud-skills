@@ -223,7 +223,7 @@ struct Publication: Codable {
     }
 
     /// Catalogs authorize viewing only. Only the named customer API receives the ID token.
-    func browseCatalogs(allowCustomers: @MainActor () async -> Bool = { true },
+    func browseCatalogs(allowCustomers: @MainActor () async -> Bool? = { true },
                         onCustomers: ([String]) -> Void = { _ in }, append: ([HomePublication]) -> Void) async throws -> Bool {
         try checkSession()
         var complete = true
@@ -236,7 +236,8 @@ struct Publication: Codable {
             complete = false
         }
 
-        guard await allowCustomers() else { return complete }
+        guard let permitted = await allowCustomers() else { return false }
+        guard permitted else { return complete }
         try checkSession()
         let customers: [[String: Any]]
         do {

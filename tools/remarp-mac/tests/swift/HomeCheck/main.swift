@@ -794,7 +794,7 @@ MainActor.assumeIsolated {
     checkCatalogWidth("natural")
     capture("home-catalog-natural")
     previewWindow(1024, 684)
-    check(!home.isNarrow && abs(home.documentOverflow) <= 0.5, "ordinary labels fit two columns at 1024 before preview")
+    check(!home.isNarrow && abs(home.documentOverflow) <= 0.5, "the catalog fills 1024 points before preview")
     home.showSection(.manage)
     let originalOpenTitle = home.openServerButton.title
     home.openServerButton.title = "선택한 서버 자료를 내 Mac에 가져와서 열기"
@@ -820,7 +820,7 @@ MainActor.assumeIsolated {
     previewWindow(1024, 684)
     home.titleLabel.scrollToVisible(home.titleLabel.bounds)
     settle()
-    check(!home.isNarrow && abs(home.documentOverflow) <= 0.5, "restoring the original label restores both columns at 1024")
+    check(!home.isNarrow && abs(home.documentOverflow) <= 0.5, "the catalog reclaims the management scrollbar width at 1024")
     capture("home-catalog")
     @MainActor func clickGallery(at point: NSPoint, in window: NSWindow) {
         // NSTableView tracks the press synchronously. Queue the release with a later timestamp.
@@ -1115,7 +1115,7 @@ MainActor.assumeIsolated {
     }
     restoreFolders(other)
     check(recreated.entries.compactMap({ $0.item }) == coupang + hana && recreated.selected == nil,
-          "a recreated sidebar restores public and acme independently and opens new customers")
+          "a recreated catalog restores public and acme independently and opens new customers")
     if let index = recreated.entries.firstIndex(where: { $0.heading?.title == "coupang" }) {
         _ = recreated.table.onHeadingClick?(index)
     }

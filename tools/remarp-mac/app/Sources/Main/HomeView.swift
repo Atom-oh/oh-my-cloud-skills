@@ -67,6 +67,7 @@ import AppKit
                                       target: nil, action: nil)
     let customers = NSButton(title: "고객 관리…", target: nil, action: nil)
     var onCustomerSettings: (() -> Void)?
+    var draftRoot = WebDraft.root(in: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0])
 
     func attach(_ gallery: HomeGallery) {
         self.gallery = gallery
@@ -382,10 +383,28 @@ import AppKit
         setAccessibilityLabel("remarp 홈")
     }
 
-    // NSScrollView can tile its legacy scrollers after the home layout has completed.
-    // Measure the actual viewport after each tile, including changes without a window resize.
+    // Legacy scrollers can disappear after the frame notification. Measure again once
+    // AppKit finishes tiling so the document also recovers the last 15 pt of width.
+    private var widthCheckQueued = false
+
+    override func layout() {
+        super.layout()
+        queueWidthCheck()
+    }
+
     @objc private func clipResized(_ notification: Notification) {
         updateDocumentWidth()
+        queueWidthCheck()
+    }
+
+    private func queueWidthCheck() {
+        guard !widthCheckQueued, !isHiddenOrHasHiddenAncestor else { return }
+        widthCheckQueued = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.widthCheckQueued = false
+            self.updateDocumentWidth()
+        }
     }
 
     private func updateDocumentWidth() {
@@ -423,7 +442,7 @@ import AppKit
             }
             let detail = HomeRecents.copyDetail(item, when: when)
             let byline = item.author.map { "만든 사람 " + $0 + " · " } ?? ""
-            let badge = WebDraft.ownerScope(of: item.origin) == nil ? "작업본" : "초안 작업본"
+            let badge = WebDraft.ownerScope(of: item.origin, under: draftRoot) == nil ? "작업본" : "초안 작업본"
             return HomeRow(id: item.id, title: item.title, detail: byline + detail, badge: badge)
         }
         recentList.set(shown)

@@ -37,9 +37,11 @@ import WebKit
     private var publication: HomePresentation?
     var presentingPublication: Bool { publication != nil }
     var checkViewerSession: (() -> Void)?
-    var platformBase = Settings.platformBaseURL
+    var platformBase = Settings.platformBaseURL {
+        didSet { sidebar.gallery.platformBase = platformBase }
+    }
     func canReadCopy(_ origin: String) -> Bool {
-        guard let owner = WebDraft.ownerScope(of: origin) else { return true }
+        guard let owner = WebDraft.ownerScope(of: origin, under: home.draftRoot) else { return true }
         guard case .signedIn(let user) = accountState else { return false }
         return WebDraft.scope(platformBase, user.sub) == owner
     }
@@ -400,7 +402,15 @@ import WebKit
     func loadStage(address: URL, slide index: Int) {
         guard let deck = deck else { return }
         stage.load(deck, address: address)
-        showSlide(min(index, max(0, deck.slides.count - 1)))
+        if WebDraft.ownerScope(of: deck.origin, under: home.draftRoot) != nil, canReadCopy(deck.origin),
+           let recovery = WebDraft.resumeEdits(for: deck) {
+            showSlide(recovery.index)
+            inspector.load(recovery, editable: deck.editable)
+            inspectorItem.isCollapsed = false
+            refreshStatus()
+        } else {
+            showSlide(min(index, max(0, deck.slides.count - 1)))
+        }
     }
 
     /// Show a long-running step (a save, a URL check) in the status bar; nil clears it.
@@ -600,7 +610,8 @@ import WebKit
         if inspector.buffer?.index == index, local != nil || deck.isPage {
             inspector.displayLocalNote(text)
         }
-        notesPane.show(notes: text, renderWith: stage.deckView, privateNote: local != nil)
+        let draft = WebDraft.ownerScope(of: deck.origin, under: home.draftRoot) != nil
+        notesPane.show(notes: text, renderWith: stage.deckView, privateNote: local != nil || draft)
     }
 
     /// A note edited in the notes pane or the presenter window. A Markdown deck saves it into its
@@ -1385,9 +1396,15 @@ import WebKit
             pendingPhone?.end()
             session?.remote?.end()
         }
+        let wasSignedOut: Bool
+        if case .signedOut = accountState { wasSignedOut = true } else { wasSignedOut = false }
         accountState = state
         if let deck, !canReadCopy(deck.origin) {
             session?.stop()
+            // Drafts are editable HTML pages. Their note callback commits locally and
+            // synchronously. Preserve the text fields before unloading the inspector.
+            notesPane.box.save()
+            WebDraft.preserveEdits(inspector.buffer, for: deck)
             closeDeck()
         }
         let allowed = home.recents.items.filter { canReadCopy($0.origin) }
@@ -1398,7 +1415,7 @@ import WebKit
         // waits (idle) and loads when the restore ends on the home, or when the home next shows.
         if serverList.accountChanged(state), isShowingEmptyState, !restoring { serverList.load() }
         home.setAccount(state)
-        if case .signedOut = state, isShowingEmptyState, sidebar.gallery.fetchPublic != nil { sidebar.gallery.reload() }
+        if case .signedOut = state, !wasSignedOut, isShowingEmptyState, sidebar.gallery.fetchPublic != nil { sidebar.gallery.reload() }
         let name = AccountMenu.signedInName(state) ?? ""
         status.account.stringValue = name
         status.account.isHidden = name.isEmpty

@@ -33,6 +33,7 @@ import AppKit
          downloadSupport: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]) {
         self.main = main
         self.downloadSupport = downloadSupport
+        main.home.draftRoot = WebDraft.root(in: downloadSupport)
         main.onImport = { [weak self] in Task { await self?.runImportPanel() } }
         main.onImportFolder = { [weak self] in Task { await self?.runImportPanel(folders: true) } }
         main.onHome = { [weak self] in Task { await self?.goHome() } }

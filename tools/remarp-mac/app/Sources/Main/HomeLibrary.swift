@@ -126,10 +126,15 @@ enum HomeAudience: Int, CaseIterable {
     private(set) var drafts: [PublishDirectory.Draft] = []
     private var customerAccess = false
 
-    func canBrowseCustomers() async -> Bool {
-        let expected = epoch
-        await running?.value
-        return !Task.isCancelled && epoch == expected && account != nil && customerAccess
+    /// A folder-only refresh can supersede the workspace read without changing
+    /// the catalog task. Follow the latest read for this account.
+    func canBrowseCustomers() async -> Bool? {
+        guard let owner = account else { return nil }
+        while let request = running {
+            await request.value
+            guard !Task.isCancelled, owner == account else { return nil }
+        }
+        return phase == .loaded ? customerAccess : nil
     }
     /// A request is running (rows, if any, are from the previous one).
     private(set) var refreshing = false

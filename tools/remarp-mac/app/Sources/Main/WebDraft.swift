@@ -14,10 +14,46 @@ struct WebDraft: Decodable {
         sha256Hex(base.absoluteString + "\n" + owner)
     }
 
-    static func ownerScope(of origin: String) -> String? {
-        let path = origin.components(separatedBy: "/studio.reactive.presenter/WebDrafts/")
-        guard path.count > 1 else { return nil }
-        return path.last?.components(separatedBy: "/").first
+    // Foundation and the Rust core can use different spellings for macOS temporary paths.
+    private static func normalized(_ path: String) -> String {
+        if path.hasPrefix("/private/var/") || path.hasPrefix("/private/tmp/") {
+            return String(path.dropFirst("/private".count))
+        }
+        return path
+    }
+
+    static func root(in support: URL) -> String {
+        normalized(support.resolvingSymlinksInPath().appendingPathComponent("studio.reactive.presenter/WebDrafts").path) + "/"
+    }
+
+    static func ownerScope(of origin: String, under root: String) -> String? {
+        let path = normalized(origin)
+        guard path.hasPrefix(root) else { return nil }
+        return path.dropFirst(root.count).split(separator: "/").first.map(String.init)
+    }
+
+    /// Expiry can interrupt typing. Keep edits in the same local store as private notes,
+    /// keyed to this exact account, working copy and saved generation.
+    private static func editKey(_ deck: Deck) -> String {
+        "webDraftEdits." + sha256Hex(deck.origin + "\n" + deck.id + "\n" + deck.generation)
+    }
+
+    static func preserveEdits(_ buffer: EditBuffer?, for deck: Deck) {
+        guard let buffer, buffer.isPage, !buffer.textEdits.isEmpty else { return }
+        let edit: [String: Any] = ["index": buffer.index, "texts": buffer.texts, "breaks": Array(buffer.wrapsBreaks)]
+        NoteOverrides.store.set(edit, forKey: editKey(deck))
+    }
+
+    static func resumeEdits(for deck: Deck) -> EditBuffer? {
+        let key = editKey(deck)
+        guard let edit = NoteOverrides.store.object(forKey: key) as? [String: Any],
+              let index = edit["index"] as? Int, deck.slides.indices.contains(index),
+              let texts = edit["texts"] as? [String], texts.count == deck.slides[index].texts.count else { return nil }
+        var buffer = EditBuffer(deck: deck, index: index)
+        buffer.texts = texts
+        buffer.wrapsBreaks = Set(edit["breaks"] as? [Int] ?? [])
+        NoteOverrides.store.removeObject(forKey: key)
+        return buffer
     }
 
     /// Match the dashboard's line delimiter. Escape every field before it enters HTML.

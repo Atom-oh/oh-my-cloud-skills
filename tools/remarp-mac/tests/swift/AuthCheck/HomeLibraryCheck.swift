@@ -830,7 +830,9 @@ func checkHomeServerDelete() async throws {
 @MainActor
 func checkWebDrafts() async throws {
     let network = FakeTransport(), web = FakeWeb()
-    let account = makeSession(network, web, FakeStore())
+    var now = Date()
+    let account = AccountSession(baseURL: sessionBase, transport: network, web: web,
+                                 store: FakeStore(), defaults: freshDefaults(), now: { now })
     let support = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let original = NoteOverrides.store, previousDeck = Settings.lastDeckID
     let previousAnswer = Dialogs.answer
@@ -938,6 +940,43 @@ func checkWebDrafts() async throws {
     await waitUntil { !main.home.busy && main.deck != nil }
     check(main.deck != nil && main.deck?.id != first.id && !main.canReadCopy(first.origin),
           "the same slug under another account has its own origin")
+    guard let active = main.deck, let field = main.inspector.textViews.first else {
+        check(false, "the draft has editable text")
+        return
+    }
+    check(main.canReadCopy("/elsewhere/studio.reactive.presenter/WebDrafts/user/file.html"),
+          "an unrelated folder with the same name is a normal local source")
+    field.string = "만료 전 입력"
+    main.inspector.textDidChange(Notification(name: NSText.didChangeNotification, object: field))
+    main.notesPane.box.beginEditing()
+    main.notesPane.box.editor.string = "만료 전 비공개 노트"
+    main.showPhone(.local(.loopback))
+    let waiting = main.pendingPhone
+    now = now.addingTimeInterval(31 * 86400)
+    waiting?.checkAccount?()
+    check(waiting?.link.running == false && main.deck == nil && gallery.selectedDraft == nil &&
+          main.inspector.buffer == nil && !main.canReadCopy(active.origin),
+          "expiry hides the draft and stops pairing synchronously")
+    check(NoteOverrides.text(for: active, at: 0) == "만료 전 비공개 노트",
+          "expiry commits the unfinished note to the owner’s local copy")
+    owner = "u-1"
+    replyOwner = owner
+    try await account.signIn()
+    guard await selectDraft() else { check(false, "select the other account’s draft"); return }
+    gallery.openButton.performClick(nil)
+    await waitUntil { !main.home.busy && main.deck != nil }
+    check(main.deck?.id != active.id && main.inspector.buffer?.texts.first != "만료 전 입력",
+          "an unrelated owner cannot see the interrupted edit")
+    _ = await account.signOut()
+    owner = "u-2"
+    replyOwner = owner
+    try await account.signIn()
+    guard await selectDraft() else { check(false, "reselect after expiry"); return }
+    gallery.openButton.performClick(nil)
+    await waitUntil { !main.home.busy && main.deck != nil }
+    check(main.deck?.id == active.id && main.inspector.buffer?.texts.first == "만료 전 입력" &&
+          main.hasUnsavedEdits, "the same account resumes the interrupted inspector edit")
+    check(await main.saveBeforeLeaving(), "the resumed draft passes through the ordinary save flow")
     _ = await account.signOut()
     check(main.deck == nil && gallery.selectedDraft == nil, "an open private draft closes on logout")
 }

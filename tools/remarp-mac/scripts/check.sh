@@ -11,7 +11,7 @@ failed=0
 guards=false
 [[ "${1:-}" == --update-guards ]] && guards=true
 # Checks the update guards must run: a skip there is a failure, never a pass.
-required=(RemoteCheck RelayCheck PhoneRemoteCheck HomeCheck)
+required=(RemoteCheck RelayCheck PhoneRemoteCheck HomeCheck HomeCheckFolders)
 result() { # name status [reason]
     local status="$2" reason="${3:-}"
     if [[ "$status" == SKIP && "$guards" == true && " ${required[*]} " == *" $1 "* ]]; then
@@ -50,16 +50,13 @@ swift_check() { # name output sources... -- args...
     local rc=0
     "$out" "${args[@]}" >"$work/$name.log" 2>&1 || rc=$?
     if [[ "$name" == HomeCheck && "$rc" == 0 ]]; then
+        result HomeCheck PASS
+        name=HomeCheckFolders
         local suite
         suite="$(uuidgen)"
-        "$out" --write-folders "$suite" >>"$work/$name.log" 2>&1 || rc=$?
+        "$out" --write-folders "$suite" >"$work/$name.log" 2>&1 || rc=$?
         if [[ "$rc" == 0 ]]; then
             "$out" --read-folders "$suite" >>"$work/$name.log" 2>&1 || rc=$?
-        fi
-        if [[ "$rc" == 0 ]]; then
-            result HomeCheckFolders PASS "separate-process restore"
-        else
-            result HomeCheckFolders FAIL "separate-process restore"
         fi
     fi
     if [[ "$rc" -gt 128 ]]; then

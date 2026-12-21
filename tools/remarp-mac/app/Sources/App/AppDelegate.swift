@@ -161,7 +161,7 @@ import AppKit
         controller.onSignOut = { [weak self] in
             self?.publishing?.cancel()
             Task {
-                if let main = self?.main, let deck = main.deck, WebDraft.ownerScope(of: deck.origin) != nil {
+                if let main = self?.main, let deck = main.deck, WebDraft.ownerScope(of: deck.origin, under: main.home.draftRoot) != nil {
                     guard await main.saveBeforeLeaving() else { return }
                 }
                 if await session.signOut() == .notRevoked {

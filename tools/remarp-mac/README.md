@@ -284,7 +284,10 @@ controls (it stays light when macOS uses dark appearance):
   초안 가져오기 to import a draft as editable slides. The dashboard’s single private note becomes
   the first slide’s local speaker note. Return opens the same local edits after the app checks
   the account and revision. A newer server revision gets a separate copy. Signing out closes
-  private draft views and hides their recent items. Only administrators see 고객 관리….
+  private draft views and hides their recent items. If the account expires mid-edit, reopening
+  the same working copy with that account restores the interrupted text and local note.
+  Only administrators see 고객 관리…. The customer catalog API requires publisher access
+  or administrator status, matching the platform’s customer reader rule.
 - 로그인… signs in to the platform, as the remarp menu does. Signed in, 내 게시본 관리 lists your
   own published decks (전체 공개 and 고객 전용) with a search field and an audience filter.
   가져와서 열기 downloads the latest revision and opens it as a working copy.

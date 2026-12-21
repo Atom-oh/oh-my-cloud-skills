@@ -62,12 +62,13 @@ import WebKit
     weak var serverList: HomeServerList?
     private(set) var entries: [Entry] = []
     // Keep only stable disclosure IDs. A preference never restores a publication, cover or link.
+    var platformBase = Settings.platformBaseURL
     var disclosureDefaults = UserDefaults.standard
     private var collapsed = Set<String>()
     private var searchCollapsed = Set<HomeGroup>()
     private var disclosureKey: String? {
         guard let account = serverList?.account else { return nil }
-        return "galleryCollapsed." + sha256Hex(Settings.platformBaseURL.absoluteString + "\n" + account)
+        return "galleryCollapsed." + sha256Hex(platformBase.absoluteString + "\n" + account)
     }
     private var covers: [HomePublication.Identity: HomeCover] = [:]
     private var renderingIdentity: HomePublication.Identity?
@@ -357,7 +358,7 @@ import WebKit
         guard let row = index(of: deck) else { return }
         covers[rows.remove(at: row).identity] = nil
         rebuild()
-        status.stringValue = rows.isEmpty ? "열람 가능한 자료가 없습니다." : "\(rows.count)개 · 선택하면 미리보기"
+        updateCount()
     }
 
     private func updateCount() {
