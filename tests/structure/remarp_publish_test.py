@@ -284,6 +284,7 @@ def e2e(tmp: Path, src: Path):
     # The edit the user asked for, in place, design untouched.
     index = deck / 'index.html'
     index.write_text(index.read_text(encoding='utf-8').replace('2025년', '2026년'), encoding='utf-8')
+    (deck / '.env').write_text('TOKEN=never-uploaded\n')
     r = run(['changes', str(deck), '--json'], env)
     ch = json.loads(r.stdout)
     check(ch['modified'] == ['index.html'] and not ch['common_changes'] and not ch['stray'],
@@ -294,8 +295,13 @@ def e2e(tmp: Path, src: Path):
           'e2e: publish rev 2 with URL', r.stdout + r.stderr)
     published = platform.heads.get(('aws-demo', 2), {})
     check(published.get('index.html', ('',))[0] == sha(index.read_bytes()), 'e2e: platform holds the edited bytes')
-    check('common/theme.css' in published and '.remarp-manifest.json' not in published,
-          'e2e: unchanged files kept, state file not uploaded', str(sorted(published)))
+    check('common/theme.css' in published and '.remarp-manifest.json' not in published and '.env' not in published,
+          'e2e: unchanged files kept, state file and .env not uploaded', str(sorted(published)))
+    (deck / '.env').unlink()
+    for bad in ('../escape', 'a/b', 'Upper'):
+        r = run(['prepare', bad, '--workdir', str(tmp / 'bad')], env)
+        check(r.returncode == 2 and not (tmp / 'bad').exists() and not (tmp / 'escape').exists(),
+              'e2e: prepare refuses slug %r' % bad, r.stderr)
 
     # exit 3: a common/ change without approval publishes nothing.
     (deck / 'common/theme.css').write_text('.slide{color:#000}')

@@ -83,9 +83,17 @@ def cli_source(cli: Path) -> Path:
     return Path(os.path.realpath(str(cli))).parent
 
 
+GIT_TIMEOUT = 120
+
+
 def git(args: List[str], cwd: Optional[Path] = None, check: bool = True) -> subprocess.CompletedProcess:
-    return subprocess.run(['git'] + args, cwd=str(cwd) if cwd else None, check=check,
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        return subprocess.run(['git'] + args, cwd=str(cwd) if cwd else None, check=check, timeout=GIT_TIMEOUT,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    except subprocess.TimeoutExpired:
+        if check:
+            raise
+        return subprocess.CompletedProcess(args, 124, '', 'git %s: no answer within %d s' % (args[0], GIT_TIMEOUT))
 
 
 def repo_of(source: Path) -> Optional[Path]:
@@ -209,7 +217,7 @@ def cmd_install(args: argparse.Namespace) -> int:
             r = git(step, cwd=cwd, check=False)
             if r.returncode != 0:
                 shutil.rmtree(str(clone), ignore_errors=True)  # never leave a half-made clone behind
-                print('error: git %s failed (git 2.27 or later is needed): %s' % (step[0], r.stderr.strip()),
+                print('error: git %s failed (sparse checkout needs git 2.35 or later): %s' % (step[0], r.stderr.strip()),
                       file=sys.stderr)
                 return 1
         print('Installed remarp CLI %s in %s' % (
@@ -313,7 +321,15 @@ def cmd_decks(args: argparse.Namespace) -> int:
 
 # --- prepare --------------------------------------------------------------------------------
 
+# The platform's SLUG_PATTERN (platform/api/src/slug.ts).
+SLUG = re.compile(r'^[a-z0-9][a-z0-9-]{1,62}$')
+
+
 def cmd_prepare(args: argparse.Namespace) -> int:
+    if not SLUG.match(args.slug):
+        print('error: %r is not a deck slug (lowercase letters, digits and hyphens); for a URL use its last '
+              'path segment' % args.slug, file=sys.stderr)
+        return 2
     cli = find_cli()
     if not cli:
         print('error: remarp CLI not found; run remarp_publish.py install', file=sys.stderr)
