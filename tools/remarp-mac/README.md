@@ -816,8 +816,9 @@ scripts/check.sh                                    # WebKit and core checks, sc
 - PageEditCheck: a built Remarp HTML deck edited in place through the main window, saved into
   the working copy and written back to the file (confirmed, cancelled, and against a file
   changed elsewhere).
-- RehearsalCheck: presenting on one display is a rehearsal, with the audience slide in the
-  presenter window's preview.
+- RehearsalCheck exercises the live rehearsal preview and P on one display, or presenter
+  focus and screen exchange on extended displays. It checks audience recovery at startup,
+  on activation and after simulated Space changes, including late events after stop.
 - CoreCheck: the core bridge and the deck store.
 - PresenterCheck: presenter mode in WebKit (stage mode, notes, step cue, pen). Set
   `REMARP_EXTRA_DECK` to a real deck to run it on that deck too (PresenterDeck).

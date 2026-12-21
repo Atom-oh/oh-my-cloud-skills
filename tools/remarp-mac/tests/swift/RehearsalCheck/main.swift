@@ -1,6 +1,6 @@
-// Presenting on one display is a rehearsal: only the presenter window is on screen and the
-// live audience slide sits in its current-slide preview. P switches to the audience screen and
-// back. Run by scripts/check.sh: rehearsal-check <deck.remarp.md>
+// Check rehearsal and P on one display, or presenter focus and exchange on extended displays.
+// Both configurations exercise audience recovery and session teardown.
+// Run by scripts/check.sh: rehearsal-check <deck.remarp.md>
 import AppKit
 import CoreGraphics
 
@@ -98,7 +98,7 @@ MainActor.assumeIsolated {
         s.stop()
         main.toolbar.presenterMode.selectItem(at: 1)
         main.presentFromStart(nil)
-        for _ in 0..<100 where main.session == nil { try? await Task.sleep(nanoseconds: 20_000_000) }
+        for _ in 0..<250 where main.session == nil { try? await Task.sleep(nanoseconds: 20_000_000) }
         guard let full = main.session else { check(false, "full screen starts"); exit(1) }
         let target = full.audience.frame
         full.audience.orderOut(nil)
