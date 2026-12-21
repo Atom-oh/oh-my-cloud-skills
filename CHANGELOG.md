@@ -27,6 +27,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- remarp-mac: copy a deck opened by URL with its design. 파일 ▸ 편집 가능한 사본 만들기… (formerly
+  편집 가능한 초안으로 변환…) shows the source address and an ownership notice. It then offers
+  원본 디자인 그대로 편집 (권장) or 글자만 Markdown 초안으로. The first downloads the page and its
+  same-origin files, following CSS `url()` and `@import`, into a private staging folder within
+  per-file, total and count caps. It then imports the page like a local HTML file. Files on other
+  sites are not fetched and are counted in the notice. The copy records `origin_url`, `fetched_at`,
+  `ETag`, `Last-Modified` and the page's SHA-256, and it cannot be written back or reloaded.
+  Publishing such a copy shows its source and preselects no public destination. The Markdown way
+  now says that the theme, layout and animation are lost.
+
 - remarp-mac: public topic folders in the publish sheet. 모든 폴더 lists 미분류 and each topic folder
   under 전체 공개, separately from 고객 전용; publishers search, create (server-issued id) and choose a
   folder, and move an editable public deck with 다른 폴더로 이동 (PUT /decks/{slug}/folder). A folder

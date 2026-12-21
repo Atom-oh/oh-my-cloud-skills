@@ -743,6 +743,9 @@ impl Library {
                         }
                     } else {
                         notice.push_str(" 앱이 파일에서 안전하게 고칠 수 있는 텍스트가 없습니다(모두 스크립트가 만들거나 바꿉니다).");
+                        if meta["origin_url"].is_string() {
+                            notice.push_str(" 스크립트가 화면을 그리는 덱이라 원본 디자인으로 발표할 수 있지만 글자는 읽기 전용입니다.");
+                        }
                     }
                 }
                 Err(reason) => notice.push_str(&format!(" 이 HTML은 편집할 수 없습니다. 이유: {reason}")),

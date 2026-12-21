@@ -62,32 +62,6 @@ final class LocalDeckStore: DeckStore {
         try await settle(await CoreBridge.call("reload", ["id": id]))
     }
 
-    /// A page Remarp did not build comes back staged, not yet current: find its slides in that
-    /// copy (the one the audience will see), then commit it, or discard it and refuse.
-    private func settle(_ value: Any) async throws -> Deck {
-        guard let probe = (value as? [String: Any])?["probe"] as? [String: Any],
-              let id = probe["id"] as? String, let generation = probe["generation"] as? String,
-              let entry = probe["entry"] as? String else { return try Deck(value) }
-        let staged = ["id": id, "generation": generation]
-        var slides: ForeignFound?
-        if let text = try? await CoreBridge.call("address", ["entry": entry]) as? String, let address = URL(string: text) {
-            slides = await ForeignSlides.find(at: address)
-        }
-        guard let found = slides else {
-            _ = try? await CoreBridge.call("discard_probe", staged)
-            throw CoreError.failed(ForeignSlides.refusal)
-        }
-        var commit: [String: Any] = staged
-        commit["slides"] = found.slides.map { ["title": $0.title, "notes": $0.notes] }
-        if let texts = found.texts { commit["texts"] = texts }
-        do {
-            return try Deck(await CoreBridge.call("commit_probe", commit))
-        } catch {
-            _ = try? await CoreBridge.call("discard_probe", staged)
-            throw error
-        }
-    }
-
     func save(_ deck: Deck, index: Int, body: String, notes: String, size: String, allSlides: Bool) async throws -> Deck {
         do {
             return try Deck(await CoreBridge.call("save", ["id": deck.id, "generation": deck.generation, "index": index,
@@ -109,6 +83,32 @@ final class LocalDeckStore: DeckStore {
     }
 }
 
+/// A page Remarp did not build comes back staged, not yet current: find its slides in that
+/// copy (the one the audience will see), then commit it, or discard it and refuse.
+private func settle(_ value: Any) async throws -> Deck {
+    guard let probe = (value as? [String: Any])?["probe"] as? [String: Any],
+          let id = probe["id"] as? String, let generation = probe["generation"] as? String,
+          let entry = probe["entry"] as? String else { return try Deck(value) }
+    let staged = ["id": id, "generation": generation]
+    var slides: ForeignFound?
+    if let text = try? await CoreBridge.call("address", ["entry": entry]) as? String, let address = URL(string: text) {
+        slides = await ForeignSlides.find(at: address)
+    }
+    guard let found = slides else {
+        _ = try? await CoreBridge.call("discard_probe", staged)
+        throw CoreError.failed(ForeignSlides.refusal)
+    }
+    var commit: [String: Any] = staged
+    commit["slides"] = found.slides.map { ["title": $0.title, "notes": $0.notes] }
+    if let texts = found.texts { commit["texts"] = texts }
+    do {
+        return try Deck(await CoreBridge.call("commit_probe", commit))
+    } catch {
+        _ = try? await CoreBridge.call("discard_probe", staged)
+        throw error
+    }
+}
+
 /// Page decks (a built Remarp HTML edited in place) go straight to the core; every store keeps
 /// working copies in the same library.
 extension DeckStore {
@@ -120,6 +120,12 @@ extension DeckStore {
         } catch CoreError.failed(let message) where message == DeckStoreError.conflict.errorDescription {
             throw DeckStoreError.conflict
         }
+    }
+
+    /// Commit a page fetched from a web address (the core's `import_url` reply, see
+    /// URLImport.fetch) the way a local HTML import is committed: probe its slides, then commit.
+    func importFetched(_ staged: Any) async throws -> Deck {
+        try await settle(staged)
     }
 
     /// Write the page back to the file it came from; `force` replaces a file changed elsewhere.

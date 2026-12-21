@@ -161,8 +161,10 @@ import SwiftUI
         let warning = draft.editable && !draft.isRemarpHTML && !draft.isForeignPage ? "" : "⚠️ 열람자가 내장 발표자 노트를 볼 수 있습니다. 원본 HTML 스크립트도 포함됩니다.\n\n"
         let audience = target.customer == nil ? choice.scope : target.scope + " (고객 비밀번호 보유자 열람)"
         let remote = choice.existing.map { "기존 덱 · \($0.title) (현재 버전 \($0.headRev))\n" } ?? ""
+        // A copy fetched from a web address may be someone else's deck: say where it came from.
+        let provenance = draft.source.map { "출처 · \($0.url.absoluteString)\n\(ImportController.ownershipNotice)\n\n" } ?? ""
         let recovery = retry ? "이전 요청이 이미 반영되었는지 확인합니다. 파일이 변경되었다면 새 버전으로 게시합니다.\n\n" : ""
-        let message = "\(warning)\(audience)\n\n\(classification(choice, baseURL: baseURL))\(recovery)\(remote)게시할 초안 · \(draft.title)\n파일 \(count)개"
+        let message = "\(provenance)\(warning)\(audience)\n\n\(classification(choice, baseURL: baseURL))\(recovery)\(remote)게시할 초안 · \(draft.title)\n파일 \(count)개"
         let button = scope + (retry ? " 재시도" : " 게시")
         let title = warning.isEmpty ? "\(scope) · \(action)" : "\(scope) · 발표자 노트 노출 주의\n\(action)"
         let label = warning.isEmpty ? "확인한 주소로 " + button : "노트 노출 가능 · " + button
@@ -191,6 +193,9 @@ extension MainWindowController {
         do {
             let publisher = try Publisher(account, transport: transport, current: current)
             var previous = try? JSONDecoder().decode(PublishTarget.self, from: Data(contentsOf: preference))
+            // A copy of a page fetched from a web address stays private by default: no public
+            // destination is preselected, so publishing it to everyone is always chosen anew.
+            if draft.isFetched, previous?.customer == nil { previous = nil }
             while current(), !Task.isCancelled, let window,
                   let choice = await destination(window, publisher, account, previous) {
                 guard current(), !Task.isCancelled else { return }
