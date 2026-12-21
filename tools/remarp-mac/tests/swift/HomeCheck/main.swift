@@ -1057,11 +1057,13 @@ MainActor.assumeIsolated {
     check(gallery.rows.isEmpty && gallery.preview.isHidden && gallery.artwork.image.image == nil,
           "switching account synchronously clears the selection and image")
     var deletedRender: CheckedContinuation<HomeCover, Never>?
+    let retainedCustomerCover = NSImage(size: NSSize(width: 160, height: 90))
     var deletedRequests = 0
     var nextRender: CheckedContinuation<HomeCover, Never>?
     var nextRequests = 0
     gallery.fetch = { append, _ in append(publicRows + privateRows); return true }
     gallery.render = { item in
+        if item == privateRows.first { return HomeCover(image: retainedCustomerCover, author: item.title) }
         if item.target.slug == "ocean" {
             deletedRequests += 1
             if deletedRequests == 1 { return await withCheckedContinuation { deletedRender = $0 } }
@@ -1127,8 +1129,8 @@ MainActor.assumeIsolated {
     settle()
     check(delayedCover != nil && gallery.table.onDisclosure?(0, false) == true
           && gallery.selected == privateRows.first && gallery.selectionID == keptSelection
-          && gallery.artwork.image.image === rendered["forest"]?.image && !gallery.detail.stringValue.contains("late"),
-          "a customer keeps the correct selection and image when preceding rows disappear")
+          && gallery.artwork.image.image === retainedCustomerCover && !gallery.detail.stringValue.contains("late"),
+          "a customer keeps its cached image across refresh and folding preceding rows")
     keptPhone?.panel.orderOut(nil)
     controller.window?.makeKeyAndOrderFront(nil)
     gallery.table.scrollRowToVisible(0)
