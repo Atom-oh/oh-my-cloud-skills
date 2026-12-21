@@ -25,17 +25,6 @@ struct PlatformConfig: Decodable {
     let clientId: String
     let authDomain: String
     let apiVersion: Int
-    var dashboardUrl: String?
-
-    var customerSettings: URL? {
-        guard let dashboardUrl, var parts = URLComponents(string: dashboardUrl),
-              parts.scheme == "https", let host = parts.host, !host.isEmpty,
-              parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
-              parts.path.isEmpty || parts.path == "/" else { return nil }
-        parts.path = "/"
-        parts.fragment = "customers"
-        return parts.url
-    }
 
     /// `authDomain` must be a bare DNS host; anything else could redirect sign-in to another host.
     var isValidAuthDomain: Bool {

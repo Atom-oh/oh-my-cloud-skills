@@ -94,7 +94,6 @@ final class AccountSession {
     private let store: SessionStoring
     private let defaults: UserDefaults
     private var config: PlatformConfig?
-    var customerSettings: URL? { config?.customerSettings }
     private var currentIdToken: String?
     private var currentClaims: IdClaims?
     private var refreshTask: Task<String, Error>?

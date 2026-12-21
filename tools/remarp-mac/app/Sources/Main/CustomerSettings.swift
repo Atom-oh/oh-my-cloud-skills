@@ -42,7 +42,7 @@ import SwiftUI
                     .foregroundStyle(Color(nsColor: HomeTheme.textSecondary))
             }
             if denied {
-                Text("이 계정은 고객 비밀번호를 볼 수 없습니다. 권한이 있는 계정으로 로그인하세요.")
+                Text("이 계정은 고객 비밀번호를 볼 수 없습니다. 비밀번호가 필요하면 관리자에게 요청하세요.")
                     .foregroundStyle(warning)
             }
             if let notice {
@@ -123,10 +123,14 @@ import SwiftUI
                 Text("/" + customer.name).font(.headline).lineLimit(2)
                 HStack {
                     Text("자료 \(customer.decks)개")
-                    switch customer.password {
-                    case "stored": Text("저장됨").foregroundStyle(success)
-                    case "reset_required": Text("확인 불가, 재설정 필요").foregroundStyle(warning)
-                    default: Text("상태 확인 불가").foregroundStyle(.secondary)
+                    if denied {
+                        Text("비밀번호 보기 권한 없음").foregroundStyle(.secondary)
+                    } else {
+                        switch customer.password {
+                        case "stored": Text("저장됨").foregroundStyle(success)
+                        case "reset_required": Text("확인 불가, 재설정 필요").foregroundStyle(warning)
+                        default: Text("상태 확인 불가").foregroundStyle(.secondary)
+                        }
                     }
                 }
             }
@@ -189,6 +193,7 @@ import SwiftUI
         switch next {
         case .reload: break
         case .view(let customer):
+            guard !denied else { return }
             do {
                 let epoch = focusEpoch
                 let reply = try await publisher.customerPassword(customer)
@@ -204,6 +209,7 @@ import SwiftUI
                 }
             } catch AccountError.server(403) where publisher.lastErrorCode == "password_view_denied" {
                 denyViewing()
+                await refreshList(keepingDenial: true)
             } catch { notice = message(error) }
             return
         case .create(let customer), .reset(let customer):
@@ -214,8 +220,8 @@ import SwiftUI
                 if !denied && active && !Task.isCancelled && reply.value != nil { result = reply }
                 if reply.storageFailed {
                     notice = "/\(customer)의 새 비밀번호를 서버에 저장하지 못했습니다. 목록에서 다시 재설정하세요."
-                } else if !active {
-                    notice = "/\(customer)의 비밀번호가 변경되었습니다. 목록에서 확인하세요."
+                } else if denied || !active {
+                    notice = "/\(customer)의 비밀번호가 변경되었습니다."
                 }
             } catch {
                 switch publisher.lastErrorCode {
@@ -227,12 +233,17 @@ import SwiftUI
                 }
             }
         }
+        await refreshList()
+    }
+
+    private func refreshList(keepingDenial: Bool = false) async {
         do {
             let listing = try await publisher.customerList()
             customers = listing.customers
             if listing.canViewPasswords == false {
+                if let result, !result.storageFailed { notice = "/\(result.name)의 비밀번호가 변경되었습니다." }
                 denyViewing()
-            } else if listing.canViewPasswords == true {
+            } else if !keepingDenial {
                 denied = false
             }
         } catch {
@@ -252,7 +263,8 @@ import SwiftUI
             return writing ? "고객 추가와 재설정에는 관리자 권한이 필요합니다." : "고객 정보를 볼 권한이 없습니다. 관리자에게 문의하세요."
         }
         if error as? AccountError == .server(404) { return "고객을 찾을 수 없습니다. 새로고침하세요." }
-        return AccountMenu.failureMessage(error)
+        if error is CancellationError { return "요청이 취소되었습니다." }
+        return (error as? CoreError)?.localizedDescription ?? AccountMenu.failureMessage(error)
     }
 }
 

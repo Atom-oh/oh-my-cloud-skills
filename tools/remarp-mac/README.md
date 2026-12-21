@@ -855,7 +855,8 @@ scripts/check.sh                                    # WebKit and core checks, sc
   `build/screenshots/`. It shows the window on screen for a few seconds.
 - StageKeysCheck: arrow keys in the main window step through the deck on the stage.
 - AuthCheck (`scripts/auth-check.sh`): the platform sign-in core check, the publish browser
-  (including topic folders) and the home's recent rows and server list (sign-out and account
+  (including topic folders), customer settings (list, password retrieval and denial, creation,
+  reset, partial storage failure and clipboard cleanup) and the home's recent rows and server list (sign-out and account
   switch clear it, late replies are dropped), renaming and deleting a published deck (the read
   before the DELETE, `baseRev`, 409 `stale_base`, refusals, one send per request with no 401
   resend, the read back and single cleanup-only request only after a 5xx or a lost or timed-out
