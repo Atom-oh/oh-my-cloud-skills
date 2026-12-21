@@ -18,7 +18,8 @@ if ! xcrun swiftc -swift-version 5 -target "${arch}-apple-macosx13.0" \
     echo "AuthCheck FAIL compile"
     exit 1
 fi
-export REMARP_LIBRARY="$work/library" REMARP_COMPILE_PY="$PWD/app/compile.py"
+# The pre-publish check opens decks in an offscreen browser with the app's HTML deck adapter.
+export REMARP_LIBRARY="$work/library" REMARP_COMPILE_PY="$PWD/app/compile.py" REMARP_COMPAT_JS="$PWD/app/compat.js"
 if "$work/auth-check"; then
     echo "AuthCheck PASS"
 else

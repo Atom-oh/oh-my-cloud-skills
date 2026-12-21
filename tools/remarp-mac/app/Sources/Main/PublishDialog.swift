@@ -199,9 +199,11 @@ extension MainWindowController {
             self?.notesPane.box.isEditing == false && self?.inspector.busy == false
         }
         defer { setActivity(nil) }
-        // Start the pre-publish check now, while the destination sheet is open: edits stay blocked
-        // while publishing, so the folder it reads is the one the snapshot reads later.
-        let early = Task { await PublishCheck.run(folder: folder, draft: draft) }
+        // Start the pre-publish check now, while the destination sheet is open. Edits stay blocked
+        // while publishing, but other programs can still change the folder: the result is used only
+        // when its digest matches the upload snapshot, and otherwise the check runs again.
+        var early = Task { await PublishCheck.checked(folder: folder, draft: draft) }
+        var checkStarted = Date()
         defer { early.cancel() }
         do {
             let publisher = try Publisher(account, transport: transport, current: current)
@@ -212,16 +214,24 @@ extension MainWindowController {
                 var target = choice.target
                 let address = target.address(account.baseURL)
                 setActivity("로컬 파일 확인 중…")
-                let snapshot = try await Task.detached { try AudienceFile.snapshot(folder) }.value
+                var snapshot = try await Task.detached { try AudienceFile.snapshot(folder) }.value
                 let state = metadata.appendingPathComponent("publish-" + sha256Hex(key + address.absoluteString) + ".json")
                 let record = try Publication.load(state, revision: choice.revision)
                 let retry = choice.revision.map { record.hasPendingRequest(at: $0) } ?? false
                 guard current(), !Task.isCancelled else { return }
-                // The check started with publishing; wait for what is left of it.
-                setActivity("게시 전 자동 점검 중…")
-                let check = await early.value
+                // The check started with publishing; wait for what is left of it, with its elapsed time.
+                var checked = await waitForCheck(early, since: checkStarted)
+                for _ in 0..<2 where !PublishCheck.matches(checked, snapshot) {
+                    guard current(), !Task.isCancelled else { return }
+                    early = Task { await PublishCheck.checked(folder: folder, draft: draft) }
+                    checkStarted = Date()
+                    checked = await waitForCheck(early, since: checkStarted, again: true)
+                    snapshot = try await Task.detached { try AudienceFile.snapshot(folder) }.value
+                }
                 setActivity(nil)
                 guard current(), !Task.isCancelled else { return }
+                // Still not the files being uploaded: reported as not checked, never as their score.
+                let check = PublishCheck.matches(checked, snapshot) ? checked.outcome : .failed(PublishCheck.changedReason)
                 let alert = PublishConfirmation.confirmation(choice, address: address, draft: draft, count: snapshot.count,
                                                              retry: retry, baseURL: account.baseURL, check: check)
                 guard Dialogs.answer?(alert.messageText) ?? (PublishConfirmation.present(alert) == .alertSecondButtonReturn) else { return }
@@ -284,6 +294,20 @@ extension MainWindowController {
         _ = await platformSheet(parent) { finish in
             CustomerSettings(publisher: publisher) { finish(nil) }
         }
+    }
+
+    /// Await the pre-publish check, showing its elapsed seconds in the status bar. The browser
+    /// measurement and the static check each have their own time limit, so this wait is bounded.
+    private func waitForCheck(_ task: Task<CheckedBundle, Never>, since start: Date, again: Bool = false) async -> CheckedBundle {
+        let label = again ? "파일이 바뀌어 게시 전 자동 점검을 다시 하는 중" : "게시 전 자동 점검 중"
+        let ticker = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                self?.setActivity("\(label)… \(Int(Date().timeIntervalSince(start)))초 (화면 확인과 파일 검사, 최대 \(PublishCheck.limit)초)")
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+        }
+        defer { ticker.cancel() }
+        return await task.value
     }
 
     private func destination(_ parent: NSWindow, _ publisher: Publisher, _ account: AccountSession,

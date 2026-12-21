@@ -17,6 +17,21 @@ EXAMPLE = Path(__file__).with_name("example.remarp.md")
 V1 = Path(__file__).resolve().parents[3] / "tests/fixtures/remarp-v1/basic"
 NOTE = "이 장에서는 핵심 개념을 한 문장으로 소개하고 다음 장으로 넘어갑니다."
 BODY = "<ul><li>첫째 요점을 짧게 적습니다</li><li>둘째 요점도 짧게 적습니다</li><li>셋째 요점으로 마무리합니다</li></ul>"
+
+
+def png(width=2, height=2):
+    """A real RGB PNG the decode check accepts."""
+    import struct
+    import zlib
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff)
+    rows = b"".join(b"\x00" + b"\x7f" * (width * 3) for _ in range(height))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+PNG = png()
 # A shape the scanner must find. Built at runtime so the repository holds no key-shaped literal.
 FAKE_KEY = "AKIA" + "Q7ZR" * 4
 
@@ -39,7 +54,7 @@ class Check(unittest.TestCase):
         self.folder = Path(self.tmp.name) / "public"
         self.folder.mkdir()
 
-    def run_check(self, html, notes=None, count=None, public_notes=None, files=None, slides=None):
+    def run_check(self, html, notes=None, count=None, public_notes=None, files=None, slides=None, render=None):
         (self.folder / "index.html").write_text(html, encoding="utf-8")
         for name, data in (files or {}).items():
             path = self.folder / name
@@ -54,6 +69,12 @@ class Check(unittest.TestCase):
             count = count if count is not None else html.count('class="slide"')
             request["slides"] = [{"title": "", "notes": NOTE if notes is None else notes[i], "text": ""}
                                  for i in range(count)]
+        if render is None:
+            # What the app's offscreen browser reports for a deck that shows every slide.
+            shown = len(request.get("slides") or []) or html.count('class="slide"')
+            render = {"measured": True, "total": shown, "visible": shown, "errors": 0}
+        if render is not False:
+            request["render"] = render
         result = publish_check.check(request)
         json.dumps(result)  # always serialisable
         return result
@@ -83,7 +104,7 @@ class Check(unittest.TestCase):
     def test_image_only_slide_is_not_empty(self):
         html = page(*(slide(f"요점 {i}") for i in range(5)),
                     '<section class="slide"><img src="a.png" alt="구성도"></section>')
-        result = self.run_check(html, files={"a.png": b"\x89PNG"})
+        result = self.run_check(html, files={"a.png": PNG})
         self.assertNotIn("empty_slide", self.rules(result))
 
     def test_missing_notes_everywhere_cannot_be_good(self):
@@ -142,7 +163,7 @@ class Check(unittest.TestCase):
         body = ('<img src="images/missing.png" alt="없는 그림"><img src="https://cdn.example.net/a.png" alt="외부">'
                 '<img src="images/ok.png">')
         html = page(slide("그림", body), *(slide(f"요점 {i}") for i in range(5)))
-        result = self.run_check(html, files={"images/ok.png": b"\x89PNG"})
+        result = self.run_check(html, files={"images/ok.png": PNG})
         rules = self.rules(result)
         self.assertTrue({"broken_image", "remote_image", "missing_alt"} <= rules, rules)
         self.assertLess(result["score"], publish_check.GOOD)
@@ -150,7 +171,7 @@ class Check(unittest.TestCase):
     def test_relative_image_paths_resolve_from_the_page(self):
         (self.folder / "blocks").mkdir()
         (self.folder / "img").mkdir()
-        (self.folder / "img" / "a.png").write_bytes(b"\x89PNG")
+        (self.folder / "img" / "a.png").write_bytes(PNG)
         (self.folder / "blocks" / "b.html").write_text(page(slide("블록", '<img src="../img/a.png" alt="a">')))
         result = self.run_check(self.good_deck(5))
         self.assertNotIn("broken_image", self.rules(result))
@@ -237,9 +258,9 @@ class Check(unittest.TestCase):
         self.assertEqual([f["count"] for f in emails], [1])
 
     def test_scroll_page_text_from_the_app_is_measured_for_density(self):
-        html = "<html><body><main><p>스크롤 문서</p></main></body></html>"
         slides = [{"title": f"구간 {i}", "notes": NOTE, "text": "긴 설명 문장입니다. " * (90 if i == 0 else 5)}
                   for i in range(5)]
+        html = "<html><body><main>" + "".join(f"<section><p>{s['text']}</p></section>" for s in slides) + "</main></body></html>"
         result = self.run_check(html, slides=slides)
         self.assertEqual(next(f for f in result["findings"] if f["rule"] == "wall_of_text")["slides"], [1])
 
@@ -386,7 +407,7 @@ class Check(unittest.TestCase):
 
     def test_root_relative_images_are_flagged(self):
         (self.folder / "img").mkdir()
-        (self.folder / "img" / "a.png").write_bytes(b"\x89PNG")
+        (self.folder / "img" / "a.png").write_bytes(PNG)
         html = page(slide("그림", BODY + '<img src="/img/a.png" alt="a">'), *(slide(f"요점 {i}") for i in range(5)))
         result = self.run_check(html)
         row = next(f for f in result["findings"] if f["rule"] == "root_image")
@@ -575,7 +596,7 @@ class Check(unittest.TestCase):
     def test_missing_alt_or_titles_are_not_a_failed_screen(self):
         bodies = [BODY + '<img src="img/a.png">' if i % 3 == 0 else BODY for i in range(9)]
         (self.folder / "img").mkdir()
-        (self.folder / "img" / "a.png").write_bytes(b"\x89PNG")
+        (self.folder / "img" / "a.png").write_bytes(PNG)
         result = self.run_check(page(*(slide(f"그림 {i}", b) for i, b in enumerate(bodies))))
         self.assertIn("missing_alt", self.rules(result))
         self.assertGreaterEqual(result["score"], publish_check.REVIEW)
@@ -635,8 +656,8 @@ class Check(unittest.TestCase):
         self.assertLess(result["score"], publish_check.GOOD)
 
     def test_page_without_slides_uses_the_app_slides(self):
-        html = "<html><body><main><p>스크롤 문서</p></main></body></html>"
         slides = [{"title": f"구간 {i}", "notes": NOTE, "text": "본문 " * 20} for i in range(5)]
+        html = "<html><body><main>" + "".join(f"<section><p>{s['text']}</p></section>" for s in slides) + "</main></body></html>"
         result = self.run_check(html, slides=slides)
         self.assertTrue(result["slides_from_app"])
         self.assertEqual(result["slides"], 5)
@@ -655,6 +676,112 @@ class Check(unittest.TestCase):
 
     def test_categories_sum_to_one_hundred(self):
         self.assertEqual(sum(publish_check.WEIGHTS.values()), 100)
+
+
+    # --- the offscreen browser's measurement, empty resources and undecodable images ---
+    def test_empty_script_or_style_file_is_risk(self):
+        html = page(*(slide(f"요점 {i}") for i in range(6)),
+                    head='<link rel="stylesheet" href="common/theme.css"><script src="common/slide-framework.js"></script>')
+        for files, rule in (({"common/theme.css": "body{}", "common/slide-framework.js": b""}, "empty_script"),
+                            ({"common/theme.css": " \n\t", "common/slide-framework.js": "deck()"}, "empty_style")):
+            result = self.run_check(html, files=files)
+            self.assertIn(rule, self.rules(result))
+            self.assertEqual(result["grade"], "risk")
+            self.assertLessEqual(result["score"], publish_check.FATAL_CAP)
+        intact = self.run_check(html, files={"common/theme.css": "body{}", "common/slide-framework.js": "deck()"})
+        self.assertFalse({"empty_script", "empty_style"} & self.rules(intact))
+
+    def test_images_that_do_not_decode_are_broken(self):
+        truncated = PNG[:40] + PNG[-12:]  # header intact, pixels cut
+        for data in (b"", b"\x89PNG", truncated, b"<html>not an image</html>"):
+            files = {f"img/{i}.png": data for i in range(10)}
+            html = page(*(slide(f"그림 {i}", BODY + f'<img src="img/{i}.png" alt="그림">') for i in range(10)))
+            result = self.run_check(html, files=files)
+            self.assertIn("broken_image", self.rules(result), data[:8])
+            self.assertLess(result["score"], publish_check.REVIEW)
+        jpeg = {"a.jpg": b"\xff\xd8\xff\xe0" + b"\x00" * 40}
+        result = self.run_check(page(slide("사진", BODY + '<img src="a.jpg" alt="사진">'),
+                                     *(slide(f"요점 {i}") for i in range(5))), files=jpeg)
+        self.assertIn("broken_image", self.rules(result))
+        healthy = self.run_check(page(*(slide(f"그림 {i}", BODY + '<img src="ok.png" alt="그림">') for i in range(6))),
+                                 files={"ok.png": PNG})
+        self.assertNotIn("broken_image", self.rules(healthy))
+
+    def test_images_the_browser_could_not_show_are_broken(self):
+        result = self.run_check(self.good_deck(), render={"measured": True, "total": 6, "visible": 6, "broken_images": 3})
+        self.assertIn("broken_image", self.rules(result))
+        self.assertLess(result["score"], publish_check.GOOD)
+
+    def test_an_unread_start_page_earns_no_page_points(self):
+        rows = [{"title": f"요점 {i}", "notes": NOTE, "text": "본문 " * 20} for i in range(10)]
+        with mock.patch.object(publish_check, "SCAN_FILE_LIMIT", 1000):
+            result = self.run_check(" " * 2000, slides=rows)
+        self.assertIn("entry_unscanned", self.rules(result))
+        self.assertFalse(result["slides_from_app"])
+        unmeasured = {c["id"] for c in result["categories"] if not c["measured"]}
+        self.assertTrue({"structure", "density", "assets", "polish"} <= unmeasured, unmeasured)
+        self.assertLess(result["score"], publish_check.REVIEW)
+
+    def test_a_loading_page_does_not_borrow_the_app_slides(self):
+        rows = [{"title": f"요점 {i}", "notes": NOTE, "text": "본문 " * 20} for i in range(10)]
+        result = self.run_check("<html><body><p>Loading…</p></body></html>", slides=rows)
+        self.assertIn("app_mismatch", self.rules(result))
+        self.assertFalse(result["slides_from_app"])
+        self.assertLess(result["score"], publish_check.GOOD)
+        # The browser shows one block of the ten slides the app knows: far fewer, so risk.
+        seen = self.run_check("<html><body><p>Loading…</p></body></html>", slides=rows,
+                              render={"measured": True, "total": 0, "visible": 1})
+        self.assertIn("render_missing", self.rules(seen))
+        self.assertLessEqual(seen["score"], publish_check.FATAL_CAP)
+
+    def test_a_deck_the_browser_shows_blank_is_risk(self):
+        result = self.run_check(self.good_deck(), render={"measured": True, "total": 6, "visible": 0, "errors": 0})
+        self.assertIn("render_blank", self.rules(result))
+        self.assertEqual(result["grade"], "risk")
+        self.assertLessEqual(result["score"], publish_check.FATAL_CAP)
+
+    def test_far_fewer_slides_on_screen_is_risk_and_a_few_is_a_warning(self):
+        far = self.run_check(self.good_deck(10), render={"measured": True, "total": 10, "visible": 3,
+                                                         "hidden": [3, 4, 5, 6, 7, 8, 9]})
+        finding = next(f for f in far["findings"] if f["rule"] == "render_missing")
+        self.assertEqual(finding["slides"], [4, 5, 6, 7, 8, 9, 10])
+        self.assertLessEqual(far["score"], publish_check.FATAL_CAP)
+        few = self.run_check(self.good_deck(10), render={"measured": True, "total": 10, "visible": 9, "hidden": [9]})
+        self.assertIn("render_partial", self.rules(few))
+        self.assertLess(few["score"], publish_check.GOOD)
+        self.assertGreater(few["score"], publish_check.FATAL_CAP)
+
+    def test_script_errors_keep_the_deck_from_good(self):
+        result = self.run_check(self.good_deck(), render={"measured": True, "total": 6, "visible": 6, "errors": 2})
+        self.assertIn("script_error", self.rules(result))
+        self.assertLess(result["score"], publish_check.GOOD)
+
+    def test_a_render_that_did_not_run_is_not_a_pass(self):
+        for render in (False, {"measured": False, "reason": "timeout"}, {"measured": False, "reason": "<b>x</b>"},
+                       {"measured": "yes", "visible": 6}):
+            result = self.run_check(self.good_deck(), render=render)
+            self.assertIn("render_unmeasured", self.rules(result))
+            self.assertTrue(result["partial"])
+            self.assertFalse(result["rendered"])
+            self.assertLess(result["score"], publish_check.GOOD)
+            self.assertFalse(any("<b>" in f["message"] for f in result["findings"]))
+        timeout = self.run_check(self.good_deck(), render={"measured": False, "reason": "timeout"})
+        self.assertIn("제한 시간", next(f for f in timeout["findings"] if f["rule"] == "render_unmeasured")["message"])
+        clean = self.run_check(self.good_deck())
+        self.assertTrue(clean["rendered"])
+        self.assertEqual(clean["grade"], "good")
+
+    def test_files_past_the_time_limit_are_unscanned(self):
+        with mock.patch.object(publish_check, "SCAN_SECONDS", -1.0):
+            result = self.run_check(self.good_deck(), files={"a.js": f"var k = '{FAKE_KEY}';", "b.css": "body{}"})
+        self.assertIn("scan_timeout", self.rules(result))
+        self.assertNotIn("aws_access_key", self.rules(result))
+        self.assertFalse(next(c for c in result["categories"] if c["id"] == "sensitive")["measured"])
+        self.assertLess(result["score"], publish_check.GOOD)
+        # The page text is always searched.
+        with mock.patch.object(publish_check, "SCAN_SECONDS", -1.0):
+            inline = self.run_check(page(slide("키", f"<code>{FAKE_KEY}</code>"), *(slide(f"요점 {i}") for i in range(5))))
+        self.assertIn("aws_access_key", self.rules(inline))
 
 
 class Command(unittest.TestCase):
@@ -730,6 +857,28 @@ class Command(unittest.TestCase):
         self.assertIn("missing_script", {f["rule"] for f in broken["findings"]})
         self.assertEqual(broken["grade"], "risk")
         self.assertLessEqual(broken["score"], 30)
+
+    def test_built_deck_with_an_empty_runtime_is_risk(self):
+        source, output = self.root / "source", self.root / "output"
+        source.mkdir()
+        output.mkdir()
+        shutil.copy(EXAMPLE, source / "deck.md")
+        proc = subprocess.run([sys.executable, "-B", str(APP / "compile.py"), "build", str(source), str(output), "deck.md"],
+                              capture_output=True, text=True, timeout=120)
+        self.assertEqual(proc.returncode, 0, proc.stderr[-800:])
+        reply = json.loads(proc.stdout.strip().splitlines()[-1])
+        public = self.root / "public"
+        public.mkdir()
+        shutil.copy(output / reply["html"], public / "index.html")
+        shutil.copytree(output / "common", public / "common")
+        slides = [{"title": s["title"], "notes": s["notes"] or "노트", "text": ""} for s in reply["slides"]]
+        scripts = sorted((public / "common").glob("*.js"))
+        self.assertTrue(scripts)
+        scripts[0].write_bytes(b"")
+        result = self.call({"folder": str(public), "slides": slides})
+        self.assertIn("empty_script", {f["rule"] for f in result["findings"]})
+        self.assertEqual(result["grade"], "risk")
+        self.assertLessEqual(result["score"], 30)
 
     def test_bad_request_fails(self):
         proc = subprocess.run([sys.executable, "-B", str(APP / "compile.py"), "publish-check"],

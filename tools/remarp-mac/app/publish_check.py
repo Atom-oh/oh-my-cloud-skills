@@ -23,7 +23,10 @@ Stdlib only.
 import html as html_mod
 import json
 import re
+import struct
 import sys
+import time
+import zlib
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -52,13 +55,26 @@ WEAK_CATEGORY = 0.4
 # take a category to this share of its weight or less, the deck cannot score above REVIEW - 1.
 # Missing titles or `alt` text cost points but are not a screen that fails.
 FAILED_CATEGORY = 0.2
-SCREEN_RULES = {"empty_slide", "wall_of_text", "dense_text", "many_bullets", "broken_image"}
+SCREEN_RULES = {"empty_slide", "wall_of_text", "dense_text", "many_bullets", "broken_image", "render_partial"}
 # A deck that renders blank or broken: the score is held at FATAL_CAP whatever else passes.
 FATAL = {"blank_page": "빈 화면", "blank_deck": "대부분 빈 슬라이드", "missing_script": "없는 스크립트",
-         "missing_style": "없는 스타일시트"}
+         "missing_style": "없는 스타일시트", "empty_script": "빈 스크립트 파일", "empty_style": "빈 스타일시트 파일",
+         "render_blank": "브라우저 화면에 슬라이드 없음", "render_missing": "표시되지 않는 슬라이드"}
 FATAL_CAP = 30
+# The app opens the bundle in an offscreen browser before the check and passes what it measured
+# as `render`. Without that measurement (it timed out, failed or never ran) the deck cannot be GOOD.
+RENDER_UNMEASURED = {
+    "timeout": "브라우저로 화면을 여는 검사가 제한 시간 안에 끝나지 않아 화면 표시를 확인하지 못했습니다.",
+    "load": "브라우저로 시작 페이지를 불러오지 못해 화면 표시를 확인하지 못했습니다.",
+}
+RENDER_DEFAULT = "브라우저로 화면을 여는 검사를 하지 못해 화면 표시를 확인하지 못했습니다."
+# A slide the browser does not show is "far fewer" when fewer than half of the expected show.
+RENDER_SHORTFALL = 0.5
+# The sensitive scan stops reading further files after this many seconds; those files are unscanned.
+SCAN_SECONDS = 8.0
 # Plain defects, not estimates: any one of them keeps the deck from GOOD.
 DEFECTS = {"empty_slide": "빈 슬라이드", "broken_image": "깨진 이미지", "placeholder": "임시 문구",
+           "script_error": "스크립트 오류", "render_partial": "표시되지 않는 슬라이드",
            "rrn": "주민등록번호", "thin_deck": "적은 슬라이드 수", "sparse_deck": "적은 내용"}
 
 # Grade bands. They mirror the content-review-agent numbers so the scale reads the same, but
@@ -429,6 +445,74 @@ def resolve(base, ref):
     return "/".join(parts)
 
 
+DECODE_LIMIT = 16 << 20
+
+
+def image_ok(path):
+    """Whether an image file is one a browser can show: a known header, and for PNG (the format a
+    screenshot or export writes) its compressed pixels decompress to the size the header states.
+    An unknown format or an image too large to decode here is given the benefit of the doubt."""
+    try:
+        size = path.stat().st_size
+        if size == 0:
+            return False
+        suffix = path.suffix.lower()
+        with path.open("rb") as handle:
+            head = handle.read(64)
+            if suffix == ".svg":
+                return b"<svg" in head + handle.read(4096)
+            if suffix == ".png":
+                if not head.startswith(b"\x89PNG\r\n\x1a\n") or head[12:16] != b"IHDR" or size > DECODE_LIMIT:
+                    return head.startswith(b"\x89PNG\r\n\x1a\n") and head[12:16] == b"IHDR"
+                return png_decodes(head + handle.read())
+            if suffix in (".jpg", ".jpeg"):
+                if not head.startswith(b"\xff\xd8\xff"):
+                    return False
+                body = head + handle.read(min(size, DECODE_LIMIT))
+                # A frame header (SOF0-SOF15 but DHT, JPG and DAC) and an end marker near the end.
+                frame = re.search(rb"\xff[\xc0-\xc3\xc5-\xc7\xc9-\xcb\xcd-\xcf]", body[2:])
+                return frame is not None and (size > DECODE_LIMIT or b"\xff\xd9" in body[-4096:])
+            if suffix == ".gif":
+                return head[:6] in (b"GIF87a", b"GIF89a") and size > 13
+            if suffix == ".webp":
+                return head[:4] == b"RIFF" and head[8:12] == b"WEBP" and struct.unpack("<I", head[4:8])[0] + 8 <= size + 1
+            if suffix == ".avif":
+                return head[4:8] == b"ftyp" and (b"avif" in head[8:32] or b"avis" in head[8:32])
+            if suffix == ".bmp":
+                return head[:2] == b"BM" and size > 26
+            if suffix in (".tif", ".tiff"):
+                return head[:4] in (b"II*\x00", b"MM\x00*")
+    except OSError:
+        return False
+    return True
+
+
+def png_decodes(data):
+    """The IDAT stream inflates to exactly the bytes the IHDR's size, depth and color type need."""
+    try:
+        width, height, depth, color, _, _, interlace = struct.unpack(">IIBBBBB", data[16:29])
+        channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}.get(color)
+        if not width or not height or channels is None:
+            return False
+        stream, offset = [], 8
+        while offset + 8 <= len(data):
+            length, kind = struct.unpack(">I4s", data[offset:offset + 8])
+            if kind == b"IDAT":
+                stream.append(data[offset + 8:offset + 8 + length])
+            if kind == b"IEND":
+                break
+            offset += 12 + length
+        if not stream:
+            return False
+        pixels = zlib.decompress(b"".join(stream))
+    except (struct.error, zlib.error, ValueError):
+        return False
+    if interlace:
+        return len(pixels) > 0
+    row = (width * channels * depth + 7) // 8
+    return len(pixels) == height * (row + 1)
+
+
 def slide_numbers(indices, limit=8):
     return [i + 1 for i in indices][:limit]
 
@@ -450,10 +534,11 @@ def looks_like_secret(value):
     return bool(re.search(r"\d|[^\w]", value) or (re.search(r"[a-z]", value) and re.search(r"[A-Z]", value)))
 
 
-def scan_sensitive(findings, text, raw_files, public_notes=()):
+def scan_sensitive(findings, text, raw_files, public_notes=(), deadline=None, late=None):
     """Secrets in every text file, the page text and the published notes; personal data and
     passwords in the page text (published notes included). Values are masked, and the raw values
-    are returned so the caller can make sure no finding repeats them."""
+    are returned so the caller can make sure no finding repeats them. Past `deadline` (a
+    `time.monotonic()` value) no further file is read; their names are added to `late`."""
     seen = {}
 
     def note(rule, label, severity, shown, where, value, only_new=False):
@@ -478,7 +563,14 @@ def scan_sensitive(findings, text, raw_files, public_notes=()):
     # The page text last: a value split by inline tags is found there, and one already found in a
     # file is not counted again.
     sources = [(place(name), raw, False) for name, raw in raw_files] + [("노트", notes_text, False), ("본문", text, True)]
-    for where, body, only_new in sources:
+    searched = []
+    for number, (where, body, only_new) in enumerate(sources):
+        # The notes and page text are always searched; a file past the deadline is left unsearched.
+        if number < len(raw_files) and deadline is not None and time.monotonic() > deadline:
+            if late is not None:
+                late.append(raw_files[number][0])
+            continue
+        searched.append((where, body, only_new))
         for rule, label, pattern in RAW_SECRETS:
             if not any(hint in body for hint in SECRET_HINTS[rule]):
                 continue
@@ -507,7 +599,7 @@ def scan_sensitive(findings, text, raw_files, public_notes=()):
         note("email", "이메일 주소", "warning", mask_email(match.group(0)), "본문", match.group(0).lower())
     for match in PRIVATE_IP.finditer(text):
         note("private_ip", "내부 IP 주소", "warning", match.group(1).split(".", 1)[0] + ".*.*.*", "본문", match.group(1))
-    for where, body, only_new in sources:
+    for where, body, only_new in searched:
         if "arn:aws" not in body:
             continue
         for match in ACCOUNT_ARN.finditer(body):
@@ -566,6 +658,9 @@ def check(request):
     app_slides = app_slides if isinstance(app_slides, list) and app_slides else None
     public_notes = request.get("public_notes")
     public_notes = [str(n) for n in public_notes] if isinstance(public_notes, list) else []
+    render = request.get("render")
+    render = render if isinstance(render, dict) else None
+    deadline = time.monotonic() + SCAN_SECONDS
     files = list_files(folder)
     findings = Findings()
     measured = set(WEIGHTS)
@@ -611,9 +706,18 @@ def check(request):
     # --- rendering: what a viewer gets before anything else is judged ---
     entry = parsed.get("index.html")
     blank = False
+    # The start page was not read (too large, or unparsable): what it shows is unknown, so the
+    # editor's slides do not stand in for it and nothing that depends on the page earns points.
+    unread_entry = "index.html" in files and entry is None
     if "index.html" not in files:
         blank = True
         findings.add("blank_page", "structure", "critical", "시작 페이지(index.html)가 없어 화면이 열리지 않습니다.")
+    elif unread_entry:
+        blank = True
+        for key in ("structure", "density", "assets", "polish"):
+            measured.discard(key)
+        findings.add("entry_unscanned", "structure", "warning",
+                     "시작 페이지(index.html)를 크기 제한으로 읽지 못해 구성·텍스트 분량·이미지·마무리 점수를 줄 수 없습니다.")
     elif entry is not None and not entry.visible and not entry.visible_media:
         scripted = entry.inline_script or bool(entry.scripts)
         if not scripted:
@@ -626,8 +730,10 @@ def check(request):
             findings.add("script_only", "structure", "warning",
                          "시작 페이지에 정적 내용이 없고 스크립트로만 그려져 화면 내용을 확인하지 못했습니다 (구성·텍스트 분량 점수 없음).")
     missing_scripts, missing_styles, rooted_files = set(), set(), set()
+    empty_scripts, empty_styles = set(), set()
     for name, page in parsed.items():
-        for refs, missing in ((page.scripts, missing_scripts), (page.styles, missing_styles)):
+        for refs, missing, empty in ((page.scripts, missing_scripts, empty_scripts),
+                                     (page.styles, missing_styles, empty_styles)):
             for ref in refs:
                 target = resolve(name, ref)
                 if target in ("remote", None):
@@ -636,6 +742,8 @@ def check(request):
                     rooted_files.add(ref)  # depends on where the platform serves the deck
                 elif target not in files:
                     missing.add(target)
+                elif is_empty(files[target]):
+                    empty.add(target)  # present but empty: the page loads nothing from it
     if missing_scripts:
         findings.add("missing_script", "assets", "critical",
                      f"번들에 없는 스크립트 {len(missing_scripts)}개 (슬라이드가 표시되지 않거나 동작하지 않음)",
@@ -643,6 +751,13 @@ def check(request):
     if missing_styles:
         findings.add("missing_style", "assets", "critical",
                      f"번들에 없는 스타일시트 {len(missing_styles)}개 (화면 배치가 깨짐)", count=len(missing_styles))
+    if empty_scripts:
+        findings.add("empty_script", "assets", "critical",
+                     f"내용이 비어 있는 스크립트 파일 {len(empty_scripts)}개 (슬라이드가 표시되지 않거나 동작하지 않음)",
+                     count=len(empty_scripts))
+    if empty_styles:
+        findings.add("empty_style", "assets", "critical",
+                     f"내용이 비어 있는 스타일시트 파일 {len(empty_styles)}개 (화면 배치가 깨짐)", count=len(empty_styles))
     if rooted_files:
         findings.add("root_resource", "assets", "warning",
                      f"사이트 루트 기준 경로(/…)로 불러오는 스크립트·스타일시트 {len(rooted_files)}개 (게시 주소 아래에서 깨질 수 있음)",
@@ -655,6 +770,16 @@ def check(request):
     if not slides and app_slides and any(t.strip() for t in app_texts):
         # Their text is scanned either way: a script can put it on screen.
         readable.extend(["\n", "\n".join(app_texts), "\n"])
+    # A page without scripts shows only its own text: when that is a small part of the editor's
+    # (a lone "Loading…"), the editor's slides are not what the viewer gets.
+    static_entry = entry is not None and not entry.inline_script and not entry.scripts
+    stand_in = sum(len(t.strip()) for t in app_texts)
+    if not slides and not blank and static_entry and stand_in and entry.visible < stand_in * 0.2:
+        blank = True
+        measured.discard("structure")
+        measured.discard("density")
+        findings.add("app_mismatch", "structure", "warning",
+                     "시작 페이지의 내용이 앱의 슬라이드보다 훨씬 적어 구성·텍스트 분량 점수를 줄 수 없습니다.")
     if not slides and not blank and app_slides and any(t.strip() for t in app_texts):
         from_app = True
         for row in app_slides:
@@ -665,6 +790,7 @@ def check(request):
             slides.append(slide)
     total = len(slides)
     aligned = app_slides is not None and len(app_slides) == total
+    rendered = judge_render(findings, render, len(app_slides or []))
 
     # --- structure ---
     if total == 0 or (blank and not slides):
@@ -740,6 +866,7 @@ def check(request):
     image_rows = [(s.file, src, alt, i) for i, s in enumerate(slides) for src, alt in s.images] + \
                  [(name, src, alt, None) for name, src, alt in loose_images]
     broken, remote, rooted, no_alt = set(), set(), set(), set()
+    decodes = {}
     for file, src, alt, index in image_rows:
         target = resolve(file, src)
         where = index if index is not None else -1
@@ -751,12 +878,18 @@ def check(request):
             rooted.add(where)
         elif target is not None and target not in files:
             broken.add(where)
+        elif target is not None and not decodes.setdefault(target, image_ok(files[target])):
+            broken.add(where)  # present but empty, not an image, or pixels that do not decode
         if alt is None:
             no_alt.add(where)
     if broken:
         findings.add("broken_image", "assets", "warning",
-                     f"번들에 없거나 주소가 빈 이미지가 있는 곳 {len(broken)}곳", slide_numbers(sorted(i for i in broken if i >= 0)),
-                     len(broken) / max(total, 1), len(broken))
+                     f"번들에 없거나 주소가 비었거나 손상된 이미지가 있는 곳 {len(broken)}곳",
+                     slide_numbers(sorted(i for i in broken if i >= 0)), len(broken) / max(total, 1), len(broken))
+    elif rendered:
+        # Images the browser loaded and could not show, in a format this check does not decode.
+        findings.add("broken_image", "assets", "warning", f"브라우저에서 표시되지 않은 이미지 {rendered}개",
+                     None, rendered / max(total, 1), rendered)
     if remote:
         findings.add("remote_image", "assets", "warning",
                      f"외부 주소 이미지를 쓰는 슬라이드 {len(remote)}곳 (네트워크·차단 시 깨짐)",
@@ -777,7 +910,13 @@ def check(request):
         findings.add("large_bundle", "assets", "warning", f"게시 용량이 {bundle / (1 << 20):.0f} MB입니다 (느린 로딩).")
 
     # --- sensitive ---
-    values = scan_sensitive(findings, "".join(readable), raw_files, public_notes)
+    late = []
+    values = scan_sensitive(findings, "".join(readable), raw_files, public_notes, deadline, late)
+    if late:
+        measured.discard("sensitive")
+        findings.add("scan_timeout", "sensitive", "warning",
+                     f"검사 시간 제한({SCAN_SECONDS:.0f}초)으로 민감 정보를 확인하지 못한 파일 {len(late)}개 (민감 정보 점수 없음)",
+                     count=len(late))
     if skipped:
         # A key in an unread file is still published: no points for a scan that did not happen.
         measured.discard("sensitive")
@@ -788,7 +927,53 @@ def check(request):
     marked = [i for i, s in enumerate(slides) if any(p.search(s.prose_text) or p.search(s.title) for p in PLACEHOLDERS)]
     share_rule(findings, "placeholder", "polish", marked, max(total, 1), "임시 문구(TODO, TBD, lorem ipsum 등)가 남은 슬라이드 {n}장")
 
-    return scrub(score(findings, measured, total, from_app), values)
+    return scrub(score(findings, measured, total, from_app, rendered is not None), values)
+
+
+def count_of(value):
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+
+
+def judge_render(findings, render, app_count):
+    """The app's offscreen browser measurement: slides a viewer can see and uncaught script errors.
+    Returns the number of images the browser could not decode, or None when nothing was measured."""
+    if not render or render.get("measured") is not True:
+        reason = render.get("reason") if render else None
+        findings.add("render_unmeasured", "structure", "warning", RENDER_UNMEASURED.get(reason, RENDER_DEFAULT))
+        return None
+    visible = count_of(render.get("visible"))
+    # What should show: the runtime's own slide list, or the app's, whichever is longer.
+    expected = max(count_of(render.get("total")), app_count, 1)
+    visible = min(visible, expected)
+    hidden = sorted({i for i in render.get("hidden") or [] if count_of(i) == i and i < expected})
+    if visible == 0:
+        findings.add("render_blank", "structure", "critical",
+                     "브라우저로 열어 보니 화면에 보이는 슬라이드가 없습니다.")
+    elif visible < expected * RENDER_SHORTFALL:
+        findings.add("render_missing", "structure", "critical",
+                     f"브라우저로 열어 보니 슬라이드 {expected}장 중 {visible}장만 화면에 표시됩니다.",
+                     slide_numbers(hidden), None, expected - visible)
+    elif visible < expected:
+        findings.add("render_partial", "structure", "warning",
+                     f"브라우저 화면에 표시되지 않는 슬라이드 {expected - visible}장", slide_numbers(hidden),
+                     (expected - visible) / expected, expected - visible)
+    errors = count_of(render.get("errors"))
+    if errors:
+        findings.add("script_error", "structure", "warning",
+                     f"페이지를 여는 동안 스크립트 오류 {errors}건이 발생했습니다 (일부 화면이 동작하지 않을 수 있음).",
+                     count=errors)
+    return count_of(render.get("broken_images"))
+
+
+def is_empty(path):
+    """A file with nothing in it but whitespace (or a byte-order mark)."""
+    try:
+        size = path.stat().st_size
+        if size > 4096:
+            return False
+        return not path.read_bytes().lstrip(b"\xef\xbb\xbf").strip()
+    except OSError:
+        return False
 
 
 def deduction(item):
@@ -800,7 +985,7 @@ def deduction(item):
     return weight * min(1.0, BASE + SLOPE * item["share"])
 
 
-def score(findings, measured, total, from_app):
+def score(findings, measured, total, from_app, rendered=True):
     categories = []
     earned = possible = 0.0
     for key, name, weight in CATEGORIES:
@@ -820,8 +1005,10 @@ def score(findings, measured, total, from_app):
     coverage = possible / 100
     # A category that was not checked earns nothing: the score is never scaled up to hide it.
     value = round(earned)
-    partial = coverage < 1
+    partial = coverage < 1 or not rendered
     limits = []  # (ceiling, message): the card shows the first, so the tightest comes first
+    if not rendered:
+        limits.append((GOOD - 1, "브라우저로 화면을 확인하지 못해 양호 등급을 줄 수 없습니다."))
     if coverage < COVERAGE_FOR_GOOD:
         limits.append((GOOD - 1, "검사하지 못한 항목이 많아 양호 등급을 줄 수 없습니다."))
     weak = [c["name"] for c in categories if c["measured"] and c["score"] <= c["max"] * WEAK_CATEGORY]
@@ -863,7 +1050,7 @@ def score(findings, measured, total, from_app):
         f.setdefault("deduction", 0.0)
     return {"version": VERSION, "score": value, "max": 100, "grade": grade, "label": label,
             "critical": critical, "warnings": warnings, "slides": total, "partial": partial,
-            "coverage": round(coverage, 2), "slides_from_app": from_app, "caps": caps,
+            "coverage": round(coverage, 2), "slides_from_app": from_app, "rendered": rendered, "caps": caps,
             "categories": categories, "findings": items}
 
 

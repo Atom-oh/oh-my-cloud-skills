@@ -207,7 +207,17 @@ impl Library {
             "text": s["text"].as_str().unwrap_or(""),
         })).collect());
         let public_notes: Vec<&str> = request["public_notes"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-        let input = json!({"folder": folder, "slides": slides, "public_notes": public_notes});
+        // The app's offscreen browser measurement: only its known fields, as numbers.
+        let render = &request["render"];
+        let count = |key: &str| render[key].as_u64().map_or(Value::Null, |n| json!(n));
+        let render = if render["measured"] == true {
+            let hidden: Vec<u64> = render["hidden"].as_array().into_iter().flatten().filter_map(Value::as_u64).take(8).collect();
+            json!({"measured": true, "total": count("total"), "visible": count("visible"), "errors": count("errors"),
+                   "broken_images": count("broken_images"), "hidden": hidden})
+        } else {
+            json!({"measured": false, "reason": render["reason"].as_str().filter(|r| ["timeout", "load"].contains(r))})
+        };
+        let input = json!({"folder": folder, "slides": slides, "public_notes": public_notes, "render": render});
         // A short deadline of its own: the confirmation waits for this check, and a check that
         // takes longer is reported as not run rather than holding publishing back.
         let script = self.compile_py.to_string_lossy().into_owned();

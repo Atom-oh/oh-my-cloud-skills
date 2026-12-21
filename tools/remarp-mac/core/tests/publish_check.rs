@@ -40,3 +40,26 @@ fn a_missing_folder_is_refused() {
     let reply: Value = serde_json::from_str(&remarp_core::call(&json!({"op": "publish_check", "folder": ""}).to_string())).unwrap();
     assert_eq!(reply["ok"], false);
 }
+
+#[test]
+fn the_browser_measurement_reaches_the_check() {
+    let lib = library("publish-check-render");
+    let deck = lib.import_path(&example()).unwrap();
+    let folder = entry(&deck).parent().unwrap().to_string_lossy().into_owned();
+    let rules = |result: &Value| -> Vec<String> {
+        result["findings"].as_array().unwrap().iter().filter_map(|f| f["rule"].as_str().map(str::to_string)).collect()
+    };
+    let blank = lib.publish_check(&json!({"folder": folder, "slides": deck["slides"],
+                                          "render": {"measured": true, "total": 2, "visible": 0, "errors": 1}})).unwrap();
+    assert!(rules(&blank).contains(&"render_blank".to_string()), "{:?}", rules(&blank));
+    assert!(rules(&blank).contains(&"script_error".to_string()), "{:?}", rules(&blank));
+    assert!(blank["score"].as_u64().unwrap() <= 30);
+    // A reason the check does not know is dropped; the default sentence is shown.
+    let failed = lib.publish_check(&json!({"folder": folder, "slides": deck["slides"],
+                                           "render": {"measured": false, "reason": "/Users/x/secret.js"}})).unwrap();
+    assert_eq!(failed["rendered"], false);
+    assert!(!failed.to_string().contains("secret.js"));
+    let shown = lib.publish_check(&json!({"folder": folder, "slides": deck["slides"],
+                                          "render": {"measured": true, "total": 2, "visible": 2, "errors": 0}})).unwrap();
+    assert_eq!(shown["rendered"], true);
+}

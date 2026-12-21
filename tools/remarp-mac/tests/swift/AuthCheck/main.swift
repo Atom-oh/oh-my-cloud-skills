@@ -1411,7 +1411,7 @@ Task { @MainActor in
     do { try await checkPublishQuality() } catch { check(false, "publish quality failed \(error)") }
     sessionChecksDone = true
 }
-let sessionDeadline = Date().addingTimeInterval(90)
+let sessionDeadline = Date().addingTimeInterval(150)
 while !sessionChecksDone && Date() < sessionDeadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
 check(sessionChecksDone, "the session checks finish before the timeout")
 check(menuChecksDone, "the menu checks ran")

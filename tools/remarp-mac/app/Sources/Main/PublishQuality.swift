@@ -70,11 +70,24 @@ enum PublishCheckOutcome: Equatable {
     case failed(String)
 }
 
+/// A check's outcome and the folder it read: `digest` is the audience files' digest, the same
+/// before and after the check ran, or nil when the files changed meanwhile or could not be read.
+struct CheckedBundle: Equatable {
+    var outcome: PublishCheckOutcome
+    var digest: String?
+}
+
 @MainActor enum PublishCheck {
     /// Replaced by the checks to observe or fail the core call.
     /// Runs on the core's own check queue, beside the library calls, so it can start while the
     /// destination sheet is open.
     static var runner: ([String: Any]) async throws -> Any = { try await CoreBridge.call("publish_check", $0) }
+    /// Replaced by the checks to observe the offscreen browser measurement or stand in for it.
+    static var renderer: (URL) async -> PublishRenderResult = { await PublishRender.measure(folder: $0) }
+    /// Shown when the folder kept changing while it was checked.
+    /// The longest the check can take: the browser measurement and the core's 20-second limit.
+    static var limit: Int { Int(PublishRender.budget) + 20 }
+    static let changedReason = "점검하는 동안 게시할 파일이 바뀌어, 점검한 파일과 올릴 파일이 같지 않습니다."
 
     /// The deck's own notes ship in the bundle (the confirmation warns about the same decks).
     static func exposesNotes(_ draft: Deck) -> Bool {
@@ -95,14 +108,40 @@ enum PublishCheckOutcome: Equatable {
         return request
     }
 
+    /// The browser measurement first, then the static score that weighs it.
     static func run(folder: URL, draft: Deck) async -> PublishCheckOutcome {
+        let render = await renderer(folder)
+        var body = request(folder: folder, draft: draft, presenter: NoteOverrides.slides(of: draft))
+        body["render"] = render.request
         do {
-            let reply = try await runner(request(folder: folder, draft: draft, presenter: NoteOverrides.slides(of: draft)))
+            let reply = try await runner(body)
             guard let quality = PublishQuality(reply) else { return .failed("점검 결과를 읽지 못했습니다.") }
             return .scored(quality)
         } catch {
             return .failed(reason((error as? CoreError)?.localizedDescription ?? error.localizedDescription))
         }
+    }
+
+    /// One digest of an upload snapshot: every path with its content hash, in the snapshot's order.
+    nonisolated static func digest(_ files: [AudienceFile]) -> String {
+        sha256Hex(files.map { $0.path + "\u{0}" + $0.hash }.joined(separator: "\n"))
+    }
+
+    nonisolated static func digest(of folder: URL) async -> String? {
+        try? await Task.detached { digest(try AudienceFile.snapshot(folder)) }.value
+    }
+
+    /// `run`, with the folder's digest read before and after it, through the upload snapshot's walk.
+    static func checked(folder: URL, draft: Deck) async -> CheckedBundle {
+        let before = await digest(of: folder)
+        let outcome = await run(folder: folder, draft: draft)
+        let after = await digest(of: folder)
+        return CheckedBundle(outcome: outcome, digest: before != nil && before == after ? before : nil)
+    }
+
+    /// Whether `checked` describes exactly the files about to be uploaded.
+    nonisolated static func matches(_ checked: CheckedBundle, _ files: [AudienceFile]) -> Bool {
+        checked.digest != nil && checked.digest == digest(files)
     }
 
     /// The failure shown in the card: one of a few fixed sentences, never the error's own text,
@@ -174,7 +213,7 @@ enum PublishCheckOutcome: Equatable {
             lines = [reason]
             rows.append(HomeTheme.label(reason, color: HomeTheme.textSecondary, wraps: true))
         }
-        rows.append(HomeTheme.label("점수가 낮아도 게시할 수 있습니다. 정적 검사라 내용의 정확성과 용어는 확인하지 않으며 글자 넘침은 추정입니다.",
+        rows.append(HomeTheme.label("점수가 낮아도 게시할 수 있습니다. 화면 표시는 브라우저로 열어 확인하지만 내용의 정확성과 용어는 확인하지 않으며 글자 넘침은 추정입니다.",
                                     font: HomeTheme.captionFont, color: HomeTheme.textSecondary, wraps: true))
 
         badge.font = .systemFont(ofSize: 20, weight: .semibold)
