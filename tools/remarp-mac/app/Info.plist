@@ -7,8 +7,8 @@
 <key>CFBundleName</key><string>remarp</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.3.17</string>
-<key>CFBundleVersion</key><string>19</string>
+<key>CFBundleShortVersionString</key><string>0.3.18</string>
+<key>CFBundleVersion</key><string>20</string>
 <key>SUFeedURL</key><string>https://github.com/Atom-oh/oh-my-cloud-skills/releases/download/remarp-stable/appcast.xml</string>
 <key>SURequireSignedFeed</key><true/>
 <key>SURequireFeedBundleIdentifier</key><true/>

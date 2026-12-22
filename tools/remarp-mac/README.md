@@ -7,6 +7,36 @@ The window has a sidebar of slide thumbnails, the slide on a stage at its own as
 speaker notes under it, and an editing inspector on the right that stays collapsed until you
 need it. It uses system fonts and colours and follows light and dark appearance.
 
+## 0.3.18 (20) release notes
+
+With one display, 발표 시작 now fills the screen with the slide. A hint shows the keys for five
+seconds: Esc ends the presentation and P opens the presenter view; press P again for the slide.
+A mirrored display also starts with the slide alone, and P only shows a short message there so
+the notes stay off the shared picture. Projectors that mirror only each other now count as the
+second display and receive the slide.
+
+게시 now scores the deck before the final confirmation. The confirmation shows the score and up
+to four findings with slide numbers, such as empty slides, dense text, missing speaker notes,
+broken images or exposed keys. Matched sensitive values are masked. The score never blocks
+publishing; see [Pre-publish check](#pre-publish-check).
+
+Home keeps public covers and the public catalog on this Mac, so they appear sooner after a
+relaunch while Remarp checks for changes. It also keeps your 내 초안 list, customer catalogs and
+customer covers, separately for each account. These appear only after your sign-in is restored
+for that account. Signing out or signing in with another account removes them. Customer
+catalogs load up to four at a time.
+
+In 고객 관리…, creating a path or resetting a password now starts with a password you type
+(at least eight characters). Choose 자동 생성 to have the server generate one.
+
+Closing the phone QR panel keeps the relay or local Wi-Fi link, even before the first scan.
+Click the toolbar status to reopen it, or choose 리모컨 끄기 to disconnect. Signing in or
+cancelling sign-in keeps local Wi-Fi pairings. Account changes still end relay links.
+
+The editor keeps its sidebar choice, and Home returns to the tab and row you opened from.
+Clicking a gallery group heading only folds or unfolds it. A selection in another group and a
+paired phone stay as they are.
+
 ## 0.3.17 (19) release notes
 
 Home uses the full window for the catalog. Public topics are available before sign-in.
