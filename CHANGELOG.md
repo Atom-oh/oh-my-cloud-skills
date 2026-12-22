@@ -34,6 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   per-file, total and count caps. It then imports the page like a local HTML file. Files on other
   sites are not fetched and are counted in the notice. The copy records `origin_url`, `fetched_at`,
   `ETag`, `Last-Modified` and the page's SHA-256, and it cannot be written back or reloaded.
+  The page's scripts run on this Mac, so each copy is served from its own loopback origin, apart
+  from the other working copies.
   Publishing such a copy shows its source and preselects no public destination. The Markdown way
   now says that the theme, layout and animation are lost.
 

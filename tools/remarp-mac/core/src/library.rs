@@ -877,7 +877,9 @@ impl Library {
 
     /// Store one fetched file (`data`, base64) at its relative `path` in a staging folder. Only a
     /// plain relative path of a type the bundle carries is accepted, each file at most
-    /// `URL_FILE_LIMIT`, at most `URL_FILES` files and `URL_TOTAL_LIMIT` bytes in all.
+    /// `URL_FILE_LIMIT`, at most `URL_FILES` files and `URL_TOTAL_LIMIT` bytes in all. The reply is
+    /// false when another file already has that name, which happens on a volume that ignores case
+    /// for names that differ only in case; the first file stays.
     pub fn url_put(&self, request: &Value) -> Result<Value, String> {
         let dir = self.url_staging(request["staging"].as_str().unwrap_or(""))?;
         let path = request["path"].as_str().unwrap_or("");
@@ -889,6 +891,10 @@ impl Library {
         if data.len() > URL_FILE_LIMIT {
             return Err(format!("리소스가 너무 큽니다 (파일마다 최대 20 MB): {rel}"));
         }
+        let target = dir.join(rel);
+        if target.is_file() && inside_dir(&dir, &target) {
+            return Ok(json!(fs::read(&target).map_err(io)? == data));
+        }
         let (count, total) = usage(&dir)?;
         if count >= URL_FILES {
             return Err(format!("가져올 리소스가 너무 많습니다 (최대 {URL_FILES}개)."));
@@ -896,7 +902,6 @@ impl Library {
         if total + data.len() as u64 > URL_TOTAL_LIMIT as u64 {
             return Err("가져올 리소스가 너무 큽니다 (페이지와 리소스를 합쳐 최대 200 MB).".into());
         }
-        let target = dir.join(rel);
         if let Some(parent) = target.parent() {
             use std::os::unix::fs::DirBuilderExt;
             // Checked on the nearest folder that exists, so a refused path leaves none behind.
@@ -908,7 +913,7 @@ impl Library {
         write_private(&target, &data)?;
         // `url_cache` removes folders by age, and a file in a subfolder does not change this one's.
         fs::File::open(&dir).and_then(|d| d.set_modified(std::time::SystemTime::now())).map_err(io)?;
-        Ok(Value::Null)
+        Ok(json!(true))
     }
 
     /// The files the staged page and the files fetched so far still refer to, minus the ones

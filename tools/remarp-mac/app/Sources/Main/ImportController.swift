@@ -256,7 +256,7 @@ import AppKit
     /// what each way keeps.
     static func remoteChoice(_ remote: URL) -> String {
         "출처: \(remote.absoluteString)\n\n\(ownershipNotice)\n\n" +
-        "\(keepDesign): 페이지와 같은 사이트의 이미지, CSS, 스크립트를 이 Mac의 작업본으로 가져옵니다. 테마, 레이아웃, 애니메이션은 그대로이고 슬라이드의 글자를 고칠 수 있습니다. 다른 사이트의 리소스는 가져오지 않습니다. 스크립트가 화면을 그리는 덱은 글자를 고칠 수 없고 발표 전용으로 가져옵니다.\n\n" +
+        "\(keepDesign): 페이지와 같은 사이트의 이미지, CSS, 스크립트를 이 Mac의 작업본으로 가져옵니다. 테마, 레이아웃, 애니메이션은 그대로이고 슬라이드의 글자를 고칠 수 있습니다. 다른 사이트의 리소스는 가져오지 않습니다. 스크립트가 화면을 그리는 덱은 글자를 고칠 수 없고 발표 전용으로 가져옵니다. 가져온 페이지의 스크립트는 이 Mac에서 실행되며, 다른 작업본과 분리된 주소에서 열립니다.\n\n" +
         "\(textOnly): \(markdownLoss)"
     }
 

@@ -6,6 +6,20 @@ import Foundation
 /// their relative paths, and stages the page like a local HTML import (core `Library::import_url`).
 /// Only the page's own origin is fetched; other sites are counted, never requested.
 enum URLImport {
+    /// Follows a referenced file's redirect only within its own origin, so a file that moved to
+    /// another site is never requested there.
+    private final class SameOriginRedirects: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask,
+                        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                        completionHandler: @escaping (URLRequest?) -> Void) {
+            guard let from = task.originalRequest?.url, let to = request.url, URLImport.sameOrigin(from, to) else {
+                completionHandler(nil)
+                return
+            }
+            completionHandler(request)
+        }
+    }
+
     /// Rounds of "fetch what the core still asks for": each round reaches one more level of
     /// stylesheets imported by stylesheets.
     static let rounds = 8
@@ -62,7 +76,8 @@ enum URLImport {
                 try await fetchAll(wanted, base: base, limit: limit) { path, outcome in
                     switch outcome {
                     case .data(let bytes):
-                        _ = try await CoreBridge.call("import_url_put", ["staging": staging, "path": path, "data": bytes.base64EncodedString()])
+                        let stored = try await CoreBridge.call("import_url_put", ["staging": staging, "path": path, "data": bytes.base64EncodedString()]) as? Bool
+                        if stored == false { failed[path] = "대소문자만 다른 파일이 이미 있음" }
                     case .failed(let reason):
                         failed[path] = reason
                     case .tooLarge:
@@ -70,6 +85,9 @@ enum URLImport {
                     }
                 }
                 plan = try await CoreBridge.call("import_url_plan", ["staging": staging, "failed": Array(failed.keys)]) as? [String: Any] ?? [:]
+            }
+            for path in plan["fetch"] as? [String] ?? [] where failed[path] == nil {
+                failed[path] = "참조가 \(rounds)단계보다 깊음"
             }
             var request: [String: Any] = [
                 "staging": staging, "url": base.absoluteString, "title": title, "fetched_at": fetchedAt,
@@ -116,8 +134,9 @@ enum URLImport {
             return .failed("주소가 잘못됨")
         }
         do {
-            guard let (data, response) = try await URLInspector.download(target, limit: limit) else { return .tooLarge }
+            guard let (data, response) = try await URLInspector.download(target, limit: limit, delegate: SameOriginRedirects()) else { return .tooLarge }
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if (300..<400).contains(status) { return .failed("다른 사이트로 이동함") }
             guard (200..<300).contains(status) else { return .failed("HTTP \(status)") }
             guard let final = response.url, sameOrigin(final, base) else { return .failed("다른 사이트로 이동함") }
             return .data(data)

@@ -14,6 +14,7 @@ use std::thread;
 use common::*;
 use remarp_core::build;
 use remarp_core::htmlpage;
+use remarp_core::server::{self, Server};
 use remarp_core::library::{Library, REMOTE_ORIGIN, REMOTE_RELOAD, URL_FILES, URL_FILE_LIMIT};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -255,7 +256,10 @@ fn staging_is_private_and_bounded() {
     for bad in ["../x.png", "/etc/passwd.png", "img/.hidden.png", "notes.txt", "index.html"] {
         assert!(put(bad, b"x").is_err(), "{bad}");
     }
-    assert!(put("img/a.svg", b"<svg/>").is_err(), "a file is fetched once");
+    // The same file again is fine; a different one under a taken name is reported, not stored.
+    assert_eq!(put("img/a.svg", b"<svg/>").unwrap(), json!(true));
+    assert_eq!(put("img/a.svg", b"<svg id=\"2\"/>").unwrap(), json!(false));
+    assert_eq!(fs::read(dir.join("img/a.svg")).unwrap(), b"<svg/>");
     // The count cap.
     for k in 1..URL_FILES {
         put(&format!("many/{k}.png"), b"x").unwrap();
@@ -266,6 +270,46 @@ fn staging_is_private_and_bounded() {
     lib.url_discard(&staging).unwrap();
     assert!(!dir.exists());
     assert_eq!(lib.recent().unwrap(), json!([]));
+}
+
+#[test]
+fn a_fetched_copy_runs_on_an_origin_of_its_own() {
+    let lib = library("url-origin");
+    let site = serve(fixture());
+    let url = format!("{site}/index.html");
+    let origin = |address: &str| address.splitn(4, '/').take(3).collect::<Vec<_>>().join("/");
+    let path = |address: &str| address.splitn(4, '/').nth(3).unwrap().to_string();
+    let address = |entry: &Value| server::address(lib.root.clone(), Path::new(entry.as_str().unwrap())).unwrap();
+
+    let local = lib.import_path(&example()).unwrap();
+    let local = address(&local["entry"]);
+    // The page's scripts first run while the app looks for slides, before the copy is committed.
+    let (first, page) = fetch(&lib, &url);
+    let probe = address(&first["probe"]["entry"]);
+    let (second, _) = fetch(&lib, &url);
+    let other = address(&second["probe"]["entry"]);
+    assert!(origin(&probe) != origin(&local) && origin(&other) != origin(&local) && origin(&probe) != origin(&other));
+
+    let text = String::from_utf8(page).unwrap();
+    let id = first["probe"]["id"].as_str().unwrap();
+    let deck = lib.commit_probe(id, first["probe"]["generation"].as_str().unwrap(), &rows(), &shown(&text)).unwrap();
+    let copy = address(&deck["entry"]);
+    assert_eq!(origin(&copy), origin(&probe), "one server per copy");
+    for own in [&local, &copy, &other] {
+        assert_eq!(get(own).0, 200, "{own}");
+    }
+    // Knowing another deck's whole path is not enough: each server answers only for its own.
+    let below = |address: &str| path(address).split_once('/').unwrap().1.to_string();
+    let base = |address: &str| format!("{}/{}", origin(address), path(address).split_once('/').unwrap().0);
+    for (from, to) in [(&copy, &local), (&copy, &other), (&other, &copy), (&local, &copy), (&local, &other)] {
+        assert_eq!(get(&format!("{}/{}", base(from), below(to))).0, 404, "{from} reads {to}");
+    }
+    // The policy also arrives as a header, ahead of any script in the page; it is the same policy.
+    assert_eq!(get(&copy).1.get("content-security-policy").map(String::as_str), Some(build::POLICY));
+    assert_eq!(get(&local).1.get("content-security-policy"), None);
+    // A server started for every deck does not serve a fetched copy either.
+    let all = Server::start(lib.root.clone()).unwrap();
+    assert_eq!(get(&all.address(Path::new(deck["entry"].as_str().unwrap())).unwrap()).0, 404);
 }
 
 #[test]

@@ -81,7 +81,7 @@ fn dispatch(request: &Value) -> Result<Value, String> {
             Ok(json!({"root": server.root, "base": server.base}))
         }
         "serve" => Ok(json!(server::shared(library::Library::from_env().root)?.base)),
-        "address" => Ok(json!(server::shared(library::Library::from_env().root)?.address(std::path::Path::new(&text("entry")))?)),
+        "address" => Ok(json!(server::address(library::Library::from_env().root, std::path::Path::new(&text("entry")))?)),
         "agent" => {
             let slide = request.get("text").or(request.get("body")).and_then(Value::as_str).unwrap_or("");
             agents::suggest(&text("provider"), &text("executable"), &text("model"), &text("instruction"), slide, &text("target")).map(Value::from)

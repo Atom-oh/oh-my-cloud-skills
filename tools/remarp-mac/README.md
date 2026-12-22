@@ -580,10 +580,19 @@ the notice "다른 사람의 자료일 수 있습니다. 저작권과 공유 범
 The app does the downloads with URLSession. The core decides what to fetch, refuses unsafe
 paths and enforces the caps: 20 MB a file, 400 files and 200 MB in all. One file over a cap
 stops the import, and no working copy is left behind. The app never fetches files on other
-sites (CSS, scripts, images, web fonts). The result notice counts them as "원격 리소스 N개는
+sites (CSS, scripts, images, web fonts), and it does not follow a file's redirect to another
+site. The result notice counts them as "원격 리소스 N개는
 가져오지 않았습니다". It counts separately the root-relative or `../` paths outside the page's
 folder, and the files that failed to download, with their status. Those references stay in the
-markup. The content security policy is unchanged, so the copy stays offline.
+markup, as do files behind more than 8 levels of references. The content security policy is
+unchanged, so the copy stays offline.
+
+The page's own scripts run on this Mac, and the dialog says so. Each fetched copy therefore gets
+its own loopback server (`server::address`). Another port is another origin, so the page cannot
+read the storage or files of other working copies. The shared server refuses fetched copies, also
+while the app is still looking for their slides. The copy's server repeats the page's policy as a
+response header, which covers a script placed before `<head>`. Navigation and form posts outside
+the deck's folder are cancelled, as for every deck.
 
 The working copy records where it came from: `origin_url`, `fetched_at`, the response's `ETag`
 and `Last-Modified`, and the SHA-256 of the page. It has no original file, so 원본 HTML에 쓰기
@@ -1121,6 +1130,8 @@ scripts/check.sh                                    # WebKit and core checks, sc
   the deck with 원본 디자인 그대로 편집 and checks the files followed through CSS `url()` and
   `@import`, the counts of remote, outside and missing references, the per-file cap, the
   provenance, the hidden 원본 HTML에 쓰기, the refused reload, the Markdown way and cancelling.
+  It also checks that a redirect to another site is not requested and that the copy shares no
+  origin or storage with the next deck shown.
 - GeneralHTMLCheck opens the pages in `tests/fixtures/general/` (a scrolling page, one whose
   last block is shorter than the screen, sections that fit on one screen, scroll-snap sections,
   a deck driven by its own script, relative CSS, JS and images, canvas and CSS animation, and
