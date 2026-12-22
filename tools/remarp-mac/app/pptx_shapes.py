@@ -283,6 +283,27 @@ def _document(w, h, s, a):
     return [path], (0, 0, w, h * 0.8)
 
 
+@shape("flowChartMultidocument")
+def _multidocument(w, h, s, a):
+    at = lambda *points: [(x * w / 21600, y * h / 21600) for x, y in points]
+    front = Path().move(*at((0, 20782))[0]).add("C", *at((9298, 23542), (9298, 18022), (18595, 18022)))
+    sheets = [front.line(*at((18595, 3675), (0, 3675))).close()]
+    for left, top, right, bottom, inner, edge, under in ((1532, 1815, 20000, 16252, 18595, 16352, 3675),
+                                                         (2972, 0, 21600, 14392, 20000, 14467, 1815)):
+        sheet = Path().move(*at((left, under))[0]).line(*at((left, top), (right, top), (right, bottom)))
+        sheet.add("C", *at(((right + inner) / 2, bottom), (inner, edge), (inner, edge)))
+        sheets.append(sheet.line(*at((inner, under))).close())
+    return sheets, (0, h * 3675 / 21600, w * 18595 / 21600, h * 18022 / 21600)
+
+
+@shape("flowChartPunchedTape")
+def _punched_tape(w, h, s, a):
+    rx, ry = w / 4, h / 10
+    path = Path().arc(rx, ry, rx, ry, 180, 0).arc(w - rx, ry, rx, ry, 180, 360)
+    path.arc(w - rx, h - ry, rx, ry, 0, -180).arc(rx, h - ry, rx, ry, 0, 180).close()
+    return [path], (0, h / 5, w, h * 4 / 5)
+
+
 @shape("hexagon", adjust=(25000,))
 def _hexagon(w, h, s, a):
     x = clamp(s * a[0] / FULL, 0, w / 2)
@@ -559,7 +580,7 @@ def _magnetic_disk(w, h, s, a):
     return [body, Path("none").arc(w / 2, r, w / 2, r, 180, 0)], (0, h / 3, w, h * 5 / 6)
 
 
-def arrow(names, draw):
+def arrow(names, draw, adjust=(50000, 50000)):
     """A block arrow drawn pointing right, then turned to each named direction."""
     turns = {"right": lambda w, h: lambda x, y: (x, y), "left": lambda w, h: lambda x, y: (w - x, y),
              "down": lambda w, h: lambda x, y: (y, x), "up": lambda w, h: lambda x, y: (y, h - x)}
@@ -570,7 +591,7 @@ def arrow(names, draw):
             put = turns[direction](w, h)
             (x1, y1), (x2, y2) = put(l, t), put(r, b)
             return [polygon(*[put(x, y) for x, y in points])], (min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2))
-        PRESETS[name] = (50000, 50000), place
+        PRESETS[name] = adjust, place
 
 
 def _block_arrow(w, h, s, a, notch=False):
@@ -590,6 +611,19 @@ def _double_arrow(w, h, s, a):
             (w - head, h - y), (head, h - y), (head, h)], (inset, y, w - inset, h - y)
 
 
+def _arrow_callout(w, h, s, a):
+    """A box with a block arrow on one side; the text stays in the box."""
+    half = clamp(s * a[1] / FULL, 0, h / 2)
+    shaft = clamp(s * a[0] / FULL / 2, 0, half)
+    head = clamp(s * a[2] / FULL, 0, w)
+    box = clamp(w * a[3] / FULL, 0, w - head)
+    y = h / 2
+    return [(0, 0), (box, 0), (box, y - shaft), (w - head, y - shaft), (w - head, y - half), (w, y),
+            (w - head, y + half), (w - head, y + shaft), (box, y + shaft), (box, h), (0, h)], (0, 0, box, h)
+
+
+arrow((("rightArrowCallout", "right"), ("leftArrowCallout", "left"), ("downArrowCallout", "down"),
+       ("upArrowCallout", "up")), _arrow_callout, (25000, 25000, 25000, 64977))
 arrow((("rightArrow", "right"), ("leftArrow", "left"), ("downArrow", "down"), ("upArrow", "up")), _block_arrow)
 arrow((("notchedRightArrow", "right"),), lambda w, h, s, a: _block_arrow(w, h, s, a, True))
 arrow((("leftRightArrow", "right"), ("upDownArrow", "down")), _double_arrow)

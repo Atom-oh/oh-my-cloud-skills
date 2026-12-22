@@ -139,7 +139,8 @@ class Fidelity(unittest.TestCase):
                     self.assertTrue(path.d.startswith("M"), name)
                     self.assertNotRegex(path.d, "nan|inf", name)
                 self.assertEqual(len(rect), 4, name)
-        for name in ("hexagon", "chevron", "rightArrow", "round2SameRect", "can", "leftBrace", "bentConnector3"):
+        for name in ("hexagon", "chevron", "rightArrow", "round2SameRect", "can", "leftBrace", "bentConnector3",
+                     "downArrowCallout", "flowChartPunchedTape"):
             for path in pptx_shapes.preset(None, name, 200, 100)[0]:
                 for x, y in (point for run in path.points for point in run):
                     self.assertTrue(-0.01 <= x <= 200.01 and -0.01 <= y <= 100.01, (name, x, y))
@@ -244,6 +245,42 @@ class Fidelity(unittest.TestCase):
         self.assertIn("text-decoration:underline line-through", html)
         html, _ = self.draw(sp("rect", text=words("\uf0e0 A \uf0fc", '<a:rPr><a:sym typeface="Wingdings"/></a:rPr>')))
         self.assertIn("→ A ✓", html)
+
+    def test_the_space_before_the_first_paragraph_is_ignored(self):
+        space = '<a:pPr><a:spcBef><a:spcPts val="1000"/></a:spcBef></a:pPr>'
+        one = f'<a:p>{space}<a:r><a:t>x</a:t></a:r></a:p>'
+        html, _ = self.draw(sp("rect", text=f'<p:txBody><a:bodyPr/>{one}{one}</p:txBody>'))
+        first, second = re.findall(r'<p [^>]*style="([^"]*)"', html)
+        self.assertNotIn("margin-top", first)
+        self.assertIn("margin-top:20px", second)
+
+    def test_raised_text_links_and_fixed_width_fonts(self):
+        html, _ = self.draw(sp("rect", text=words("2", '<a:rPr sz="1200" baseline="30000"/>')))
+        self.assertIn('<span style="font-size:16px;', html)
+        self.assertIn("position:relative;top:-7.2px;", html)
+        html, _ = self.draw(sp("rect", text=words("2", '<a:rPr sz="1200" baseline="-25000"/>')))
+        self.assertIn("top:6px;", html)
+        theme = THEME.replace("</a:clrScheme>", '<a:hlink><a:srgbClr val="0563C1"/></a:hlink></a:clrScheme>')
+        own = '<a:extLst><a:ext uri="u"><h:hlinkClr xmlns:h="h" val="tx"/></a:ext></a:extLst>'
+        for extra, color in (("", "#0563C1"), (own, "#FF0000")):
+            run = f'<a:rPr>{RED}<a:hlinkClick r:id="x">{extra}</a:hlinkClick></a:rPr>'
+            html, _ = self.draw(sp("rect", text=words("go", run)), theme=theme)
+            self.assertRegex(html, color + r";text-decoration:underline;[^>]*>go<")
+        html, _ = self.draw(sp("rect", text=words("ls", '<a:rPr><a:latin typeface="Consolas"/><a:ea typeface="Malgun Gothic"/></a:rPr>')))
+        self.assertIn("font-family:'Consolas',Menlo,monospace,'Malgun Gothic',sans-serif", html)
+        html, _ = self.draw(sp("rect", text=words("ls", '<a:rPr><a:latin typeface="D2Coding"/></a:rPr>')))
+        self.assertIn("font-family:'D2Coding',sans-serif", html)
+
+    def test_arrow_callouts_and_paper_shapes(self):
+        paths, rect = pptx_shapes.preset(None, "rightArrowCallout", 200, 100)
+        self.assertEqual([round(v, 1) for v in rect], [0, 0, 130, 100])
+        self.assertIn("L200.00 50.00", paths[0].d)
+        paths, rect = pptx_shapes.preset(None, "leftArrowCallout", 200, 100)
+        self.assertEqual([round(v, 1) for v in rect], [70, 0, 200, 100])
+        self.assertIn("L0.00 50.00", paths[0].d)
+        self.assertEqual(len(pptx_shapes.preset(None, "flowChartMultidocument", 200, 100)[0]), 3)
+        html, notice = self.draw("".join(map(sp, ("flowChartPunchedTape", "flowChartMultidocument", "upArrowCallout"))))
+        self.assertNotIn("도형", notice)
 
     def test_numbering_counts_by_level_and_bullets_hang(self):
         def item(text, props):

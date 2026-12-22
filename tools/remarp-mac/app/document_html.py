@@ -17,6 +17,10 @@ from pptx_shapes import CannotDraw, tag
 from rebuild import LIMIT, REL, LimitError, Presentation, paragraphs
 
 DRAWING = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+LINK = Element("solidFill")
+LINK.append(Element("schemeClr", val="hlink"))
+# Fonts about as wide as Menlo. The narrower D2Coding is not one: its lines would outgrow their box.
+FIXED_WIDTH = re.compile(r"consolas|courier|menlo|monaco|\bmono|mono\b|lucida console|(source|fira) code", re.I)
 TEXT_EFFECTS = "글자의 그림자와 윤곽선은 생략되고 글자 그라데이션은 단색으로 표시됩니다"
 # Path commands of all freeforms in one document. Past it they are drawn as rectangles.
 FREEFORM_LIMIT = 1000000
@@ -1070,6 +1074,8 @@ class PowerPoint(Presentation):
             for key, prop in (("marL", "margin-left"), ("marR", "margin-right"), ("indent", "text-indent")):
                 css += f"{prop}:{integer(attr(levels, key, 0))*self.scale:g}px;"
             for key, prop in (("spcBef", "margin-top"), ("spcAft", "margin-bottom"), ("lnSpc", "line-height")):
+                if key == "spcBef" and not result:
+                    continue  # PowerPoint ignores the space before the first paragraph of a box
                 spacing = first(levels, key)
                 points, percent = child(spacing, "spcPts"), child(spacing, "spcPct")
                 if points is not None:
@@ -1161,6 +1167,11 @@ class PowerPoint(Presentation):
                 color = self.flat(self.fill(node)) or color
                 self.lose(TEXT_EFFECTS)
                 break
+        link = None if whole else child(props[0], "hlinkClick")
+        if link is not None and not any(tag(n) == "hlinkClr" and n.get("val") == "tx" for n in link.iter()):
+            color = self.color(LINK, color)  # the theme's link colour wins over the run's own
+        raised = 0 if whole else detail(next((p for p in props if p is not None and "baseline" in p.attrib), None), "baseline")
+        lift, size = raised / 100000 * size, size * (2 / 3 if raised else 1)
         outline = child(props[0], "ln")
         if not whole and (outline is not None and child(outline, "noFill") is None or
                           child(props[0], "effectLst/outerShdw") is not None):
@@ -1168,9 +1179,11 @@ class PowerPoint(Presentation):
         style = f"font-size:{size:g}px;font-weight:{weight};font-style:{italic};color:{color};"
         if not whole:
             lines = [name for key, none, name in (("u", "none", "underline"), ("strike", "noStrike", "line-through"))
-                     if attr(props, key, none) != none]
+                     if attr(props, key, none) != none or key == "u" and link is not None]
             if lines:
                 style += f"text-decoration:{' '.join(lines)};"
+            if raised:
+                style += f"position:relative;top:{-lift:g}px;"  # unlike vertical-align, keeps the line's height
             spacing = detail(next((p for p in props if p is not None and "spc" in p.attrib), None), "spc")
             if spacing:
                 style += f"letter-spacing:{spacing*127*self.scale:g}px;"
@@ -1196,6 +1209,8 @@ class PowerPoint(Presentation):
                     name = attr([theme.find("./{*}font[@script='Hang']")], "typeface")
             if re.fullmatch(r"[\w .()-]{1,100}", name):
                 families.append("'" + name + "'")
+                if script == "latin" and FIXED_WIDTH.search(name):
+                    families += ["Menlo", "monospace"]  # before the Korean font, which has Latin letters too
         return ",".join(families + ["sans-serif"])
 
 

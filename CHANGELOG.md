@@ -17,7 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - remarp-mac: importing a PPTX draws preset and freeform shapes, bent connectors with arrowheads,
   gradients, outer shadows, bar/line/area/pie/doughnut charts, SVG pictures and table styles, and
-  follows numbering, caps, letter spacing and symbol fonts. The text of a flipped shape is no longer
+  follows numbering, caps, letter spacing, superscripts, link colours and symbol fonts. The space before
+  the first paragraph of a box is ignored, as in PowerPoint. The text of a flipped shape is no longer
   mirrored. SVG pictures are rebuilt from an allowlist, so scripts and outside references never reach
   the working copy. EMF/WMF pictures, other charts, SmartArt and linked images keep their place as a
   dashed box, and the import notice names the kind and the slides. Existing working copies do not change.
