@@ -7,11 +7,13 @@ title: "Remarp 게시 스킬"
 
 Remarp 플랫폼(`presentation.atomai.click`)에 이미 게시된 덱을 고쳐 다음 버전으로 다시 게시합니다. 이 스킬은 `remarp` 명령줄 클라이언트를 감쌉니다. 덱을 새 폴더로 받아 요청한 내용을 고치고, 미리 보고, 게시 전 요약을 보여 준 뒤 확인을 받은 경우에만 게시합니다.
 
+Mac 앱에서 게시하려면 [Remarp for Mac 사용 가이드](../../remarp-guide/mac-app.md#publish)를 보세요.
+
 평소 말투로 요청하면 됩니다. 예: "EKS 덱 3번 슬라이드 날짜 고쳐서 게시해", "이 Remarp 덱 고쳐서 게시해".
 
 ## CLI 설치 {#install-the-cli}
 
-스킬은 `PATH`, `~/.local/bin/`, 스킬이 관리하는 사본 순서로 `remarp`를 찾습니다. 찾지 못하면 먼저 물어본 뒤 공개 클라이언트의 일부만 `~/.local/share/remarp-cli/`에 받아 `~/.local/bin/remarp`로 연결합니다. 이후 업데이트는 그 사본에 최신 버전을 받아 체크아웃하며, 사본이 수정되어 있으면 거부합니다. 새 버전이 있으면 스킬이 알려 줍니다. `git`과 Python 3.9 이상이 필요합니다.
+스킬은 `PATH`, `~/.local/bin/`, 스킬이 관리하는 사본 순서로 `remarp`를 찾습니다. 찾지 못하면 먼저 물어본 뒤 공개 클라이언트의 일부만 `~/.local/share/remarp-cli/`에 받아 `~/.local/bin/remarp`로 연결합니다. 이후 업데이트는 그 사본에 최신 버전을 받아 체크아웃하며, 사본이 수정되어 있으면 거부합니다. 새 버전이 있으면 스킬이 알려 줍니다. `git` 2.35 이상과 Python 3.9 이상이 필요합니다.
 
 ## 로그인 {#sign-in}
 
@@ -21,7 +23,7 @@ Remarp 플랫폼(`presentation.atomai.click`)에 이미 게시된 덱을 고쳐 
 ~/.local/bin/remarp login
 ```
 
-새 계정의 첫 로그인에서는 그 터미널에서 새 비밀번호를 정합니다. 로그인은 최대 30일 유지됩니다.
+계정은 관리자가 만들며 셀프 가입은 없습니다. 새 계정의 첫 로그인에서는 그 터미널에서 새 비밀번호를 정합니다. 로그인은 최대 30일 유지됩니다.
 
 ## 진행 순서 {#what-happens}
 
@@ -37,6 +39,6 @@ Remarp 플랫폼(`presentation.atomai.click`)에 이미 게시된 덱을 고쳐 
 
 고객 덱은 원래 고객을 유지합니다. 스킬은 고객을 만들거나 편집자를 바꾸거나 고객 비밀번호를 다루지 않습니다. `--overwrite`, `--allow-common-changes`, `--refresh-viewer`는 먼저 묻지 않고 붙이지 않습니다. 받은 뒤 다른 사람이 덱을 게시했거나 공용 `common/` 파일이 바뀌게 되면 아무것도 게시하지 않고 어떻게 할지 묻습니다. 오타 하나를 고쳐도 게시 전에 덱 전체가 content-review PASS를 받아야 합니다. 플랫폼에는 고치지 않은 슬라이드에 대한 이전 심사 기록이 없기 때문입니다. 수정한 뒤에는 통과하지 못한 부분만 다시 심사합니다.
 
-게시 전에 스킬은 이 덱을 Remarp Mac 앱에서 관리하는지 묻습니다. Mac 앱에서 관리하는 덱은 다음 수정도 그 Mac 프로젝트에서 게시하는 것이 원칙입니다. 다른 클라이언트가 게시한 서버 버전을 앱이 받아들이지 않기 때문입니다.
+게시 전에 스킬은 이 덱을 Remarp Mac 앱에서 관리하는지 묻습니다. Mac 앱에서 관리하는 덱은 다음 수정도 그 Mac 프로젝트에서 게시하는 것이 원칙입니다. Mac 앱 0.3.18은 다른 클라이언트가 게시한 더 새로운 버전을 거부하지 않으므로, Mac 프로젝트에서 다시 게시하면 그 로컬 파일이 여기서 고친 내용을 덮어씁니다. 덱을 관리하는 사람에게 [먼저 새 버전을 받으라고](../../remarp-guide/mac-app.md#publish-again) 알려 주세요.
 
 [스킬, 도우미, 안전 규칙](https://github.com/Atom-oh/oh-my-cloud-skills/blob/main/plugins/aws-content-plugin/skills/remarp-publish/SKILL.md)

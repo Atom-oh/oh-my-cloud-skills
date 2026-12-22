@@ -153,6 +153,7 @@ const sidebars: SidebarsConfig = {
 
   remarpGuide: [
     'remarp-guide/introduction',
+    'remarp-guide/mac-app',
     'remarp-guide/quick-start',
     {
       type: 'category',

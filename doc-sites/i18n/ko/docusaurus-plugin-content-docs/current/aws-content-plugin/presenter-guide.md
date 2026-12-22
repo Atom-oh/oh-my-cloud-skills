@@ -9,6 +9,8 @@ title: "전달받은 슬라이드로 발표하기"
 
 **처음이라면 [발표 시작하기](#start-your-presentation)를 따라 하고, [상호작용](#operate-interactive-slides)을 연습한 뒤 [문제 해결 표](#recover-during-a-talk)를 곁에 두세요.** 작성자는 발표 링크와 함께 [인수인계 양식](#author-handoff)을 채운 슬라이드별 진행표를 전달하면 됩니다.
 
+브라우저 대신 Mac 앱으로 발표한다면 [Remarp for Mac 사용 가이드](../remarp-guide/mac-app.md#present)를 따르세요. 아래와 키가 다릅니다.
+
 이 안내는 현재 기본 조작을 설명합니다. 덱마다 키와 상호작용을 바꿀 수 있고, 예전에 만든 덱에는 당시 버전이 남아 있습니다. 동작이 다르면 작성자가 해당 덱에서 확인한 안내를 우선합니다.
 
 ## 작성자에게 받아 둘 것 {#what-you-need}

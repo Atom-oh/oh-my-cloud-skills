@@ -93,7 +93,7 @@ The lens has these limits:
 
 ## Presenter and overview {#presenter-and-overview}
 
-Use N before presenting with a second display and verify window synchronization. Use G and select a slide to navigate the overview. Test custom key mappings in the actual generated deck, particularly when they replace a default.
+Use N before presenting with a second display and verify window synchronization. G shows all slides at once, but in the current framework selecting one only closes the overview and stays on the same slide; use the sidebar (S) or search (Ctrl+K / Command+K) to jump. Test custom key mappings in the actual generated deck, particularly when they replace a default.
 
 ## Step cue and Down marks {#step-cue}
 
