@@ -224,9 +224,11 @@ across app updates. See [Platform sign-in](#platform-sign-in) for legacy item cl
     charts are drawn from the values stored in the file; their letters are part of the drawing
     and cannot be edited. SVG pictures are rebuilt from a list of static drawing elements, so
     scripts and outside references never reach the working copy. Fonts and less common effects
-    can look different. EMF and WMF pictures, linked images, other charts and SmartArt are not
-    converted: a dashed box keeps their place, and the import notice names the kind and the
-    slides. Speaker notes stay in the working copy. A picture keeps its author's
+    can look different. EMF and WMF pictures are redrawn from their drawing records: lines,
+    shapes and letters as SVG, bitmaps as PNG. Their letters cannot be edited. Such a picture is
+    drawn whole or not at all: one that is damaged, too large or uses a record the app does not
+    draw is treated like linked images, other charts and SmartArt, which are not converted. A
+    dashed box keeps their place, and the import notice names the kind and the slides. Speaker notes stay in the working copy. A picture keeps its author's
     alternative text; one marked decorative gets an empty one. A picture used many times is
     stored and counted against the size limits once.
   - PDFKit draws each page as one image, preserving its proportions. Individual letters and

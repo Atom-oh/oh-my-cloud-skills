@@ -13,6 +13,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- remarp-mac: importing a PPTX draws its EMF and WMF pictures, including tables pasted from Excel and
+  the icons of embedded files, without LibreOffice. A reader in the app replays the file's drawing
+  records as SVG and PNG within fixed limits. Letters stay sharp but cannot be edited. A picture that
+  is damaged, too large or uses a record the reader does not draw keeps its place as a dashed box, and
+  the import notice names it. Existing working copies do not change.
+
 ### Changed
 
 - remarp-mac: importing a PPTX draws preset and freeform shapes, bent connectors with arrowheads,
