@@ -732,7 +732,7 @@ import WebKit
     /// Memory keeps a bounded set; a cover of a known version also goes to its disk cache.
     /// The epoch also rejects a late WebKit reply after returning to the same user.
     private func schedule() {
-        guard !refreshingSelection, !rebuilding, !entries.isEmpty else { return }
+        guard !refreshingSelection, !rebuilding, !rows.isEmpty else { return }
         let candidates = self.candidates
         for item in candidates where covers[item.identity] == nil && captures[item.identity] == nil {
             let version = Version(identity: item.identity, updatedAt: item.updatedAt)
@@ -769,11 +769,12 @@ import WebKit
     /// With every visible cover ready, store the covers of the other rows, folded ones included, one
     /// at a time, so scrolling and the next launch read them from disk. Only a row whose cover can
     /// be stored qualifies, once per load, and a nearly full cache is left alone: filling it would
-    /// only push out stored covers.
+    /// only push out stored covers. It also runs while another section of the home shows, where this
+    /// gallery is hidden and has no visible row.
     private func prefetch() {
         guard prefetchReady, prefetchCount < Self.prefetchLimit, captures.count < Self.captureLimit,
               !captures.values.contains(where: { $0.background }), !busy, prefetchPaused?() != true,
-              !isHiddenOrHasHiddenAncestor else { return }
+              superview?.isHiddenOrHasHiddenAncestor != true else { return }
         var room: [ObjectIdentifier: Bool] = [:]
         for item in rows where covers[item.identity] == nil && captures[item.identity] == nil {
             guard let disk = diskCache(for: item), disk.key(for: item) != nil,

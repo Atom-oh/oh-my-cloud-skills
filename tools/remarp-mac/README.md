@@ -21,9 +21,9 @@ broken images or exposed keys. Matched sensitive values are masked. The score ne
 publishing; see [Pre-publish check](#pre-publish-check).
 
 Home keeps public covers and the public catalog on this Mac, so they appear sooner after a
-relaunch while Remarp checks for changes. It also keeps your 내 초안 list, customer catalogs and
-customer covers, separately for each account. These appear only after your sign-in is restored
-for that account. Signing out or signing in with another account removes them. Customer
+relaunch while Remarp checks for changes. It also keeps your 내 초안 list, your
+published decks (내 게시본 관리), customer catalogs and customer covers, separately for each
+account. These appear only after your sign-in is restored for that account. Signing out or signing in with another account removes them. Customer
 catalogs load up to four at a time.
 
 In 고객 관리…, creating a path or resetting a password now starts with a password you type
@@ -321,21 +321,24 @@ controls (it stays light when macOS uses dark appearance):
   300 covers and 100 MB. A result without an image is retried after an hour. Stored covers appear
   first; at most two others render at once, the selected and visible rows before the rest. When
   those are ready, Remarp stores the covers of the remaining rows in the background, one at a time
-  and at most 60 per load, so scrolling and the next launch read them from disk. This waits while a
-  presentation or a platform request runs, and stops when a cache is nearly full. Opening a deck or
-  signing in keeps public covers. The signed-in account's 내 초안 list, customer catalogs and
-  customer covers are cached separately in `HomeAccounts/`, one 0700 folder per platform base and
+  and at most 60 per load, so scrolling and the next launch read them from disk. This also runs
+  while another section of the home shows, waits while a presentation or a platform request runs, and
+  stops when a cache is nearly full. Opening a deck or signing in keeps public covers. The signed-in
+  account's 내 초안 list, own published decks (내 게시본 관리, with topic folders), customer catalogs
+  and customer covers are cached separately in `HomeAccounts/`, one 0700 folder per platform base and
   account (named by a hash of the base and the Cognito `sub`), files 0600. They appear only after
   the stored session is restored and reports that same account, then refresh from the server. The
   cache holds lists and first-slide covers (with the deck's author name) only: no draft or deck
   body, token, password or customer password. A stored customer catalog keeps only the row fields
   the home reads. Signing out, another account signing in, or a launch with no session to restore
-  removes them; a change of the account's groups removes its customer entries; a 401 or 403 for
-  the drafts removes them; a 403 for the customer directory, or a 401 for any customer list,
-  removes every customer entry, and a 403 or 404 for one customer removes that customer. Refused
+  removes them; a change of the account's groups removes its customer entries and published deck
+  list; a 401 or 403 for the workspace removes the drafts and that list; a 403 for the customer
+  directory, or a 401 for any customer list, removes every customer entry, and a 403 or
+  404 for one customer removes that customer. Refused
   customers leave the screen at once. Renaming or deleting a customer deck updates its stored row.
   Lists are kept 30 days; customer covers follow the cover rules within 200 covers and 50 MB, and
-  at most 200 customer catalogs are kept. The workspace deck list stays in memory only. Customer
+  at most 200 customer catalogs are kept. Stored published decks show at once, as earlier rows do
+  during any refresh, and every change is checked against the server. Customer
   catalogs load up to four at a time.
   Home timings go to the unified log: `log stream --level info --predicate 'subsystem ==
   "studio.reactive.presenter" AND category == "home"'` (also as signposts in Instruments). A cover
@@ -1184,8 +1187,8 @@ scripts/check.sh                                    # WebKit and core checks, sc
   the background fill stores the rows off screen and pauses for a presentation, the cover cache lifetimes and caps, and
   thumbnail pruning. Its `home metric` lines (first rows and visible covers done, with a fixture
   render delay) appear in the check log and as `home/home-covers-*.json` evidence. AuthCheck covers
-  the same account cache against the synthetic platform: a relaunch shows the stored 내 초안 list
-  only after the restore, and refusals, grant changes, account switches and sign-out remove it.
+  the same account cache against the synthetic platform: a relaunch shows the stored 내 초안 and
+  published deck lists only after the restore, and refusals, grant changes, account switches and sign-out remove it.
 
 `check.sh` stops at the first Swift harness run through `swift_check` that ends on a signal (a
 crash) and reports it as FAIL, rather than going on to the next check. Set `REMARP_EVIDENCE` to a folder to keep the

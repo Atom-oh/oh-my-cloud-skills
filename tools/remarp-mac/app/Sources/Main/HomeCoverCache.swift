@@ -135,7 +135,7 @@ final class HomeCoverCache {
         let date = now()
         guard let data = try? Data(contentsOf: metaURL), let meta = try? JSONDecoder().decode(Meta.self, from: data),
               meta.updatedAt == item.updatedAt, CachePrune.modified(metaURL) >= date.addingTimeInterval(-maxAge) else { return false }
-        if meta.outcome == "image" { return FileManager.default.fileExists(atPath: imageURL.path) }
+        if meta.outcome == "image" { return CachePrune.size(of: imageURL) > 0 }
         return Date(timeIntervalSince1970: meta.created) >= date.addingTimeInterval(-negativeAge)
     }
 

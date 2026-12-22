@@ -488,6 +488,17 @@ func coverRows(_ slugs: [String], customer: String? = nil, versioned: Bool = tru
 
 /// A presentation holds the background fill back and stops a running one; both go on afterwards.
 @MainActor func checkFillPause(_ root: URL, rows: [HomePublication]) {
+    // Another section of the home shows: the gallery is hidden, and its covers are stored anyway.
+    let hiddenRoot = root.appendingPathComponent("hidden", isDirectory: true)
+    let hidden = coverFixture(hiddenRoot, height: 480)
+    hidden.gallery.isHidden = true
+    hidden.gallery.render = { _ in HomeCover(image: fixtureImage(0.1), author: nil) }
+    hidden.gallery.fetchPublic = { rows }
+    hidden.gallery.reload()
+    pump { hidden.cache.count == rows.count }
+    check(hidden.cache.count == rows.count, "covers are stored while another section shows (\(hidden.cache.count) of \(rows.count))")
+    hidden.gallery.reset()
+
     let (gallery, cache, _, window) = coverFixture(root, height: 480)
     var paused = true, held: Gate?
     var attempts = 0
@@ -546,7 +557,7 @@ func coverRows(_ slugs: [String], customer: String? = nil, versioned: Bool = tru
     scrolled.open()
     pump { cache.count >= rows.count - visible }
     gallery.reset()
-    withExtendedLifetime(window) {}
+    withExtendedLifetime((window, hidden.window)) {}
 }
 
 /// The network changes a stored row while its cover renders: a refused customer leaves the screen at
