@@ -310,7 +310,10 @@ controls (it stays light when macOS uses dark appearance):
   revision gets its own copy. Local copies and private scripts stay on this Mac.
   앱에서 발표 (재생 ▸ 선택한 서버 자료를 앱에서 발표, ⌥⌘Return) starts the published slides
   directly. A block index loads its linked slides in order. Closing the preview cancels
-  preparation. Esc ends the show and returns to the selected row.
+  preparation. Esc ends the show and returns to the selected row. The presenter window (P on one
+  display) and a paired phone show the speaker notes the published pages carry; the slide itself
+  never does. A deck published from a Markdown working copy carries none, and note edits kept on
+  this Mac apply only to an opened copy, so open the working copy to present with those.
   Customer previews, opening and direct playback use the signed-in account’s read access.
   After a denial, check access and refresh the list. Failed loads offer 다시 시도.
   Public covers and the last public `catalog.json` are cached on disk under
@@ -925,7 +928,8 @@ Tapping the time pauses the timer. 처음부터 goes to the first slide at its f
   the presenter window stay in step, and the deck ignores a press during a slide transition, as
   it does for keys. Notes are the presenter's notes: the Markdown source, a built HTML deck's
   notes, or the edits kept on this Mac. Every deck the app presents works this way, including
-  PDF, PPTX and URL decks.
+  PDF, PPTX and URL decks. A server deck presented from Home sends the notes in its published
+  pages, but not its keyword cards.
 - In local mode the server listens only while the remote is on. It answers only peers whose address is on this Mac
   or in a private range (RFC 1918 private IPv4, IPv6 unique local `fc00::/7`, link-local and loopback, including
   IPv4-mapped forms), refuses connections over
