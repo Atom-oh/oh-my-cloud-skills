@@ -59,7 +59,7 @@ A deck made from Markdown, PDF or PPTX is published without speaker notes. A bui
 
 ### Publish again {#publish-again}
 
-Publishing the same working copy again offers the deck you chose last time and creates its next version. **The app does not notice that someone published from the web or the CLI in between.** It publishes the files on this Mac over those changes. Before you confirm, compare the current version number (현재 버전) with the one you expect. If it is newer, get that version from **내 게시본 관리 → 가져와서 열기** and edit that copy.
+Publishing the same working copy again offers the deck you chose last time and creates its next version. **If someone published from the web or the CLI since your last publish, the app does not stop you:** it publishes the files on this Mac over those changes. It only stops with a conflict when a new version arrives after you have opened the publish window. Before you confirm, compare the current version number (현재 버전) with the one you expect. If it is newer, get that version from **내 게시본 관리 → 가져와서 열기** and edit that copy.
 
 A version can hold up to 2,000 files, 100 MiB per file and 1 GiB in total.
 
@@ -140,7 +140,7 @@ On the phone, **이전** and **다음** move; swipe up to step back and down to 
 
 - **Keep the QR code private.** Anyone who sees it can connect. With one display or a mirrored projector the code appears on that screen, so connect before you start projecting.
 - With the internet relay, each code admits one phone and expires after two minutes; a new code appears for the next phone, up to four.
-- If a phone loses its link, scan the new QR code; the phone can open it in the same browser tab.
+- A dropped connection, for example after the phone locks, comes back by itself while the remote is on. With the internet relay, reloading or closing the phone page needs a new QR code.
 - Closing the QR window keeps the phone connected. Click the connection status in the toolbar to reopen it. **리모컨 끄기** or ending the presentation disconnects the phones; scan again next time.
 - Without a platform sign-in, use **재생 → 휴대폰 연결 (같은 네트워크)…**. The phone and Mac must share a Wi-Fi network, macOS may ask to allow local network access, and the connection is not encrypted: people on that network could read your notes.
 
@@ -162,7 +162,7 @@ Choose **remarp → 플랫폼에 로그인…** or **로그인…** on the home 
 
 - **앱에서 발표** on the home screen shows no speaker notes, on the Mac or the phone. To present with notes, present from your working copy. A public copy of a Markdown deck does not contain the notes at all.
 - In the presenter view, picking a slide from the slide list or search inside a preview, or pressing Home or End there, does not move the audience screen. Move with the arrow keys.
-- Publishing again does not detect a newer version made on the web or with the CLI; see [Publish again](#publish-again).
+- Publishing again does not stop on a newer version made earlier on the web or with the CLI; see [Publish again](#publish-again).
 - Full-screen start, mirroring and the phone remote were not all verified on real projectors and phones. Rehearse with your own equipment.
 
 For the web pages and command line of [presentation.atomai.click](https://presentation.atomai.click/), see the [platform user guide (Korean)](https://github.com/Atom-oh/reactive_presentation/blob/main/platform/USER_GUIDE.md). For build, packaging and internal behavior, see the [Mac app README](https://github.com/Atom-oh/oh-my-cloud-skills/blob/main/tools/remarp-mac/README.md).
