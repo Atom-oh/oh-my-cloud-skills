@@ -1235,14 +1235,14 @@ MainActor.assumeIsolated {
     restoreFolders(other)
     check(recreated.entries.compactMap({ $0.item }) == hana, "switching back restores only this account’s preferences")
     _ = gallery.table.onDisclosure?(0, true)
-    var late: CheckedContinuation<HomeCover, Never>?
+    var late: [CheckedContinuation<HomeCover, Never>] = []
     gallery.fetch = { append, _ in append(publicRows); return true }
-    gallery.render = { _ in await withCheckedContinuation { late = $0 } }
+    gallery.render = { _ in await withCheckedContinuation { late.append($0) } }
     controller.serverList.load()
-    waitFor { late != nil }
-    check(late != nil, "a synthetic cover request is pending")
+    waitFor { late.count == 2 }
+    check(late.count == 2, "both visible covers render at once (\(late.count))")
     controller.setAccount(.signedOut)
-    late?.resume(returning: HomeCover(image: NSImage(size: NSSize(width: 20, height: 20)), author: "late"))
+    for capture in late { capture.resume(returning: HomeCover(image: NSImage(size: NSSize(width: 20, height: 20)), author: "late")) }
     settle()
     check(gallery.rows.isEmpty && gallery.artwork.image.image == nil, "a late render after sign-out is ignored")
     let many = (0..<55).map { index in

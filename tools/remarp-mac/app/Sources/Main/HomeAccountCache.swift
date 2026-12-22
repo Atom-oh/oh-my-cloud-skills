@@ -2,7 +2,8 @@ import AppKit
 import os
 
 /// The signed-in account's private home lists on disk, one folder per platform base and Cognito
-/// `sub`, apart from the shared public cache: the 내 초안 list, customer catalogs and customer covers.
+/// `sub`, apart from the shared public cache: the 내 초안 list, the account's own published decks with
+/// their topic folders, customer catalogs and customer covers.
 /// It holds lists and first-slide covers (with the deck's author name) only: no draft or deck body,
 /// token, password or customer password. `HomeServerList` opens an account's store only once the
 /// session reports that account signed in (a restore has refreshed its tokens), and removes every
@@ -86,20 +87,29 @@ final class HomeAccountStore {
 
     private var grantsFile: URL { folder.appendingPathComponent("grants.json") }
     private var draftsFile: URL { folder.appendingPathComponent("drafts.json") }
+    private var libraryFile: URL { folder.appendingPathComponent("library.json") }
     private func customerFile(_ name: String) -> URL { customersFolder.appendingPathComponent(sha256Hex(name) + ".json") }
 
     private struct Grants: Codable { let digest: String }
     private struct Drafts: Codable { let saved: Double; let drafts: [PublishDirectory.Draft] }
+    private struct Library: Codable {
+        struct Topic: Codable { let id: String; let name: String }
+        let saved: Double
+        let decks: [PublishDirectory.Deck]
+        let folders: [Topic]?
+    }
     private struct Catalog: Codable { let name: String; let saved: Double; let rows: Data }
 
     static func digest(_ grants: Set<String>) -> String { sha256Hex(grants.sorted().joined(separator: "\n")) }
 
-    /// Record the account's groups. Customer entries kept under other groups go first.
+    /// Record the account's groups. Customer entries kept under other groups go first, and so does
+    /// the published deck list, which names customers.
     func adopt(grants: Set<String>) {
         let digest = Self.digest(grants)
         if let data = try? Data(contentsOf: grantsFile), let stored = try? JSONDecoder().decode(Grants.self, from: data),
            stored.digest == digest { return }
         removeCustomers(reason: "grants")
+        removeLibrary()
         guard prepareOwnerOnly(protected), let data = try? JSONEncoder().encode(Grants(digest: digest)) else { return }
         _ = writeOwnerOnly(data, to: grantsFile)
     }
@@ -125,6 +135,31 @@ final class HomeAccountStore {
     }
 
     func removeDrafts() { try? FileManager.default.removeItem(at: draftsFile) }
+
+    // MARK: 내 게시본
+
+    /// The last list of the account's own published decks, and its topic folders if they were read.
+    func library() -> (decks: [PublishDirectory.Deck], folders: [PublishDirectory.Folder]?)? {
+        guard let data = try? Data(contentsOf: libraryFile) else { return nil }
+        guard let stored = try? JSONDecoder().decode(Library.self, from: data),
+              Date(timeIntervalSince1970: stored.saved) >= now().addingTimeInterval(-maxAge) else {
+            removeLibrary()
+            return nil
+        }
+        let decks = stored.decks.filter { (try? PublishTarget(slug: $0.slug, customer: $0.customer)) != nil }
+        // Folders that no longer parse are left out; the list then shows ungrouped until they load.
+        let folders = stored.folders?.compactMap { try? PublishDirectory.Folder.parse(["id": $0.id, "name": $0.name]) }
+        return (decks, folders?.count == stored.folders?.count ? folders : nil)
+    }
+
+    func saveLibrary(_ decks: [PublishDirectory.Deck], folders: [PublishDirectory.Folder]?) {
+        let list = Library(saved: now().timeIntervalSince1970, decks: decks, folders: folders?.map { .init(id: $0.id, name: $0.name) })
+        guard prepareOwnerOnly(protected), let data = try? JSONEncoder().encode(list),
+              data.count <= Self.maxListBytes else { removeLibrary(); return }
+        _ = writeOwnerOnly(data, to: libraryFile)
+    }
+
+    func removeLibrary() { try? FileManager.default.removeItem(at: libraryFile) }
 
     // MARK: Customer catalogs
 
