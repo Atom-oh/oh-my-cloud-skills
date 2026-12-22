@@ -528,7 +528,7 @@ class PowerPoint(Presentation):
         """The picture's asset name. Raises CannotDraw, with the report's words, when it has none."""
         path = links.get(attr([blip], REL + "embed"), "")
         vector = links.get(attr([n for n in blip.iter() if tag(n) == "svgBlip"], REL + "embed"), "") if blip is not None else ""
-        if not path.lower().endswith((".png", ".jpg", ".jpeg", ".gif")) and vector:
+        if vector and not (path.lower().endswith((".png", ".jpg", ".jpeg", ".gif")) and path in self.archive.NameToInfo):
             path = vector
         if path.lower().endswith((".emf", ".wmf")):
             raise CannotDraw("EMF/WMF 그림은 변환하지 못해 자리만 표시했습니다")
@@ -557,7 +557,7 @@ class PowerPoint(Presentation):
         except CannotDraw as exc:
             if keep_place:
                 return self.missing(str(exc), alt)
-            self.lose(str(exc))
+            self.lose(str(exc).replace("자리만 표시했습니다", "배경에서 생략됩니다"))
             return ""
         crop = child(fill, "srcRect")
         left, top, right, bottom = [number(crop, key) / 100000 for key in "ltrb"]
@@ -655,7 +655,7 @@ class PowerPoint(Presentation):
                 if rot:
                     style += f"transform:rotate({rot:g}deg);"
                 if kind == "graphicFrame":
-                    content = self.frame(shape, links, w, h)
+                    content = self.frame(shape, links, w, h, group)
                 else:
                     css, content, area = self.outline(shape, chain, props, w, h, flip, links, group)
                     style += css
@@ -681,12 +681,12 @@ class PowerPoint(Presentation):
         style = box(*[round(v, 2) for v in (left, top, max(0, right - left), max(0, bottom - top))])
         return f'<div style="{style}{f"transform:{turn.strip()};" if turn else ""}">{text}</div>'
 
-    def frame(self, shape, links, w, h):
+    def frame(self, shape, links, w, h, group):
         """A table, a chart, or the saved picture of an embedded object."""
         data = child(shape, "graphic/graphicData")
         table = child(data, "tbl")
         if table is not None:
-            return self.table(table)
+            return self.table(table, group.sx, group.sy)
         chart = child(data, "chart")
         if chart is not None:
             return self.chart(links.get(chart.get(REL + "id"), ""), w, h, alt_text(shape))
@@ -972,11 +972,11 @@ class PowerPoint(Presentation):
                 result.append(fill)
         return result
 
-    def table(self, table):
+    def table(self, table, sx, sy):
         """Rows are at least as high as saved and grow with their text, as in PowerPoint. The frame's own
-        height is ignored: some tools never update it."""
+        height is ignored: some tools never update it. `sx` and `sy` are the scale of the group around it."""
         style, look = self.table_style(table), child(table, "tblPr")
-        columns = [number(col, "w") * self.scale for col in table.findall("./{*}tblGrid/{*}gridCol")]
+        columns = [number(col, "w") * self.scale * sx for col in table.findall("./{*}tblGrid/{*}gridCol")]
         listed = table.findall("./{*}tr")
         rows = []
         for i, row in enumerate(listed):
@@ -1011,7 +1011,7 @@ class PowerPoint(Presentation):
                 body = self.text([child(cell, "txBody")], "", None, props,
                                  width=sum(columns[j:j + across]), styled=self.styled_text(style, regions) if regions else None)
                 cells.append(f'<td {self.deck.unit()} colspan="{across}" rowspan="{down}" style="{css}">{body}</td>')
-            rows.append(f'<tr style="height:{number(row, "h")*self.scale:g}px">{"".join(cells)}</tr>')
+            rows.append(f'<tr style="height:{number(row, "h") * self.scale * sy:g}px">{"".join(cells)}</tr>')
         grid = "".join(f'<col style="width:{width:g}px">' for width in columns)
         return ('<table class="doc-table" style="width:100%">'
                 f'<colgroup>{grid}</colgroup><tbody>{"".join(rows)}</tbody></table>')

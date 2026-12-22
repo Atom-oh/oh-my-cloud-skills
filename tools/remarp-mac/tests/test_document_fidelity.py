@@ -399,6 +399,28 @@ class Fidelity(unittest.TestCase):
             self.assertEqual(f'viewBox="0 0 {box} 20"' in cleaned.decode(), box is not None, size)
             self.assertEqual(partial, box is None, size)
 
+    def test_dropped_svg_effects_are_reported(self):
+        for paint, partial in (('filter="url(#f)"', True), ('style="marker-end:url(#m)"', True), ('style="mask:none"', False),
+                               ('style="cursor:pointer"', False), ('transform="scale(2)"', False)):
+            svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><path d="M0 0" {paint}/></svg>'
+            self.assertEqual(svg_clean.clean(svg.encode())[1], partial, paint)
+
+    def test_the_svg_of_a_picture_whose_bitmap_is_missing_is_drawn(self):
+        ext = '<a:extLst><a:ext><x:svgBlip xmlns:x="urn:x" r:embed="svg"/></a:ext></a:extLst>'
+        svg = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"/>'
+        html, notice = self.draw(pic(extra=ext), links={"img": "../media/gone.png", "svg": "../media/p.svg"},
+                                 parts={"ppt/media/p.svg": svg})
+        self.assertIn("<img", html)
+        self.assertNotIn("파일에 없는", notice or "")
+
+    def test_a_table_follows_the_scale_of_its_group(self):
+        table = self.table("", "", ["a"], ["b"])
+        plain = re.findall(r'(?:<col style="width|<tr style="height):([\d.]+)', self.draw(table)[0])
+        group = (f'<p:grpSp><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{400 * PX}" cy="{900 * PX}"/><a:chOff x="0" y="0"/>'
+                 f'<a:chExt cx="{200 * PX}" cy="{300 * PX}"/></a:xfrm></p:grpSpPr>{table}</p:grpSp>')
+        scaled = re.findall(r'(?:<col style="width|<tr style="height):([\d.]+)', self.draw(group)[0])
+        self.assertEqual([float(v) for v in scaled], [float(plain[0]) * 2] + [float(v) * 3 for v in plain[1:]])
+
     def test_refused_svg_keeps_its_place(self):
         empty = b'<svg xmlns="http://www.w3.org/2000/svg">'
         bodies = {

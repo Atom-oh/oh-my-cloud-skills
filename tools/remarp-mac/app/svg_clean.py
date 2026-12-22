@@ -23,6 +23,8 @@ PRESENTATION = set("fill fill-opacity fill-rule stroke stroke-width stroke-opaci
                    "stroke-miterlimit stroke-dasharray stroke-dashoffset opacity color clip-path clip-rule display "
                    "visibility overflow stop-color stop-opacity font-family font-size font-weight font-style "
                    "text-anchor letter-spacing".split())
+# Not kept, but the drawing looks different without them.
+MISSED = set("filter mask marker marker-start marker-mid marker-end mix-blend-mode paint-order transform".split())
 GEOMETRY = set("id class x y x1 y1 x2 y2 cx cy r rx ry fx fy dx dy width height viewBox preserveAspectRatio points "
                "transform gradientUnits gradientTransform spreadMethod offset clipPathUnits".split())
 FUNCTIONS = {"rgb", "rgba", "hsl", "hsla", "matrix", "translate", "scale", "rotate", "skewX", "skewY"}
@@ -54,7 +56,7 @@ def declarations(text):
         safe = safe_value(value)
         if name in PRESENTATION and safe is not None:
             kept.append(f"{name}:{safe}")
-        elif name in PRESENTATION:
+        elif name in PRESENTATION or name in MISSED and value.strip() not in ("none", "normal"):
             refused = True
     return ";".join(kept), refused
 
@@ -113,6 +115,8 @@ def clean(raw):
                     partial = True
                 else:
                     kept[key] = safe
+            elif key in MISSED and value.strip() not in ("none", "normal"):
+                partial = True
         return kept
 
     def write(node, depth):
