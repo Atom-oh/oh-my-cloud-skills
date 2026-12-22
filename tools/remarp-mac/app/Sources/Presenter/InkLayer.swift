@@ -303,10 +303,10 @@ extension PresentationController {
     }
 
     /// Show a short message under the arrows instead of the step cue for a moment.
-    func flashCue(_ text: String) {
+    func flashCue(_ text: String, for seconds: TimeInterval = 3) {
         cue.isHidden = false
         cue.stringValue = text
         cue.textColor = .systemOrange
-        cueHeld = Date().addingTimeInterval(3)
+        cueHeld = Date().addingTimeInterval(seconds)
     }
 }

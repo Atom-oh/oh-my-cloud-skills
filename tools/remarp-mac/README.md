@@ -836,9 +836,18 @@ the keys for five seconds: Esc ends the presentation and P opens the presenter v
 live slide appears beside the next slide and the notes for rehearsal. Press P outside the notes
 editor to switch back.
 
+To see the slide and the notes together on one display, choose 발표 방식 ▸ 창 두 개로 발표. The
+slide opens in a normal 16:9 window named 슬라이드 and the presenter window opens beside it; keys in
+either one move both. In a video call share only the 슬라이드 window: sharing the whole screen also
+shows the notes. Move and resize the windows as you like, and the next presentation on that
+display opens them there. P hides or shows the notes, 화면 맞바꾸기 changes the sides, and closing
+either window ends the presentation. While a second display is connected this mode presents as
+자동 발표자 모드 does; when it is unplugged, the two windows open on the Mac.
+
 A mirrored display also starts with the slide filling the screen. The audience sees the same
 picture, so the notes and the hint stay off it, and P only shows a short message. When mirroring
-ends, P works again. Mirroring that starts while the presenter view is open replaces it with the
+ends, P works again, and 창 두 개로 발표 opens its two windows. Mirroring that starts while the
+presenter view is open replaces it with the
 slide. If you unplug the second display during a presentation in 자동 발표자 모드, the presenter
 view opens on the Mac, unless the displays were exchanged; press P for the slide.
 
@@ -1086,6 +1095,9 @@ scripts/check.sh                                    # WebKit and core checks, sc
   exchange on extended displays. It checks audience recovery at startup, on activation and after simulated Space changes, including late events after stop.
   A test window simulates an off-screen WindowServer report while AppKit still sees the
   window. The log identifies which physical display configuration was skipped.
+  On one display it also exercises 창 두 개로 발표: both windows, keys from the slide window, resize,
+  minimize, P, simulated mirroring, closing and remembered frames. It does not share a window or
+  connect a projector.
 - CoreCheck: the core bridge and the deck store.
 - PresenterCheck: presenter mode in WebKit (stage mode, notes, step cue, pen). Set
   `REMARP_EXTRA_DECK` to a real deck to run it on that deck too (PresenterDeck).

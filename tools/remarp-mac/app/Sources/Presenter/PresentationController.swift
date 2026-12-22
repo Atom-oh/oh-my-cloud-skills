@@ -13,11 +13,32 @@ class AudienceWindow: NSWindow {
         if let target { setFrame(target.frame, display: false) }
     }
 
+    static let windowStyle: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable]
+
+    /// A normal window for the slide, beside the notes on one display. A video call can share it alone.
+    convenience init(windowOn target: NSScreen) {
+        self.init(contentRect: NSRect(x: 0, y: 0, width: 640, height: 360),
+                  styleMask: Self.windowStyle, backing: .buffered, defer: false, screen: target)
+    }
+
+    /// Whether this is the normal window, not the one that covers a display.
+    var windowed: Bool { styleMask.contains(.titled) }
+
     func replacement(on target: NSScreen) -> AudienceWindow { AudienceWindow(on: target) }
 
     func install(_ player: DeckView) {
         isReleasedWhenClosed = false
         backgroundColor = .black
+        if windowed {
+            title = "슬라이드"
+            // As a tab of one window, the notes would be in the window the audience sees.
+            tabbingMode = .disallowed
+            collectionBehavior = [.managed, .fullScreenNone]
+            contentAspectRatio = NSSize(width: 16, height: 9)
+            contentMinSize = NSSize(width: 320, height: 180)
+            contentView = player
+            return
+        }
         level = .screenSaver
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         contentView = player
@@ -56,6 +77,8 @@ class AudienceWindow: NSWindow {
     var clock = SessionClock()
     var timer: Timer?, monitor: Any?
     var presenterEnabled = true
+    /// With one display, show the slide and the notes in two windows instead of a full-screen slide.
+    var twoWindows = false
     /// The slide the session opens on.
     var startSlide = 0
     var lease: FileHandle?
@@ -103,7 +126,8 @@ class AudienceWindow: NSWindow {
         super.init()
         audience.install(player)
         presenter.delegate = self
-        presenter.minSize = NSSize(width: 640, height: 480)
+        presenter.minSize = WindowPair.notesSize
+        presenter.tabbingMode = .disallowed
         // Current | next: a second divider sets how wide each preview is; both positions are remembered.
         previews.isVertical = true; previews.dividerStyle = .thick
         previews.addArrangedSubview(current); previews.addArrangedSubview(next)
@@ -157,6 +181,9 @@ class AudienceWindow: NSWindow {
         let top = stack([time, position, pause, label("   노트 글자"), smaller, sizeLabel, larger])
         let buttons = stack([prev, forward, switcher, chrome, black, phone, close, remoteLabel])
         for row in [top, buttons] { row.setHuggingPriority(.required, for: .vertical) }
+        // In a narrow window the labels shorten and the buttons that have a key give way.
+        giveWay(in: buttons, [black, chrome])
+        for view in [caption, cue, remoteLabel] { view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
         split.setContentHuggingPriority(.init(1), for: .vertical)
         let content = NSView()
         presenter.contentView = content
@@ -192,8 +219,9 @@ class AudienceWindow: NSWindow {
         penColor.target = self; penColor.action = #selector(choosePenColor)
         paintSwatches()
         let clear = NSButton(title: "모두 지우기", target: self, action: #selector(clearInk))
-        let row = stack([label("펜"), penTool, penColor, clear])
+        let name = label("펜"), row = stack([name, penTool, penColor, clear])
         row.setHuggingPriority(.required, for: .vertical)
+        giveWay(in: row, [clear, name])
         return row
     }
     func paintSwatches() {
@@ -322,12 +350,16 @@ class AudienceWindow: NSWindow {
             name: NSApplication.didBecomeActiveNotification, object: NSApp)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(visibilityChanged(_:)),
             name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
-        // One display starts on the audience screen; P opens the presenter view.
+        // One display starts on the audience screen; P opens the presenter view. In two windows
+        // both are there from the start.
         let displays = Self.displays()
-        if displays?.external == nil { swap = true }
+        if displays?.external == nil && !twoWindows { swap = true }
         arrange()
+        if audience.windowed {
+            flashCue("공유할 때는 ‘슬라이드’ 창만 고르세요. 전체 화면에는 노트가 보입니다.", for: 10)
+        }
         // Not on a mirrored display: the audience would read it, and P opens nothing there.
-        if let home = displays?.home, displays?.external == nil, Self.isPrivate(home) {
+        if let home = displays?.home, displays?.external == nil, !twoWindows, Self.isPrivate(home) {
             showHint("Esc 종료  ·  P 발표자 화면")
         }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -384,12 +416,14 @@ class AudienceWindow: NSWindow {
 
     /// A new native window gets a fresh WindowServer placement. Keep the live WebKit view,
     /// including the current slide, ink and blackout. Never move the presenter or notes here.
-    private func replaceAudience(on target: NSScreen) {
+    private func replaceAudience(on target: NSScreen, windowed: Bool = false) {
         let old = audience
-        let replacement = old.replacement(on: target)
+        let replacement = windowed ? AudienceWindow(windowOn: target) : old.replacement(on: target)
+        old.delegate = nil
         old.orderOut(nil)
         old.contentView = nil
         audience = replacement
+        if windowed { audience.delegate = self } // its close button ends the presentation
         audienceDisplay = Self.displayID(target)
         audience.install(player)
         applyBlackout()
@@ -398,9 +432,10 @@ class AudienceWindow: NSWindow {
     private enum Recovery: String, CaseIterable { case refit, replace, exhausted }
 
     /// Coalesce notifications. After one front order and one replacement, only observe.
+    /// The presenter may move, cover or minimize a normal slide window, so that one is left alone.
     func scheduleAudienceCheck() {
         audienceCheck?.cancel()
-        guard !ended, player.window === audience, let display = audienceDisplay else { return }
+        guard !ended, !audience.windowed, player.window === audience, let display = audienceDisplay else { return }
         audienceCheck = Task { @MainActor [weak self] in
             for attempt in Recovery.allCases {
                 do { try await Task.sleep(nanoseconds: 300_000_000) } catch { return }
@@ -440,8 +475,8 @@ class AudienceWindow: NSWindow {
         guard !ended else { return }
         audienceCheck?.cancel()
         let canTakeKey = NSApp.isActive && (NSApp.keyWindow == nil || presenter.isKeyWindow || audience.isKeyWindow)
-        presenter.orderOut(nil)
         guard let (home, external) = Self.displays() else {
+            presenter.orderOut(nil)
             audienceDisplay = nil
             swappedDisplay = nil
             audience.orderOut(nil)
@@ -452,11 +487,20 @@ class AudienceWindow: NSWindow {
         if let external, swappedDisplay != Self.displayID(external) { swap = false }
         if external == nil { swappedDisplay = nil }
         let target: NSScreen = (swap ? home : external) ?? home
-        let plan = Self.plan(external: external != nil, presenter: presenterEnabled && Self.isPrivate(home), swap: swap)
-        if plan != .audience || !Self.isPrivate(home) { hint.removeFromSuperview() }
+        let isPrivate = Self.isPrivate(home)
+        let plan = Self.plan(external: external != nil, presenter: presenterEnabled && isPrivate, swap: swap,
+                             windows: twoWindows && isPrivate)
+        if plan == .windows {
+            arrangeWindows(on: home, canTakeKey: canTakeKey)
+            return
+        }
+        // Mirroring can move the windows before this runs, so only a second display saves them.
+        if external != nil { saveWindows(on: home) }
+        presenter.orderOut(nil)
+        if plan != .audience || !isPrivate { hint.removeFromSuperview() }
         if plan != .rehearsal {
             showAudienceSlide()
-            if audienceDisplay != Self.displayID(target) { replaceAudience(on: target) }
+            if audience.windowed || audienceDisplay != Self.displayID(target) { replaceAudience(on: target) }
             audience.setFrame(target.frame, display: true)
             applyBlackout()
             audience.orderFrontRegardless()
@@ -472,6 +516,8 @@ class AudienceWindow: NSWindow {
             presenter.setFrame(home.visibleFrame, display: true)
         case .audience:
             if canTakeKey { audience.makeKey() }
+        case .windows:
+            break // arranged above
         }
         if plan != .audience {
             applyDefaultDividers()
@@ -480,7 +526,37 @@ class AudienceWindow: NSWindow {
         }
         scheduleAudienceCheck()
     }
-    enum Plan { case split, rehearsal, audience }
+    /// Place the two windows when this layout begins. Later calls (P, a change of the Dock or the
+    /// resolution) keep them where the presenter put them, unless one is off the display.
+    private func arrangeWindows(on home: NSScreen, canTakeKey: Bool) {
+        hint.removeFromSuperview()
+        let area = home.visibleFrame
+        let entering = !audience.windowed || audienceDisplay != Self.displayID(home)
+        if entering {
+            replaceAudience(on: home, windowed: true)
+            place(WindowPair.frames(in: area))
+            applyDefaultDividers()
+            audience.orderFrontRegardless()
+        } else if !area.intersects(audience.frame) || !area.intersects(presenter.frame) {
+            place(WindowPair.standard(in: area))
+        }
+        guard presenterEnabled else {
+            presenter.orderOut(nil)
+            if canTakeKey && !audience.isMiniaturized { audience.makeKey() }
+            return
+        }
+        guard !presenter.isMiniaturized, entering || !presenter.isVisible else { return }
+        if canTakeKey { presenter.makeKeyAndOrderFront(nil) } else { presenter.orderFront(nil) }
+    }
+    private func place(_ frames: WindowPair.Frames) {
+        audience.setFrame(frames.slide, display: true)
+        presenter.setFrame(frames.notes, display: true)
+    }
+    private func saveWindows(on screen: NSScreen?) {
+        guard audience.windowed, let area = screen?.visibleFrame else { return }
+        WindowPair.save((audience.frame, presenter.frame), in: area)
+    }
+    enum Plan { case split, rehearsal, audience, windows }
     /// Divider positions before the presenter moved them: current/next 62:38, slides/notes 60:40.
     func applyDefaultDividers() {
         presenter.contentView?.layoutSubtreeIfNeeded()
@@ -528,15 +604,18 @@ class AudienceWindow: NSWindow {
             showHint("화면 미러링 중에는 발표자 화면을 열 수 없습니다")
             return
         }
-        if Self.displays()?.external != nil { presenterEnabled.toggle() }
+        if twoWindows && presenter.isMiniaturized { presenter.deminiaturize(nil); return }
+        if twoWindows || Self.displays()?.external != nil { presenterEnabled.toggle() }
         else if presenterEnabled { swap.toggle() }
         else { presenterEnabled = true; swap = false }
         arrange()
     }
     /// Two displays: presenter and audience apart. One display shows either the audience screen
     /// (swapped, as start() leaves it, or presenter mode off) or a rehearsal: the presenter view
-    /// in front, with the live slide in its preview.
-    nonisolated static func plan(external: Bool, presenter: Bool, swap: Bool) -> Plan {
+    /// in front, with the live slide in its preview. With `windows` it shows the slide in a normal
+    /// window beside the notes, or alone after P.
+    nonisolated static func plan(external: Bool, presenter: Bool, swap: Bool, windows: Bool = false) -> Plan {
+        if windows && !external { return .windows }
         guard presenter else { return .audience }
         if external { return .split }
         return swap ? .audience : .rehearsal
@@ -556,6 +635,7 @@ class AudienceWindow: NSWindow {
     @objc func previous() { navigate("prev") }
     @objc func advance() { navigate("next") }
     @objc func exchange() {
+        if audience.windowed { place(WindowPair.exchanged((audience.frame, presenter.frame))); return }
         swap.toggle()
         swappedDisplay = swap ? audienceDisplay : nil
         arrange()
@@ -752,6 +832,7 @@ class AudienceWindow: NSWindow {
         NotificationCenter.default.removeObserver(self)
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         audienceCheck?.cancel()
+        saveWindows(on: NSScreen.screens.first { Self.displayID($0) == audienceDisplay })
         presenter.orderOut(nil); audience.orderOut(nil)
         player.stopLoading(); next.stopLoading()
         try? lease?.close(); lease = nil
@@ -798,6 +879,14 @@ class AudienceWindow: NSWindow {
     field.font = .systemFont(ofSize: size)
     field.lineBreakMode = .byTruncatingTail
     return field
+}
+
+/// Let a row be narrower than its views: these leave it, last first, when there is no room.
+@MainActor private func giveWay(in row: NSStackView, _ views: [NSView]) {
+    row.setClippingResistancePriority(.defaultLow, for: .horizontal)
+    for (i, view) in views.enumerated() {
+        row.setVisibilityPriority(.init(rawValue: NSStackView.VisibilityPriority.detachOnlyIfNecessary.rawValue - Float(i)), for: view)
+    }
 }
 
 @MainActor private func stack(_ views: [NSView], vertical: Bool = false) -> NSStackView {
