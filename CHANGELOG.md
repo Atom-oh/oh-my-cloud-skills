@@ -13,18 +13,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Removed
-
-- CI review: the retired panel scripts (`run-panel.sh`, `synthesize.sh`, `panel_config.py`,
-  `pr-review.defaults.json`, `publish_chair.py`, `specialist_roles.py`), their tests and the panel
-  runbook. `lib.sh` keeps only `scrub_secrets`; pr-autofix's `review_gate.py` stays for its consumer
-  workflow template.
-
-- aws-content-plugin: the `workshop-creator` skill and `workshop-agent` are no longer part of the public
-  marketplace. Both moved to a separately maintained internal plugin. Their host registrations, generated
-  Claude/Codex package copies, team-workflow trigger and public guide pages (English and Korean) are gone.
-  `content-review-agent` still reviews Workshop Studio content that was written elsewhere.
-
 ### Added
 
 - remarp-mac: copy a deck opened by URL with its design. 파일 ▸ 편집 가능한 사본 만들기… (formerly
@@ -38,6 +26,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from the other working copies.
   Publishing such a copy shows its source and preselects no public destination. The Markdown way
   now says that the theme, layout and animation are lost.
+
+## [3.0.11] - 2026-12-22
+
+### Removed
+
+- CI review: the retired panel scripts (`run-panel.sh`, `synthesize.sh`, `panel_config.py`,
+  `pr-review.defaults.json`, `publish_chair.py`, `specialist_roles.py`), their tests and the panel
+  runbook. `lib.sh` keeps only `scrub_secrets`; pr-autofix's `review_gate.py` stays for its consumer
+  workflow template.
+
+- aws-content-plugin: the `workshop-creator` skill and `workshop-agent` are no longer part of the public
+  marketplace. Both moved to a separately maintained internal plugin. Their host registrations, generated
+  Claude/Codex package copies, team-workflow trigger and public guide pages (English and Korean) are gone.
+  `content-review-agent` still reviews Workshop Studio content that was written elsewhere.
+
+### Added
 
 - aws-content-plugin: the `remarp-publish` skill ("이 Remarp 덱 고쳐서 게시해"). It wraps the `remarp` CLI
   from Atom-oh/reactive_presentation `platform/cli`: sign-in check (the user runs `remarp login` in their own
@@ -166,6 +170,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or AI calls on opening Studio.
 
 ### Changed
+
+- remarp-mac: on a Mac with one display, a presentation now starts with the slide full screen in its own
+  window instead of the rehearsal layout. A short hint names Esc (end) and P (presenter view). A mirrored
+  display starts the same way without the hint; P leaves the slide in place there, so the notes never
+  reach the audience. Projectors that mirror only each other now receive the slide as one second display.
 
 - CI review: the built Remarp framework (`reactive-presentation/framework/4.0/`) is a generated copy.
   The review lists it without reading it, and the Codex package validation job runs

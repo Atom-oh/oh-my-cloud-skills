@@ -580,10 +580,10 @@ the notice "다른 사람의 자료일 수 있습니다. 저작권과 공유 범
 The app does the downloads with URLSession. The core decides what to fetch, refuses unsafe
 paths and enforces the caps: 20 MB a file, 400 files and 200 MB in all. One file over a cap
 stops the import, and no working copy is left behind. The app never fetches files on other
-sites (CSS, scripts, images, web fonts), and it does not follow a redirect to another
-site. The result notice counts them as
-"원격 리소스 N개는 가져오지 않았습니다". It counts separately the root-relative or `../` paths outside the page's
-folder, and the files that failed to download, with their status. Those references stay in the
+sites (CSS, scripts, images, web fonts), and it does not follow a redirect to another site.
+The result notice counts them as "원격 리소스 N개는 가져오지 않았습니다". It counts separately
+the root-relative or `../` paths outside the page's folder, and the files that failed to
+download, with their status. Those references stay in the
 markup, as do files behind more than 8 levels of references. The content security policy is
 unchanged, so the copy stays offline.
 
@@ -825,13 +825,20 @@ first slide. With an extended display the audience sees the
 slides and the Mac shows the presenter window: elapsed time with pause, the current and next
 slide with a divider between them, and the notes under a second divider. Both divider
 positions are remembered.
-With one display in 자동 발표자 모드, the live slide appears inside the presenter window
-for rehearsal. Press P outside the notes editor to switch between rehearsal and the audience
-screen. Choose 전체 화면만 before starting to show just the slides.
+With one display, the slide opens in its own window and fills the screen. A short hint shows
+the keys for five seconds: Esc ends the presentation and P opens the presenter view, where the
+live slide appears beside the next slide and the notes for rehearsal. Press P outside the notes
+editor to switch back.
+
+A mirrored display also starts with the slide filling the screen. The audience sees the same
+picture, so the notes and the hint stay off it, and P only shows a short message. When mirroring
+ends, P works again. Mirroring that starts while the presenter view is open replaces it with the
+slide. If you unplug the second display during a presentation in 자동 발표자 모드, the presenter
+view opens on the Mac, unless the displays were exchanged; press P for the slide.
 
 With extended displays, Remarp uses the built-in display (or the first display) and the
-first other display outside a mirror set. P toggles the presenter window. 화면 맞바꾸기
-exchanges the two displays, including the speaker notes. 전체 화면만 also uses the external
+first display that shows a different picture. Projectors that mirror only each other count as
+one. P toggles the presenter window. 화면 맞바꾸기 exchanges the two displays, including the speaker notes. 전체 화면만 also uses the external
 display by default.
 
 - Notes use the deck's own presenter renderer. ↓ marks appear as badges, and as you press ↓
@@ -1067,9 +1074,9 @@ scripts/check.sh                                    # WebKit and core checks, sc
 - PageEditCheck: a built Remarp HTML deck edited in place through the main window, saved into
   the working copy and written back to the file (confirmed, cancelled, and against a file
   changed elsewhere).
-- RehearsalCheck exercises the live rehearsal preview and P on one display, or presenter
-  focus and screen exchange on extended displays. It checks audience recovery at startup,
-  on activation and after simulated Space changes, including late events after stop.
+- RehearsalCheck exercises the full-screen start, its hint, the live rehearsal preview and P on
+  one display, the same start and P with simulated mirroring, or presenter focus and screen
+  exchange on extended displays. It checks audience recovery at startup, on activation and after simulated Space changes, including late events after stop.
   A test window simulates an off-screen WindowServer report while AppKit still sees the
   window. The log identifies which physical display configuration was skipped.
 - CoreCheck: the core bridge and the deck store.

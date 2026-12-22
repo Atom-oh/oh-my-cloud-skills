@@ -1,10 +1,10 @@
 {
   "host": "claude",
   "plugin": "agent-dash",
-  "version": "3.0.10",
+  "version": "3.0.11",
   "files": {
     ".claude-plugin/plugin.json": {
-      "sha256": "d976a229eedab58bcbe3ca0bd11102c2f3a4d8fb3521e4c5d0d44794eb191b4f",
+      "sha256": "9f4edd88cb5182896a9f5bc5f97f513e07a51fb8eed0a2d1771ea6efee078815",
       "executable": false
     },
     ".gitignore": {
