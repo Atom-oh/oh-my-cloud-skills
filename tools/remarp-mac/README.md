@@ -11,6 +11,21 @@ The end-user guide, organized by task, is
 [Remarp for Mac user guide](../../doc-sites/docs/remarp-guide/mac-app.md). This file also records
 behavior details, build, packaging and release procedures.
 
+## 0.3.20 (22) release notes
+
+실시간 번역 shows translated captions at the bottom of the slide while people speak. It is off by
+default: check the box beside ▶ 발표 시작, or under 앱에서 발표 on the home, before each presentation
+that needs it. 자동 (한국어 ↔ 영어) is the default, and Japanese and Chinese can be chosen. It needs
+macOS 14.2 or later, a platform sign-in other than the shared demo account, and a network that lets
+port 8443 through. The captions come from Amazon Transcribe; they can move to Whisper once the
+platform offers it, without an update of the app. See [Live translation](#live-translation) for
+where the sound and the text go and what has not been verified on a real Mac.
+
+Opening a PPTX now keeps shapes, connectors, arrowheads, shadows, gradients, SVG pictures, table
+styles and bar, line, area, pie and doughnut charts looking like the original. Text and tables stay
+editable; charts are pictures. Decks that were already imported do not change: open the PPTX again.
+EMF pictures, SmartArt and radar charts still show an empty place that the import notice names.
+
 ## 0.3.19 (21) release notes
 
 발표 방식 has a third choice, 창 두 개로 발표. On one display the slide opens in a normal window
@@ -985,8 +1000,8 @@ display by default.
 video player shows subtitles. Remarp listens to the microphone and to the sound of the Mac, such as
 the other side of a video call. It needs macOS 14.2 or later and the platform sign-in.
 
-> Needs the platform's `/api/v1/translation` routes. Until they are deployed, the box answers that
-> the server is not available yet.
+> Needs the platform's `/api/v1/translation` routes. On a platform without them, the box answers
+> that the server is not available yet. The shared demo account is refused by default.
 
 - Check 실시간 번역 before you start. The box is beside ▶ 발표 시작 in the toolbar and under 앱에서
   발표 on the home, and applies to every way to start. It is always clear at first: after each
@@ -1257,11 +1272,12 @@ scripts/check.sh                                    # WebKit and core checks, sc
 - TranslationCheck: live translation with a fake sound source and a fake platform: the conversion of
   the sound at five sample rates, Transcribe's frames, the platform's answers and errors, moving to
   the next session before one ends, giving back every session, which of two recognizers gives each
-  caption, how Whisper is asked for, refused and lost, every problem before and during a
-  presentation, turning it off while it starts, a language change, a lost connection, and the ways
-  it ends by itself. Then the box in the toolbar and on the home, the captions inside the slide
-  window, ⌥⌘T, and the end of the presentation. It never opens the microphone or the Mac's sound and
-  asks no permission, so `SpeechCapture.swift` and the real socket are compiled but not run.
+  caption, a platform without Whisper, how Whisper is asked for, refused and lost, every problem
+  before and during a presentation, turning it off while it starts, a language change, a lost
+  connection, and the ways it ends by itself. Then the box in the toolbar and on the home, the
+  captions inside the slide window, ⌥⌘T, and the end of the presentation. It never opens the
+  microphone or the Mac's sound and asks no permission, so `SpeechCapture.swift` and the real socket
+  are compiled but not run.
 - CoreCheck: the core bridge and the deck store.
 - PresenterCheck: presenter mode in WebKit (stage mode, notes, step cue, pen). Set
   `REMARP_EXTRA_DECK` to a real deck to run it on that deck too (PresenterDeck).

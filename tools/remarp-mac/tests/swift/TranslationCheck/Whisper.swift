@@ -123,14 +123,29 @@ func checkJoin() {
     let ready = #"{"type":"ready","sessionId":"x","expiresAt":9999999999}"#
     @MainActor func asked(_ method: String) -> Int { platform.count(method, "/whisper") }
 
-    // A server without it, and languages without Korean.
-    if let (session, stream) = await open() {
-        stream.answer(result("a", 0, 2)); stream.answer(result("b", 2, 4))
-        await pause(0.2)
-        check(asked("POST") == 0 && heard.map(\.id) == ["a", "b"], "a server without Whisper is not asked for it")
-        session.close()
+    // A server without it, from the start to the end of a talk with two sessions.
+    for languages in [TranslationLanguages(), .init(source: "ko", target: "en")] {
+        // The next session comes after 3 seconds and has 1.5 to take over.
+        platform.seconds = 6
+        speech.timing.lead = 3
+        let asks = platform.count("GET", "/translation"), before = platform.streams.count
+        if let (session, stream) = await open(languages) {
+            speak(session, 0, 4)
+            stream.answer(result("a", 0, 2)); stream.answer(result("b", 2, 4))
+            check(await wait { platform.streams.count == before + 2 }, "the next session comes")
+            platform.streams.last?.answer(#"{"Transcript":{"Results":[]}}"#); await pause(0.1)
+            for _ in 0..<10 { session.send(Data(count: 3200)) }
+            check(await wait { stream.closed }, "and takes over")
+            check(heard.map(\.id) == ["a", "b"] && !ended && platform.whispers.isEmpty, "a server without Whisper captions with Transcribe")
+            session.close(); await pause(0.1)
+            check(!platform.calls.contains { $0.path.hasSuffix("/whisper") } && platform.count("GET", "/translation") == asks + 1, "it is asked once what it has, and never for Whisper")
+        }
     }
+    platform.seconds = 3300
+    speech.timing.lead = 0.1
     platform.place = FakePlatform.ready
+
+    // Languages without Korean.
     if let (session, stream) = await open(.init(source: "en", target: "ko")) {
         stream.answer(result("a", 0, 2)); await pause(0.2)
         check(asked("POST") == 0 && platform.whispers.isEmpty, "nor is it for an English speaker")
@@ -283,4 +298,17 @@ func checkJoin() {
         session.close()
     }
     _ = await wait { Settings.translationSessions.isEmpty }
+
+    // A server that offered it and has it no longer.
+    platform.place = FakePlatform.ready
+    let posts = asked("POST"), connections = platform.whispers.count
+    platform.answers = [("/whisper", 404, "<html>")]
+    if let (session, stream) = await open(.init(source: "ko", target: "en")) {
+        speak(session, 0, 2); stream.answer(result("a", 0, 2))
+        check(await wait { asked("POST") == posts + 1 }, "Whisper is asked for")
+        await pause(1)
+        speak(session, 2, 4); stream.answer(result("b", 2, 4)); await pause(0.1)
+        check(heard.map(\.id) == ["a", "b"] && !ended && asked("POST") == posts + 1 && platform.whispers.count == connections, "a missing route changes nothing and is not asked again soon")
+        session.close()
+    }
 }

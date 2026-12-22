@@ -13,6 +13,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [Remarp for Mac 0.3.20] - 2026-12-22
+
+### Added
+
+- remarp-mac: 실시간 번역, translated captions at the bottom of the slide while people speak. It is
+  off until its box is checked before a presentation or ⌥⌘T turns it on during one, and it is
+  cleared after each. Remarp listens to the microphone and the Mac's sound (macOS 14.2 or later),
+  sends the sound to Amazon Transcribe through a session of the platform (port 8443), and has each
+  finished sentence translated there: Korean and English both ways, or a chosen pair of Korean,
+  English, Japanese and Chinese. It needs a platform sign-in. When the platform offers Whisper,
+  Korean captions move to it and back by themselves; without it they stay on Transcribe.
+
 ### Changed
 
 - remarp-mac: importing a PPTX draws preset and freeform shapes, bent connectors with arrowheads,
