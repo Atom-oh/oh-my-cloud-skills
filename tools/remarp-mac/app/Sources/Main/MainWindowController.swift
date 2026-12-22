@@ -27,7 +27,7 @@ import WebKit
     let dropHint = NSTextField(labelWithString: "놓으면 엽니다")
     private(set) var deck: Deck?
     private(set) var session: PresentationController? {
-        didSet { updateDeckActions() }
+        didSet { presentationChanged() }
     }
     private enum PhoneTarget: Equatable {
         case deck(String, URL?)
@@ -56,7 +56,13 @@ import WebKit
     /// A reload rebuilding the current deck. Note saves wait for it and use the reloaded deck.
     var reloading: Task<Void, Never>?
     private(set) var startingPresentation = false {
-        didSet { updateDeckActions() }
+        didSet { presentationChanged() }
+    }
+    private var presenting: Bool { session != nil || startingPresentation }
+    /// The home's background covers never compete with a show; they go on when it has ended.
+    private func presentationChanged() {
+        updateDeckActions()
+        if presenting { sidebar.gallery.stopPrefetch() } else { sidebar.gallery.scheduleSoon() }
     }
     /// A long core call in progress, shown in the status bar.
     private var activity: String?
@@ -253,6 +259,7 @@ import WebKit
         home.attach(gallery)
         gallery.onPlaybackChange = { [weak self] in self?.updateDeckActions() }
         gallery.onPresent = { [weak self] in self?.presentPublication(nil) }
+        gallery.prefetchPaused = { [weak self] in self?.presenting ?? true }
         gallery.onInvalidatePresentation = { [weak self] in
             guard let self else { return }
             if self.deck == nil { self.pendingPhone?.end() }

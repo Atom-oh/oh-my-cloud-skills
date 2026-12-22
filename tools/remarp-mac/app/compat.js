@@ -330,6 +330,8 @@
     t = tidy(t).replace(/\n/g, ' ');
     return t || '슬라이드 ' + (i + 1);
   }
+  // One slide's title and note, for a published deck presented from Home (app/presenter.js).
+  window.__remarpDescribe = function (slide, i) { return { title: titleOf(slide, i), notes: notesOf(slide) }; };
 
   // Called explicitly by the native editor. Export plain text and pixels only.
   window.__remarpPages = function () {

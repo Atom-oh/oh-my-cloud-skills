@@ -207,21 +207,128 @@ class DeckCardTest(unittest.TestCase):
         self.assertEqual(page.evaluate(probe(-1, 0))[:3], [6, 7, 10])
         self.assertEqual(page.locator("iframe:visible").count(), 1)
 
-    def test_catalog_blocks_share_navigation_and_keep_relative_assets(self):
-        def serve(route):
-            name = route.request.url.split("/")[-1]
-            if name == "index.html":
-                route.fulfill(content_type="text/html", body="<body>Index</body>")
-            elif name in ("first.html", "second.html"):
-                route.fulfill(path=self.deck)
-            else:
-                path = self.deck.parent / route.request.url.partition("/catalog/")[2].split("?")[0]
-                if path.is_file():
-                    route.fulfill(path=path)
-                else:
-                    route.abort()
+    def presenter_views(self, address=None, **options):
+        """The audience deck and the presenter window's next-slide preview, driven as tick() does."""
+        context = self.handle[1].new_context(viewport={"width": 640, "height": 480}, **options)
+        self.addCleanup(context.close)
+        context.add_init_script(at_document_end(APP / "compat.js", APP / "presenter.js"))
+        views = []
+        for _ in range(2):
+            page = context.new_page()
+            page.set_default_timeout(5000)
+            page.goto(address or self.deck.as_uri())
+            page.wait_for_function("__remarpApi() && !!window.__remarpPresenter")
+            views.append(page)
+        audience, preview = views
+        preview.evaluate("__remarpPresenter.stage(true); __remarpPresenter.preview()")
+        return audience, preview
 
-        self.page.route("https://viewer.example/catalog/**", serve)
+    def follow(self, audience, preview):
+        """What tick() does: take the preview's jump to the audience, then show the slide after it."""
+        for _ in range(2):  # a deck without goTo must rest on a slide for two reads
+            jump = preview.evaluate("__remarpPresenter.takeJump()")
+            if jump is not None:
+                audience.evaluate(f"__remarpApi().showSlide({jump}, false)")
+                # A page without goTo moves on a timer, late on a busy machine.
+                audience.wait_for_function(f"__remarpApi().currentSlide === {jump}", polling=50)
+                break
+        now, after = audience.evaluate(probe(-1, 0))[:2]
+        if after >= 0:
+            preview.evaluate(f"__remarpPresenter.follow(__remarpApi(), {after})")
+            preview.wait_for_function(f"__remarpApi().currentSlide === {after}", polling=50)
+        return now, preview.evaluate("__remarpApi().currentSlide")
+
+    def test_every_jump_in_the_next_preview_moves_the_audience(self):
+        audience, preview = self.presenter_views()
+        self.assertEqual(self.follow(audience, preview), (0, 1))
+
+        def pick(index):
+            preview.mouse.move(300, 300)
+            preview.mouse.move(634, 6)  # the slide list opens from the top right corner
+            preview.click(f".rp-agenda-row[data-goto='{index}']")
+
+        pick(3)
+        self.assertEqual(self.follow(audience, preview), (3, 4), "a row of the slide list")
+        pick(4)
+        self.assertEqual(self.follow(audience, preview)[0], 4, "the row the preview already shows")
+        preview.keyboard.press("Home")
+        self.assertEqual(self.follow(audience, preview), (0, 1), "Home")
+        preview.keyboard.press("End")
+        self.assertEqual(self.follow(audience, preview)[0], 4, "End")
+        preview.evaluate("deck.toggleSidebar()")
+        preview.click(".sidebar-thumb[data-index='2'] .sidebar-thumb-number")
+        self.assertEqual(self.follow(audience, preview), (2, 3), "a number in the sidebar")
+        preview.evaluate("deck.toggleSidebar()")
+        title = preview.evaluate("deck.slides[1].querySelector('h1, h2').textContent.trim()")
+        preview.keyboard.press("/")
+        preview.keyboard.type(title)
+        preview.keyboard.press("Enter")
+        self.assertEqual(self.follow(audience, preview), (1, 2), "a search result")
+
+    def test_a_deck_moving_by_itself_in_the_preview_leaves_the_audience(self):
+        audience, preview = self.presenter_views()
+        self.follow(audience, preview)
+        preview.evaluate("deck.goTo(4)")
+        preview.wait_for_function("!deck.transitioning")
+        self.assertEqual(self.follow(audience, preview), (0, 1), "a script's goTo is not the presenter's")
+        preview.mouse.click(320, 240)
+        self.assertEqual(self.follow(audience, preview), (0, 1), "a click on the slide moves nothing")
+        # The app's own move of the preview right after a click is not a jump either.
+        preview.mouse.click(320, 240)
+        preview.evaluate("__remarpPresenter.follow(__remarpApi(), 3)")
+        self.assertIsNone(preview.evaluate("__remarpPresenter.takeJump()"))
+        self.assertIsNone(preview.evaluate("__remarpPresenter.takeJump()"))
+
+    def test_a_jump_in_a_later_block_counts_the_blocks_before_it(self):
+        audience, preview = self.presenter_views()
+        for page in (audience, preview):
+            page.route("https://viewer.example/catalog/**", self.serve_blocks)
+            page.goto("https://viewer.example/catalog/index.html")
+            page.wait_for_function("!!window.__remarpPresenter")
+            page.evaluate("links => __remarpPresenter.prepareViewer(links)",
+                          ["https://viewer.example/catalog/" + name + ".html" for name in ("first", "second")])
+        preview.evaluate("__remarpPresenter.preview()")
+        audience.evaluate("__remarpApi().showSlide(5)")
+        self.assertEqual(self.follow(audience, preview), (5, 6))
+        preview.mouse.click(320, 240)
+        preview.keyboard.press("End")
+        self.assertEqual(self.follow(audience, preview)[0], 9)
+
+    def test_a_foreign_deck_moved_by_its_own_keys_moves_the_audience(self):
+        page = self.work / "numbers.html"
+        page.write_text(FOREIGN.replace("else return;", "else if (e.key === 'Home') i = 0;\n"
+                                         "  else if (/^[1-3]$/.test(e.key)) i = e.key - 1;\n  else return;")
+                        .replace("</script></body>", "document.addEventListener('click', function () { document.dispatchEvent("
+                                 "new KeyboardEvent('keydown', { key: 'ArrowRight' })); });</script></body>"), encoding="utf-8")
+        audience, preview = self.presenter_views(page.as_uri())
+        self.assertEqual(self.follow(audience, preview), (0, 1))
+        preview.keyboard.press("3")
+        self.assertEqual(self.follow(audience, preview)[0], 2, "a number key of the page")
+        preview.keyboard.press("1")
+        self.assertEqual(self.follow(audience, preview), (0, 1))
+        preview.mouse.click(320, 240)  # this page turns on a click
+        self.assertEqual(self.follow(audience, preview), (1, 2), "a click on the next slide shows that slide")
+        preview.evaluate("__remarpPresenter.follow(__remarpApi(), 0)")
+        preview.wait_for_function("__remarpApi().currentSlide === 0", polling=50)
+        self.assertEqual([preview.evaluate("__remarpPresenter.takeJump()") for _ in range(2)], [None, None])
+        preview.keyboard.press("3")  # soon after the app's own move
+        self.assertEqual(self.follow(audience, preview)[0], 2)
+
+    def serve_blocks(self, route):
+        name = route.request.url.split("/")[-1]
+        if name == "index.html":
+            route.fulfill(content_type="text/html", body="<body>Index</body>")
+        elif name in ("first.html", "second.html"):
+            route.fulfill(path=self.deck)
+        else:
+            path = self.deck.parent / route.request.url.partition("/catalog/")[2].split("?")[0]
+            if path.is_file():
+                route.fulfill(path=path)
+            else:
+                route.abort()
+
+    def test_catalog_blocks_share_navigation_and_keep_relative_assets(self):
+        self.page.route("https://viewer.example/catalog/**", self.serve_blocks)
         self.page.goto("https://viewer.example/catalog/index.html")
         links = ["https://viewer.example/catalog/" + name + ".html" for name in ("first", "second")]
         self.assertEqual(self.page.evaluate("links => __remarpPresenter.prepareViewer(links)", links), [5, 5])
@@ -232,6 +339,70 @@ class DeckCardTest(unittest.TestCase):
         self.assertIsNone(self.app.tick()["card"])
         self.page.evaluate("__remarpApi().handleNavigationAction('prev')")
         self.assertEqual(self.app.tick()["index"], 4)
+
+    def speaker(self, links=()):
+        """What HomePresentation reads once the viewer is prepared: one title and note per slide."""
+        self.page.evaluate("links => __remarpPresenter.prepareViewer(links)", list(links))
+        return self.page.evaluate("__remarpPresenter.speaker()")
+
+    def viewer_page(self, name, body):
+        address = "https://viewer.example/notes/" + name
+        self.page.route(address, lambda route: route.fulfill(content_type="text/html; charset=utf-8", body="<!doctype html>" + body))
+        return address
+
+    def test_catalog_viewer_gives_the_presenter_each_slides_note(self):
+        rows = self.speaker()
+        self.assertEqual([row["notes"] for row in rows], [
+            "도입 말입니다.↓\n첫째를 말합니다.↓\n둘째를 말합니다.", "레이아웃 노트입니다.", "단계 카드 노트↓하나↓둘↓셋",
+            "명시 카드 노트", "마지막 노트입니다."])
+        self.assertEqual([row["title"] for row in rows],
+                         self.page.evaluate("deck.slides.map(s => s.querySelector('h1,h2,h3').textContent.trim())"))
+        self.assertIsNone(self.app.tick()["card"], "the phone gets the note, not the page's card")
+        for index in range(5):
+            self.go(index)
+            shown = self.page.evaluate("document.body.innerText")
+            self.assertFalse([row["notes"] for row in rows if row["notes"] in shown], "the audience page never shows a note")
+
+    def test_catalog_viewer_reads_timed_and_missing_notes(self):
+        # The runtime keeps {text, timing} for a note with data-timing; a slide's own .notes block
+        # is audience text there, not its note.
+        self.page.evaluate("() => { deck.presenterNotes = {3: {text: ' 시간 노트 ', timing: '2:00'}}; "
+                           "deck.slides[1].insertAdjacentHTML('beforeend', '<div class=\"notes\">청중용 참고</div>'); }")
+        self.assertEqual([row["notes"] for row in self.speaker()], ["", "", "시간 노트", "", ""])
+
+    def test_catalog_blocks_give_notes_in_the_shown_order(self):
+        def serve(route):
+            name = route.request.url.split("/")[-1].split("?")[0]
+            path = self.deck.parent / route.request.url.partition("/catalog/")[2].split("?")[0]
+            if name == "index.html":
+                route.fulfill(content_type="text/html", body="<body>Index</body>")
+            elif name in ("first.html", "second.html"):
+                html = self.deck.read_text(encoding="utf-8")
+                script = f"<script>deck.presenterNotes = {{1: '{name} 하나 ↓ 둘', 5: '{name} 다섯'}};</script></body>"
+                route.fulfill(content_type="text/html", body=html.replace("</body>", script))
+            elif path.is_file():
+                route.fulfill(path=path)
+            else:
+                route.abort()
+
+        self.page.route("https://viewer.example/catalog/**", serve)
+        self.page.goto("https://viewer.example/catalog/index.html")
+        rows = self.speaker("https://viewer.example/catalog/" + name + ".html" for name in ("first", "second"))
+        self.assertEqual({i: row["notes"] for i, row in enumerate(rows) if row["notes"]},
+                         {0: "first.html 하나 ↓ 둘", 4: "first.html 다섯", 5: "second.html 하나 ↓ 둘", 9: "second.html 다섯"})
+        # The shown block renders the note, so its ↓ marks stay badges the notes pane can follow.
+        self.page.evaluate("__remarpApi().showSlide(5)")
+        self.assertIn("rp-step-mark", self.page.evaluate("text => __remarpPresenter.notes(text)", rows[5]["notes"]) or "")
+
+    def test_catalog_viewer_reads_notes_of_pages_remarp_did_not_build(self):
+        self.page.goto(self.viewer_page("aside.html", """<style>.slide{height:100vh}</style><main class="slide-deck">
+            <div class="slide"><h2>하나</h2>보이는 글<aside class="notes">비공개 노트</aside></div>
+            <div class="slide">둘째</div></main>"""))
+        self.assertEqual(self.speaker(), [{"title": "하나", "notes": "비공개 노트"}, {"title": "슬라이드 2", "notes": ""}])
+        self.assertNotIn("비공개", self.page.evaluate("document.body.innerText"))
+        self.page.goto(self.viewer_page("single.html", '<html data-rp-web-slides="1"><body><section><h1>한 장</h1>'
+                                        '<aside class="notes">한 장 노트</aside></section></body></html>'))
+        self.assertEqual(self.speaker(), [{"title": "한 장", "notes": "한 장 노트"}])
 
     def test_assist_respects_existing_steps_and_opt_in_cues(self):
         self.page.evaluate("__remarpPresenter.setCueCounts([9, 3, 0, 0, 0])")
