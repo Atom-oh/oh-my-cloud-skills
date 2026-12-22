@@ -174,7 +174,7 @@ def splice_notes(source, notes):
     return source.rstrip() + "\n\n" + block if notes else source
 
 
-DOCUMENT_ASSET = re.compile(r"images/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.(?:png|jpe?g|gif)")
+DOCUMENT_ASSET = re.compile(r"images/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.(?:png|jpe?g|gif|svg)")
 DOCUMENT_TEXT_LIMIT = 8 << 20
 
 
@@ -183,7 +183,9 @@ def document(request):
     import base64
     import binascii
     import document_html
+    from pptx_shapes import CannotDraw
     from rebuild import LIMIT, v1
+    from svg_clean import clean
     if not isinstance(request, dict) or not ("pptx" in request or isinstance(request.get("pages"), list)):
         raise ValueError("가져올 PPTX 또는 PDF 페이지가 없습니다.")
     rendered = document_html.render(request)
@@ -200,8 +202,12 @@ def document(request):
             raise ValueError(f"허용되지 않는 문서 리소스: {name}")
         safe(name)
         try:
-            total += len(base64.b64decode(encoded, validate=True))
-        except (binascii.Error, ValueError) as exc:
+            data = base64.b64decode(encoded, validate=True)
+            if name.endswith(".svg"):  # an SVG can carry scripts, so no unfiltered one gets past here
+                data = clean(data)[0]
+                assets[name] = base64.b64encode(data).decode()
+            total += len(data)
+        except (binascii.Error, CannotDraw, ValueError) as exc:
             raise ValueError(f"문서 리소스를 읽지 못했습니다: {name}") from exc
         if total > LIMIT:
             raise ValueError("문서 이미지가 너무 큽니다.")

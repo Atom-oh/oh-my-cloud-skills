@@ -144,8 +144,12 @@ with zipfile.ZipFile(sys.argv[1], "w") as z:
     z.writestr("ppt/_rels/presentation.xml.rels", '<rels><r Id="a" Target="slides/slide1.xml"/></rels>')
     z.writestr("ppt/slides/slide1.xml", f'<p:sld {ns}><p:cSld><p:spTree><p:sp><p:spPr><a:xfrm><a:off x="0" y="0"/>'
                '<a:ext cx="12192000" cy="1371600"/></a:xfrm></p:spPr><p:txBody><a:p><a:r><a:t>Visible title</a:t>'
-               '</a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>')
-    z.writestr("ppt/slides/_rels/slide1.xml.rels", '<rels><r Id="n" Target="../notesSlides/n.xml"/></rels>')
+               '</a:r></a:p></p:txBody></p:sp><p:pic><p:blipFill><a:blip r:embed="v"/></p:blipFill><p:spPr><a:xfrm>'
+               '<a:off x="0" y="0"/><a:ext cx="635000" cy="635000"/></a:xfrm></p:spPr></p:pic></p:spTree></p:cSld></p:sld>')
+    z.writestr("ppt/media/v.svg", '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9" onload="alert(1)">'
+               '<script>alert(2)</script><linearGradient id="g"/><path d="M0 0L9 9" fill="url(#g)"/></svg>')
+    z.writestr("ppt/slides/_rels/slide1.xml.rels", '<rels><r Id="n" Target="../notesSlides/n.xml"/>'
+               '<r Id="v" Target="../media/v.svg"/></rels>')
     z.writestr("ppt/notesSlides/n.xml", '<notes><sp><ph type="body"/><p><t>Speaker only</t></p></sp></notes>')
 "#;
     let made = std::process::Command::new("python3").args(["-c", script, file.to_str().unwrap()]).status().unwrap();
@@ -159,6 +163,11 @@ with zipfile.ZipFile(sys.argv[1], "w") as z:
     assert!(deck["slides"][0].get("document_text").is_none(), "a PPTX shows its own text");
     assert!(!public_text(&deck).contains("Speaker only"));
     assert!(read(&entry(&deck)).contains("Visible title"));
+    // An SVG picture is stored filtered, and its own `url(#…)` is not taken for a missing file.
+    let images = entry(&deck).parent().unwrap().join("images");
+    let picture = fs::read_dir(&images).unwrap().next().unwrap().unwrap().path();
+    assert_eq!(picture.extension().unwrap(), "svg");
+    assert!(read(&picture).contains("url(#g)") && !read(&picture).contains("alert"));
     let saved = save(&lib, &deck, 0, None, Some("Changed notes"), "", false).unwrap();
     let reopened = lib.open(saved["id"].as_str().unwrap()).unwrap();
     assert_eq!(reopened["slides"][0]["notes"], "Changed notes");

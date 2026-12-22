@@ -447,7 +447,7 @@ impl Library {
     fn rebuild_document(&self, request: &Value) -> Result<Value, String> {
         let parsed = self.python(&["document"], Some(&request.to_string()))?;
         let assets = parsed["assets"].as_object().ok_or("문서 이미지 목록을 확인하세요.")?;
-        let asset_name = Regex::new(r"^images/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.(?:png|jpe?g|gif)$").unwrap();
+        let asset_name = Regex::new(r"^images/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.(?:png|jpe?g|gif|svg)$").unwrap();
         let mut total = parsed["html"].as_str().ok_or("HTML 원본이 없습니다.")?.len();
         if total > DOCUMENT_LIMIT {
             return Err("변환한 HTML이 너무 큽니다.".into());
