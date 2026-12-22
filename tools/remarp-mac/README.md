@@ -219,8 +219,14 @@ across app updates. See [Platform sign-in](#platform-sign-in) for legacy item cl
   HTML v1 working copy directly, with the original document left in place. Open the preview
   and check the import notice before presenting or publishing.
   - PPTX places text, shapes, tables and embedded pictures at their slide coordinates.
-    Fonts, effects and complex shapes can look different. Charts, SmartArt and linked images
-    may be missing. Speaker notes stay in the working copy. A picture keeps its author's
+    Preset and freeform shapes, connectors with arrowheads, gradients, outer shadows, table
+    styles, numbering and letter spacing follow the original. Bar, line, area, pie and doughnut
+    charts are drawn from the values stored in the file; their letters are part of the drawing
+    and cannot be edited. SVG pictures are rebuilt from a list of static drawing elements, so
+    scripts and outside references never reach the working copy. Fonts and less common effects
+    can look different. EMF and WMF pictures, linked images, other charts and SmartArt are not
+    converted: a dashed box keeps their place, and the import notice names the kind and the
+    slides. Speaker notes stay in the working copy. A picture keeps its author's
     alternative text; one marked decorative gets an empty one. A picture used many times is
     stored and counted against the size limits once.
   - PDFKit draws each page as one image, preserving its proportions. Individual letters and
