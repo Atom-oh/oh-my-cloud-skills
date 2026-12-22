@@ -6,7 +6,7 @@ import AppKit
     static let key = "remarp.presenter.windows"
     /// The presenter window's smallest size.
     static let notesSize = NSSize(width: 640, height: 480)
-    private static let gap: CGFloat = 8, leastSlide: CGFloat = 320
+    private static let gap: CGFloat = 8, leastSlide: CGFloat = 240
 
     /// The slide at the top left, 16:9 under its title bar, and the notes in the rest of the area.
     static func standard(in area: NSRect) -> Frames {
@@ -26,8 +26,10 @@ import AppKit
         return (saved[0], saved[1])
     }
 
-    /// Remember frames the presenter chose. The standard ones follow the display instead.
+    /// Remember frames the presenter chose. The standard ones follow the display instead. Frames that
+    /// leave the display (it changed under them) say nothing about that choice.
     static func save(_ frames: Frames, in area: NSRect) {
+        guard area.contains(frames.slide), area.contains(frames.notes) else { return }
         let chosen = frames != standard(in: area)
         UserDefaults.standard.set(chosen ? [frames.slide, frames.notes].map(NSStringFromRect) : nil, forKey: key)
     }

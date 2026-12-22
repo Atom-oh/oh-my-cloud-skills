@@ -523,7 +523,7 @@ MainActor.assumeIsolated {
         defer { defaults.set(saved, forKey: WindowPair.key) }
         defaults.removeObject(forKey: WindowPair.key)
         let bar = NSWindow.frameRect(forContentRect: .zero, styleMask: AudienceWindow.windowStyle).height
-        for area in [NSRect(x: 0, y: 0, width: 1024, height: 743), NSRect(x: 0, y: 70, width: 1440, height: 805),
+        for area in [NSRect(x: 0, y: 0, width: 1024, height: 743), NSRect(x: 100, y: 0, width: 924, height: 743), NSRect(x: 0, y: 70, width: 1440, height: 805),
                      NSRect(x: 80, y: 0, width: 1840, height: 1055), NSRect(x: -3440, y: 200, width: 3440, height: 1415)] {
             let (slide, notes) = WindowPair.frames(in: area)
             let wide = near(slide.width * 9 / 16, slide.height - bar)
@@ -539,6 +539,8 @@ MainActor.assumeIsolated {
         check(WindowPair.frames(in: area) == chosen, "frames the presenter chose are remembered")
         let small = NSRect(x: 0, y: 0, width: 1024, height: 743)
         check(WindowPair.frames(in: small) == WindowPair.standard(in: small), "remembered frames that leave a smaller display are not used")
+        WindowPair.save(chosen, in: small)
+        check(WindowPair.frames(in: area) == chosen, "frames off a changed display keep the remembered ones")
         WindowPair.save(WindowPair.standard(in: area), in: area)
         check(defaults.object(forKey: WindowPair.key) == nil, "the standard frames are not remembered")
     }

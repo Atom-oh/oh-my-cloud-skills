@@ -857,9 +857,9 @@ either window ends the presentation. While a second display is connected this mo
 A mirrored display also starts with the slide filling the screen. The audience sees the same
 picture, so the notes and the hint stay off it, and P only shows a short message. When mirroring
 ends, P works again, and 창 두 개로 발표 opens its two windows. Mirroring that starts while the
-presenter view is open replaces it with the
-slide. If you unplug the second display during a presentation in 자동 발표자 모드, the presenter
-view opens on the Mac, unless the displays were exchanged; press P for the slide.
+presenter view is open replaces it with the slide. If you unplug the second display during a
+presentation in 자동 발표자 모드, the presenter view opens on the Mac, unless the displays were
+exchanged; press P for the slide.
 
 With extended displays, Remarp uses the built-in display (or the first display) and the
 first display that shows a different picture. Projectors that mirror only each other count as
@@ -888,6 +888,12 @@ display by default.
   rehearsal preview, the page scrolls or the slide changes. On the audience screen you can draw on
   the deck directly while the pen is on; with the pen off the view takes no mouse, so clicks reach
   the page again. Ink is not saved with the deck.
+- To jump, type a slide number in the presenter window and press Enter (Esc drops the number), or
+  pick a slide in the next-slide preview: click a row of its slide list (point at the top right
+  corner), or press Home or End after clicking the preview. The audience screen and the phone move
+  to that slide, and the preview shows the one after it. A deck that advances by itself in the
+  preview moves nothing. A result of the deck's own search works too, but the presenter's shortcut
+  keys (Space, digits, O, P and the others) do not reach its search box.
 - Keys: → Space PgDn next, ← PgUp previous, ↑ ↓ steps, P presenter view on or off, Esc turns
   the pen off or ends the session. In the main window the notes follow the slide however it
   moves, including clicks inside the deck. 발표 방식 ▸ 전체 화면만 presents without the presenter

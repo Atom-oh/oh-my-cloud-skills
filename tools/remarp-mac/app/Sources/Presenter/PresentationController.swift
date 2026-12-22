@@ -35,7 +35,7 @@ class AudienceWindow: NSWindow {
             tabbingMode = .disallowed
             collectionBehavior = [.managed, .fullScreenNone]
             contentAspectRatio = NSSize(width: 16, height: 9)
-            contentMinSize = NSSize(width: 320, height: 180)
+            contentMinSize = NSSize(width: 240, height: 135)
             contentView = player
             return
         }
@@ -85,6 +85,7 @@ class AudienceWindow: NSWindow {
     var swap = false, busy = false, capturing = false
     var slideIndex = -1, nextIndex = -2, nextLoaded = false
     var presses = 0 // ↓/→ presses on this slide, when the deck does not report its step
+    private var typedNumber = "", typedAt = Date.distantPast
     var finish: (() -> Void)?
     var ended = false
     /// The phone remote, while it is on (재생 ▸ 휴대폰 연결). Off by default.
@@ -334,7 +335,7 @@ class AudienceWindow: NSWindow {
             }
         }
         next.onReady = { [weak self] in
-            self?.next.evaluateJavaScript(stage)
+            self?.next.evaluateJavaScript(stage + "; window.__remarpPresenter && __remarpPresenter.preview()")
             self?.nextLoaded = true; self?.nextIndex = -2
         }
         next.open(address)
@@ -377,6 +378,7 @@ class AudienceWindow: NSWindow {
             if let window = NSApp.window(withWindowNumber: event.windowNumber),
                (window.firstResponder as? NSText)?.isEditable == true { return false }
             let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+            if event.windowNumber == presenter.windowNumber, typesNumber(event, plain: mods.isEmpty) { return true }
             switch (event.keyCode, mods) {
             case (3, []), (3, [.command]): self.toggleStage()                       // F, ⌘F
             case (24, [.command]), (24, [.command, .shift]): self.largerNotes()     // ⌘= ⌘+
@@ -396,6 +398,31 @@ class AudienceWindow: NSWindow {
             default: return false
             }
             return true
+    }
+    /// A slide number typed in the presenter window, then Enter. The audience window leaves its
+    /// digits to the deck (its pen takes them).
+    private func typesNumber(_ event: NSEvent, plain: Bool) -> Bool {
+        if Date().timeIntervalSince(typedAt) > 3 { typedNumber = "" }
+        if plain, let digit = event.characters, digit.count == 1, digit.first?.isASCII == true, digit.first?.isNumber == true {
+            typedNumber = String((typedNumber + digit).suffix(4))
+            typedAt = Date()
+            flashCue("\(typedNumber)번 슬라이드로 이동하려면 Enter를 누르세요.")
+            return true
+        }
+        guard let number = Int(typedNumber) else { return false }
+        typedNumber = ""
+        cueHeld = nil
+        guard plain else { return false } // a shortcut drops the number
+        switch event.keyCode {
+        case 36, 76: // Return, keypad Enter
+            if number >= 1 && number <= total { go(to: number - 1) }
+            else { flashCue("슬라이드 번호는 1부터 \(total)까지입니다.") }
+            return true
+        case 53: // Esc drops the number, not the presentation
+            tick()
+            return true
+        default: return false
+        }
     }
     @objc private func visibilityChanged(_ notification: Notification) {
         scheduleAudienceCheck()
@@ -494,8 +521,7 @@ class AudienceWindow: NSWindow {
             arrangeWindows(on: home, canTakeKey: canTakeKey)
             return
         }
-        // Mirroring can move the windows before this runs, so only a second display saves them.
-        if external != nil { saveWindows(on: home) }
+        saveWindows(on: home) // for the end of mirroring, an unplugged display or the next start
         presenter.orderOut(nil)
         if plan != .audience || !isPrivate { hint.removeFromSuperview() }
         if plan != .rehearsal {
@@ -709,10 +735,13 @@ class AudienceWindow: NSWindow {
             // The notes follow ↓: highlight and scroll to what to say at this step.
             let cueInfo = info[3] as? [String: Any]
             self.notes.follow(cueInfo?["step"] as? Int ?? self.presses, last: cueInfo?["more"] as? Bool == false)
+            self.takeJump()
             if n != self.nextIndex && self.nextLoaded {
                 self.nextIndex = n; self.next.isHidden = n < 0
                 if n >= 0 {
-                    self.next.evaluateJavaScript("\(DeckJS.api).showSlide(\(n),false)") { [weak self] _, _ in
+                    let show = "window.__remarpPresenter ? __remarpPresenter.follow(\(DeckJS.api), \(n)) : " +
+                        "\(DeckJS.api).showSlide(\(n),false)"
+                    self.next.evaluateJavaScript(show) { [weak self] _, _ in
                         guard let self = self else { return }
                         self.remote?.nextShown(n, in: self.next)
                     }
@@ -780,6 +809,29 @@ class AudienceWindow: NSWindow {
             } else {
                 self.tick()
             }
+        }
+    }
+    /// Move the audience to a slide by its index; the presenter view and the phones follow it.
+    /// Like first(), it tries again while a slide transition runs.
+    func go(to index: Int, attempt: Int = 0) {
+        let script = "\(DeckJS.ready) && (function (d) { if (d.transitioning) return 'busy'; " +
+            "d.showSlide(\(index), false); return 'done'; })(\(DeckJS.api))"
+        player.evaluateJavaScript(script) { [weak self] value, _ in
+            guard let self = self, !self.ended else { return }
+            if value as? String == "busy" && attempt < 15 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in self?.go(to: index, attempt: attempt + 1) }
+            } else {
+                self.nextIndex = -2 // the preview may have moved itself: show the next slide again
+                self.tick()
+            }
+        }
+    }
+    /// A slide the presenter picked in the next-slide preview is meant for the audience.
+    private func takeJump() {
+        guard nextLoaded, presenter.isVisible else { return }
+        next.evaluateJavaScript("window.__remarpPresenter ? __remarpPresenter.takeJump() : null") { [weak self] value, _ in
+            guard let self = self, !self.ended, let index = value as? Int, index >= 0 else { return }
+            self.go(to: index)
         }
     }
     /// Black out the audience slide, wherever it is shown, or bring it back.

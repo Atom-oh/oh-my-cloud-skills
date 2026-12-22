@@ -61,6 +61,73 @@ final class ProbeWindow: AudienceWindow {
     onScreen(s.audience) && s.player.window === s.audience && s.audience.frame == s.audience.screen?.frame && !s.presenter.isVisible
 }
 
+/// Jumps made in the presenter window: a number then Enter, and a row of the slide list in the
+/// next-slide preview (a real click). The audience, the presenter's slide and the phone's card agree.
+@MainActor func checkJumps(_ s: PresentationController) async {
+    @MainActor func key(_ code: UInt16, _ text: String, in window: NSWindow) -> Bool {
+        s.handlesKey(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                      windowNumber: window.windowNumber, context: nil, characters: text,
+                                      charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!)
+    }
+    @MainActor func audience() async -> Int { (try? await s.player.evaluateJavaScript("deck.currentSlide") as? Int) ?? -1 }
+    @MainActor func reaches(_ index: Int) async -> Bool {
+        for _ in 0..<40 {
+            if await audience() == index && s.slideIndex == index && s.remoteState().index == index { return true }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        let shown = await audience()
+        print("     audience \(shown), presenter \(s.slideIndex), phone \(s.remoteState().index), wanted \(index)")
+        return false
+    }
+    check(key(18, "1", in: s.presenter) && key(36, "\r", in: s.presenter), "a number and Enter are the presenter window's")
+    check(await reaches(0), "1 and Enter move the audience and the phone to slide 1")
+    check(key(25, "9", in: s.presenter) && key(36, "\r", in: s.presenter) && s.cue.stringValue.contains("1부터 2까지"),
+          "a number past the last slide says the range (\(s.cue.stringValue))")
+    check(key(19, "2", in: s.presenter) && key(53, "\u{1b}", in: s.presenter) && !s.ended && !key(36, "\r", in: s.presenter),
+          "Esc drops the number and keeps the presentation")
+    try? await Task.sleep(nanoseconds: 700_000_000)
+    check(await reaches(0), "a refused or dropped number moves nothing")
+    check(!key(19, "2", in: s.audience), "digits in the audience window stay the deck's")
+
+    // The preview shows slide 2; its list opens from the top right corner.
+    for _ in 0..<30 {
+        if (try? await s.next.evaluateJavaScript("deck.currentSlide") as? Int) == 1 { break }
+        try? await Task.sleep(nanoseconds: 100_000_000)
+    }
+    try? await Task.sleep(nanoseconds: 500_000_000)
+    let place = "(function () { document.getElementById('rp-agenda').style.transition = 'none'; " +
+        "document.body.classList.add('rp-agenda-open'); " +
+        "var r = document.querySelector('.rp-agenda-row[data-goto=\"1\"]').getBoundingClientRect(), y = r.top + r.height / 2; " +
+        // A narrow preview cuts the row off: take a point where the row is really on top.
+        "for (var x = Math.max(r.left, 0) + 4; x < innerWidth; x += 4) { var e = document.elementFromPoint(x, y); " +
+        "if (e && e.closest('.rp-agenda-row[data-goto=\"1\"]')) return [x, y, innerWidth, innerHeight]; } return []; })()"
+    _ = try? await s.next.evaluateJavaScript(place)
+    try? await Task.sleep(nanoseconds: 200_000_000)
+    guard let at = try? await s.next.evaluateJavaScript(place) as? [Double], at.count == 4, at[2] > 0, at[3] > 0 else {
+        check(false, "the preview has a slide list"); return
+    }
+    let x = at[0] / at[2] * s.next.bounds.width, y = at[1] / at[3] * s.next.bounds.height
+    let point = s.next.convert(NSPoint(x: x, y: s.next.isFlipped ? y : s.next.bounds.height - y), to: nil)
+    // What reached the page, for a failure: event types, whether they are real, and their target.
+    _ = try? await s.next.evaluateJavaScript("window.__seen = []; ['mousedown', 'click'].forEach(function (t) { " +
+        "addEventListener(t, function (e) { __seen.push(t + ' ' + e.isTrusted + ' ' + e.target.className); }, true); }); 0")
+    // To the web view itself: this app is not active, and a window that is not key keeps the first
+    // click from a web view. The page still gets a real click.
+    @MainActor func mouse(_ type: NSEvent.EventType) -> NSEvent {
+        NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                           windowNumber: s.presenter.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+    }
+    s.next.mouseDown(with: mouse(.leftMouseDown))
+    try? await Task.sleep(nanoseconds: 80_000_000)
+    s.next.mouseUp(with: mouse(.leftMouseUp))
+    let moved = await reaches(1)
+    if !moved {
+        let seen = try? await s.next.evaluateJavaScript("JSON.stringify([__seen, deck.currentSlide, deck.hasOwnProperty('goTo'), innerWidth, innerHeight])") as? String
+        print("     preview \(seen ?? "nil"), row at \(at), view \(s.next.bounds), key \(s.presenter.isKeyWindow)")
+    }
+    check(moved, "a row of the preview's slide list moves the audience and the phone")
+}
+
 @MainActor func settle() async { try? await Task.sleep(nanoseconds: 950_000_000) }
 
 @MainActor func checkWindowReports(entry: URL, address: URL) async {
@@ -237,7 +304,8 @@ final class ProbeWindow: AudienceWindow {
     check(slideOnly(s), "P opens no notes on a mirrored display")
     mirror(false)
     await settle()
-    check(bothWindows(s) && !s.audience.frame.intersects(s.presenter.frame), "the end of mirroring brings the two windows back")
+    check(bothWindows(s) && s.audience.frame == chosen && s.presenter.frame == notes,
+          "the end of mirroring brings the two windows back where they were (\(s.audience.frame))")
     s.toggleBlackout()
     check(s.blank.superview === s.player, "화면 가리기 covers the slide window")
     s.toggleBlackout()
@@ -312,6 +380,7 @@ MainActor.assumeIsolated {
             await settle()
             check(onScreen(s.audience) && s.audience.frame == target && s.presenter.isKeyWindow == presenterWasKey,
                   "restoring the external audience keeps presenter focus")
+            await checkJumps(s)
             changeSpace()
             s.exchange()
             await settle()
@@ -342,6 +411,7 @@ MainActor.assumeIsolated {
             try? await Task.sleep(nanoseconds: 1_000_000_000)
             let slide = try? await s.player.evaluateJavaScript("deck.currentSlide") as? Int
             check(slide == 1 && s.slideIndex == 1, "the deck moves on and the presenter follows (\(slide ?? -1), \(s.slideIndex))")
+            await checkJumps(s)
 
             s.togglePresenterView()
             try? await Task.sleep(nanoseconds: 500_000_000)
@@ -416,6 +486,6 @@ MainActor.assumeIsolated {
         print(failures == 0 ? "PASS" : "FAILED \(failures)")
         exit(failures == 0 ? 0 : 1)
     }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 210) { print("FAIL timeout"); exit(1) }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 240) { print("FAIL timeout"); exit(1) }
     NSApplication.shared.run()
 }
