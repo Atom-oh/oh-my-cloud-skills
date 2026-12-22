@@ -37,6 +37,8 @@ func checkProtocol() {
     check(line.last == 0x0A && line.filter { $0 == 0x0A }.count == 1 && object?["v"] as? Int == 1 && object?["action"] as? String == "status"
           && (object?["id"] as? String)?.range(of: "^[A-Za-z0-9_-]{1,64}$", options: .regularExpression) != nil,
           "a request is one line with a version and a plain id")
+    let stop = (try? JSONSerialization.jsonObject(with: TtobakWire.stop("s-1"))) as? [String: Any]
+    check(stop?["action"] as? String == "interpret_stop" && stop?["session"] as? String == "s-1", "a stop names its session")
     func problem(_ reply: String) -> TranslationProblem? {
         do { _ = try TtobakWire.data(from: Data(reply.utf8)); return nil } catch { return error as? TranslationProblem }
     }
@@ -164,7 +166,7 @@ func checkProtocol() {
 
     // With the presentation.
     server.reset()
-    server.edit { $0.lines = [["id": "1", "original": "안녕하세요", "translated": "Hello."]]; $0.session = "one" }
+    server.edit { $0.lines = [["id": "1", "original": "안녕하세요", "translated": "Hello."]] }
     t.toggle()
     _ = await wait { !t.isChecking }
     check(server.count("interpret") == 0, "a checked box alone starts nothing")
@@ -175,6 +177,7 @@ func checkProtocol() {
     check(sent["quiet"] as? Bool == true && sent["overlay"] as? Bool == false && sent["sourceLang"] as? String == "auto"
           && sent["targetLang"] as? String == "auto" && sent["languages"] as? [String] == ["ko", "en"] && sent["session"] == nil,
           "the request asks for a quiet start with captions only here")
+    check(server.requests.allSatisfy { $0["session"] == nil }, "neither a start nor captions name a session")
     server.edit { $0.lines.append(["id": "2", "original": "반갑습니다", "translated": "Nice to meet you."]) }
     check(await wait { t.captions == ["Hello.", "Nice to meet you."] }, "a new line joins the one before")
 
@@ -199,18 +202,21 @@ func checkProtocol() {
 
     // On and off during a presentation, also while TTOBAK is still starting.
     server.reset()
-    server.edit { $0.startDelay = 1; $0.stopErrors = ["busy"] }
+    server.edit { $0.startDelay = 0.6; $0.stopErrors = ["busy"] }
     t.presentationStarted()
     t.toggle()
     _ = await wait { server.count("interpret") == 1 }
     t.toggle()
-    check(await wait { t.state == .off } && !server.now.active && server.count("interpret") == 1 && server.count("interpret_stop") >= 2,
-          "turning it off while it starts cancels the start, again when TTOBAK is busy")
+    await pause(0.2)
+    check(t.state == .stopping && !t.isOn && server.count("interpret_stop") == 0, "turned off while it starts, it waits for the session's name")
+    check(await wait { t.state == .off } && !server.now.active && server.count("interpret") == 1 && server.count("interpret_stop") == 2
+          && server.count("captions") == 0, "and then stops that session, again when TTOBAK is busy")
     server.edit { $0.startDelay = 0.4 }
     t.toggle()
     _ = await wait { server.count("interpret") == 2 }
     t.toggle(); t.toggle()
-    check(await wait { t.state == .on } && t.isOn && server.now.active, "off and on again ends on")
+    check(await wait { t.state == .on } && t.isOn && server.now.active && server.count("interpret") == 2 && server.count("interpret_stop") == 2,
+          "off and on again keeps the start under way")
     t.toggle()
     check(await wait { t.state == .off } && !server.now.active, "and off again ends off")
 
@@ -236,8 +242,19 @@ func checkProtocol() {
     await started { $0.startError = "permission_required" }
     check(await wait { t.state == .failed(.permission) } && server.count("interpret_stop") == 0, "a missing permission is named, with nothing to stop")
     await started { $0.silentStart = true }
-    check(await wait { t.state == .failed(.noAnswer) } && server.count("interpret_stop") == 1 && !server.now.active,
-          "a start without an answer is stopped, in case it began")
+    check(await wait { t.state == .failed(.noAnswer) } && server.count("interpret_stop") == 0,
+          "a start without an answer has no session to stop, so nothing is sent")
+    server.reset(); server.edit { $0.silentStart = true }
+    t.toggle()
+    _ = await wait { server.count("interpret") == 1 }
+    t.toggle()
+    check(await wait { t.state == .failed(.stopUnconfirmed) } && server.count("interpret_stop") == 0, "turned off meanwhile, it says that it may still listen")
+    await started { $0.session = nil }
+    t.toggle()
+    check(await wait { t.state == .failed(.stopUnconfirmed) } && server.count("interpret_stop") == 0, "a session without a name is not stopped either, and that is told")
+    let asked = server.requests.count
+    await pause(0.3)
+    check(server.requests.count == asked, "nor are its captions asked for, so TTOBAK ends it")
     await started()
     server.edit { $0.captionsError = "timeout" }
     check(await wait { t.state == .failed(.noAnswer) } && server.count("interpret_stop") == 1, "captions that stay away stop the session")
@@ -247,14 +264,36 @@ func checkProtocol() {
     check(await wait { t.state == .failed(.stopUnconfirmed) }, "a stop TTOBAK cannot confirm is told")
     t.toggle()
     check(await wait { t.state == .on } && server.count("interpret_stop") == 2, "the next start first stops what may still run")
+    // A stop that comes too late, when TTOBAK runs another session.
+    t.toggle()
+    t.timing.poll = 5
+    await started { $0.session = "mine" }
+    server.edit { $0.session = "newer" }
+    t.toggle()
+    check(await wait { t.state == .off } && server.count("interpret_stop") == 1 && server.now.active, "a late stop leaves a newer session running, and is not repeated")
+    t.timing.poll = 0.05
+    await started()
+    server.edit { $0.stopErrors = ["bad_request"] }
+    t.toggle()
+    _ = await wait { t.state == .failed(.stopUnconfirmed) }
+    server.edit { $0.active = false }
+    t.toggle()
+    check(await wait { t.state == .on } && server.count("interpret_stop") == 1, "a name TTOBAK does not take is not sent again")
 
     // Quitting, and TTOBAK going away.
+    server.reset(); server.edit { $0.active = true }
     t.quit()
-    check(server.count("interpret_stop") == 3 && !server.now.active, "quitting stops it before the app is gone")
-    await started()
+    check(server.count("interpret_stop") == 1 && !server.now.active, "quitting stops it before the app is gone")
+    _ = await wait { !t.isOn }
+    server.reset(); server.edit { $0.startDelay = 0.4 }
+    t.toggle(); _ = await wait { server.count("interpret") == 1 }
+    t.quit()
+    check(server.count("interpret_stop") == 0, "quitting while it starts sends nothing, as there is no name yet")
+    _ = await wait { t.state == .on }
     server.quit()
     check(await wait { t.state == .failed(.notRunning) } && !t.isOn, "a TTOBAK that quits turns the switch off")
     t.presentationEnded()
+    check(server.unnamedStops == 0, "no stop was ever sent without its session")
     unlink(server.path)
 
     var long = TtobakSocket()

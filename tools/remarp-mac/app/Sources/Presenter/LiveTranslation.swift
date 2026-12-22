@@ -54,12 +54,11 @@ import AppKit
     private var wanted = false
     /// The session TTOBAK confirmed, with the languages it runs in.
     private var running: (languages: TranslationLanguages, session: String?, since: TimeInterval)?
-    /// A start or a stop whose outcome is unknown: it is stopped before anything else.
-    private var unsettled = false
+    /// A session started here that may still be listening: it is stopped before anything else.
+    private var unsettled: String?
     /// `interpret` was sent and has not been answered.
     private var asking = false
-    private var stoppedEarly = false
-    private var checking: Task<Void, Never>?, worker: Task<Void, Never>?, early: Task<Void, Never>?, polling: Task<Void, Never>?
+    private var checking: Task<Void, Never>?, worker: Task<Void, Never>?, polling: Task<Void, Never>?
     private var track = CaptionTrack()
     private var opened: TimeInterval?
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
@@ -112,10 +111,11 @@ import AppKit
         run(false)
     }
 
-    /// The app is quitting: ask once and wait briefly.
+    /// The app is quitting: ask once and wait briefly. A start that TTOBAK has not answered has no
+    /// session to name; it ends by itself, as nothing asks for its captions.
     func quit() {
-        guard running != nil || unsettled || asking else { return }
-        _ = try? socket.exchange(TtobakWire.line("interpret_stop"), timeout: 2)
+        guard let session = running?.session ?? unsettled else { return }
+        _ = try? socket.exchange(TtobakWire.stop(session), timeout: 2)
     }
 
     // MARK: Before the presentation
@@ -183,7 +183,8 @@ import AppKit
         wanted = on
         if !on {
             show([])
-            if asking { stopEarly() }
+            // Only the answer names the session to stop.
+            if asking { set(.stopping) }
         } else if running == nil {
             set(.starting)
         }
@@ -194,7 +195,7 @@ import AppKit
     /// One task at a time brings TTOBAK to what is wanted, however often that changes meanwhile.
     /// `reason` is why it stopped, shown once that is done.
     private func settle(after reason: TranslationProblem? = nil) {
-        guard worker == nil, wanted || running != nil || unsettled else { return }
+        guard worker == nil, wanted || running != nil || unsettled != nil else { return }
         worker = Task { [weak self] in
             await self?.work(reason)
         }
@@ -203,17 +204,15 @@ import AppKit
     private func work(_ reason: TranslationProblem?) async {
         var failure = reason
         while true {
-            await early?.value
-            early = nil
-            if unsettled || running.map({ !wanted || $0.languages != languages }) == true {
+            if unsettled != nil || running.map({ !wanted || $0.languages != languages }) == true {
                 guard await stop() else { failure = .stopUnconfirmed; wanted = false; break }
             } else if wanted && running == nil {
                 failure = nil
                 do { try await start() } catch {
                     let problem = error as? TranslationProblem ?? .noAnswer
-                    // Our own early stop: go on with what is wanted now.
-                    if problem == .cancelled && (stoppedEarly || !wanted) { continue }
-                    if wanted { failure = problem }
+                    // Turned off before anything was sent: go on with what is wanted now.
+                    if problem == .cancelled { continue }
+                    if wanted || problem == .stopUnconfirmed { failure = problem }
                     wanted = false
                 }
             } else { break }
@@ -232,7 +231,6 @@ import AppKit
 
     private func start() async throws {
         set(.starting)
-        stoppedEarly = false
         _ = try await ready { [weak self] in self?.wanted == true }
         guard wanted else { throw TranslationProblem.cancelled }
         let chosen = languages
@@ -240,11 +238,10 @@ import AppKit
         defer { asking = false }
         do {
             let data = try await ask("interpret", chosen.request, timeout: timing.start)
-            running = (chosen, data["session"] as? String, now)
-        } catch {
-            // It may still start after all.
-            if error as? TranslationProblem == .noAnswer { unsettled = true }
-            throw error
+            running = (chosen, (data["session"] as? String).flatMap { $0.isEmpty ? nil : $0 }, now)
+        } catch TranslationProblem.noAnswer where !wanted {
+            // It may have started after all, and nothing names it.
+            throw TranslationProblem.stopUnconfirmed
         }
         track = CaptionTrack()
         guard wanted else { return }
@@ -252,40 +249,33 @@ import AppKit
         poll()
     }
 
-    /// Turned off while TTOBAK is still starting. Its page takes a stop once it has opened.
-    private func stopEarly() {
-        guard early == nil else { return }
-        stoppedEarly = true
-        early = Task { [weak self] in
-            for _ in 0..<40 {
-                guard let self, self.asking, !self.wanted else { return }
-                do { _ = try await self.ask("interpret_stop", timeout: self.timing.stop); return }
-                catch TranslationProblem.busy {}
-                catch TranslationProblem.notInterpreting {}
-                catch { return }
-                try? await Task.sleep(nanoseconds: UInt64(self.timing.retry * 1_000_000_000))
-            }
-        }
-    }
-
+    /// Names the session, so that a late stop never ends another one. Without a name nothing is
+    /// sent: TTOBAK ends a session whose captions nobody asks for.
     private func stop() async -> Bool {
         polling?.cancel(); polling = nil
         show([])
         set(.stopping)
+        let named = unsettled ?? running?.session
+        running = nil
+        unsettled = named
+        guard let named else { return false }
         for _ in 0..<10 {
-            do { _ = try await ask("interpret_stop", timeout: timing.stop) }
+            do { _ = try TtobakWire.data(from: await socket.send(TtobakWire.stop(named), timeout: timing.stop)) }
             catch TranslationProblem.busy {
                 try? await Task.sleep(nanoseconds: UInt64(timing.retry * 1_000_000_000))
                 continue
             }
+            // Over already, or another session runs now.
             catch TranslationProblem.notInterpreting {}
             catch TranslationProblem.notRunning {}
-            catch { unsettled = true; return false }
-            running = nil
-            unsettled = false
+            catch {
+                // A name TTOBAK does not take is not worth trying again.
+                if error as? TranslationProblem == .language { unsettled = nil }
+                return false
+            }
+            unsettled = nil
             return true
         }
-        unsettled = true
         return false
     }
 
@@ -307,8 +297,8 @@ import AppKit
                     misses += 1
                     if problem == .notRunning || misses >= 5 {
                         // Gone, or silent: then make sure that it does not go on listening.
+                        self.unsettled = problem == .notRunning ? nil : self.running?.session
                         self.running = nil
-                        self.unsettled = problem != .notRunning
                         self.lost(problem)
                         return
                     }
@@ -345,7 +335,7 @@ import AppKit
         guard wanted else { return }
         wanted = false
         show([])
-        if unsettled { settle(after: problem) } else { fail(problem) }
+        if unsettled != nil { settle(after: problem) } else { fail(problem) }
     }
 
     private func ask(_ action: String, _ fields: [String: Any] = [:], timeout: TimeInterval) async throws -> [String: Any] {

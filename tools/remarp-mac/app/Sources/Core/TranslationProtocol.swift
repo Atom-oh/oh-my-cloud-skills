@@ -8,7 +8,7 @@ enum TranslationProblem: Error, Equatable {
     case refused(String)
     /// It ran and then ended without a request from here, with TTOBAK's reason if it gave one.
     case ended(String?)
-    /// Answers to our own stop: the start it interrupted, and a stop with nothing running.
+    /// A start that was given up, and a stop of a session that is not running.
     case cancelled, notInterpreting
 
     var message: String {
@@ -25,7 +25,7 @@ enum TranslationProblem: Error, Equatable {
         case .updateNeeded: return "설치된 TTOBAK이 슬라이드 자막을 지원하지 않습니다. TTOBAK을 최신 버전으로 업데이트하고 다시 여세요."
         case .language: return "TTOBAK이 선택한 언어 조합을 지원하지 않습니다. 다른 언어를 고르세요."
         case .noAnswer: return "TTOBAK이 응답하지 않습니다. TTOBAK을 확인한 뒤 다시 켜세요."
-        case .stopUnconfirmed: return "번역이 꺼졌는지 확인하지 못했습니다. TTOBAK에서 통역이 꺼졌는지 확인하세요."
+        case .stopUnconfirmed: return "번역이 꺼졌는지 확인하지 못했습니다. 보통 30초 안에 저절로 꺼집니다. TTOBAK에서 통역이 꺼졌는지 확인하세요."
         case .refused(let reason):
             // The socket's own messages are English; the page's are Korean and name the cause.
             let korean = reason.unicodeScalars.contains { (0xAC00...0xD7A3).contains($0.value) }
@@ -113,6 +113,10 @@ enum TtobakWire {
         return data
     }
 
+    /// `interpret_stop` for one session. Without `session` TTOBAK would stop whatever is running,
+    /// so there is no other way to ask for it here.
+    static func stop(_ session: String) -> Data { line("interpret_stop", ["session": session]) }
+
     /// The `data` of a successful reply, or the problem it reports.
     static func data(from reply: Data) throws -> [String: Any] {
         guard let object = (try? JSONSerialization.jsonObject(with: reply)) as? [String: Any],
@@ -132,7 +136,6 @@ enum TtobakWire {
         // The features were checked first, so a refused request is its choice of languages.
         case "bad_request": return .language
         case "unsupported_feature", "unsupported_version", "captions_unsupported": return .updateNeeded
-        case "start_cancelled": return .cancelled
         case "not_interpreting": return .notInterpreting
         default: return .refused(message)
         }

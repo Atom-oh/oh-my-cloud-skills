@@ -999,12 +999,14 @@ new permission; TTOBAK uses its own microphone and system audio permissions.
   without the presenter window, a problem shows on the slide for a moment. The presentation goes
   on in every case. Changing the languages restarts the translation.
 - A caption appears after a sentence has been recognized and translated, not word by word. The
-  last two lines show, each for 4 to 12 seconds depending on its length. The captions are part of the slide
-  window, so a video call that shares only 슬라이드 shows them, and 화면 가리기 covers them. The
-  phone and the presenter's snapshot of the slide do not show them.
+  last two lines show, each for 4 to 12 seconds depending on its length. The captions are part of
+  the slide window, so a video call that shares only 슬라이드 shows them, and 화면 가리기 covers
+  them. The phone and the presenter's snapshot of the slide do not show them.
 - The end of the presentation, or quitting Remarp, stops the translation it started. TTOBAK also
   stops after ten minutes without speech, or when Remarp has not asked for captions for 30
-  seconds. Remarp never stops an interpretation you started in TTOBAK.
+  seconds. Remarp never stops an interpretation you started in TTOBAK. Turning it off while it is
+  still starting takes effect once TTOBAK has answered the start; quitting Remarp then leaves it
+  to TTOBAK's 30 seconds.
 
 What is said is sent to AWS through TTOBAK's account to be recognized and translated; tell the
 people in the room first. Remarp keeps the captions in memory only and never logs them.
@@ -1012,7 +1014,9 @@ people in the room first. Remarp keeps the captions in memory only and never log
 Remarp talks to TTOBAK over its local control socket
 (`~/Library/Application Support/ttobak/control.sock`), which only the same macOS user can open:
 one JSON line per request (`status`, `interpret`, `captions`, `interpret_stop`) and one per reply.
-It asks for `captions` every 0.4 seconds while translation is on. It checks the features in
+It asks for `captions` every 0.4 seconds while translation is on. Every `interpret_stop` carries
+the `session` that the answered `interpret` named, so a late stop cannot end a newer
+interpretation; without a session Remarp sends no stop. It checks the features in
 `status` first because an older TTOBAK ignores fields it does not know: it would come to the
 front and open its own caption windows. `app/Sources/Core/TranslationProtocol.swift` holds the
 messages and `app/Sources/Presenter/LiveTranslation.swift` the switch.
@@ -1225,7 +1229,8 @@ scripts/check.sh                                    # WebKit and core checks, sc
   connect a projector.
 - TranslationCheck: live translation against a fake TTOBAK on a local socket: the protocol, every
   problem before and during a presentation, turning it off while it starts, a language change, a
-  session that ends by itself, and a TTOBAK that quits or does not answer. Then the box in the
+  session that ends by itself, stops that name their session, and a TTOBAK that quits or does not
+  answer. Then the box in the
   toolbar and on the home, the captions inside the slide window, ⌥⌘T, and the end of the
   presentation. It uses no TTOBAK, microphone or network, so real captions, their delay and
   TTOBAK staying in the background are not checked.

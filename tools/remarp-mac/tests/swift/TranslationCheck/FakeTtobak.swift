@@ -1,7 +1,7 @@
 import Foundation
 
 /// TTOBAK's side of the control socket, with the replies its protocol defines. It serves each
-/// connection on its own thread, as a start may stay open while a stop arrives.
+/// connection on its own thread, as a start may stay open while other requests arrive.
 final class FakeTtobak {
     struct State {
         var features = ["interpret_quiet", "interpret_languages", "interpret_captions"]
@@ -11,18 +11,20 @@ final class FakeTtobak {
         var active = false
         var lines: [[String: Any]] = []
         var captions: [String: Any] = [:]
-        var session: String?
-        /// Seconds `interpret` takes, unless a stop cancels it.
+        /// What a start answers and the captions report.
+        var session: String? = "one"
+        /// Seconds `interpret` takes.
         var startDelay = 0.0
         /// Error codes returned instead of the usual replies.
         var startError: String?, stopErrors: [String] = [], captionsError: String?
         /// `interpret` is never answered.
         var silentStart = false
-        var cancelled = false
     }
     let path: String
     private var state = State()
     private var log: [[String: Any]] = []
+    /// Stops that named no session, since the start: TTOBAK would end whatever is running.
+    private(set) var unnamedStops = 0
     private let lock = NSLock()
     private var listener: Int32 = -1
 
@@ -89,25 +91,24 @@ final class FakeTtobak {
             ] as [String: Any]]
         case "interpret":
             if let code = seen.startError { return failed(code) }
-            edit { $0.cancelled = false }
-            let end = Date().addingTimeInterval(seen.startDelay)
-            while Date() < end {
-                if now.cancelled { return failed("start_cancelled") }
-                usleep(10_000)
-            }
+            usleep(UInt32(seen.startDelay * 1_000_000))
             edit { $0.active = true }
             if seen.silentStart { usleep(3_000_000); return nil }
             var data: [String: Any] = ["phase": "running"]
             if let session = seen.session { data["session"] = session }
             return ["ok": true, "data": data]
         case "interpret_stop":
+            guard let named = request["session"] as? String, !named.isEmpty else {
+                lock.lock(); unnamedStops += 1; state.active = false; lock.unlock()
+                return ["ok": true, "data": ["phase": "idle"]]
+            }
             if let code = seen.stopErrors.first {
                 edit { $0.stopErrors.removeFirst() }
                 return failed(code)
             }
-            let was = seen.active
-            edit { $0.active = false; $0.cancelled = true }
-            return was || seen.startDelay > 0 ? ["ok": true, "data": ["phase": "idle"]] : failed("not_interpreting")
+            guard seen.active, named == seen.session else { return failed("not_interpreting") }
+            edit { $0.active = false }
+            return ["ok": true, "data": ["phase": "idle", "session": named]]
         case "captions":
             if let code = seen.captionsError { return failed(code) }
             var data: [String: Any] = seen.active ? ["active": true, "seq": 1, "phase": "running", "lines": seen.lines]

@@ -6,6 +6,9 @@ import AppKit
     let check = NSButton(checkboxWithTitle: "실시간 번역", target: nil, action: nil)
     let languages = NSPopUpButton(frame: .zero, pullsDown: true)
     private let translation: LiveTranslation
+    /// What the menu was built from. Captions change several times a minute, and rebuilding it then
+    /// would disturb a menu that is open.
+    private var listed: [[String]] = []
 
     init(_ translation: LiveTranslation) {
         self.translation = translation
@@ -57,6 +60,9 @@ import AppKit
         check.state = translation.isOn ? .on : .off
         languages.isHidden = !translation.isOn
         let chosen = translation.languages
+        let list = [[chosen.source, chosen.target], translation.sources, translation.targets]
+        guard list != listed else { return }
+        listed = list
         languages.removeAllItems()
         languages.addItem(withTitle: chosen.title) // the button's own title
         add(header: "말하는 언어")
