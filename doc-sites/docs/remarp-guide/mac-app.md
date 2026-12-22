@@ -103,7 +103,7 @@ Set **발표 방식** to **창 두 개로 발표** to see the slide and the note
 - In a video meeting, share **only the 슬라이드 window**. Sharing the whole screen also shows your notes.
 - **P** hides or shows the notes, **화면 맞바꾸기** changes sides, and closing either window ends the presentation. The next presentation opens the windows where you left them, while they still fit the display.
 - With a second display connected, this mode presents like 자동 발표자 모드. If you unplug that display, the two windows open on the Mac.
-- On a mirrored display the slide fills the screen alone and P opens nothing. The two windows come back when mirroring ends.
+- On a mirrored display the slide fills the screen alone and P only shows a short message. The two windows come back when mirroring ends.
 
 How Zoom, Teams or Meet capture the slide window, also while it is covered or minimized, has not been checked on a real Mac. Try it in your meeting app first.
 

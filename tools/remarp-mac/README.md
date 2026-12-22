@@ -1218,9 +1218,9 @@ Only `https` addresses are accepted, plus `http://localhost` and `http://127.0.0
 
 ## Install
 
-This section describes the notarized (stable) channel. No notarized release is published yet, so
-its command stops before installing; install from the
-[personal channel](#personal-channel-no-apple-developer-account) instead.
+This section describes the notarized (stable) channel, which is not set up yet: `scripts/install.sh`
+has empty Developer ID team and Sparkle key pins, so it stops with "Missing Remarp Developer ID team
+pin." Install from the [personal channel](#personal-channel-no-apple-developer-account) instead.
 
 On an Apple Silicon Mac with macOS 13 or later, in Terminal:
 

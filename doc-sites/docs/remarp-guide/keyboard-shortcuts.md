@@ -35,7 +35,7 @@ The defaults below come from the current `SlideFramework.getKeyAction()` impleme
 | G | Toggle overview |
 | S | Toggle sidebar outside fullscreen |
 | T | Toggle the dark/light theme for the whole deck (slides pinned with `@theme` keep theirs). The choice is stored in this browser only |
-| H | Hide or unhide the current slide. Arrow keys and Space skip hidden slides; the sidebar (eye icon on each thumbnail), overview, search and `#N` still reach them. The presenter window has a Hide slide button. The choice is stored in this browser only |
+| H | Hide or unhide the current slide. Arrow keys and Space skip hidden slides; the sidebar (eye icon on each thumbnail), search and `#N` still reach them. The presenter window has a Hide slide button. The choice is stored in this browser only |
 | Escape | Leave pen mode while it is on, otherwise exit overview, otherwise exit fullscreen |
 
 Typing in an input or textarea does not navigate the deck. Touch swipes on the deck support previous/next navigation. Compare/tabs/Canvas behavior depends on the registered interaction for that slide.
