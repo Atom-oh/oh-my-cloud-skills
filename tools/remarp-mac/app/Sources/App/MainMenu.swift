@@ -86,6 +86,7 @@ import AppKit
             item("현재 슬라이드부터 발표", #selector(DeckActions.present(_:)), "p", [.command, .option]),
             item("처음부터 발표", #selector(DeckActions.presentFromStart(_:)), "p", [.command, .option, .shift]),
             item("발표자 화면 사용", #selector(DeckActions.togglePresenterView(_:))),
+            item("실시간 번역", #selector(AppDelegate.toggleTranslation(_:)), "t", [.command, .option]),
             .separator(),
             item("휴대폰 연결 (인터넷 중계)…", #selector(AppDelegate.showPhoneRelay(_:))),
             item("휴대폰 연결 (같은 네트워크)…", #selector(AppDelegate.showPhoneRemote(_:))),

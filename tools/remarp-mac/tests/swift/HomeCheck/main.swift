@@ -982,7 +982,7 @@ MainActor.assumeIsolated {
         } else { check(false, "\(name): first cover is visible") }
         check(abs(home.documentOverflow) <= 0.5, "\(name): document matches clip width (excess \(home.documentOverflow))")
         let controls: [NSView] = [gallery.artwork, gallery.presentButton, gallery.openButton, gallery.closeButton,
-                                  gallery.search, gallery.kinds,
+                                  gallery.translation!.check, gallery.search, gallery.kinds,
                                   home.importButton, home.folderButton, home.urlButton]
         for view in controls {
             let frame = home.convert(view.bounds, from: view)

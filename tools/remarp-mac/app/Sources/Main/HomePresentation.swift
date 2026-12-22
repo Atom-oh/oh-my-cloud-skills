@@ -11,6 +11,7 @@ import WebKit
     private var loading: Task<Void, Never>?
     private var item: HomePublication { viewer?.item ?? selection }
     private var controller: PresentationController?
+    private var translation: LiveTranslation?
     private var blocks: [URL]?
     private var slideCounts: [Int]?
     private var timeout: Task<Void, Never>?
@@ -20,7 +21,8 @@ import WebKit
     init(_ item: HomePublication) { selection = item }
 
     func prepare(loadViewer: (@MainActor (HomePublication, Bool) async throws -> PublicationViewer)?,
-                 finish: @escaping () -> Void) {
+                 translation: LiveTranslation? = nil, finish: @escaping () -> Void) {
+        self.translation = translation
         guard selection.target.customer != nil else {
             prepare(store: .nonPersistent(), finish: finish)
             return
@@ -46,7 +48,7 @@ import WebKit
     private func prepare(store: WKWebsiteDataStore, finish: @escaping () -> Void) {
         guard !store.isPersistent, permits(item.viewer) else { onFailure?(); return }
         let show = PresentationController(entry: item.viewer, address: item.viewer, slides: [],
-                                          viewerStore: store, finish: finish)
+                                          viewerStore: store, translation: translation, finish: finish)
         controller = show
         show.box.editButton.isEnabled = false
         show.box.controls.isHidden = true

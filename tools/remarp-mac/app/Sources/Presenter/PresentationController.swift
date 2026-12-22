@@ -95,12 +95,17 @@ class AudienceWindow: NSWindow {
     /// The audience screen is black (B, or the phone's 화면 가리기).
     private(set) var blackout = false
     let blank = NSView()
+    /// Live translation, when the app offers it: its captions lie on the slide.
+    let translation: LiveTranslation?
+    let captionView = CaptionView()
+    private var translationState = LiveTranslation.State.off
     /// How to leave or open the presenter view, for a moment at a full-screen start.
     let hint = StageHint()
     static var hintSeconds = 5.0
     private var hintEnd: Task<Void, Never>?
     static var displayReader = DisplayReader()
     private let remoteLabel = label("")
+    private(set) var translationControls: TranslationControls?
     var deckTitle = ""
     private var phoneCard: String?
     private var total = 0, cueInfo: [String: Any]?
@@ -116,11 +121,12 @@ class AudienceWindow: NSWindow {
     var nativeInk: InkModel?, inkView: InkView?, inkTimer: Timer?, inkTick = 0
     var cueHeld: Date?
     init(entry: URL, address: URL, slides: [Slide], audience suppliedWindow: AudienceWindow? = nil,
-         viewerStore: WKWebsiteDataStore? = nil, finish: @escaping () -> Void) {
+         viewerStore: WKWebsiteDataStore? = nil, translation: LiveTranslation? = nil, finish: @escaping () -> Void) {
         player = DeckView(presenting: true, viewerStore: viewerStore)
         next = DeckView(presenting: true, viewerStore: viewerStore)
         let displays = Self.displays()
         let target = displays?.external ?? displays?.home
+        self.translation = translation
         audience = suppliedWindow ?? AudienceWindow(on: target)
         audienceDisplay = target.map(Self.displayID)
         self.entry = entry; self.address = address; self.slides = slides; self.finish = finish
@@ -180,10 +186,12 @@ class AudienceWindow: NSWindow {
         smaller.toolTip = "노트 글자 작게 (⌘−)"; larger.toolTip = "노트 글자 크게 (⌘+)"
         // Explicit constraints: the split view takes all height the rows leave, so its divider can move.
         let top = stack([time, position, pause, label("   노트 글자"), smaller, sizeLabel, larger])
-        let buttons = stack([prev, forward, switcher, chrome, black, phone, close, remoteLabel])
+        translationControls = translation.map { TranslationControls($0) }
+        let translate: [NSView] = translationControls.map { [$0.check, $0.languages] } ?? []
+        let buttons = stack([prev, forward, switcher, chrome, black, phone, close] + translate + [remoteLabel])
         for row in [top, buttons] { row.setHuggingPriority(.required, for: .vertical) }
         // In a narrow window the labels shorten and the buttons that have a key give way.
-        giveWay(in: buttons, [black, chrome])
+        giveWay(in: buttons, translate + [black, chrome])
         for view in [caption, cue, remoteLabel] { view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
         split.setContentHuggingPriority(.init(1), for: .vertical)
         let content = NSView()
@@ -363,6 +371,11 @@ class AudienceWindow: NSWindow {
         if let home = displays?.home, displays?.external == nil, !twoWindows, Self.isPrivate(home) {
             showHint("Esc 종료  ·  P 발표자 화면")
         }
+        if let translation {
+            NotificationCenter.default.addObserver(self, selector: #selector(translationChanged),
+                                                   name: LiveTranslation.changed, object: translation)
+            translation.presentationStarted()
+        }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self = self else { return event }
             return self.handlesKey(event) ? nil : event
@@ -389,6 +402,7 @@ class AudienceWindow: NSWindow {
             case (16, []): self.pen("mode", "magnifier")                            // Y
             case (8, []): self.pen("clear")                                         // C
             case (11, []): self.toggleBlackout()                                    // B
+            case (17, [.command, .option]): self.toggleTranslation()                // ⌥⌘T
             case (53, _): if self.current.penOn { self.pen("off") } else { self.stop() }
             case (124, _), (49, _), (121, _): self.advance()
             case (123, _), (116, _): self.previous()
@@ -602,6 +616,33 @@ class AudienceWindow: NSWindow {
             blank.removeFromSuperview()
         }
     }
+    /// ⌥⌘T, also on one display, where no presenter window shows the switch.
+    func toggleTranslation() {
+        guard let translation else { return }
+        translation.toggle()
+        if translation.isOn && !presenter.isVisible { tell("실시간 번역을 준비하는 중…") }
+    }
+    /// The captions, and a problem once when it appears.
+    @objc private func translationChanged() {
+        guard let translation, !ended else { return }
+        captionView.lines = translation.captions
+        if translation.captions.isEmpty {
+            captionView.removeFromSuperview()
+        } else if captionView.superview !== player {
+            captionView.frame = player.bounds
+            // 화면 가리기 covers the captions with the slide.
+            if blank.superview === player { player.addSubview(captionView, positioned: .below, relativeTo: blank) }
+            else { player.addSubview(captionView) }
+        }
+        guard translation.state != translationState else { return }
+        translationState = translation.state
+        if case .failed(let problem) = translation.state { tell(problem.message) }
+    }
+    /// A message for the presenter: in the presenter window, or for a moment on the slide when
+    /// that is all there is.
+    func tell(_ text: String) {
+        if presenter.isVisible { flashCue(text, for: 10) } else { showHint(text) }
+    }
     /// Put the deck back on the audience screen after a rehearsal showed it in the preview.
     private func showAudienceSlide() {
         guard current.liveView != nil else { return }
@@ -611,6 +652,7 @@ class AudienceWindow: NSWindow {
     }
     private func showHint(_ text: String) {
         hint.text.stringValue = text
+        hint.text.preferredMaxLayoutWidth = max(player.bounds.width - 80, 160)
         player.addSubview(hint)
         NSLayoutConstraint.activate([
             hint.centerXAnchor.constraint(equalTo: player.centerXAnchor),
@@ -883,6 +925,8 @@ class AudienceWindow: NSWindow {
         if let monitor = monitor { NSEvent.removeMonitor(monitor) }
         NotificationCenter.default.removeObserver(self)
         NSWorkspace.shared.notificationCenter.removeObserver(self)
+        captionView.removeFromSuperview()
+        translation?.presentationEnded()
         audienceCheck?.cancel()
         saveWindows(on: NSScreen.screens.first { Self.displayID($0) == audienceDisplay })
         presenter.orderOut(nil); audience.orderOut(nil)
@@ -900,6 +944,9 @@ class AudienceWindow: NSWindow {
     init() {
         super.init(frame: .zero)
         text.textColor = .white
+        text.alignment = .center
+        text.lineBreakMode = .byWordWrapping
+        text.maximumNumberOfLines = 3
         wantsLayer = true
         layer?.backgroundColor = NSColor.black.withAlphaComponent(0.8).cgColor
         layer?.cornerRadius = 10

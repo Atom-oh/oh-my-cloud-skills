@@ -973,6 +973,50 @@ display by default.
   show the slide; the presenter window keeps showing the slide and marks it `화면 가림`. In a
   rehearsal (one display) there is no audience slide to cover, so only the mark changes.
 
+### Live translation
+
+실시간 번역 shows translated captions at the bottom centre of the slide while you speak, as a video
+player shows subtitles. The [TTOBAK](https://ttobak.atomai.click) Mac app does the listening,
+recognition and translation; Remarp turns it on and off and draws the captions. It needs macOS
+14.2 or later and a TTOBAK that is running, signed in and recent enough to list
+`interpret_quiet`, `interpret_languages` and `interpret_captions` in its status. Remarp needs no
+new permission; TTOBAK uses its own microphone and system audio permissions.
+
+- Check 실시간 번역 before you start. The box is beside ▶ 발표 시작 in the toolbar and under 앱에서
+  발표 on the home, and applies to every way to start. It is always clear at first: after each
+  presentation and each launch you check it again. While it is clear, Remarp neither runs
+  anything for it nor contacts TTOBAK.
+- Checking the box asks TTOBAK at once whether it can start, so a problem shows before the
+  presentation: not installed, not running, not signed in, recording or saving a recording,
+  interpreting already, too old, or macOS older than 14.2.
+- While the box is checked, a menu beside it chooses the languages. 자동 (한국어 ↔ 영어), the
+  default, captions Korean speech in English and English speech in Korean. Otherwise choose the
+  spoken language and the caption language; Japanese and Chinese appear when TTOBAK offers them,
+  but not together. Remarp remembers the languages. Korean alone can start TTOBAK's GPU server
+  for speech recognition, which costs more, so choosing it shows a notice.
+- During the presentation, the switch in the presenter window or ⌥⌘T (재생 ▸ 실시간 번역) turns it on
+  or off and shows whether it is starting, on, reconnecting or has a problem. On one display
+  without the presenter window, a problem shows on the slide for a moment. The presentation goes
+  on in every case. Changing the languages restarts the translation.
+- A caption appears after a sentence has been recognized and translated, not word by word. The
+  last two lines show, each for 4 to 12 seconds depending on its length. The captions are part of the slide
+  window, so a video call that shares only 슬라이드 shows them, and 화면 가리기 covers them. The
+  phone and the presenter's snapshot of the slide do not show them.
+- The end of the presentation, or quitting Remarp, stops the translation it started. TTOBAK also
+  stops after ten minutes without speech, or when Remarp has not asked for captions for 30
+  seconds. Remarp never stops an interpretation you started in TTOBAK.
+
+What is said is sent to AWS through TTOBAK's account to be recognized and translated; tell the
+people in the room first. Remarp keeps the captions in memory only and never logs them.
+
+Remarp talks to TTOBAK over its local control socket
+(`~/Library/Application Support/ttobak/control.sock`), which only the same macOS user can open:
+one JSON line per request (`status`, `interpret`, `captions`, `interpret_stop`) and one per reply.
+It asks for `captions` every 0.4 seconds while translation is on. It checks the features in
+`status` first because an older TTOBAK ignores fields it does not know: it would come to the
+front and open its own caption windows. `app/Sources/Core/TranslationProtocol.swift` holds the
+messages and `app/Sources/Presenter/LiveTranslation.swift` the switch.
+
 ### Phone remote
 
 Open a working copy or select a server cover and click 휴대폰 연결 beside ▶. The default
@@ -1179,6 +1223,12 @@ scripts/check.sh                                    # WebKit and core checks, sc
   On one display it also exercises 창 두 개로 발표: both windows, keys from the slide window, resize,
   minimize, P, simulated mirroring, closing and remembered frames. It does not share a window or
   connect a projector.
+- TranslationCheck: live translation against a fake TTOBAK on a local socket: the protocol, every
+  problem before and during a presentation, turning it off while it starts, a language change, a
+  session that ends by itself, and a TTOBAK that quits or does not answer. Then the box in the
+  toolbar and on the home, the captions inside the slide window, ⌥⌘T, and the end of the
+  presentation. It uses no TTOBAK, microphone or network, so real captions, their delay and
+  TTOBAK staying in the background are not checked.
 - CoreCheck: the core bridge and the deck store.
 - PresenterCheck: presenter mode in WebKit (stage mode, notes, step cue, pen). Set
   `REMARP_EXTRA_DECK` to a real deck to run it on that deck too (PresenterDeck).

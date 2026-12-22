@@ -394,11 +394,17 @@ import os
 
     @objc func showPhoneRemote(_ sender: Any?) { main?.showPhone(.local(.lan)) }
     @objc func showPhoneRelay(_ sender: Any?) { main?.connectRelay() }
+    @objc func toggleTranslation(_ sender: Any?) {
+        if let session = main?.session { session.toggleTranslation() } else { main?.translation.toggle() }
+    }
 
     @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
         case #selector(showPhoneRemote(_:)), #selector(showPhoneRelay(_:)):
             return main?.canConnectPhone == true
+        case #selector(toggleTranslation(_:)):
+            item.state = main?.translation.isOn == true ? .on : .off
+            return main != nil
         default: return true
         }
     }
@@ -407,6 +413,7 @@ import os
     func applicationWillTerminate(_ notification: Notification) {
         main?.pendingPhone?.end()
         main?.session?.stop()
+        main?.translation.quit()
         PublicationViewer.finishSession()
         CustomerClipboard.clear()
     }

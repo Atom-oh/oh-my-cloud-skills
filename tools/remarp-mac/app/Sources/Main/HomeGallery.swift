@@ -27,6 +27,9 @@ import WebKit
     let detail = HomeTheme.label("", color: HomeTheme.textSecondary)
     let presentationError = HomeTheme.label("", font: HomeTheme.captionFont, color: HomeTheme.textError, wraps: true)
     let presentButton = NSButton(title: "앱에서 발표", target: nil, action: nil)
+    /// The 실시간 번역 checkbox under 앱에서 발표.
+    let presentOptions = NSStackView()
+    private(set) var translation: TranslationControls?
     var onPresent: (() -> Void)?
     var onPlaybackChange: (() -> Void)?
     var onInvalidatePresentation: (() -> Void)?
@@ -248,7 +251,8 @@ import WebKit
         let controls = NSStackView(views: [openButton, presentButton, manageButton, closeButton])
         presentationError.isHidden = true
         presentationError.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let info = NSStackView(views: [title, detail, controls, retryButton, presentationError])
+        presentOptions.isHidden = true
+        let info = NSStackView(views: [title, detail, controls, presentOptions, retryButton, presentationError])
         info.orientation = .vertical
         info.alignment = .leading
         info.spacing = 8
@@ -289,6 +293,12 @@ import WebKit
     }
 
     @objc private func refreshCatalog() { onRefresh?() }
+
+    func setTranslation(_ controls: TranslationControls) {
+        translation = controls
+        presentOptions.addArrangedSubview(controls.row())
+        presentOptions.isHidden = false
+    }
 
     @objc func filterChanged(_ sender: NSControl? = nil) {
         searchCollapsed.removeAll()
@@ -973,6 +983,7 @@ import WebKit
         openButton.isEnabled = presentButton.isEnabled ||
             (!busy && !refreshingSelection && serverList?.readingWorkspace == false && selectedDraft != nil)
         presentButton.isHidden = selectedDraft != nil
+        presentOptions.isHidden = presentButton.isHidden || translation == nil
         manageButton.isHidden = managedDeck == nil
         manageButton.isEnabled = !busy && !refreshingSelection
         openButton.title = selectedDraft != nil ? "초안 가져오기" : (serverList?.account == nil ? "로그인 후 열기…" : "열기")

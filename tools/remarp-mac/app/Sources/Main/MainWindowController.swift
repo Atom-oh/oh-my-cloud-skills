@@ -13,6 +13,8 @@ import WebKit
     private var sidebarCollapsed = false
     private var sidebarToggleIndex: Int?
     let toolbar = MainToolbar()
+    /// Outlives each presentation, so a stop that TTOBAK has not confirmed yet still finishes.
+    let translation = LiveTranslation()
     let status = StatusBar()
     /// Shown while no deck is open (see HomeView).
     let home = HomeView()
@@ -160,6 +162,8 @@ import WebKit
             MainActor.assumeIsolated { self?.picker.update() }
         }
         window.contentViewController = split
+        toolbar.translation = TranslationControls(translation)
+        wireTranslation()
         window.toolbar = toolbar.toolbar
         if rememberLayout {
             placeWindow(window)
@@ -252,11 +256,34 @@ import WebKit
 
     var isShowingEmptyState: Bool { !home.isHidden }
 
+    /// What live translation has to say goes to the presentation, or to a dialog before it.
+    private func wireTranslation() {
+        translation.onNotice = { [weak self] text in
+            if let session = self?.session { session.tell(text) }
+            else { Dialogs.alert("비용이 더 들 수 있습니다", text) }
+        }
+        translation.onProblem = { problem in
+            if problem == .stopUnconfirmed {
+                Dialogs.alert("실시간 번역을 끄지 못했습니다", problem.message, style: .warning)
+                return false
+            }
+            let title = "실시간 번역을 켤 수 없습니다"
+            switch problem {
+            case .notRunning, .loginRequired, .permission, .updateNeeded:
+                return Dialogs.alert(title, problem.message, ok: "TTOBAK 열기", cancel: "취소", style: .warning)
+            default:
+                Dialogs.alert(title, problem.message, style: .warning)
+                return false
+            }
+        }
+    }
+
     /// The home's buttons send the window's own actions; an open, publish or rename counts as the
     /// user's choice.
     private func wireHome() {
         let gallery = sidebar.gallery
         home.attach(gallery)
+        gallery.setTranslation(TranslationControls(translation))
         gallery.onPlaybackChange = { [weak self] in self?.updateDeckActions() }
         gallery.onPresent = { [weak self] in self?.presentPublication(nil) }
         gallery.prefetchPaused = { [weak self] in self?.presenting ?? true }
@@ -1269,7 +1296,7 @@ import WebKit
             self.setActivity(nil)
             self.beginPresentation(show, from: 0)
         }
-        request.prepare(loadViewer: gallery.loadViewer) { [weak self, weak request] in
+        request.prepare(loadViewer: gallery.loadViewer, translation: translation) { [weak self, weak request] in
             guard let self, let request, self.publication === request else { return }
             self.session = nil
             self.cancelPublication()
@@ -1345,7 +1372,8 @@ import WebKit
                 let address = try await store.address(for: deck)
                 guard self.deck == deck else { return }
                 if pendingPhone != nil { checkViewerSession?() }
-                let session = PresentationController(entry: deck.entry, address: address, slides: NoteOverrides.slides(of: deck)) { [weak self] in
+                let session = PresentationController(entry: deck.entry, address: address, slides: NoteOverrides.slides(of: deck),
+                                                     translation: translation) { [weak self] in
                     guard let self = self else { return }
                     self.session = nil
                     self.picker.update()

@@ -22,6 +22,19 @@ enum Settings {
         set { defaults.set(newValue, forKey: "lastDeckID") }
     }
 
+    /// The languages of live translation. Whether it is on is never stored.
+    static var translationLanguages: TranslationLanguages {
+        get {
+            guard let source = defaults.string(forKey: "translationSource"),
+                  let target = defaults.string(forKey: "translationTarget") else { return TranslationLanguages() }
+            return TranslationLanguages(source: source, target: target)
+        }
+        set {
+            defaults.set(newValue.source, forKey: "translationSource")
+            defaults.set(newValue.target, forKey: "translationTarget")
+        }
+    }
+
     /// Deck URLs presented recently, newest first (at most 12).
     struct RecentURL { var url: URL; var title: String; var touched: Date }
 
