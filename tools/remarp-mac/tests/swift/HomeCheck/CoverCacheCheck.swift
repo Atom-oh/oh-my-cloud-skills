@@ -518,6 +518,34 @@ func coverRows(_ slugs: [String], customer: String? = nil, versioned: Bool = tru
     pump { cache.count == rows.count }
     check(cache.count == rows.count && attempts == rows.count + 1, "the fill goes on after the presentation (\(cache.count), \(attempts))")
     gallery.reset()
+
+    // Rows scrolled into view need both slots: the running background capture gives up its own.
+    try? FileManager.default.removeItem(at: root)
+    let scrolled = Gate()
+    var order: [String] = []
+    held = nil
+    paused = true
+    gallery.render = { item in
+        order.append(item.target.slug)
+        if let held { await held.wait() }
+        return HomeCover(image: fixtureImage(0.8), author: nil)
+    }
+    gallery.reload()
+    // The reset kept the finished covers in memory for their unchanged version.
+    pump { gallery.loadMetrics.visibleDone != nil }
+    let filling = order.count
+    held = scrolled
+    paused = false
+    gallery.scheduleSoon()
+    pump { scrolled.waiting }
+    gallery.table.scrollRowToVisible(gallery.table.numberOfRows - 1)
+    pump(5) { order.count == filling + 3 }
+    let shown = gallery.table.rows(in: gallery.table.visibleRect)
+    let onScreen = gallery.entries.indices.filter { shown.contains($0) }.compactMap { gallery.entries[$0].item?.target.slug }
+    check(order.count == filling + 3 && Array(order.suffix(2)) == Array(onScreen.prefix(2)), "visible rows take both slots from a background cover (\(order))")
+    scrolled.open()
+    pump { cache.count >= rows.count - visible }
+    gallery.reset()
     withExtendedLifetime(window) {}
 }
 

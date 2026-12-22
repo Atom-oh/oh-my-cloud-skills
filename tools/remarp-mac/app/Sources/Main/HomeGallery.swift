@@ -747,6 +747,10 @@ import WebKit
             HomeMetrics.log.info("cover source=disk kind=\(kind, privacy: .public) outcome=miss reason=\(reason, privacy: .public)")
         }
         let missing = candidates.filter { covers[$0.identity] == nil }
+        // Rows on screen come first: a background capture gives up its slot when they need both.
+        let waiting = Set(missing.map(\.identity)).subtracting(captures.keys)
+        if waiting.count > Self.captureLimit - captures.count,
+           !missing.contains(where: { captures[$0.identity]?.background == true }) { stopPrefetch() }
         for item in missing where captures[item.identity] == nil {
             guard captures.count < Self.captureLimit else { return }
             capture(item, background: false)
@@ -770,10 +774,15 @@ import WebKit
         guard prefetchReady, prefetchCount < Self.prefetchLimit, captures.count < Self.captureLimit,
               !captures.values.contains(where: { $0.background }), !busy, prefetchPaused?() != true,
               !isHiddenOrHasHiddenAncestor else { return }
+        var room: [ObjectIdentifier: Bool] = [:]
         for item in rows where covers[item.identity] == nil && captures[item.identity] == nil {
             guard let disk = diskCache(for: item), disk.key(for: item) != nil,
                   settled.insert(Version(identity: item.identity, updatedAt: item.updatedAt)).inserted,
-                  !disk.contains(item), disk.hasRoom else { continue }
+                  !disk.contains(item) else { continue }
+            // Reads the folder, so once per cache and pass.
+            let free = room[ObjectIdentifier(disk)] ?? disk.hasRoom
+            room[ObjectIdentifier(disk)] = free
+            guard free else { continue }
             prefetchCount += 1
             capture(item, background: true)
             return
@@ -785,6 +794,7 @@ import WebKit
         for (identity, capture) in captures where capture.background {
             cancelCapture(identity)
             settled = settled.filter { $0.identity != identity }
+            prefetchCount -= 1
         }
     }
 
