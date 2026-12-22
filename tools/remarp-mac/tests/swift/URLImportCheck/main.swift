@@ -18,6 +18,7 @@ func check(_ ok: Bool, _ what: String) {
 MainActor.assumeIsolated {
     NSApplication.shared.setActivationPolicy(.accessory)
     ForeignSlides.probe = { await ForeignProbe.slides(at: $0) }
+    NoteOverrides.store = UserDefaults(suiteName: "remarp.url-import-check.\(UUID().uuidString)")!
     let base = CommandLine.arguments[1]
     func url(_ path: String) -> URL { URL(string: base + path)! }
     let page = url("/fetched/index.html")
@@ -65,7 +66,12 @@ MainActor.assumeIsolated {
         await opener.openURL(page)
         await waitReady(main)
         check(main.deck?.remote == page && main.stage.isReady, "the deck opens by address")
+        let addressDeck = main.deck
+        main.notesPane.box.beginEditing()
+        main.notesPane.box.editor.string = "입력 중인 노트"
         await opener.rebuild()
+        check(addressDeck.map { NoteOverrides.text(for: $0, at: 0) } == "입력 중인 노트",
+              "a note being typed on the address deck is kept when the copy replaces it")
         check(asked.contains("편집 가능한 사본 만들기"), "the convert action asks how to copy (\(asked))")
         let message = Dialogs.lastChoice?.message ?? ""
         check(message.contains(page.absoluteString) && message.contains(ImportController.ownershipNotice),

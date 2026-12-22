@@ -345,6 +345,15 @@ fn a_slow_import_outlives_the_cleanup_and_a_refused_path_leaves_nothing() {
 }
 
 #[test]
+fn an_import_in_a_comment_or_a_script_is_not_fetched() {
+    let lib = library("url-comment");
+    let page = br#"<html><head><!-- <style>@import "old.css";</style> --><script>var s = '<style>@import "js.css";</style>';</script>
+<style>/* @import "off.css"; */ @import "new.css";</style></head><body><div class="slide">x</div></body></html>"#;
+    let plan = lib.url_begin(&json!({"url": "https://example.com/deck/", "page": build::encode(page)})).unwrap();
+    assert_eq!(plan["fetch"], json!(["new.css"]));
+}
+
+#[test]
 fn only_allowed_addresses_and_foreign_pages_are_staged() {
     let lib = library("url-refuse");
     let page = build::encode(b"<html><body><div class=\"slide\">x</div></body></html>");

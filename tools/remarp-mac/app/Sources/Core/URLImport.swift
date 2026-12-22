@@ -6,8 +6,8 @@ import Foundation
 /// their relative paths, and stages the page like a local HTML import (core `Library::import_url`).
 /// Only the page's own origin is fetched; other sites are counted, never requested.
 enum URLImport {
-    /// Follows a referenced file's redirect only within its own origin, so a file that moved to
-    /// another site is never requested there.
+    /// Follows a redirect only within its own origin, so a page or file that moved to another
+    /// site is never requested there.
     private final class SameOriginRedirects: NSObject, URLSessionTaskDelegate {
         func urlSession(_ session: URLSession, task: URLSessionTask,
                         willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
@@ -50,10 +50,13 @@ enum URLImport {
         guard URLInspector.allowed(url) else {
             throw CoreError.failed("https 주소만 가져올 수 있습니다. http는 이 Mac 안의 주소(localhost)만 됩니다.")
         }
-        guard let (data, response) = try await URLInspector.download(url) else {
+        guard let (data, response) = try await URLInspector.download(url, delegate: SameOriginRedirects()) else {
             throw CoreError.failed("페이지가 너무 큽니다 (최대 20 MB).")
         }
         let http = response as? HTTPURLResponse
+        if let status = http?.statusCode, (300..<400).contains(status) {
+            throw CoreError.failed("페이지가 다른 사이트로 이동했습니다: \(http?.value(forHTTPHeaderField: "Location") ?? "주소 모름")")
+        }
         guard let status = http?.statusCode, status == 200 else {
             throw CoreError.failed("페이지가 응답하지 않습니다 (HTTP \(http?.statusCode ?? 0)).")
         }

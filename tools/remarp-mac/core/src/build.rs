@@ -209,6 +209,18 @@ pub fn html_author(page: &str) -> Option<String> {
     None
 }
 
+/// The page without comments and script bodies, whose tags are not tags; script start tags stay
+/// for their `src`.
+fn markup_only(html: &str) -> String {
+    let without = regex!(r"(?is)<script\b([^>]*)>(.*?)</script\s*>").replace_all(html, |c: &regex::Captures| format!("<script{}>", &c[1]));
+    regex!(r"(?s)<!--.*?-->").replace_all(&without, "").into_owned()
+}
+
+/// The CSS of the `<style>` elements in `markup` (see [`markup_only`]).
+fn style_bodies(markup: &str) -> Vec<String> {
+    regex!(r"(?is)<style\b[^>]*>(.*?)</style\s*>").captures_iter(markup).map(|c| c[1].to_string()).collect()
+}
+
 /// References an HTML page makes to other files, plus the text of its inline scripts.
 fn html_references(text: &str, allow_notes: bool) -> Result<(Vec<String>, String), String> {
     let mut links = Vec::new();
@@ -218,12 +230,10 @@ fn html_references(text: &str, allow_notes: bool) -> Result<(Vec<String>, String
         // The compiler's presenterNotes constant is note text as JSON, not code that loads files.
         scripts.push(regex!(r"(?s)const presenterNotes = (?:\{\s*\};|\{.*?\n\s*\};)").replace_all(&c[2], "").into_owned());
     }
-    // Tags inside scripts and comments are not tags; keep the script start tags for `src`.
-    let without = script_re.replace_all(text, |c: &regex::Captures| format!("<script{}>", &c[1]));
-    let without = regex!(r"(?s)<!--.*?-->").replace_all(&without, "");
+    let without = markup_only(text);
     // CSS lives in <style> bodies and style attributes; displayed text (inline code) is not CSS.
-    for c in regex!(r"(?is)<style\b[^>]*>(.*?)</style\s*>").captures_iter(&without) {
-        links.extend(css_urls(&c[1]));
+    for css in style_bodies(&without) {
+        links.extend(css_urls(&css));
     }
     let tag_re = regex!(r#"(?s)<([a-zA-Z][a-zA-Z0-9:-]*)((?:\s+[^\s=/>]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?)*)\s*/?>"#);
     for tag in tag_re.captures_iter(&without) {
@@ -406,8 +416,8 @@ fn collect(output: &Path, source: &Path, html: &str, allow_notes: bool, blocks: 
                 links.extend(found.into_iter().map(|l| (l, false)));
                 links.extend(script_references(&scripts));
                 if lenient.is_some() {
-                    for c in regex!(r"(?is)<style\b[^>]*>(.*?)</style\s*>").captures_iter(text) {
-                        links.extend(css_imports(&c[1]).into_iter().map(|l| (l, false)));
+                    for css in style_bodies(&markup_only(text)) {
+                        links.extend(css_imports(&css).into_iter().map(|l| (l, false)));
                     }
                 }
             }

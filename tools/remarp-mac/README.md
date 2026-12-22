@@ -580,9 +580,9 @@ the notice "다른 사람의 자료일 수 있습니다. 저작권과 공유 범
 The app does the downloads with URLSession. The core decides what to fetch, refuses unsafe
 paths and enforces the caps: 20 MB a file, 400 files and 200 MB in all. One file over a cap
 stops the import, and no working copy is left behind. The app never fetches files on other
-sites (CSS, scripts, images, web fonts), and it does not follow a file's redirect to another
-site. The result notice counts them as "원격 리소스 N개는
-가져오지 않았습니다". It counts separately the root-relative or `../` paths outside the page's
+sites (CSS, scripts, images, web fonts), and it does not follow a redirect to another
+site. The result notice counts them as
+"원격 리소스 N개는 가져오지 않았습니다". It counts separately the root-relative or `../` paths outside the page's
 folder, and the files that failed to download, with their status. Those references stay in the
 markup, as do files behind more than 8 levels of references. The content security policy is
 unchanged, so the copy stays offline.

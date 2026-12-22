@@ -328,7 +328,8 @@ import AppKit
     /// its same-origin files are fetched (URLImport) and committed like a local HTML import. The
     /// address deck stays shown when anything fails.
     private func importDesign(_ deck: Deck, from remote: URL) async {
-        guard isIdle, main.deck == deck else { return }
+        // A note being typed on the address deck is kept before the copy replaces it.
+        guard await main.saveBeforeLeaving(), isIdle, main.deck == deck else { return }
         var notice: String?
         var editable = false
         await reserving {
