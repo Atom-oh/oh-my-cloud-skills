@@ -511,6 +511,23 @@ MainActor.assumeIsolated {
     check(P.plan(external: false, presenter: true, swap: false) == .rehearsal, "one display, not swapped: the presenter view is shown")
     check(P.plan(external: false, presenter: true, swap: true) == .audience, "one display, swapped (the start): the audience screen")
     check(P.plan(external: false, presenter: false, swap: false) == .audience, "one display, presenter off: audience only")
+    // Mirroring: the built-in display is 1, projectors are 2 and 3. `copies` maps a copy to its source.
+    func reader(_ copies: [CGDirectDisplayID: CGDirectDisplayID], inSet: Set<CGDirectDisplayID>? = nil) -> DisplayReader {
+        let set = inSet ?? Set(copies.keys).union(copies.values)
+        return DisplayReader(isBuiltin: { $0 == 1 }, isInMirrorSet: { set.contains($0) },
+                             source: { copies[$0] ?? kCGNullDirectDisplay }, online: { [1, 2, 3] })
+    }
+    func roles(_ r: DisplayReader, _ ids: [CGDirectDisplayID]) -> [Int?] { r.roles(ids).map { [$0.home, $0.external] } ?? [] }
+    check(roles(reader([:]), []) == [] && roles(reader([:]), [1]) == [0, nil] && !reader([:]).isMirrored(1),
+          "one display: the slide and the notes share it, and it is private")
+    check(roles(reader([:]), [2, 1]) == [1, 0], "two displays: the slide goes to the projector")
+    check(roles(reader([2: 1]), [1]) == [0, nil] && reader([2: 1]).isMirrored(1), "a projector copies the Mac: one mirrored display")
+    check(roles(reader([1: 2]), [2]) == [0, nil] && reader([1: 2]).isMirrored(2), "the Mac copies a projector: one mirrored display")
+    check(reader([2: 1], inSet: []).isMirrored(1), "a copy alone is enough to call the source mirrored")
+    check(roles(reader([2: 1]), [1, 2]) == [0, nil], "a listed copy of the Mac's display is not a second display")
+    check(roles(reader([3: 2]), [1, 2]) == [0, 1] && !reader([3: 2]).isMirrored(1),
+          "two projectors that mirror each other show the slide, and the Mac keeps the notes")
+    check(roles(reader([2: 1]), [1, 3]) == [0, 1] && reader([2: 1]).isMirrored(1), "a mirrored Mac beside a separate display")
     let window = session.presenter
     window.setFrame(NSRect(x: 0, y: 0, width: 1200, height: 800), display: true)
     window.orderBack(nil)

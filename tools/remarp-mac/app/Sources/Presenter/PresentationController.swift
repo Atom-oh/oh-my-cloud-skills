@@ -73,6 +73,9 @@ class AudienceWindow: NSWindow {
     let blank = NSView()
     /// How to leave or open the presenter view, for a moment at a full-screen start.
     let hint = StageHint()
+    static var hintSeconds = 5.0
+    private var hintEnd: Task<Void, Never>?
+    static var displayReader = DisplayReader()
     private let remoteLabel = label("")
     var deckTitle = ""
     private var phoneCard: String?
@@ -323,8 +326,10 @@ class AudienceWindow: NSWindow {
         let displays = Self.displays()
         if displays?.external == nil { swap = true }
         arrange()
-        // Never over a mirrored display: the audience would read it, and P opens nothing there.
-        if let home = displays?.home, displays?.external == nil, Self.isPrivate(home) { showHint() }
+        // Not on a mirrored display: the audience would read it, and P opens nothing there.
+        if let home = displays?.home, displays?.external == nil, Self.isPrivate(home) {
+            showHint("Esc 종료  ·  P 발표자 화면")
+        }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self = self else { return event }
             return self.handlesKey(event) ? nil : event
@@ -369,14 +374,12 @@ class AudienceWindow: NSWindow {
     }
 
     /// A mirrored display is also the audience's, so it never shows the notes.
-    private static func isPrivate(_ screen: NSScreen) -> Bool { CGDisplayIsInMirrorSet(displayID(screen)) == 0 }
+    private static func isPrivate(_ screen: NSScreen) -> Bool { !displayReader.isMirrored(displayID(screen)) }
 
     private static func displays() -> (home: NSScreen, external: NSScreen?)? {
         let screens = NSScreen.screens
-        guard let first = screens.first else { return nil }
-        let home: NSScreen = screens.first { CGDisplayIsBuiltin(displayID($0)) != 0 } ?? first
-        let external = screens.first { $0 != home && CGDisplayIsInMirrorSet(displayID($0)) == 0 }
-        return (home, external)
+        guard let roles = displayReader.roles(screens.map(displayID)) else { return nil }
+        return (screens[roles.home], roles.external.map { screens[$0] })
     }
 
     /// A new native window gets a fresh WindowServer placement. Keep the live WebKit view,
@@ -414,7 +417,7 @@ class AudienceWindow: NSWindow {
                     "onscreen=\(reported.map(String.init) ?? "unknown") target=\(onTarget) " +
                     "frameMatches=\(window.frame == target.frame) occluded=\(!window.occlusionState.contains(.visible)) " +
                     "appActive=\(NSApp.isActive) split=\(self.presenter.isVisible) swapped=\(self.swap) " +
-                    "displays=\(NSScreen.screens.count) targetIndex=\(NSScreen.screens.firstIndex(of: target) ?? -1)"
+                    "displays=\(NSScreen.screens.count) mirrored=\(!Self.isPrivate(target)) targetIndex=\(NSScreen.screens.firstIndex(of: target) ?? -1)"
                 NSLog("Remarp audience %@", status)
                 guard missing else { return }
                 switch attempt {
@@ -504,17 +507,27 @@ class AudienceWindow: NSWindow {
         audience.contentView = player
         capture()
     }
-    private func showHint() {
+    private func showHint(_ text: String) {
+        hint.text.stringValue = text
         player.addSubview(hint)
         NSLayoutConstraint.activate([
             hint.centerXAnchor.constraint(equalTo: player.centerXAnchor),
             hint.bottomAnchor.constraint(equalTo: player.bottomAnchor, constant: -40),
         ])
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.hint.removeFromSuperview() }
+        hintEnd?.cancel()
+        hintEnd = Task { @MainActor [weak self] in
+            do { try await Task.sleep(nanoseconds: UInt64(Self.hintSeconds * 1_000_000_000)) } catch { return }
+            self?.hint.removeFromSuperview()
+        }
     }
     /// P: presenter view on or off. On one display it flips between the presenter view and the
-    /// audience screen, so a rehearsal can always come back.
+    /// audience screen, so a rehearsal can always come back. While the presenter's display is
+    /// mirrored it changes nothing, so the end of mirroring brings no surprise.
     func togglePresenterView() {
+        if let home = Self.displays()?.home, !Self.isPrivate(home) {
+            showHint("화면 미러링 중에는 발표자 화면을 열 수 없습니다")
+            return
+        }
         if Self.displays()?.external != nil { presenterEnabled.toggle() }
         else if presenterEnabled { swap.toggle() }
         else { presenterEnabled = true; swap = false }
@@ -750,9 +763,9 @@ class AudienceWindow: NSWindow {
 
 /// A caption near the bottom of the full-screen slide. It takes no mouse, so clicks reach the deck.
 @MainActor final class StageHint: NSView {
+    let text = label("", 15)
     init() {
         super.init(frame: .zero)
-        let text = label("Esc 종료  ·  P 발표자 화면", 15)
         text.textColor = .white
         wantsLayer = true
         layer?.backgroundColor = NSColor.black.withAlphaComponent(0.8).cgColor

@@ -156,8 +156,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - remarp-mac: on a Mac with one display, a presentation now starts with the slide full screen in its own
-  window instead of the rehearsal layout. A short hint names Esc (end) and P (presenter view). Two
-  displays and mirroring keep their layouts.
+  window instead of the rehearsal layout. A short hint names Esc (end) and P (presenter view). A mirrored
+  display starts the same way without the hint; P leaves the slide in place there, so the notes never
+  reach the audience. Projectors that mirror only each other now receive the slide as one second display.
 
 - CI review: the built Remarp framework (`reactive-presentation/framework/4.0/`) is a generated copy.
   The review lists it without reading it, and the Codex package validation job runs

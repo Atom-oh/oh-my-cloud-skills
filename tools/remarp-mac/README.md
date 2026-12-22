@@ -789,13 +789,17 @@ positions are remembered.
 With one display, the slide opens in its own window and fills the screen. A short hint shows
 the keys for five seconds: Esc ends the presentation and P opens the presenter view, where the
 live slide appears beside the next slide and the notes for rehearsal. Press P outside the notes
-editor to switch back. A mirrored display shows only the slide, without the hint or the notes.
-Unplugging the second display during a presentation in 자동 발표자 모드 switches to the presenter
-view; press P for the slide.
+editor to switch back.
+
+A mirrored display also starts with the slide filling the screen. The audience sees the same
+picture, so the notes and the hint stay off it, and P only shows a short message. When mirroring
+ends, P works again. Mirroring that starts while the presenter view is open replaces it with the
+slide. If you unplug the second display during a presentation in 자동 발표자 모드, the presenter
+view opens on the Mac, unless the displays were exchanged; press P for the slide.
 
 With extended displays, Remarp uses the built-in display (or the first display) and the
-first other display outside a mirror set. P toggles the presenter window. 화면 맞바꾸기
-exchanges the two displays, including the speaker notes. 전체 화면만 also uses the external
+first display that shows a different picture. Projectors that mirror only each other count as
+one. P toggles the presenter window. 화면 맞바꾸기 exchanges the two displays, including the speaker notes. 전체 화면만 also uses the external
 display by default.
 
 - Notes use the deck's own presenter renderer. ↓ marks appear as badges, and as you press ↓
@@ -1032,8 +1036,8 @@ scripts/check.sh                                    # WebKit and core checks, sc
   the working copy and written back to the file (confirmed, cancelled, and against a file
   changed elsewhere).
 - RehearsalCheck exercises the full-screen start, its hint, the live rehearsal preview and P on
-  one display, or presenter focus and screen exchange on extended displays. It checks audience
-  recovery at startup, on activation and after simulated Space changes, including late events after stop.
+  one display, the same start and P with simulated mirroring, or presenter focus and screen
+  exchange on extended displays. It checks audience recovery at startup, on activation and after simulated Space changes, including late events after stop.
   A test window simulates an off-screen WindowServer report while AppKit still sees the
   window. The log identifies which physical display configuration was skipped.
 - CoreCheck: the core bridge and the deck store.
