@@ -1,9 +1,11 @@
 import AppKit
 
-/// Public first-slide covers on disk, one folder per platform base. A customer or draft cover
-/// never reaches this cache: `key(_:)` refuses any row with a customer, and a row whose catalog
-/// gives no `updatedAt` cannot prove which version it shows, so it is never stored either.
-/// The key includes that version and the renderer revision, so a republished deck renders again.
+/// First-slide covers on disk. The shared cache (`init(base:)`) has one folder per platform base
+/// and holds public covers only: `key(_:)` refuses any row with a customer. A signed-in account's
+/// store (`HomeAccountStore`) opens a second, private instance that holds that account's customer
+/// covers only, never a public row, a draft or a gated (403) result. A row whose catalog gives no
+/// `updatedAt` cannot prove which version it shows, so neither cache stores it. The key includes
+/// that version and the renderer revision, so a republished deck renders again.
 final class HomeCoverCache {
     static let rendererVersion = "home-cover-1"
     let directory: URL
@@ -12,6 +14,10 @@ final class HomeCoverCache {
     let maxAge: TimeInterval
     /// A cover without an image (no recognizable first slide, or a password page) is retried after this.
     let negativeAge: TimeInterval
+    /// True for an account's private instance: it takes customer rows and refuses public ones.
+    let customers: Bool
+    /// The folders `prepare()` creates owner-only, outermost first.
+    private let protected: [URL]
     var now: () -> Date = Date.init
 
     static var defaultRoot: URL {
@@ -21,17 +27,48 @@ final class HomeCoverCache {
 
     init(base: URL, root: URL = HomeCoverCache.defaultRoot, maxCount: Int = 300, maxBytes: Int = 100 << 20,
          maxAge: TimeInterval = 30 * 86_400, negativeAge: TimeInterval = 3_600) {
-        directory = root.appendingPathComponent("HomeCovers", isDirectory: true)
-            .appendingPathComponent(sha256Hex(base.absoluteString), isDirectory: true)
+        let covers = root.appendingPathComponent("HomeCovers", isDirectory: true)
+        directory = covers.appendingPathComponent(sha256Hex(base.absoluteString), isDirectory: true)
+        protected = [covers, directory]
+        customers = false
         self.maxCount = maxCount
         self.maxBytes = maxBytes
         self.maxAge = maxAge
         self.negativeAge = negativeAge
     }
 
+    /// An account's private customer covers in `directory`; `protected` lists the owner-only folders
+    /// from the outermost down to `directory`.
+    init(customerCovers directory: URL, protected: [URL], maxCount: Int = 200, maxBytes: Int = 50 << 20,
+         maxAge: TimeInterval = 30 * 86_400, negativeAge: TimeInterval = 3_600) {
+        self.directory = directory
+        self.protected = protected
+        customers = true
+        self.maxCount = maxCount
+        self.maxBytes = maxBytes
+        self.maxAge = maxAge
+        self.negativeAge = negativeAge
+    }
+
+    /// The shared cache's key: public rows of a known version only.
     static func key(_ item: HomePublication) -> String? {
-        guard item.target.customer == nil, let version = item.updatedAt, !version.isEmpty else { return nil }
+        guard item.target.customer == nil else { return nil }
+        return versionKey(item)
+    }
+
+    private static func versionKey(_ item: HomePublication) -> String? {
+        guard let version = item.updatedAt, !version.isEmpty else { return nil }
         return sha256Hex([item.root.absoluteString, item.viewer.absoluteString, version, rendererVersion].joined(separator: "|"))
+    }
+
+    /// The file prefix of one customer's covers, so that customer's entries can go together.
+    static func customerPrefix(_ name: String) -> String { String(sha256Hex("customer|" + name).prefix(16)) + "-" }
+
+    /// This instance's key: the shared cache takes public rows, a private one customer rows.
+    func key(for item: HomePublication) -> String? {
+        guard customers else { return Self.key(item) }
+        guard let customer = item.target.customer, let key = Self.versionKey(item) else { return nil }
+        return Self.customerPrefix(customer) + key
     }
 
     private struct Meta: Codable {
@@ -48,7 +85,7 @@ final class HomeCoverCache {
     /// The stored cover of this exact version, if any. `negatives: false` skips an image-less
     /// result so an explicit retry renders again.
     func cover(for item: HomePublication, negatives: Bool = true) -> HomeCover? {
-        guard let key = Self.key(item) else { return nil }
+        guard let key = key(for: item) else { return nil }
         let (metaURL, imageURL) = files(key)
         guard let data = try? Data(contentsOf: metaURL) else { return nil }
         let date = now()
@@ -80,7 +117,12 @@ final class HomeCoverCache {
     /// Keep a finished capture. A transient failure (`retryable`) is never stored.
     @discardableResult
     func store(_ cover: HomeCover, for item: HomePublication) -> Bool {
-        guard !cover.retryable, let key = Self.key(item), let version = item.updatedAt, prepare() else { return false }
+        // A private (customer) cache never keeps a denial: a 403 removes the entry instead.
+        if customers && cover.gated {
+            remove(item)
+            return false
+        }
+        guard !cover.retryable, let key = key(for: item), let version = item.updatedAt, prepare() else { return false }
         let (metaURL, imageURL) = files(key)
         var outcome = cover.gated ? "gated" : "none"
         if !cover.gated, let image = cover.image {
@@ -100,8 +142,19 @@ final class HomeCoverCache {
     }
 
     func remove(_ item: HomePublication) {
-        if let key = Self.key(item) { remove(key) }
+        if let key = key(for: item) { remove(key) }
     }
+
+    /// Every stored cover whose file name starts with `prefix` (one customer's covers).
+    func removeAll(prefix: String) {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        for name in names where name.hasPrefix(prefix) {
+            try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+        }
+    }
+
+    /// Every stored cover of this instance.
+    func removeAll() { try? FileManager.default.removeItem(at: directory) }
 
     private func remove(_ key: String) {
         let (metaURL, imageURL) = files(key)
@@ -137,19 +190,9 @@ final class HomeCoverCache {
         CachePrune.delete(CachePrune.expired(entries, now: now(), maxAge: maxAge, maxCount: maxCount, maxBytes: maxBytes))
     }
 
-    /// Owner-only folders: the content is public, but it still belongs to this user's cache.
-    private func prepare() -> Bool {
-        let manager = FileManager.default
-        do {
-            try manager.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            for folder in [directory.deletingLastPathComponent(), directory] {
-                try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
-            }
-            return true
-        } catch {
-            return false
-        }
-    }
+    /// Owner-only folders: public content still belongs to this user's cache, and a private
+    /// instance's folders hold one account's customer covers.
+    private func prepare() -> Bool { prepareOwnerOnly(protected) }
 
     static func png(_ image: NSImage) -> Data? {
         if let bitmap = image.representations.compactMap({ $0 as? NSBitmapImageRep }).first,
@@ -161,7 +204,22 @@ final class HomeCoverCache {
     }
 }
 
-private func writeOwnerOnly(_ data: Data, to url: URL) -> Bool {
+/// Create `folders` (outermost first) and make each one owner-only (0700).
+func prepareOwnerOnly(_ folders: [URL]) -> Bool {
+    let manager = FileManager.default
+    do {
+        for folder in folders {
+            try manager.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        }
+        return true
+    } catch {
+        return false
+    }
+}
+
+/// Write `data` atomically and make the file owner-only (0600); a failure leaves no file.
+func writeOwnerOnly(_ data: Data, to url: URL) -> Bool {
     do {
         try data.write(to: url, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)

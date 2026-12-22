@@ -43,7 +43,8 @@ struct PublishDirectory: Decodable {
         case loaded([Folder])
     }
 
-    struct Draft: Decodable, Equatable {
+    /// A list row only: the draft's body is never part of the listing (or of the account cache).
+    struct Draft: Codable, Equatable {
         let slug: String
         let title: String
         let updatedAt: String
