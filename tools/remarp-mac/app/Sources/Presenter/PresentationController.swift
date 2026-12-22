@@ -188,13 +188,25 @@ class AudienceWindow: NSWindow {
         let top = stack([time, position, pause, label("   노트 글자"), smaller, sizeLabel, larger])
         translationControls = translation.map { TranslationControls($0) }
         let translate: [NSView] = translationControls.map { [$0.check, $0.languages] } ?? []
-        let buttons = stack([prev, forward, switcher, chrome, black, phone, close] + translate + [remoteLabel])
+        let fixed: [NSView] = [prev, forward, switcher, chrome, black, phone, close] + translate
+        let buttons = stack(fixed + [remoteLabel])
         for row in [top, buttons] { row.setHuggingPriority(.required, for: .vertical) }
         // In a narrow window the labels shorten and the buttons that have a key give way.
-        giveWay(in: buttons, translate + [black, chrome])
+        buttons.setClippingResistancePriority(.defaultLow, for: .horizontal)
+        let optional: [NSView] = [chrome, black] + translate.reversed() // the first leaves first
+        // Counted here: with the translation switch in the row, the stack view's own choice does not
+        // bring a button back when the window widens again.
+        let content = WidthView()
+        content.widthChanged = { [weak buttons] width in
+            guard let buttons else { return }
+            let leaving = yielding(fixed, spacing: buttons.spacing, in: width - 32, first: optional)
+            for view in optional {
+                buttons.setVisibilityPriority(leaving.contains(view) ? .notVisible : .mustHold, for: view)
+            }
+        }
+        translationControls?.updated = { [weak content] in content?.changed() }
         for view in [caption, cue, remoteLabel] { view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
         split.setContentHuggingPriority(.init(1), for: .vertical)
-        let content = NSView()
         presenter.contentView = content
         for view in [top, split, buttons, cue] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -981,6 +993,28 @@ class AudienceWindow: NSWindow {
 }
 
 /// Let a row be narrower than its views: these leave it, last first, when there is no room.
+/// Which views leave a row that is too narrow for all of them, in the order of `first`.
+@MainActor private func yielding(_ views: [NSView], spacing: CGFloat, in width: CGFloat, first: [NSView]) -> [NSView] {
+    func needed(_ view: NSView) -> CGFloat { view.isHidden ? 0 : view.intrinsicContentSize.width + spacing }
+    var total = views.reduce(-spacing) { $0 + needed($1) }, leaving: [NSView] = []
+    for view in first where total > width && !view.isHidden {
+        leaving.append(view)
+        total -= needed(view)
+    }
+    return leaving
+}
+
+/// Tells its width whenever it changes, before the layout that follows.
+@MainActor private final class WidthView: NSView {
+    var widthChanged: ((CGFloat) -> Void)? { didSet { changed() } }
+    func changed() { if bounds.width > 0 { widthChanged?(bounds.width) } }
+    override func setFrameSize(_ size: NSSize) {
+        let before = bounds.width
+        super.setFrameSize(size)
+        if bounds.width != before { changed() }
+    }
+}
+
 @MainActor private func giveWay(in row: NSStackView, _ views: [NSView]) {
     row.setClippingResistancePriority(.defaultLow, for: .horizontal)
     for (i, view) in views.enumerated() {

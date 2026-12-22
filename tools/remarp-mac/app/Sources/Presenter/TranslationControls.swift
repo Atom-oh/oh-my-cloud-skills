@@ -5,6 +5,8 @@ import AppKit
 @MainActor final class TranslationControls: NSObject {
     let check = NSButton(checkboxWithTitle: "실시간 번역", target: nil, action: nil)
     let languages = NSPopUpButton(frame: .zero, pullsDown: true)
+    /// After each change, as the titles and the menu differ in width.
+    var updated: (() -> Void)?
     private let translation: LiveTranslation
     /// What the menu was built from. Captions change several times a minute, and rebuilding it then
     /// would disturb a menu that is open.
@@ -56,6 +58,7 @@ import AppKit
     }
 
     @objc private func update() {
+        defer { updated?() }
         check.title = Self.title(translation)
         check.toolTip = Self.tip(translation)
         check.state = translation.isOn ? .on : .off

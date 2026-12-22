@@ -119,10 +119,15 @@ import WebKit
     for width in [CGFloat(640), 1200] {
         show.presenter.setFrame(NSRect(x: 0, y: 0, width: width, height: 620), display: true)
         content.layoutSubtreeIfNeeded()
-        // What gave way in the narrow window comes back in the wide one, a layout pass later.
+        // What gave way in the narrow window comes back in the wide one.
         let row = controls.check.superview as? NSStackView
-        let whole = await wait(2) { content.layoutSubtreeIfNeeded(); return row?.detachedViews.isEmpty == true }
-        check(width < 1200 || whole, "at \(Int(width)) points every button is there beside the switch (\((row?.detachedViews ?? []).compactMap { ($0 as? NSButton)?.title }))")
+        let gone = (row?.detachedViews ?? []).compactMap { ($0 as? NSButton)?.title }
+        let always = ["이전", "다음", "화면 맞바꾸기", "휴대폰 리모컨…", "발표 종료"]
+        let shown = (row?.arrangedSubviews ?? []).filter { !$0.isHidden && $0.superview != nil && $0.window != nil }
+        let titles = shown.compactMap { ($0 as? NSButton)?.title }
+        let squeezed = shown.filter { $0 is NSButton && $0.frame.width < $0.intrinsicContentSize.width - 1 }
+        check(row != nil && always.allSatisfy(titles.contains) && squeezed.isEmpty && (width < 1200 ? Set(gone) == ["덱 메뉴 숨김 (⌘F)", "화면 가리기 (B)"] : gone.isEmpty),
+              "at \(Int(width)) points only the buttons with a key give way (gone \(gone), squeezed \(squeezed.count))")
         let place = controls.check.convert(controls.check.bounds, to: nil)
         check(abs(show.presenter.frame.width - width) <= 1 && controls.check.window === show.presenter
               && content.bounds.insetBy(dx: -1, dy: -1).contains(place), "at \(Int(width)) points the switch is whole and the window keeps its width (\(place))")
