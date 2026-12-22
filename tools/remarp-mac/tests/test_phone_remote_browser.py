@@ -229,12 +229,13 @@ class DeckCardTest(unittest.TestCase):
             jump = preview.evaluate("__remarpPresenter.takeJump()")
             if jump is not None:
                 audience.evaluate(f"__remarpApi().showSlide({jump}, false)")
+                # A page without goTo moves on a timer, late on a busy machine.
+                audience.wait_for_function(f"__remarpApi().currentSlide === {jump}", polling=50)
                 break
-        audience.wait_for_timeout(80)
         now, after = audience.evaluate(probe(-1, 0))[:2]
         if after >= 0:
             preview.evaluate(f"__remarpPresenter.follow(__remarpApi(), {after})")
-        preview.wait_for_timeout(350)  # touches right after a follow are not jumps
+            preview.wait_for_function(f"__remarpApi().currentSlide === {after}", polling=50)
         return now, preview.evaluate("__remarpApi().currentSlide")
 
     def test_every_jump_in_the_next_preview_moves_the_audience(self):
@@ -307,6 +308,11 @@ class DeckCardTest(unittest.TestCase):
         self.assertEqual(self.follow(audience, preview), (0, 1))
         preview.mouse.click(320, 240)  # this page turns on a click
         self.assertEqual(self.follow(audience, preview), (1, 2), "a click on the next slide shows that slide")
+        preview.evaluate("__remarpPresenter.follow(__remarpApi(), 0)")
+        preview.wait_for_function("__remarpApi().currentSlide === 0", polling=50)
+        self.assertEqual([preview.evaluate("__remarpPresenter.takeJump()") for _ in range(2)], [None, None])
+        preview.keyboard.press("3")  # soon after the app's own move
+        self.assertEqual(self.follow(audience, preview)[0], 2)
 
     def serve_blocks(self, route):
         name = route.request.url.split("/")[-1]

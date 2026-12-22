@@ -253,7 +253,7 @@
   var INPUT = /^(click|key|mouse|pointer|touch)/;
   var JUMP_MS = 1500; // how long after the input a page may start to move
   var blocks = null;  // the block pages of a combined viewer
-  var previewing = false, jump = null, touched = null, followed = 0;
+  var previewing = false, jump = null, touched = null, followed = 0, shown = -1;
   function preview() {
     if (previewing) return;
     previewing = true;
@@ -273,10 +273,11 @@
   }
   // A page that moves without goTo is noticed by its slide changing after the input.
   function touch(e) {
-    if (!e.isTrusted || Date.now() - followed < 300) return; // the app's move may still be settling
+    if (!e.isTrusted) return;
     var api = window.__remarpApi();
     if (!api) return;
-    var at = api.currentSlide;
+    // Just after follow() the page may still be on its way to the slide the app asked for.
+    var at = Date.now() - followed < 300 ? shown : api.currentSlide;
     if (touched && touched.at !== at) return; // already moving
     var control = e.target.closest && e.target.closest('a, button, input, [role], [onclick]');
     touched = { at: at, time: Date.now(), turn: e.type === 'click' && !control, seen: null };
@@ -301,6 +302,7 @@
   function follow(api, index) {
     jump = touched = null;
     followed = Date.now();
+    shown = index;
     api.showSlide(index, false);
   }
 

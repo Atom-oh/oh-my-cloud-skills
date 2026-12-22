@@ -346,7 +346,7 @@ class AudienceWindow: NSWindow {
             if let window = NSApp.window(withWindowNumber: event.windowNumber),
                (window.firstResponder as? NSText)?.isEditable == true { return false }
             let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
-            if mods.isEmpty, event.windowNumber == presenter.windowNumber, typesNumber(event) { return true }
+            if event.windowNumber == presenter.windowNumber, typesNumber(event, plain: mods.isEmpty) { return true }
             switch (event.keyCode, mods) {
             case (3, []), (3, [.command]): self.toggleStage()                       // F, ⌘F
             case (24, [.command]), (24, [.command, .shift]): self.largerNotes()     // ⌘= ⌘+
@@ -369,9 +369,9 @@ class AudienceWindow: NSWindow {
     }
     /// A slide number typed in the presenter window, then Enter. The audience window leaves its
     /// digits to the deck (its pen takes them).
-    private func typesNumber(_ event: NSEvent) -> Bool {
+    private func typesNumber(_ event: NSEvent, plain: Bool) -> Bool {
         if Date().timeIntervalSince(typedAt) > 3 { typedNumber = "" }
-        if let digit = event.characters, digit.count == 1, digit.first?.isASCII == true, digit.first?.isNumber == true {
+        if plain, let digit = event.characters, digit.count == 1, digit.first?.isASCII == true, digit.first?.isNumber == true {
             typedNumber = String((typedNumber + digit).suffix(4))
             typedAt = Date()
             flashCue("\(typedNumber)번 슬라이드로 이동하려면 Enter를 누르세요.")
@@ -380,6 +380,7 @@ class AudienceWindow: NSWindow {
         guard let number = Int(typedNumber) else { return false }
         typedNumber = ""
         cueHeld = nil
+        guard plain else { return false } // a shortcut drops the number
         switch event.keyCode {
         case 36, 76: // Return, keypad Enter
             if number >= 1 && number <= total { go(to: number - 1) }
