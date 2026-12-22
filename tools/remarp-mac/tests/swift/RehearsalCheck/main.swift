@@ -97,8 +97,10 @@ final class ProbeWindow: AudienceWindow {
     try? await Task.sleep(nanoseconds: 500_000_000)
     let place = "(function () { document.getElementById('rp-agenda').style.transition = 'none'; " +
         "document.body.classList.add('rp-agenda-open'); " +
-        "var r = document.querySelector('.rp-agenda-row[data-goto=\"1\"]').getBoundingClientRect(); " +
-        "return [r.left + r.width / 2, r.top + r.height / 2, innerWidth, innerHeight]; })()"
+        "var r = document.querySelector('.rp-agenda-row[data-goto=\"1\"]').getBoundingClientRect(), y = r.top + r.height / 2; " +
+        // A narrow preview cuts the row off: take a point where the row is really on top.
+        "for (var x = Math.max(r.left, 0) + 4; x < innerWidth; x += 4) { var e = document.elementFromPoint(x, y); " +
+        "if (e && e.closest('.rp-agenda-row[data-goto=\"1\"]')) return [x, y, innerWidth, innerHeight]; } return []; })()"
     _ = try? await s.next.evaluateJavaScript(place)
     try? await Task.sleep(nanoseconds: 200_000_000)
     guard let at = try? await s.next.evaluateJavaScript(place) as? [Double], at.count == 4, at[2] > 0, at[3] > 0 else {
