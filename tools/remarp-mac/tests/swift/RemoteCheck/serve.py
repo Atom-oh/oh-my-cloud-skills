@@ -43,7 +43,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     onclick="document.cookie='fixture=yes; Path=/'; location.reload()">Continue</button></form>
                     <main class="slide-deck"><div class="slide">Gate only</div></main>""")
             if parts.path == "/collection/second.html":
-                return self.page('<html data-rp-web-slides="1"><body><section>Last block</section></body></html>')
+                return self.page('<html data-rp-web-slides="1"><body><section>Last block<aside class="notes">Last note</aside></section></body></html>')
             if parts.path == "/collection/bad.html":
                 return self.page('<a class="block-card" href="../deck/default.html">Outside</a>')
             return self.page("""<meta name="author" content="Fixture author">
