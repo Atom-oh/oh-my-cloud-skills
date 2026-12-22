@@ -511,6 +511,59 @@ MainActor.assumeIsolated {
     check(P.plan(external: false, presenter: true, swap: false) == .rehearsal, "one display, not swapped: the presenter view is shown")
     check(P.plan(external: false, presenter: true, swap: true) == .audience, "one display, swapped (the start): the audience screen")
     check(P.plan(external: false, presenter: false, swap: false) == .audience, "one display, presenter off: audience only")
+    check(P.plan(external: false, presenter: true, swap: false, windows: true) == .windows &&
+          P.plan(external: false, presenter: false, swap: false, windows: true) == .windows,
+          "one display, two windows: the slide keeps its window with or without the notes")
+    check(P.plan(external: true, presenter: true, swap: false, windows: true) == .split &&
+          P.plan(external: true, presenter: false, swap: false, windows: true) == .audience,
+          "two displays place the windows the same way in the two-window mode")
+    // Two windows on one display: 16:9 beside the notes, nothing overlapping or off the display.
+    do {
+        let defaults = UserDefaults.standard, saved = defaults.object(forKey: WindowPair.key)
+        defer { defaults.set(saved, forKey: WindowPair.key) }
+        defaults.removeObject(forKey: WindowPair.key)
+        let bar = NSWindow.frameRect(forContentRect: .zero, styleMask: AudienceWindow.windowStyle).height
+        for area in [NSRect(x: 0, y: 0, width: 1024, height: 743), NSRect(x: 100, y: 0, width: 924, height: 743), NSRect(x: 0, y: 70, width: 1440, height: 805),
+                     NSRect(x: 80, y: 0, width: 1840, height: 1055), NSRect(x: -3440, y: 200, width: 3440, height: 1415)] {
+            let (slide, notes) = WindowPair.frames(in: area)
+            let wide = near(slide.width * 9 / 16, slide.height - bar)
+            check(wide && area.contains(slide) && area.contains(notes) && !slide.intersects(notes) && notes.width >= 640, "two windows fit \(area.size): slide \(slide), notes \(notes)")
+            let (other, moved) = WindowPair.exchanged((slide, notes))
+            check(other.size == slide.size && moved.size == notes.size && other.minX > moved.minX && area.contains(other) &&
+                  area.contains(moved) && !other.intersects(moved) && WindowPair.exchanged((other, moved)) == (slide, notes),
+                  "exchanging the two windows changes their sides, and back")
+        }
+        let area = NSRect(x: 0, y: 0, width: 1440, height: 875)
+        let chosen = (slide: NSRect(x: 40, y: 300, width: 640, height: 388), notes: NSRect(x: 700, y: 40, width: 700, height: 600))
+        WindowPair.save(chosen, in: area)
+        check(WindowPair.frames(in: area) == chosen, "frames the presenter chose are remembered")
+        let small = NSRect(x: 0, y: 0, width: 1024, height: 743)
+        check(WindowPair.frames(in: small) == WindowPair.standard(in: small), "remembered frames that leave a smaller display are not used")
+        WindowPair.save(chosen, in: small)
+        check(WindowPair.frames(in: area) == chosen, "frames off a changed display keep the remembered ones")
+        WindowPair.save(WindowPair.standard(in: area), in: area)
+        check(defaults.object(forKey: WindowPair.key) == nil, "the standard frames are not remembered")
+    }
+    // 발표 방식: the third mode keeps the presenter on, and 발표자 화면 사용 comes back to it.
+    do {
+        let defaults = UserDefaults.standard, keys = ["presenterOff", "presenterWindows"]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) } }
+        keys.forEach { defaults.removeObject(forKey: $0) }
+        let first = MainToolbar()
+        check(first.presenterMode.numberOfItems == 3 && first.presenterEnabled && !first.twoWindows, "automatic mode is the default")
+        first.presenterMode.selectItem(at: 2); first.modeChanged()
+        check(first.presenterEnabled && first.twoWindows && MainToolbar().twoWindows, "two windows is remembered")
+        first.togglePresenter()
+        check(!first.presenterEnabled && !first.twoWindows && !MainToolbar().presenterEnabled, "발표자 화면 사용 turns the presenter off")
+        first.togglePresenter()
+        check(first.twoWindows && MainToolbar().twoWindows, "and returns to two windows")
+        first.presenterMode.selectItem(at: 0); first.modeChanged()
+        check(first.presenterEnabled && !MainToolbar().twoWindows, "automatic mode is remembered again")
+        keys.forEach { defaults.removeObject(forKey: $0) }
+        defaults.set(true, forKey: "presenterOff")
+        check(!MainToolbar().presenterEnabled, "전체 화면만 saved by an earlier version stays")
+    }
     // Mirroring: the built-in display is 1, projectors are 2 and 3. `copies` maps a copy to its source.
     func reader(_ copies: [CGDirectDisplayID: CGDirectDisplayID], inSet: Set<CGDirectDisplayID>? = nil) -> DisplayReader {
         let set = inSet ?? Set(copies.keys).union(copies.values)
@@ -554,6 +607,25 @@ MainActor.assumeIsolated {
         let left = sides.arrangedSubviews[0].frame.width
         check(abs(left - target) <= 1, "current/next divider at \(Int(target)) -> \(Int(left))")
     }
+
+    // Beside the slide on a small display the window is 640 wide: its rows must not push it wider.
+    func shown(_ view: NSView) -> [NSView] {
+        view.isHidden ? [] : view.subviews.flatMap { [$0] + shown($0) }
+    }
+    session.flashCue(String(repeating: "긴 안내 ", count: 30))
+    window.setFrame(NSRect(x: 0, y: 0, width: 640, height: 600), display: true); relayout()
+    let bounds = window.contentView!.bounds
+    let controls = shown(window.contentView!).filter { $0 is NSButton || $0 is NSSegmentedControl }
+    let outside = controls.filter { !bounds.insetBy(dx: -1, dy: -1).contains($0.convert($0.bounds, to: nil)) }
+    let titles = controls.compactMap { ($0 as? NSButton)?.title }
+    let squeezed = controls.filter { $0.frame.width < $0.intrinsicContentSize.width - 1 }
+    check(near(window.frame.width, 640) && near(bounds.width, 640) && outside.isEmpty && squeezed.isEmpty,
+          "the presenter window stays 640 wide with its controls whole and inside " +
+          "(\(window.frame.width), content \(bounds.width), outside \(outside.count), squeezed \(squeezed.count))")
+    check(["이전", "다음", "화면 맞바꾸기", "발표 종료"].allSatisfy(titles.contains), "and keeps its main buttons (\(titles))")
+    window.setFrame(NSRect(x: 0, y: 0, width: 1200, height: 800), display: true); relayout()
+    let restored = shown(window.contentView!).compactMap { ($0 as? NSButton)?.title }
+    check(["화면 가리기 (B)", "덱 메뉴 숨김 (⌘F)", "모두 지우기"].allSatisfy(restored.contains), "a wide window shows every button again")
 
     // A stroke on the current-slide preview becomes pen calls in 0..1 of the snapshot.
     let pad = session.current
