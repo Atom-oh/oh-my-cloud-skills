@@ -78,7 +78,9 @@ import Foundation
             return answer(next.status, next.body)
         }
         switch method {
-        case "GET" where path.hasSuffix("/whisper"), "POST" where path.hasSuffix("/whisper"): return answer(200, place ?? "{}")
+        // Without Whisper its routes do not exist, and a route that does not exist answers with a web page.
+        case _ where path.hasSuffix("/whisper") && place == nil: return answer(404, "<!DOCTYPE html><html></html>")
+        case "GET" where path.hasSuffix("/whisper"), "POST" where path.hasSuffix("/whisper"): return answer(200, place ?? "")
         case "GET": return answer(200, Self.status().replacingOccurrences(of: #","open""#, with: place == nil ? #","open""# : #","whisper":{"languages":["ko"]},"open""#))
         case "DELETE": return answer(204, "")
         default:
