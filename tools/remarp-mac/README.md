@@ -318,7 +318,11 @@ controls (it stays light when macOS uses dark appearance):
   `HomeCatalog/` folders, one folder or file per platform base, files 0600. On the next launch the stored catalog appears
   at once while Remarp revalidates it with `If-None-Match`, and a public cover is read from disk
   when its row's `updatedAt` is unchanged. A cover is kept for 30 days after its last use, within
-  300 covers and 100 MB. A result without an image is retried after an hour. Opening a deck or
+  300 covers and 100 MB. A result without an image is retried after an hour. Stored covers appear
+  first; at most two others render at once, the selected and visible rows before the rest. When
+  those are ready, Remarp stores the covers of the remaining rows in the background, one at a time
+  and at most 60 per load, so scrolling and the next launch read them from disk. This waits while a
+  presentation or a platform request runs, and stops when a cache is nearly full. Opening a deck or
   signing in keeps public covers. The signed-in account's 내 초안 list, customer catalogs and
   customer covers are cached separately in `HomeAccounts/`, one 0700 folder per platform base and
   account (named by a hash of the base and the Cognito `sub`), files 0600. They appear only after
@@ -334,7 +338,8 @@ controls (it stays light when macOS uses dark appearance):
   at most 200 customer catalogs are kept. The workspace deck list stays in memory only. Customer
   catalogs load up to four at a time.
   Home timings go to the unified log: `log stream --level info --predicate 'subsystem ==
-  "studio.reactive.presenter" AND category == "home"'` (also as signposts in Instruments).
+  "studio.reactive.presenter" AND category == "home"'` (also as signposts in Instruments). A cover
+  that is not on disk logs the reason, and a replaced catalog request logs `source=cancelled`.
   The editor's slide thumbnails (`~/Library/Caches/remarp/thumbnails`) are pruned at launch to
   folders used in the last 30 days, at most 400 folders and 500 MB.
   Viewer previews and HTML copies use explicit author metadata in the document head.
@@ -1175,7 +1180,8 @@ scripts/check.sh                                    # WebKit and core checks, sc
   another account never sees the stored customer rows or covers and removes the first account's
   folder, that a grant change removes the customer entries, that a refused customer leaves the
   screen before the load ends and a late cover does not bring it back, that signing out removes every account
-  folder, that a changed `updatedAt` renders again, the cover cache lifetimes and caps, and
+  folder, that a changed `updatedAt` renders again, that stored covers show while other rows render, that
+  the background fill stores the rows off screen and pauses for a presentation, the cover cache lifetimes and caps, and
   thumbnail pruning. Its `home metric` lines (first rows and visible covers done, with a fixture
   render delay) appear in the check log and as `home/home-covers-*.json` evidence. AuthCheck covers
   the same account cache against the synthetic platform: a relaunch shows the stored 내 초안 list

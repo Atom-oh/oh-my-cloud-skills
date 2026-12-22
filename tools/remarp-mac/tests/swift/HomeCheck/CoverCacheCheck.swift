@@ -319,6 +319,8 @@ private let fixtureCatalog = Data("""
     check(list.store?.covers.count == customers.count && list.store?.customerRows("acme")?.count == customers.count
           && accounts.accountCount == 1, "only the first account's lists are stored for the relaunch")
 
+    checkStoredCoversFirst(directory.appendingPathComponent("first", isDirectory: true))
+    checkBackgroundFill(directory.appendingPathComponent("fill", isDirectory: true))
     checkLateCovers(directory.appendingPathComponent("late", isDirectory: true))
     checkCoverCacheRules(directory.appendingPathComponent("rules", isDirectory: true))
     checkThumbnailPrune(directory.appendingPathComponent("thumbnails", isDirectory: true))
@@ -339,6 +341,184 @@ private let fixtureCatalog = Data("""
         waiters = []
         for waiter in ready { waiter.resume() }
     }
+}
+
+/// A gallery in a window of `height`, with its own disk caches under `root`.
+@MainActor func coverFixture(_ root: URL, height: CGFloat, cache: HomeCoverCache? = nil,
+                             account: String? = nil) -> (gallery: HomeGallery, cache: HomeCoverCache, list: HomeServerList, window: NSWindow) {
+    let frame = NSRect(x: 0, y: 0, width: 900, height: height)
+    let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    let gallery = HomeGallery(frame: frame)
+    window.contentView = gallery
+    gallery.layoutSubtreeIfNeeded()
+    let list = HomeServerList()
+    list.accountCache = HomeAccountCache(base: fixtureBase, root: root)
+    gallery.serverList = list
+    gallery.disclosureDefaults = UserDefaults(suiteName: "dev.remarp.check.fill")!
+    let covers = cache ?? HomeCoverCache(base: fixtureBase, root: root)
+    gallery.coverCache = covers
+    if let account {
+        list.accountChanged(.signedIn(IdClaims(sub: account, name: "Fixture", email: "", groups: [], exp: Date().addingTimeInterval(3600))))
+    }
+    return (gallery, covers, list, window)
+}
+
+func coverRows(_ slugs: [String], customer: String? = nil, versioned: Bool = true) -> (body: Data, rows: [HomePublication]) {
+    let entries = slugs.map { slug in
+        #"{"slug":"\#(slug)","title":"\#(slug)","entry":"index.html""# + (versioned ? #","updatedAt":"2026-12-01T00:00:00Z"}"# : "}")
+    }
+    let body = Data(("[" + entries.joined(separator: ",") + "]").utf8)
+    return (body, try! HomePublication.decode(body, customer: customer, base: fixtureBase))
+}
+
+/// Rows without a stored cover come first and their renders are held at a gate: the stored covers
+/// below them are on screen anyway, and only two rows render at once.
+@MainActor func checkStoredCoversFirst(_ root: URL) {
+    try? FileManager.default.removeItem(at: root)
+    let slow = coverRows(["slow1", "slow2", "slow3"]).rows, stored = coverRows(["kept1", "kept2", "kept3"]).rows
+    let (gallery, cache, _, window) = coverFixture(root, height: 1100)
+    for item in stored { _ = cache.store(HomeCover(image: fixtureImage(0.2), author: nil), for: item) }
+    let gate = Gate()
+    var started: [String] = []
+    gallery.render = { item in
+        started.append(item.target.slug)
+        await gate.wait()
+        return HomeCover(image: fixtureImage(0.4), author: nil)
+    }
+    gallery.fetchPublic = { slow + stored }
+    gallery.reload()
+    pump(5) { started.count == 2 && stored.allSatisfy { gallery.memoryCover(for: $0)?.image != nil } }
+    check(stored.allSatisfy { gallery.memoryCover(for: $0)?.image != nil } && slow.allSatisfy { gallery.memoryCover(for: $0) == nil },
+          "stored covers show while the rows above them still render")
+    check(started == ["slow1", "slow2"], "two covers render at once, in row order (\(started))")
+    gate.open()
+    pump { gallery.loadMetrics.visibleDone != nil }
+    check(started == ["slow1", "slow2", "slow3"] && slow.allSatisfy { gallery.memoryCover(for: $0)?.image != nil }
+          && gallery.loadMetrics.covers[.disk] == 3 && gallery.loadMetrics.covers[.render] == 3,
+          "each missing cover renders once (\(started), \(gallery.loadMetrics.covers))")
+    gallery.reset()
+    withExtendedLifetime(window) {}
+}
+
+/// Rows below the visible part: once the catalog and the visible covers are complete, their covers
+/// are stored in the background, one at a time, and the next launch renders none of them.
+@MainActor func checkBackgroundFill(_ root: URL) {
+    try? FileManager.default.removeItem(at: root)
+    defer { UserDefaults.standard.removePersistentDomain(forName: "dev.remarp.check.fill") }
+    let versioned = coverRows((0..<16).map { "deck\($0)" }).rows
+    let flaky = coverRows(["flaky"]).rows, legacy = coverRows(["legacy"], versioned: false).rows
+    let acme = coverRows(["brief", "review"], customer: "acme")
+    let publicRows = versioned + flaky + legacy
+    var attempts: [String: Int] = [:]
+    var active = 0, mostHidden = 0
+    @MainActor func prepare(_ gallery: HomeGallery, finish: Gate) {
+        gallery.render = { item in
+            attempts[item.target.slug, default: 0] += 1
+            active += 1
+            if gallery.loadMetrics.visibleDone != nil { mostHidden = max(mostHidden, active) }
+            try? await Task.sleep(nanoseconds: 20_000_000)
+            active -= 1
+            if item == flaky[0] { throw URLError(.timedOut) }
+            return HomeCover(image: fixtureImage(0.6), author: nil)
+        }
+        gallery.fetch = { append, events in
+            append(publicRows)
+            events(.loaded("acme", acme.body))
+            append(acme.rows)
+            await finish.wait()
+            events(.directory(["acme"]))
+            return true
+        }
+    }
+    func rendered(_ rows: [HomePublication]) -> Int { rows.filter { attempts[$0.target.slug] != nil }.count }
+
+    let first = coverFixture(root, height: 480, account: "fill")
+    let finish = Gate()
+    prepare(first.gallery, finish: finish)
+    first.gallery.reload()
+    pump { first.gallery.memoryCoverCount > 0 && active == 0 }
+    pump(0.5) { false }
+    let visible = first.gallery.memoryCoverCount
+    check(visible > 0 && visible < versioned.count && attempts.count == visible,
+          "before the catalog completes only the visible rows render (\(visible) of \(publicRows.count + acme.rows.count))")
+    finish.open()
+    pump { first.cache.count == versioned.count && first.list.store?.covers.count == acme.rows.count && attempts["flaky"] != nil && active == 0 }
+    pump(0.3) { false }
+    check(first.cache.count == versioned.count && first.list.store?.covers.count == acme.rows.count,
+          "the covers of rows off screen are stored too, customers in their own account (\(first.cache.count), \(first.list.store?.covers.count ?? -1))")
+    check(attempts.values.allSatisfy { $0 == 1 } && attempts["legacy"] == nil && mostHidden == 1,
+          "each is rendered once and alone, a failed one is not repeated, and one that cannot be stored is left (\(attempts), \(mostHidden) at once)")
+    check(first.gallery.memoryCoverCount == visible, "a filled cover off screen stays out of memory (\(first.gallery.memoryCoverCount))")
+    first.gallery.table.scrollRowToVisible(first.gallery.table.numberOfRows - 1)
+    pump { acme.rows.allSatisfy { first.gallery.memoryCover(for: $0)?.image != nil } }
+    check(acme.rows.allSatisfy { first.gallery.memoryCover(for: $0)?.image != nil && attempts[$0.target.slug] == 1 },
+          "scrolling to a filled row reads its cover from disk")
+    pump(0.3) { false }
+    pump { active == 0 }
+    first.gallery.reset()
+
+    // The next launch: only the row that failed renders again.
+    attempts = [:]
+    let next = coverFixture(root, height: 480, account: "fill")
+    prepare(next.gallery, finish: finish)
+    next.gallery.reload()
+    pump { attempts["flaky"] != nil && active == 0 && next.gallery.loadMetrics.visibleDone != nil }
+    pump(0.3) { false }
+    check(attempts == ["flaky": 1] && (next.gallery.loadMetrics.covers[.render] ?? 0) == 0
+          && next.gallery.memoryCoverCount >= next.gallery.loadMetrics.visibleCount,
+          "a relaunch renders no stored cover (\(attempts), \(next.gallery.loadMetrics.covers))")
+
+    // Too little room for every cover: filling stops instead of pushing out stored covers.
+    attempts = [:]
+    let smallRoot = root.appendingPathComponent("small", isDirectory: true)
+    let small = coverFixture(smallRoot, height: 480, cache: HomeCoverCache(base: fixtureBase, root: smallRoot, maxCount: visible + 2))
+    small.gallery.fetchPublic = { versioned }
+    prepare(small.gallery, finish: finish)
+    small.gallery.reload()
+    pump { small.cache.count == visible + 2 && active == 0 }
+    pump(0.3) { false }
+    check(small.cache.count == visible + 2 && rendered(versioned) == visible + 2,
+          "a full cache ends the background fill (\(small.cache.count) stored, \(rendered(versioned)) rendered)")
+    checkFillPause(root.appendingPathComponent("pause", isDirectory: true), rows: versioned)
+    next.gallery.reset()
+    small.gallery.reset()
+    withExtendedLifetime((first.window, next.window, small.window)) {}
+}
+
+/// A presentation holds the background fill back and stops a running one; both go on afterwards.
+@MainActor func checkFillPause(_ root: URL, rows: [HomePublication]) {
+    let (gallery, cache, _, window) = coverFixture(root, height: 480)
+    var paused = true, held: Gate?
+    var attempts = 0
+    gallery.prefetchPaused = { paused }
+    gallery.render = { _ in
+        attempts += 1
+        if let held { await held.wait() }
+        return HomeCover(image: fixtureImage(0.8), author: nil)
+    }
+    gallery.fetchPublic = { rows }
+    gallery.reload()
+    pump { gallery.loadMetrics.visibleDone != nil }
+    pump(0.3) { false }
+    let visible = gallery.loadMetrics.visibleCount
+    check(attempts == visible && cache.count == visible, "a presentation holds the background fill back (\(attempts) of \(rows.count))")
+    let gate = Gate()
+    held = gate
+    paused = false
+    gallery.scheduleSoon()
+    pump { gate.waiting }
+    paused = true
+    gallery.stopPrefetch()
+    gate.open()
+    pump(0.3) { false }
+    check(attempts == visible + 1 && cache.count == visible, "a presentation stops the running background cover (\(attempts), \(cache.count))")
+    paused = false
+    gallery.scheduleSoon()
+    pump { cache.count == rows.count }
+    check(cache.count == rows.count && attempts == rows.count + 1, "the fill goes on after the presentation (\(cache.count), \(attempts))")
+    gallery.reset()
+    withExtendedLifetime(window) {}
 }
 
 /// The network changes a stored row while its cover renders: a refused customer leaves the screen at
