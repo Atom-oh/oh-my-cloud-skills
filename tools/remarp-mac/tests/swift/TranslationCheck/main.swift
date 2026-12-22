@@ -183,10 +183,12 @@ MainActor.assumeIsolated {
     let sessions = Settings.translationSessions
     checkParts()
     checkWire()
+    checkJoin()
     checkPlacement()
     Task { @MainActor in
         await checkModel()
         await checkPlatform()
+        await checkWhisper()
         for key in ["translationSource", "translationTarget"] { UserDefaults.standard.removeObject(forKey: key) }
         await checkWindows()
         Settings.translationLanguages = saved
@@ -194,6 +196,6 @@ MainActor.assumeIsolated {
         print(failures == 0 ? "PASS" : "FAILED \(failures)")
         exit(failures == 0 ? 0 : 1)
     }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 150) { print("FAIL timeout"); exit(1) }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 240) { print("FAIL timeout"); exit(1) }
     NSApplication.shared.run()
 }

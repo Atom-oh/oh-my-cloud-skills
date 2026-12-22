@@ -4,7 +4,8 @@ import Foundation
 @MainActor final class FakeSocket: SpeechSocket {
     var opened = true
     let url: URL
-    private(set) var sent: [Data] = [], closed = false
+    var waiting = 0, closeCode = 0, takesTokens = true
+    private(set) var sent: [Data] = [], texts: [String] = [], closed = false
     private var feed: AsyncThrowingStream<Data, Error>.Continuation!
     private var replies: AsyncThrowingStream<Data, Error>.Iterator!
 
@@ -13,6 +14,12 @@ import Foundation
         replies = AsyncThrowingStream { self.feed = $0 }.makeAsyncIterator()
     }
     func send(_ message: Data) { sent.append(message) }
+    func send(text: String) {
+        texts.append(text)
+        if takesTokens && text.contains(#""type":"token""#) { say(#"{"type":"token_ok","expiresAt":1}"#) }
+    }
+    func say(_ json: String) { feed.yield(Data(json.utf8)) }
+    func end(_ code: Int) { closeCode = code; feed.finish() }
     func receive() async throws -> Data {
         var next = replies!
         guard let data = try await next.next() else { throw URLError(.networkConnectionLost) }
@@ -35,7 +42,14 @@ import Foundation
     var signedIn = true, offline = false, seconds = 3300.0, reachable = true
     private(set) var calls: [Call] = [], sockets: [FakeSocket] = [], hashed = true, routed = true
     private var count = 0
+    /// Session IDs start with it.
+    var name = "s"
     var socket: FakeSocket? { sockets.last }
+    /// Nil: a server without Whisper. Else what it answers to a request for a place.
+    var place: String?
+    static let ready = #"{"state":"ready","url":"wss://platform.test/live-stt/ws"}"#
+    var whispers: [FakeSocket] { sockets.filter { $0.url.path == "/live-stt/ws" } }
+    var streams: [FakeSocket] { sockets.filter { $0.url.path != "/live-stt/ws" } }
 
     func made() -> PlatformSpeech {
         PlatformSpeech(connect: { url in
@@ -64,7 +78,8 @@ import Foundation
             return answer(next.status, next.body)
         }
         switch method {
-        case "GET": return answer(200, Self.status())
+        case "GET" where path.hasSuffix("/whisper"), "POST" where path.hasSuffix("/whisper"): return answer(200, place ?? "{}")
+        case "GET": return answer(200, Self.status().replacingOccurrences(of: #","open""#, with: place == nil ? #","open""# : #","whisper":{"languages":["ko"]},"open""#))
         case "DELETE": return answer(204, "")
         default:
             if path.hasSuffix("/translate") {
@@ -72,7 +87,7 @@ import Foundation
                 return answer(200, #"{"text":"<\#(text)>","engine":"model"}"#)
             }
             count += 1
-            return answer(201, #"{"id":"s\#(count)","url":"wss://recognition.test:8443/stream?n=\#(count)","connectBy":1,"startedAt":0,"endsAt":2,"maxSeconds":\#(seconds)}"#)
+            return answer(201, #"{"id":"\#(name)\#(count)","url":"wss://recognition.test:8443/stream?n=\#(count)","connectBy":1,"startedAt":0,"endsAt":2,"maxSeconds":\#(seconds)}"#)
         }
     }
     static func status(sessions: Int = 1, open: String = "", longest: Int = 1000) -> String {

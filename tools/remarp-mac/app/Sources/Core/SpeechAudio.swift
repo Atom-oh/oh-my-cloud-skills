@@ -5,6 +5,16 @@ import Foundation
 struct SpeechMixer {
     static let rate = 16_000.0, chunk = 1_600
 
+    static func seconds(_ sound: Data) -> Double { Double(sound.count / 2) / rate }
+    /// Whether more than a tenth of it is as loud as speech.
+    static func isLoud(_ sound: Data) -> Bool {
+        let samples = sound.count / 2
+        let loud = sound.withUnsafeBytes { bytes in
+            (0..<samples).reduce(0) { $0 + (abs(Int(Int16(littleEndian: bytes.loadUnaligned(fromByteOffset: $1 * 2, as: Int16.self)))) > 800 ? 1 : 0) }
+        }
+        return loud * 10 > samples
+    }
+
     /// One buffer of interleaved samples.
     struct Buffer { var channels: Int, samples: UnsafeBufferPointer<Float> }
 

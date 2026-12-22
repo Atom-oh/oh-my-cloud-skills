@@ -1008,6 +1008,11 @@ the other side of a video call. It needs macOS 14.2 or later and the platform si
   the rest of that session counts toward the day's limit until then.
 - Recognition uses port 8443. Some company and guest networks block it; Remarp then says so, and
   another network such as a phone's hotspot helps.
+- Korean speech can move to Whisper when the platform offers it. In TTOBAK's measurements it made
+  about half as many errors as Transcribe; talks have not been measured. The captions start with
+  Transcribe and move to Whisper by themselves when a server is ready, which can take a minute. They
+  go back to Transcribe when somebody speaks English or Whisper fails. There is nothing to choose,
+  and no sentence is shown twice. With another spoken language only Transcribe is used.
 - The platform limits the use for each day and tells when the limit resets. One connection lasts 55
   minutes at most, so a longer talk moves to a new one shortly before. The change happens at a pause
   in the speech, so no sentence is lost or shown twice. Only if nobody pauses for ten seconds can a
@@ -1016,10 +1021,11 @@ the other side of a video call. It needs macOS 14.2 or later and the platform si
   headphones and a video call, and the captions' delay. When 시스템 오디오 is denied, macOS gives
   silence without an error, so only the microphone is captioned and Remarp cannot say why.
 
-What is said is sent to AWS to be recognized and translated; tell the people in the room first. The
-sound is processed in Seoul, but the text can be translated outside Korea. Remarp never writes the
-sound or the text to disk or to a log, but the AWS services may keep content to improve themselves
-unless the AWS account opts out, so do not promise that nothing is stored.
+What is said is sent to AWS to be recognized and translated, with Whisper also to the platform's own
+server there; tell the people in the room first. The sound is processed in Seoul, but the text can
+be translated outside Korea. Remarp never writes the sound or the text to disk or to a log, but the
+AWS services may keep content to improve themselves unless the AWS account opts out, so do not
+promise that nothing is stored.
 
 `app/Sources/Presenter/SpeechCapture.swift` captures: a Core Audio tap of every process and the
 default microphone in one private aggregate device. It opens again when the devices or their rate
@@ -1028,7 +1034,10 @@ change. `app/Sources/Core/SpeechAudio.swift` mixes them to 16-bit mono at 16 kHz
 `app/Sources/Presenter/PlatformSpeech.swift` reserves a session on the platform, sends the sound
 straight to Amazon Transcribe with the signed address it gets, and has each sentence translated.
 The address is a secret and is never logged. `app/Sources/Core/SpeechWire.swift` has Transcribe's
-frames and the platform's answers. A session that could not be ended (a crash, sleep, no network) is
+frames, Whisper's messages and the platform's answers. `app/Sources/Presenter/WhisperHelper.swift`
+gets and keeps a place at Whisper, and `app/Sources/Core/SpeechJoin.swift` decides which of the two
+recognizers gives each caption: Transcribe hears the whole talk, and both are compared by the time
+in the sound. A session that could not be ended (a crash, sleep, no network) is
 remembered by its ID and ended after waking or at the next launch. A notarized build needs the microphone
 entitlement in `app/remarp.entitlements`, which `scripts/finalize-release.sh` signs in.
 
@@ -1240,7 +1249,8 @@ scripts/check.sh                                    # WebKit and core checks, sc
   connect a projector.
 - TranslationCheck: live translation with a fake sound source and a fake platform: the conversion of
   the sound at five sample rates, Transcribe's frames, the platform's answers and errors, moving to
-  the next session before one ends, giving back every session, every problem before and during a
+  the next session before one ends, giving back every session, which of two recognizers gives each
+  caption, how Whisper is asked for, refused and lost, every problem before and during a
   presentation, turning it off while it starts, a language change, a lost connection, and the ways
   it ends by itself. Then the box in the toolbar and on the home, the captions inside the slide
   window, ⌥⌘T, and the end of the presentation. It never opens the microphone or the Mac's sound and
