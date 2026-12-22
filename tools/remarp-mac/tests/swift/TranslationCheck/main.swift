@@ -119,6 +119,10 @@ import WebKit
     for width in [CGFloat(640), 1200] {
         show.presenter.setFrame(NSRect(x: 0, y: 0, width: width, height: 620), display: true)
         content.layoutSubtreeIfNeeded()
+        // What gave way in the narrow window comes back in the wide one, a layout pass later.
+        let row = controls.check.superview as? NSStackView
+        let whole = await wait(2) { content.layoutSubtreeIfNeeded(); return row?.detachedViews.isEmpty == true }
+        check(width < 1200 || whole, "at \(Int(width)) points every button is there beside the switch (\((row?.detachedViews ?? []).compactMap { ($0 as? NSButton)?.title }))")
         let place = controls.check.convert(controls.check.bounds, to: nil)
         check(abs(show.presenter.frame.width - width) <= 1 && controls.check.window === show.presenter
               && content.bounds.insetBy(dx: -1, dy: -1).contains(place), "at \(Int(width)) points the switch is whole and the window keeps its width (\(place))")
