@@ -72,13 +72,35 @@ import WebKit
         return "galleryCollapsed." + sha256Hex(platformBase.absoluteString + "\n" + account)
     }
     private var covers: [HomePublication.Identity: HomeCover] = [:]
-    private var renderingIdentity: HomePublication.Identity?
+    /// One running capture. A background capture fills the disk for a row that is not on screen.
+    private struct Capture {
+        let id: UUID
+        let background: Bool
+        let task: Task<Void, Never>
+    }
+    private var captures: [HomePublication.Identity: Capture] = [:]
+    /// Covers rendered at once; at most one of them is a background capture.
+    static let captureLimit = 2
+    /// Background captures started by one catalog load.
+    static let prefetchLimit = 60
+    private struct Version: Hashable {
+        let identity: HomePublication.Identity
+        let updatedAt: String?
+    }
+    /// Rows this load already looked up on disk without a hit.
+    private var missed = Set<Version>()
+    /// Rows the background fill is done with in this load (stored, tried or without room), and how
+    /// many it rendered.
+    private var settled = Set<Version>()
+    private var prefetchCount = 0
+    /// The catalog of this load arrived, so its rows are the ones worth filling.
+    private var prefetchReady = false
+    /// True while a presentation runs or starts: background captures wait.
+    var prefetchPaused: (() -> Bool)?
     private var loading: Task<Void, Never>?
-    private var rendering: Task<Void, Never>?
     private var epoch = 0
     private(set) var selectionID = UUID()
     private var selectedIdentity: HomePublication.Identity?
-    private var renderID: UUID?
     private var rebuilding = false
     private(set) var refreshingSelection = false
     /// Deliver rows as they arrive, and report what the customer side learned
@@ -115,6 +137,7 @@ import WebKit
     var busy = false {
         didSet {
             updatePlayback()
+            if oldValue && !busy { scheduleSoon() }
         }
     }
     private func entry(at row: Int) -> Entry? {
@@ -256,7 +279,7 @@ import WebKit
 
     /// A disk hit updates cells and the preview at once, so a layout pass or a table asking for
     /// a cell defers the lookup to the next turn of the run loop.
-    private func scheduleSoon() {
+    func scheduleSoon() {
         guard !scheduleQueued else { return }
         scheduleQueued = true
         DispatchQueue.main.async { [weak self] in
@@ -303,9 +326,12 @@ import WebKit
         provisionalPublic = false
         provisionalCustomers.removeAll()
         loading?.cancel()
-        rendering?.cancel()
-        renderID = nil
-        renderingIdentity = nil
+        for capture in captures.values { capture.task.cancel() }
+        captures.removeAll()
+        prefetchReady = false
+        missed.removeAll()
+        settled.removeAll()
+        prefetchCount = 0
     }
 
     private func clearCatalog() {
@@ -428,6 +454,7 @@ import WebKit
                 self.provisionalPublic = false
                 self.settleStoredCustomers()
                 self.finishMetrics()
+                self.prefetchReady = true
                 self.customerNames = names
                 if self.refreshingSelection {
                     self.refreshingSelection = false
@@ -617,10 +644,10 @@ import WebKit
         rebuilding = true
         entries = next
         updateCount()
-        if let renderingIdentity, tableRow(for: renderingIdentity) == nil {
-            rendering?.cancel()
-            renderID = nil
-            self.renderingIdentity = nil
+        // A background capture belongs to the catalog, so a folded row keeps it.
+        for (identity, capture) in captures where tableRow(for: identity) == nil {
+            if capture.background && rows.contains(where: { $0.identity == identity }) { continue }
+            cancelCapture(identity)
         }
         table.reloadData()
         let draftRow = currentDraft.flatMap { entries.firstIndex(of: .draft($0)) }
@@ -699,39 +726,99 @@ import WebKit
         }
     }
 
-    /// Render one visible row at a time, giving the selection priority. Keep a bounded set in
-    /// memory; a public cover of a known version also comes from and goes to the disk cache.
-    /// Disk hits for every visible row resolve before the single render slot is taken, so one
-    /// slow page never holds back covers that are already on disk.
+    /// Cover the selection and the visible rows, then fill the disk for the rest of the catalog.
+    /// Every disk hit resolves first, also while captures run, so a slow page never holds back a
+    /// cover that is already stored. At most `captureLimit` rows without one render at once.
+    /// Memory keeps a bounded set; a cover of a known version also goes to its disk cache.
     /// The epoch also rejects a late WebKit reply after returning to the same user.
     private func schedule() {
-        guard !refreshingSelection, !rebuilding, renderID == nil, !entries.isEmpty else { return }
-        let visible = table.rows(in: table.visibleRect)
-        let indices = [table.selectedRow] + Array(visible.location..<NSMaxRange(visible))
-        let candidates = indices.compactMap { entry(at: $0)?.item }
-        var next: HomePublication?
-        for item in candidates where covers[item.identity] == nil {
-            if let cached = diskCache(for: item)?.cover(for: item, negatives: !forceRender.contains(item.identity)) {
+        guard !refreshingSelection, !rebuilding, !rows.isEmpty else { return }
+        let candidates = self.candidates
+        if loadMetrics.shown == nil, !candidates.isEmpty { loadMetrics.shown = ProcessInfo.processInfo.systemUptime }
+        for item in candidates where covers[item.identity] == nil && captures[item.identity] == nil {
+            let version = Version(identity: item.identity, updatedAt: item.updatedAt)
+            guard !missed.contains(version) else { continue }
+            let disk = diskCache(for: item)
+            if let cached = disk?.cover(for: item, negatives: !forceRender.contains(item.identity)) {
                 keep(cached, for: item, source: .disk)
                 continue
             }
-            next = item
-            break
+            missed.insert(version)
+            let kind = item.target.customer == nil ? "public" : "customer", reason = disk?.lastMiss?.rawValue ?? "no-cache"
+            HomeMetrics.log.info("cover source=disk kind=\(kind, privacy: .public) outcome=miss reason=\(reason, privacy: .public)")
         }
-        guard let item = next else {
-            markVisibleDone(candidates)
+        let missing = candidates.filter { covers[$0.identity] == nil }
+        // Rows on screen come first: a background capture gives up its slot when they need both.
+        let waiting = Set(missing.map(\.identity)).subtracting(captures.keys)
+        if waiting.count > Self.captureLimit - captures.count,
+           !missing.contains(where: { captures[$0.identity]?.background == true }) { stopPrefetch() }
+        for item in missing where captures[item.identity] == nil {
+            guard captures.count < Self.captureLimit else { return }
+            capture(item, background: false)
+        }
+        guard missing.isEmpty else { return }
+        if let shown = loadMetrics.shown, loadMetrics.visibleReady == nil, !candidates.isEmpty {
+            let elapsed = HomeMetrics.milliseconds(since: shown), count = Set(candidates.map(\.identity)).count
+            loadMetrics.visibleReady = elapsed
+            HomeMetrics.log.info("covers.visibleReady visible=\(count) ms=\(elapsed)")
+        }
+        markVisibleDone(candidates)
+        prefetch()
+    }
+
+    /// The selected row, then the visible ones.
+    private var candidates: [HomePublication] {
+        let visible = table.rows(in: table.visibleRect)
+        return ([table.selectedRow] + Array(visible.location..<NSMaxRange(visible))).compactMap { entry(at: $0)?.item }
+    }
+
+    /// With every visible cover ready, store the covers of the other rows, folded ones included, one
+    /// at a time, so scrolling and the next launch read them from disk. Only a row whose cover can
+    /// be stored qualifies, once per load, and a nearly full cache is left alone: filling it would
+    /// only push out stored covers. It also runs while another section of the home shows, where this
+    /// gallery is hidden and has no visible row.
+    private func prefetch() {
+        guard prefetchReady, prefetchCount < Self.prefetchLimit, captures.count < Self.captureLimit,
+              !captures.values.contains(where: { $0.background }), !busy, prefetchPaused?() != true,
+              superview?.isHiddenOrHasHiddenAncestor != true else { return }
+        var room: [ObjectIdentifier: Bool] = [:]
+        for item in rows where covers[item.identity] == nil && captures[item.identity] == nil {
+            guard let disk = diskCache(for: item), disk.key(for: item) != nil,
+                  settled.insert(Version(identity: item.identity, updatedAt: item.updatedAt)).inserted,
+                  !disk.contains(item) else { continue }
+            // Reads the folder, so once per cache and pass.
+            let free = room[ObjectIdentifier(disk)] ?? disk.hasRoom
+            room[ObjectIdentifier(disk)] = free
+            guard free else { continue }
+            prefetchCount += 1
+            capture(item, background: true)
             return
         }
+    }
+
+    /// Stop a running background capture; its row is filled later.
+    func stopPrefetch() {
+        for (identity, capture) in captures where capture.background {
+            cancelCapture(identity)
+            settled = settled.filter { $0.identity != identity }
+            prefetchCount -= 1
+        }
+    }
+
+    private func cancelCapture(_ identity: HomePublication.Identity) {
+        captures.removeValue(forKey: identity)?.task.cancel()
+    }
+
+    /// Render one row's cover in its own slot. A cancelled capture frees the slot at once.
+    private func capture(_ item: HomePublication, background: Bool) {
         let request = UUID()
-        renderID = request
         let current = epoch
-        renderingIdentity = item.identity
         let capture = render
         let loadViewer = self.loadViewer
         let kind = item.target.customer == nil ? "public" : "customer"
         let interval = HomeMetrics.signposter.beginInterval("cover", id: HomeMetrics.signposter.makeSignpostID(), "kind=\(kind)")
         let started = ProcessInfo.processInfo.systemUptime
-        rendering = Task { [weak self] in
+        let task = Task { [weak self] in
             let cover: HomeCover
             do {
                 if let capture { cover = try await capture(item) }
@@ -754,12 +841,11 @@ import WebKit
             HomeMetrics.signposter.endInterval("cover", interval, "outcome=\(outcome)")
             // The epoch binds this job to its account/grants. A replacement job for the
             // same viewer or the same row must also win over a late, cancelled capture.
-            guard let self, self.epoch == current, self.renderID == request, !Task.isCancelled else { return }
+            guard let self, self.epoch == current, self.captures[item.identity]?.id == request, !Task.isCancelled else { return }
             let elapsed = HomeMetrics.milliseconds(since: started), slug = item.target.slug
-            HomeMetrics.log.info("cover source=render kind=\(kind, privacy: .public) outcome=\(outcome, privacy: .public) ms=\(elapsed) slug=\(slug, privacy: .private)")
-            self.renderingIdentity = nil
+            HomeMetrics.log.info("cover source=render kind=\(kind, privacy: .public) outcome=\(outcome, privacy: .public) background=\(background) ms=\(elapsed) slug=\(slug, privacy: .private)")
+            self.captures[item.identity] = nil
             self.forceRender.remove(item.identity)
-            self.renderID = nil
             // The network may have replaced or removed a stored row while its cover rendered. A
             // capture of another version answers for no row now; the row's own version renders next.
             guard self.rows.contains(where: { $0.identity == item.identity && $0.updatedAt == item.updatedAt }) else {
@@ -771,9 +857,14 @@ import WebKit
             // denial removes the entry rather than storing it.
             if item.target.customer == nil { self.coverCache?.store(cover, for: item) }
             else { self.accountStore?.storeCover(cover, for: item) }
-            self.keep(cover, for: item, source: .render)
+            self.missed.remove(Version(identity: item.identity, updatedAt: item.updatedAt))
+            // A filled row off screen stays on disk only; memory is for rows the user looks at.
+            if !background || self.candidates.contains(where: { $0.identity == item.identity }) {
+                self.keep(cover, for: item, source: .render)
+            }
             self.schedule()
         }
+        captures[item.identity] = Capture(id: request, background: background, task: task)
     }
 
     /// Hold a cover in memory, stamped with the version it shows, and repaint its row.
@@ -919,9 +1010,7 @@ import WebKit
     /// A fresh denial invalidates both a cached image and any older capture still in flight.
     func denyAccess(to item: HomePublication) {
         guard selected == item else { return }
-        rendering?.cancel()
-        renderID = nil
-        renderingIdentity = nil
+        cancelCapture(item.identity)
         covers[item.identity] = HomeCover(image: nil, author: nil, gated: true)
         diskCache(for: item)?.remove(item)
         refreshCell(item.identity)
