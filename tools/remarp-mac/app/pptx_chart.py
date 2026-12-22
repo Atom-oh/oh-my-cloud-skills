@@ -6,6 +6,7 @@ the chart's place and reports it: a chart drawn on the wrong scale would be wors
 import datetime
 import math
 import re
+from decimal import ROUND_HALF_UP, Decimal
 from html import escape
 
 from pptx_shapes import CannotDraw, tag
@@ -81,6 +82,9 @@ def number_text(value, code):
     if "%" in bare:
         value *= 100
     decimals = min(15, len(core.partition(".")[2]))
+    value = float(f"{value:.15g}")  # the digits a spreadsheet keeps
+    if abs(value) < 1e12:  # halves round up there, not to the even digit
+        value = Decimal(repr(value)).quantize(Decimal(1).scaleb(-decimals), ROUND_HALF_UP)
     text = f"{abs(value):,.{decimals}f}" if "," in core else f"{abs(value):.{decimals}f}"
     return ("-" if value < 0 else "") + "".join(map(literal, pieces[:digits])) + text + "".join(
         map(literal, pieces[digits + 1:]))
@@ -229,7 +233,8 @@ class Chart:
         if saved is None:
             literal = find(node, "v")
             return ([literal.text] if literal is not None else []), "General"
-        count = whole(val(saved, "ptCount"))
+        written = [whole(point.get("idx"), -1) + 1 for point in saved.iter() if tag(point) == "pt"]
+        count = whole(val(saved, "ptCount", max(written, default=0)))
         self.points += max(0, count)
         if self.points > MAX_POINTS or count < 0:
             raise CannotDraw("chart size")

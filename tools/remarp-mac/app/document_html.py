@@ -762,7 +762,15 @@ class PowerPoint(Presentation):
             return "", picture, area
         out, css = [], ""
         if picture and filled:  # behind a transparent picture, not over it
-            fill, css = "", f"background:{fill};" if name == "rect" else ""
+            if name == "rect":
+                css = f"background:{fill};"
+            else:
+                under = []
+                ink = self.svg(fill, under)
+                under.extend(f'<path d="{p.d}" fill="{ink}" fill-rule="evenodd"/>' for p in paths if p.fill != "none")
+                picture = (f'<svg aria-hidden="true" width="{max(w, 1):.2f}" height="{max(h, 1):.2f}" style="position:absolute;'
+                           f'left:0;top:0;transform-origin:{w / 2:.2f}px {h / 2:.2f}px;{mirror}">{"".join(under)}</svg>{picture}')
+            fill = ""
         ink, pen = self.svg(fill, out), self.svg(color, out)
         dash = DASHES.get(attr([child(line, "prstDash")], "val"), "")
         if attr([line], "cmpd", "sng") != "sng":

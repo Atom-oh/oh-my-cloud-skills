@@ -65,10 +65,14 @@ def stylesheet(text):
     text = first + "".join(part.partition("*/")[2] for part in rest)
     kept = []
     refused = "@" in text or "\\" in text
+    depth = 0
     for chunk in text.split("}")[:-1]:
-        head, _, body = chunk.rpartition("{")
-        # The selector starts after an enclosing @media or an @import line, which are left out.
-        selector = head.rpartition("{")[2].rpartition(";")[2].strip()
+        head, brace, body = chunk.rpartition("{")
+        depth += chunk.count("{")
+        nested, depth = depth > 1, max(0, depth - 1)
+        if not brace or nested:  # the end of a block such as @media, or a rule that applies only inside it
+            continue
+        selector = head.rpartition(";")[2].strip()  # past an @import line
         rule, bad = declarations(body)
         refused |= bad
         if re.fullmatch(r"[\w\s.#,\-]+", selector):

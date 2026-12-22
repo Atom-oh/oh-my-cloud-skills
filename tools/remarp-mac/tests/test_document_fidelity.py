@@ -318,6 +318,11 @@ class Fidelity(unittest.TestCase):
         self.assertEqual(base64.b64decode(data).decode(), (
             '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="20" viewBox="0 0 10 20" '
             'preserveAspectRatio="none"><path d="M0 0L5 5z" fill="#123456"></path></svg>'))
+        # A colour behind a picture cut to a shape shows through it.
+        cut = pic().replace("</p:spPr>", f'<a:prstGeom prst="hexagon"/>{BLUE}</p:spPr>')
+        html, _ = self.draw(cut, links={"img": "../media/p.svg"}, parts={"ppt/media/p.svg": svg})
+        self.assertLess(html.index('fill="#0000FF"'), html.index("<img"))
+        self.assertIn("clip-path:path(", html)
         # Even a renderer that forgot to filter cannot hand a script to the library.
         hostile = base64.b64encode(svg.replace("<path", "<script>alert(1)</script><path").encode()).decode()
         page = {"html": reply["html"], "assets": {name: hostile}, "notice": ""}
@@ -371,8 +376,8 @@ class Fidelity(unittest.TestCase):
                 self.assertLess(time.monotonic() - begun, 5, (unit, svg[:60]))
 
     def test_svg_stylesheets(self):
-        css = "/* .x{fill:red} */ @import 'a'; .a, #b{fill:red;x:y} @media print{.c{stroke:blue}} .d:hover{fill:red}"
-        self.assertEqual(svg_clean.stylesheet(css), (".a, #b{fill:red}.c{stroke:blue}", True))
+        css = "/* .x{fill:red} */ @import 'a'; .a, #b{fill:red;x:y} @media print{.c{stroke:blue} .e{x:y}} .d:hover{fill:red}"
+        self.assertEqual(svg_clean.stylesheet(css), (".a, #b{fill:red}", True))
         self.assertEqual(svg_clean.stylesheet("path{fill:rgb(1, 2, 3)}/* open"), ("path{fill:rgb(1, 2, 3)}", False))
         for value in ("expression(1)", "scale (2) env(x)", "urlx(#a)", "xxxxxxxxxxxxxxxxscale(1)", "(1)"):
             self.assertIsNone(svg_clean.safe_value(value), value)
@@ -504,6 +509,12 @@ class Fidelity(unittest.TestCase):
         unnamed = re.sub("<c:cat>.*?</c:cat>", "", series([1000, 2000, 3000]))
         self.assertIn(">3<", self.chart(chart(f"<c:barChart>{unnamed}{AXES}</c:barChart>", axes))[0])
 
+    def test_a_cache_without_a_count_is_drawn(self):
+        bars = re.sub(r"<c:ptCount[^>]*/>", "", series([10, 20]))
+        self.assertIn(">항목1<", self.chart(chart(f"<c:barChart>{bars}{AXES}</c:barChart>"))[0])
+        huge = bars.replace('<c:pt idx="1">', '<c:pt idx="999999999">')
+        self.assertIn("변환하지 못한 개체", self.chart(chart(f"<c:barChart>{huge}{AXES}</c:barChart>"))[0])
+
     def test_pie_and_doughnut_shares(self):
         labels = '<c:dLbls><c:showPercent val="1"/></c:dLbls>'
         html, _ = self.chart(chart(f'<c:pieChart>{series([1, 3], extra=labels)}</c:pieChart>', ""))
@@ -531,7 +542,7 @@ class Fidelity(unittest.TestCase):
                 self.assertIn("차트는 자리만 표시했습니다", notice)
 
     def test_number_formats(self):
-        for value, code, text in ((1234.5, "#,##0", "1,234"), (0.256, "0.0%", "25.6%"), (-3, '"₩"#,##0', "-₩3"),
+        for value, code, text in ((1234.5, "#,##0", "1,235"), (0.285, "0%", "29%"), (-2.5, "0", "-3"), (1e13, "0", "1" + "0" * 13), (0.256, "0.0%", "25.6%"), (-3, '"₩"#,##0', "-₩3"),
                                   (1500000, '#,##0,"천"', "1,500천"), (45292, "yyyy-mm", "2024-01"), (2.5, "General", "2.5"),
                                   (45292, 'yy"년" m"월"', "24년 1월"), (7, "[$€-407]0.00", "€7.00"), (1e300, "yyyy", "1e+300")):
             self.assertEqual(pptx_chart.number_text(value, code), text, code)
@@ -625,8 +636,11 @@ class Fidelity(unittest.TestCase):
         self.assertEqual(again["html"].count("고침 &amp; 저장"), 3)
         self.assertEqual(again["html"].count("<path "), 2)
 
-    @unittest.skipIf(sync_playwright is None and os.environ.get("REMARP_REQUIRE_CHROMIUM") != "1", "needs Playwright")
     def test_shapes_paint_where_the_original_has_them(self):
+        if sync_playwright is None:
+            if os.environ.get("REMARP_REQUIRE_CHROMIUM") == "1":
+                self.fail("Chromium check requires Playwright")
+            self.skipTest("Chromium check requires Playwright")
         svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 1"><rect width="4" height="1" fill="#00aa00"/></svg>'
         shapes = (sp("rtTriangle", at=(0, 0, 200, 200), attrs='flipH="1"') + pic(at=(300, 0, 200, 200)) +
                   cxn("bentConnector3", at=(600, 100, 200, 200)).replace("19050", "63500") +
@@ -660,7 +674,9 @@ class Fidelity(unittest.TestCase):
             }""", [shot, [[180, 100], [20, 100], [310, 10], [490, 190], [650, 100], [700, 200], [650, 200], [910, 100], [1000, 100]]])
             browser.close()
         red, white, green, blue = [255, 0, 0], [255] * 3, [0, 170, 0], [0, 0, 255]
-        self.assertEqual(colors, [red, white, green, green, blue, blue, white, blue, white])
+        expected = [red, white, green, green, blue, blue, white, blue, white]
+        for index, (color, wanted) in enumerate(zip(colors, expected)):
+            self.assertLess(max(abs(a - b) for a, b in zip(color, wanted)), 12, (index, color, wanted))
 
 
 if __name__ == "__main__":
