@@ -1211,7 +1211,7 @@ The app encrypts the refresh token and its fixed deadline in a file under Applic
 The platform address defaults to the production domain. To point the app at another deployment:
 
 ```bash
-defaults write studio.reactive.presenter platformBaseURL https://<temporary-domain>
+defaults write studio.reactive.presenter platformBaseURL https://<platform-url>
 ```
 
 Only `https` addresses are accepted, plus `http://localhost` and `http://127.0.0.1` for local testing; anything else is ignored. Quit and reopen the app after changing it.
