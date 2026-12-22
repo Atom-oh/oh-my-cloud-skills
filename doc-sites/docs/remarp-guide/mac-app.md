@@ -160,6 +160,8 @@ Choose **remarp → 플랫폼에 로그인…** or **로그인…** on the home 
 
 ## Known limitations in 0.3.18 {#known-limitations}
 
+The first two are changed in the source for 0.3.19, which is not released yet. The Mac app README on `main` already describes that newer behavior.
+
 - **앱에서 발표** on the home screen shows no speaker notes, on the Mac or the phone. To present with notes, present from your working copy. A public copy of a Markdown deck does not contain the notes at all.
 - In the presenter view, picking a slide from the slide list or search inside a preview, or pressing Home or End there, does not move the audience screen. Move with the arrow keys.
 - Publishing again does not stop on a newer version made earlier on the web or with the CLI; see [Publish again](#publish-again).
