@@ -152,7 +152,10 @@ import Foundation
         end = reason
         socket.send(text: SpeechWire.json(["type": "stop"]))
         socket.close()
-        if wasActive && reason != .english && !stopped { onFailure?() }
+        guard !stopped else { return } // the end of the session frees the place
+        // After a failure the place is kept for the next try.
+        if reason == .english || reason == .idle, let id = session() { Task { [speech] in await speech.leaveWhisper(id) } }
+        if wasActive && reason != .english { onFailure?() }
     }
 
     private func listen(_ socket: SpeechSocket) async {

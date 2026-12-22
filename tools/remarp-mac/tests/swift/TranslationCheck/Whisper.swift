@@ -53,9 +53,9 @@ func checkJoin() {
     _ = join.transcribe([said("m", 42, 44)], clock: 45); _ = join.takeOver(clock: 45)
     _ = join.transcribe([said("n", 44.1, 44.5, "en-US", words: 1)], clock: 46)
     check(join.whispering, "one word that looks English changes nothing")
-    join.alone = true
-    check(ids(join.whisper(whispered("W6", 44.6, 47), now: 0)) == ["W6"], "while Transcribe is away nothing waits for it")
-    _ = join.transcribe([said("o", 45, 47.5)], clock: 48)
+    check(join.whisper(whispered("W6", 44.6, 47), now: 0).isEmpty && ids(join.transcribeLost()) == ["W6"], "when Transcribe is lost, what waited for it is shown")
+    check(ids(join.whisper(whispered("W7", 47.1, 49), now: 0)) == ["W7"], "and nothing waits while it is away")
+    _ = join.transcribe([said("o", 45, 49.5)], clock: 50)
     check(!join.alone, "until its first sentence")
 
     // A Korean speaker only.
@@ -161,6 +161,7 @@ func checkJoin() {
         check(await wait { heard.map(\.text) == ["hello x", "하나 x", "둘 x", "셋"] } && heard.last?.language == "ko-KR" && abs((heard.last?.end ?? 0) - 10.5) < 0.001, "Whisper's sentence is the caption, on the common clock (\(heard.map(\.text)))")
         stream.answer(result("bye", 10.6, 12, "en-US"))
         check(await wait { heard.last?.text == "bye x" } && whisper.closed && whisper.texts.last == #"{"type":"stop"}"#, "at English it stops, and Transcribe goes on")
+        check(await wait { asked("DELETE") == 1 }, "and the place is free for somebody else")
         let posts = asked("POST"), connections = platform.whispers.count
         speak(session, 12, 15); stream.answer(result("넷", 12, 14)); await pause(2)
         check(asked("POST") == posts && platform.whispers.count == connections, "one Korean sentence does not bring it back")
@@ -175,6 +176,7 @@ func checkJoin() {
         check(heard.last?.text == "여섯 x", "a sentence is Whisper's to give")
         second.lose()
         check(await wait { heard.last?.text == "일곱 x" } && !ended, "when it is lost, Transcribe's own sentence is shown at once")
+        check(asked("DELETE") == 1, "and the place is kept for the next try")
         check(await wait(12) { platform.whispers.count == connections + 2 } && heard.map(\.text).filter { $0 == "일곱 x" }.count == 1, "and it is asked for again later")
 
         // Transcribe fails while Whisper gives the captions.
@@ -234,6 +236,7 @@ func checkJoin() {
         await pause(3)
         check(!a.whisper.closed && a.whisper.texts.contains { $0.contains(#""type":"token""#) }, "the sign-in is shown again to keep the place")
         check(await wait(12) { a.whisper.closed }, "a place that nobody uses is given up")
+        check(await wait { a.platform.count("DELETE", "/whisper") == 1 }, "and freed")
     }
     attempt("silent") { a in
         a.whisper.takesTokens = false
@@ -249,7 +252,8 @@ func checkJoin() {
     attempt("behind") { a in
         a.whisper.say(ready); await pause(0.1)
         speak(a.session, 0, 3); a.stream.answer(result("a", 0, 2)); _ = await wait { !a.whisper.sent.isEmpty }
-        speak(a.session, 3, 36); a.whisper.say(final("late", 0, 1))
+        for second in 3..<36 { speak(a.session, Double(second), Double(second + 1)); await pause(0.005) }
+        a.whisper.say(final("late", 0, 1))
         check(await wait { a.whisper.closed } && a.heard.map(\.text) == ["a x"], "captions half a minute late are not shown")
     }
     for attempt in attempts { await attempt.value }

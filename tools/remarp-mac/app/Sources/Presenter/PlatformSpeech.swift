@@ -139,6 +139,9 @@ import Foundation
         return (url, false, nil)
     }
 
+    /// Somebody else can have the place; the session goes on.
+    func leaveWhisper(_ id: String) async { _ = try? await request("DELETE", "/sessions/\(id)/whisper") }
+
     // MARK: Ending sessions
 
     func release(_ id: String) {
@@ -420,7 +423,7 @@ import Foundation
     private func connectAgain(after leg: Leg, _ problem: TranslationProblem) {
         leg.line.close()
         current = nil
-        join.alone = true
+        show(join.transcribeLost())
         if let next { drop(next) }
         next = nil
         if lostID == nil { lostID = leg.line.id } else { speech.release(leg.line.id) }

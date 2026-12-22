@@ -10,7 +10,7 @@ struct SpeechJoin {
     /// Whisper gives the captions.
     private(set) var whispering = false
     /// Transcribe is being connected again, so Whisper's sentences do not wait for it.
-    var alone = false
+    private(set) var alone = false
     /// The end of what Whisper captioned, or where it took over.
     private var shown = 0.0
     /// Transcribe's last finished sentences, and the one it is working on.
@@ -65,6 +65,12 @@ struct SpeechJoin {
     mutating func whisper(_ sentence: SpeechSegment, now: TimeInterval) -> [SpeechSegment] {
         guard whispering, sentence.end > shown, sentence.end > waiting.last?.sentence.end ?? 0 else { return [] }
         waiting.append((sentence, now))
+        return confirmed()
+    }
+
+    /// Transcribe is lost: what waits for it is shown now.
+    mutating func transcribeLost() -> [SpeechSegment] {
+        alone = true
         return confirmed()
     }
 
