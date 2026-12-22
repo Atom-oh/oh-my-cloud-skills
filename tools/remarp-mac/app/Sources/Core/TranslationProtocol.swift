@@ -1,9 +1,11 @@
 import Foundation
 
 /// Why live translation is not running, in words that say what to do next.
-enum TranslationProblem: Error, Equatable {
+indirect enum TranslationProblem: Error, Equatable {
     case systemTooOld, notInstalled, notRunning, notReady, loginRequired, permission, recording, interpreting, busy
     case updateNeeded, language, noAnswer, stopUnconfirmed
+    /// A new start failed while it is still not known whether the session before it stopped.
+    case unconfirmedStart(TranslationProblem)
     /// TTOBAK refused, with its own explanation.
     case refused(String)
     /// It ran and then ended without a request from here, with TTOBAK's reason if it gave one.
@@ -26,10 +28,12 @@ enum TranslationProblem: Error, Equatable {
         case .language: return "TTOBAK이 선택한 언어 조합을 지원하지 않습니다. 다른 언어를 고르세요."
         case .noAnswer: return "TTOBAK이 응답하지 않습니다. TTOBAK을 확인한 뒤 다시 켜세요."
         case .stopUnconfirmed: return "번역이 꺼졌는지 확인하지 못했습니다. 보통 30초 안에 저절로 꺼집니다. TTOBAK에서 통역이 꺼졌는지 확인하세요."
+        case .unconfirmedStart(let problem):
+            return problem.message + " 앞서 끈 번역이 실제로 꺼졌는지도 확인하지 못했으니 TTOBAK에서 확인하세요."
         case .refused(let reason):
             // The socket's own messages are English; the page's are Korean and name the cause.
             let korean = reason.unicodeScalars.contains { (0xAC00...0xD7A3).contains($0.value) }
-            return "TTOBAK이 번역을 시작하지 못했습니다." + (korean ? " " + reason.prefix(160) : " TTOBAK을 확인하세요.")
+            return "TTOBAK이 번역을 시작하지 못했습니다." + (korean ? " " + reason.prefix(160) : " 잠시 뒤 다시 켜 보고, 계속되면 TTOBAK을 확인하세요.")
         case .ended("silence"): return "10분 동안 말이 없어 번역이 꺼졌습니다. 필요하면 다시 켜세요."
         case .ended("idle"): return "Remarp가 30초 동안 자막을 가져오지 못해 번역이 꺼졌습니다. 필요하면 다시 켜세요."
         case .ended("sleep"): return "Mac이 잠자기에 들어가 번역이 꺼졌습니다."

@@ -1008,7 +1008,8 @@ new permission; TTOBAK uses its own microphone and system audio permissions.
   again; it does not turn itself back on. Remarp never stops an interpretation you started in
   TTOBAK. Turning it off while it is still starting takes effect once TTOBAK has answered the
   start. Quitting Remarp before that answer sends no stop: TTOBAK may still start listening, and
-  ends it about 30 seconds later.
+  ends it about 30 seconds later. When TTOBAK does not confirm a stop, Remarp says that it may
+  still be listening. It keeps saying so until a later stop or start is confirmed.
 - Not verified on a real Mac yet: the captions with a real microphone, their delay, and when
   TTOBAK really stops listening, including after Remarp quits before the start is answered.
   These were tested only with a fake TTOBAK here and fake audio capture in TTOBAK.

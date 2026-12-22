@@ -56,6 +56,10 @@ import AppKit
     private var running: (languages: TranslationLanguages, session: String?, since: TimeInterval)?
     /// A session started here that may still be listening: it is stopped before anything else.
     private var unsettled: String?
+    /// A stop was not confirmed, so TTOBAK may still listen. Only a confirmed stop or start ends
+    /// the doubt: after a timeout, "not interpreting" does not say that the capture has stopped.
+    private var doubted = false
+    private enum Stop { case confirmed, unconfirmed, over }
     private var checking: Task<Void, Never>?, worker: Task<Void, Never>?, polling: Task<Void, Never>?
     private var track = CaptionTrack()
     private var opened: TimeInterval?
@@ -203,19 +207,27 @@ import AppKit
         var failure = reason
         while true {
             if unsettled != nil || running.map({ !wanted || $0.languages != languages }) == true {
-                guard await stop() else { failure = .stopUnconfirmed; wanted = false; break }
+                let stopped = await stop()
+                doubted = stopped != .confirmed
+                // With the session over, there is nothing left to stop by name: a new start may try.
+                if stopped == .unconfirmed || (stopped == .over && !wanted) { wanted = false; break }
             } else if wanted && running == nil {
                 failure = nil
                 do { try await start() } catch {
                     let problem = error as? TranslationProblem ?? .noAnswer
                     // Turned off before anything was sent: go on with what is wanted now.
                     if problem == .cancelled { continue }
-                    if wanted || problem == .stopUnconfirmed { failure = problem }
+                    if problem == .stopUnconfirmed { doubted = true }
+                    if problem == .notRunning || problem == .notInstalled { doubted = false } // gone, and its capture with it
+                    if wanted { failure = doubted ? .unconfirmedStart(problem) : problem }
                     wanted = false
                 }
             } else { break }
         }
         worker = nil
+        if doubted && running == nil {
+            if case .unconfirmedStart = failure {} else { failure = .stopUnconfirmed }
+        }
         if let failure { fail(failure) } else if running == nil { set(.off) }
     }
 
@@ -239,6 +251,7 @@ import AppKit
             // It may have started after all, and nothing names it.
             throw TranslationProblem.stopUnconfirmed
         }
+        doubted = false
         track = CaptionTrack() // line ids start again with each session
         guard wanted else { return }
         set(.on)
@@ -247,14 +260,14 @@ import AppKit
 
     /// Names the session, so that a late stop never ends another one. Without a name nothing is
     /// sent: TTOBAK ends a session whose captions nobody asks for.
-    private func stop() async -> Bool {
+    private func stop() async -> Stop {
         polling?.cancel(); polling = nil
         show([])
         set(.stopping)
         let named = unsettled ?? running?.session
         running = nil
         unsettled = named
-        guard let named else { return false }
+        guard let named else { return .unconfirmed }
         for _ in 0..<10 {
             do { _ = try TtobakWire.data(from: await socket.send(TtobakWire.stop(named), timeout: timing.stop)) }
             catch TranslationProblem.busy {
@@ -262,17 +275,18 @@ import AppKit
                 continue
             }
             // Over already, or another session runs now.
+            catch TranslationProblem.notInterpreting where doubted { unsettled = nil; return .over }
             catch TranslationProblem.notInterpreting {}
             catch TranslationProblem.notRunning {}
             catch {
                 // A name TTOBAK does not take is not worth trying again.
                 if error as? TranslationProblem == .language { unsettled = nil }
-                return false
+                return .unconfirmed
             }
             unsettled = nil
-            return true
+            return .confirmed
         }
-        return false
+        return .unconfirmed
     }
 
     // MARK: Captions

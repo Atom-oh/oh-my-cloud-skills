@@ -290,6 +290,33 @@ func checkProtocol() {
     check(await wait { t.state == .failed(.stopUnconfirmed) }, "a stop TTOBAK cannot confirm is told")
     t.toggle()
     check(await wait { t.state == .on } && server.count("interpret_stop") == 2, "the next start first stops what may still run")
+    // After a timeout, "not interpreting" does not confirm that the capture has stopped.
+    @MainActor func timedOut() async {
+        t.toggle(); _ = await wait { t.state == .off }
+        await started()
+        server.edit { $0.stopErrors = ["timeout"] }
+        t.toggle(); _ = await wait { t.state == .failed(.stopUnconfirmed) }
+        server.edit { $0.active = false }
+    }
+    await timedOut()
+    told = []
+    t.presentationEnded()
+    check(await wait { told == [.stopUnconfirmed] } && t.state == .failed(.stopUnconfirmed) && server.count("interpret_stop") == 2,
+          "a repeated stop that finds nothing running after a timeout stays unconfirmed, and says so")
+    t.presentationStarted(); t.toggle()
+    check(await wait { t.state == .on } && server.count("interpret_stop") == 2, "a new start is still possible, without a third stop")
+    await timedOut()
+    server.edit { $0.startError = "start_failed" }
+    t.toggle()
+    let both = TranslationProblem.unconfirmedStart(.refused("The app said start_failed."))
+    check(await wait { t.state == .failed(both) } && both.message.contains("시작하지 못했습니다") && both.message.contains("꺼졌는지도 확인하지 못했으니"),
+          "a start that fails then names both: that it did not start, and that the last one may still listen")
+    server.edit { $0.startError = nil }
+    t.toggle()
+    check(await wait { t.state == .on }, "and the next one can start")
+    t.toggle()
+    check(await wait { t.state == .off } && !server.now.active, "a confirmed stop ends the doubt")
+    t.toggle(); _ = await wait { t.state == .on }
     // A stop that comes too late, when TTOBAK runs another session.
     t.toggle()
     t.timing.poll = 5
