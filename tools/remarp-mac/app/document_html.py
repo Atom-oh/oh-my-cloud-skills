@@ -99,6 +99,12 @@ def placed(node):
     return True
 
 
+def preview(frame):
+    """The picture saved with an embedded object. PowerPoint often keeps it in alternative content."""
+    embedded = (n for n in frame.iter() if tag(n) == "oleObj")
+    return next((n for item in embedded for n in item.iter() if tag(n) == "pic"), None)
+
+
 def enabled(value):
     return value in ("1", "true", "on")
 
@@ -569,27 +575,30 @@ class PowerPoint(Presentation):
 
     def objects(self, tree):
         """The drawable children of a tree, with one branch taken of each alternative content."""
-        known = lambda n: tag(n) in OBJECTS and (tag(n) != "graphicFrame" or any(
-            child(n, "graphic/graphicData/" + kind) is not None for kind in ("tbl", "chart", "oleObj")))
+        known = lambda n: tag(n) in OBJECTS and (tag(n) != "graphicFrame" or preview(n) is not None or any(
+            child(n, "graphic/graphicData/" + kind) is not None for kind in ("tbl", "chart")))
         for node in tree:
             kind = tag(node)
-            # A damaged position refuses the document, but not in an object earlier versions left out.
-            if (kind == "AlternateContent" or kind == "graphicFrame" and child(node, "graphic/graphicData/tbl") is None) \
-                    and not placed(node):
-                self.lose("위치 값이 손상된 개체는 생략됩니다")
-            elif kind in OBJECTS:
-                yield node
+            if kind in OBJECTS:
+                branch = [node]
             elif kind == "AlternateContent":
                 choice, fallback = [list(n) if n is not None else [] for n in (child(node, "Choice"), child(node, "Fallback"))]
                 # A choice this converter knows, then the picture saved for older apps, then the choice's place.
                 # An equation is kept as the picture older apps get.
                 usable = choice and all(known(n) and n.find(".//{*}oMath") is None for n in choice)
                 branch = choice if usable or not any(tag(n) in OBJECTS for n in fallback) else fallback
-                yield from (n for n in branch if tag(n) in OBJECTS)
-                if not any(tag(n) in OBJECTS for n in branch):
-                    self.lose("지원하지 않는 개체 또는 대체 콘텐츠는 생략됩니다")
-            elif kind not in ("nvGrpSpPr", "grpSpPr", "extLst"):
+                branch = [n for n in branch if tag(n) in OBJECTS]
+            else:
+                branch = []
+            if not branch and kind not in ("nvGrpSpPr", "grpSpPr", "extLst"):
                 self.lose("지원하지 않는 개체 또는 대체 콘텐츠는 생략됩니다")
+            for item in branch:
+                # A damaged position refuses the document, but not in an object earlier versions left out.
+                new = kind == "AlternateContent" or tag(item) == "graphicFrame" and child(item, "graphic/graphicData/tbl") is None
+                if new and not placed(item):
+                    self.lose("위치 값이 손상된 개체는 생략됩니다")
+                else:
+                    yield item
 
     def shapes(self, tree, links, foreground, depth=0, group=Group()):
         if depth > 32:
@@ -681,12 +690,11 @@ class PowerPoint(Presentation):
         chart = child(data, "chart")
         if chart is not None:
             return self.chart(links.get(chart.get(REL + "id"), ""), w, h, alt_text(shape))
-        embedded = child(data, "oleObj")
-        if embedded is not None:
-            picture = next((n for n in embedded.iter() if tag(n) == "pic"), None)
-            if picture is None:
-                return self.missing("포함된 개체는 자리만 표시했습니다", alt_text(shape))
+        picture = preview(shape)
+        if picture is not None:
             return self.picture(child(picture, "blipFill"), links, alt_text(shape))
+        if shape.find(".//{*}oleObj") is not None:
+            return self.missing("포함된 개체는 자리만 표시했습니다", alt_text(shape))
         return self.missing("SmartArt와 지원하지 않는 개체는 자리만 표시했습니다", alt_text(shape))
 
     def chart(self, path, w, h, alt):
@@ -897,7 +905,7 @@ class PowerPoint(Presentation):
             self.styles[name] = built_in_style(name)
         style = self.styles[name]
         if style is None and name != PLAIN_STYLE:
-            self.lose("파일에 없는 표 스타일은 생략됩니다")
+            self.lose("읽을 수 없거나 파일에 없는 표 스타일은 생략됩니다")
         return style
 
     @staticmethod

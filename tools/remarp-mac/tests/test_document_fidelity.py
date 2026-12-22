@@ -392,10 +392,12 @@ class Fidelity(unittest.TestCase):
             self.assertIn("남은 글", html)
             self.assertIn("파일에 없는 이미지", notice)
 
-    def test_svg_size_becomes_a_view_box_only_in_pixels(self):
-        for size, box in (("10", True), ("10px", True), ("100%", False), ("10mm", False)):
+    def test_svg_size_becomes_a_view_box(self):
+        for size, box in (("10", "10"), ("10px", "10"), ("7.5pt", "10"), ("1in", "96"), ("100%", None), ("2em", None)):
             svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="20"/>'
-            self.assertEqual(b'viewBox="0 0 10 20"' in svg_clean.clean(svg.encode())[0], box, size)
+            cleaned, partial = svg_clean.clean(svg.encode())
+            self.assertEqual(f'viewBox="0 0 {box} 20"' in cleaned.decode(), box is not None, size)
+            self.assertEqual(partial, box is None, size)
 
     def test_refused_svg_keeps_its_place(self):
         empty = b'<svg xmlns="http://www.w3.org/2000/svg">'
@@ -435,6 +437,13 @@ class Fidelity(unittest.TestCase):
         self.assertIn("<img", html)
         html, _ = self.draw(frame(f"<p:oleObj>{pic()}</p:oleObj>"), **gif)
         self.assertIn("<img", html)
+        # PowerPoint writes the saved picture only into the fallback, inside or around the frame.
+        bare, saved = "<p:oleObj/>", f"<p:oleObj>{pic()}</p:oleObj>"
+        either = "<mc:AlternateContent><mc:Choice Requires=\"v\">{}</mc:Choice><mc:Fallback>{}</mc:Fallback></mc:AlternateContent>"
+        for shape in (frame(either.format(bare, saved)), either.format(frame(bare), frame(saved))):
+            html, notice = self.draw(shape, **gif)
+            self.assertIn("<img", html)
+            self.assertNotIn("자리만", notice or "")
         for data in ("<p:oleObj/>", "<x/>"):
             html, notice = self.draw(frame(data))
             self.assertIn("변환하지 못한 개체", html)
@@ -633,6 +642,8 @@ class Fidelity(unittest.TestCase):
             html, notice = self.draw(damaged(shape) + sp("rect", text=words("그대로")))
             self.assertIn("그대로", html)
             self.assertIn("위치 값이 손상된 개체는 생략됩니다 (슬라이드 1)", notice)
+        unused = wrapped.replace("</mc:Choice>", f"</mc:Choice><mc:Fallback>{damaged(sp('rect'))}</mc:Fallback>")
+        self.assertNotIn("손상된", self.draw(unused)[1] or "")
         with self.assertRaisesRegex(ValueError, "숫자 값"):
             self.draw(damaged(sp("rect")))
 

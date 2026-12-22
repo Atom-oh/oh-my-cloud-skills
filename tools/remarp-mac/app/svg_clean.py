@@ -124,6 +124,7 @@ def clean(raw):
         kept = attributes(node, name)
         if depth == 0:
             kept = root_attributes(kept)
+            partial |= "viewBox" not in kept  # nothing says how to fit it to the frame
         out.append("<" + name + "".join(f' {key}="{escape(value)}"' for key, value in kept.items()) + ">")
         if name == "style":
             css, refused = stylesheet("".join(node.itertext()))
@@ -149,9 +150,12 @@ def clean(raw):
 def root_attributes(kept):
     """PowerPoint stretches a picture to its frame, so the drawing must scale with it."""
     if not kept.get("viewBox"):
-        size = [re.fullmatch(r"(\d+(?:\.\d+)?)(?:px)?", kept.get(key, "")) for key in ("width", "height")]
+        size = [re.fullmatch(r"(\d{1,9}(?:\.\d{1,9})?)(px|pt|pc|mm|cm|in)?", kept.get(key, "")) for key in ("width", "height")]
         if all(size):
-            kept["viewBox"] = f"0 0 {size[0][1]} {size[1][1]}"
+            kept["viewBox"] = "0 0 " + " ".join(f"{float(n[1]) * PIXELS[n[2] or 'px']:.10g}" for n in size)
     if kept.get("viewBox"):
         kept["preserveAspectRatio"] = "none"
     return {"xmlns": SVG[1:-1], **kept}
+
+
+PIXELS = {"px": 1, "pt": 4 / 3, "pc": 16, "mm": 96 / 25.4, "cm": 96 / 2.54, "in": 96}
