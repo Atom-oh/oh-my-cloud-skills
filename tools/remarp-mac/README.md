@@ -21,9 +21,9 @@ broken images or exposed keys. Matched sensitive values are masked. The score ne
 publishing; see [Pre-publish check](#pre-publish-check).
 
 Home keeps public covers and the public catalog on this Mac, so they appear sooner after a
-relaunch while Remarp checks for changes. It also keeps your 내 초안 list, your
-published decks (내 게시본 관리), customer catalogs and customer covers, separately for each
-account. These appear only after your sign-in is restored for that account. Signing out or signing in with another account removes them. Customer
+relaunch while Remarp checks for changes. It also keeps your 내 초안 list, customer catalogs and
+customer covers, separately for each account. These appear only after your sign-in is restored
+for that account. Signing out or signing in with another account removes them. Customer
 catalogs load up to four at a time.
 
 In 고객 관리…, creating a path or resetting a password now starts with a password you type
