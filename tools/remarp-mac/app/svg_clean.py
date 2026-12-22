@@ -36,8 +36,10 @@ def safe_value(value):
     value = re.sub(r"""url\(\s*(["']?)(#[\w.\-]+)\1\s*\)""", r"url(\2)", value.strip())
     if not PLAIN.fullmatch(value):
         return None
-    if any(name not in FUNCTIONS for name in re.findall(r"([\w\-]*)\s*\(", re.sub(r"url\(#[\w.\-]+\)", "", value))):
-        return None
+    # Split rather than searched: a pattern with a free start takes quadratic time on a long value.
+    for before in re.sub(r"url\(#[\w.\-]+\)", "", value).split("(")[:-1]:
+        if re.search(r"[\w\-]*$", before.rstrip()[-16:])[0] not in FUNCTIONS:
+            return None
     return value
 
 
@@ -58,17 +60,19 @@ def declarations(text):
 
 
 def stylesheet(text):
-    """Rules with plain element, class and id selectors only."""
-    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    """Rules with plain element, class and id selectors only, read in linear time."""
+    first, *rest = text.split("/*")
+    text = first + "".join(part.partition("*/")[2] for part in rest)
     kept = []
-    refused = bool(re.search(r"[@\\]", text))
-    # An @import or @charset line must not take the rule after it along.
-    text = re.sub(r"@[^{};]*;", "", text)
-    for selector, body in re.findall(r"([^{}]*)\{([^{}]*)\}", text):
+    refused = "@" in text or "\\" in text
+    for chunk in text.split("}")[:-1]:
+        head, _, body = chunk.rpartition("{")
+        # The selector starts after an enclosing @media or an @import line, which are left out.
+        selector = head.rpartition("{")[2].rpartition(";")[2].strip()
         rule, bad = declarations(body)
         refused |= bad
         if re.fullmatch(r"[\w\s.#,\-]+", selector):
-            kept.append(f"{selector.strip()}{{{rule}}}")
+            kept.append(f"{selector}{{{rule}}}")
         else:
             refused = True
     return "".join(kept), refused

@@ -358,6 +358,25 @@ class Fidelity(unittest.TestCase):
         self.assertIn("SVG 그림에서 허용하지 않는 일부 요소를 뺐습니다", notice)
         self.assertNotIn("evil", html)
 
+    def test_long_svg_values_take_linear_time(self):
+        head = '<svg xmlns="http://www.w3.org/2000/svg">'
+        for unit in ("a", "@", "/*", "{", "}", "a(", "( ", " ", ";", "url(", "url(#a", "-", "a{b:c}"):
+            text = unit * (400000 // len(unit))
+            for svg in (f"{head}<style>{text}</style></svg>", f'{head}<path style="fill:{text}" d="{text}" transform="{text}"/></svg>'):
+                begun = time.monotonic()
+                try:
+                    svg_clean.clean(svg.encode())
+                except pptx_shapes.CannotDraw:
+                    pass
+                self.assertLess(time.monotonic() - begun, 5, (unit, svg[:60]))
+
+    def test_svg_stylesheets(self):
+        css = "/* .x{fill:red} */ @import 'a'; .a, #b{fill:red;x:y} @media print{.c{stroke:blue}} .d:hover{fill:red}"
+        self.assertEqual(svg_clean.stylesheet(css), (".a, #b{fill:red}.c{stroke:blue}", True))
+        self.assertEqual(svg_clean.stylesheet("path{fill:rgb(1, 2, 3)}/* open"), ("path{fill:rgb(1, 2, 3)}", False))
+        for value in ("expression(1)", "scale (2) env(x)", "urlx(#a)", "xxxxxxxxxxxxxxxxscale(1)", "(1)"):
+            self.assertIsNone(svg_clean.safe_value(value), value)
+
     def test_refused_svg_keeps_its_place(self):
         empty = b'<svg xmlns="http://www.w3.org/2000/svg">'
         bodies = {
