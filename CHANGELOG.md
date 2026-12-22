@@ -28,6 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from the other working copies.
   Publishing such a copy shows its source and preselects no public destination. The Markdown way
   now says that the theme, layout and animation are lost.
+- remarp-mac: a third 발표 방식, 창 두 개로 발표. On one display the slide opens in a normal,
+  resizable 16:9 window named 슬라이드 with the presenter window beside it, and either window drives
+  the deck. P hides or shows the notes, and closing either window ends the presentation. A mirrored
+  display shows the slide alone, and two displays are used as before.
 - remarp-mac: slide jumps from the presenter window move the audience screen and the phone. Type a
   slide number and press Enter (Esc drops it), or pick a slide in the next-slide preview through its
   slide list, search results, Home, End or the page's own keys.
