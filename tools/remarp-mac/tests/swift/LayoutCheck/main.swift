@@ -620,8 +620,8 @@ MainActor.assumeIsolated {
           "(\(window.frame.width), needs \(window.contentView!.fittingSize.width), outside \(outside.count))")
     check(["이전", "다음", "화면 맞바꾸기", "발표 종료"].allSatisfy(titles.contains), "and keeps its main buttons (\(titles))")
     window.setFrame(NSRect(x: 0, y: 0, width: 1200, height: 800), display: true); relayout()
-    let wide = shown(window.contentView!).compactMap { ($0 as? NSButton)?.title }
-    check(["화면 가리기 (B)", "덱 메뉴 숨김 (⌘F)", "모두 지우기"].allSatisfy(wide.contains), "a wide window shows every button again")
+    let restored = shown(window.contentView!).compactMap { ($0 as? NSButton)?.title }
+    check(["화면 가리기 (B)", "덱 메뉴 숨김 (⌘F)", "모두 지우기"].allSatisfy(restored.contains), "a wide window shows every button again")
 
     // A stroke on the current-slide preview becomes pen calls in 0..1 of the snapshot.
     let pad = session.current
