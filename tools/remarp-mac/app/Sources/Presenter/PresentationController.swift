@@ -195,13 +195,17 @@ class AudienceWindow: NSWindow {
         buttons.setClippingResistancePriority(.defaultLow, for: .horizontal)
         let optional: [NSView] = [chrome, black] + translate.reversed() // the first leaves first
         // Counted here: with the translation switch in the row, the stack view's own choice does not
-        // bring a button back when the window widens again.
-        let content = WidthView()
-        content.widthChanged = { [weak buttons] width in
+        // bring a button back when the window widens again. Its visibility priorities also change
+        // what is hidden, so the language menu would show while translation is off.
+        let content = WidthView(), menu = translationControls?.languages
+        content.widthChanged = { [weak buttons, weak translation] width in
             guard let buttons else { return }
-            let leaving = yielding(fixed, spacing: buttons.spacing, in: width - 32, first: optional)
+            let unused = translation?.isOn == true ? nil : menu
+            let leaving = yielding(fixed.filter { $0 !== unused }, spacing: buttons.spacing, in: width - 32,
+                                   first: optional.filter { $0 !== unused })
             for view in optional {
-                buttons.setVisibilityPriority(leaving.contains(view) ? .notVisible : .mustHold, for: view)
+                let hidden = view === unused || leaving.contains(view)
+                if view.isHidden != hidden { view.isHidden = hidden }
             }
         }
         translationControls?.updated = { [weak content] in content?.changed() }
@@ -994,9 +998,9 @@ class AudienceWindow: NSWindow {
 
 /// Which views leave a row that is too narrow for all of them, in the order of `first`.
 @MainActor private func yielding(_ views: [NSView], spacing: CGFloat, in width: CGFloat, first: [NSView]) -> [NSView] {
-    func needed(_ view: NSView) -> CGFloat { view.isHidden ? 0 : view.intrinsicContentSize.width + spacing }
+    func needed(_ view: NSView) -> CGFloat { view.intrinsicContentSize.width + spacing }
     var total = views.reduce(-spacing) { $0 + needed($1) }, leaving: [NSView] = []
-    for view in first where total > width && !view.isHidden {
+    for view in first where total > width {
         leaving.append(view)
         total -= needed(view)
     }

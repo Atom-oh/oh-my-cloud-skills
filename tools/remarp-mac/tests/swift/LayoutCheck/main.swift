@@ -610,7 +610,7 @@ MainActor.assumeIsolated {
 
     // Beside the slide on a small display the window is 640 wide: its rows must not push it wider.
     func shown(_ view: NSView) -> [NSView] {
-        view.isHidden ? [] : view.subviews.flatMap { [$0] + shown($0) }
+        view.subviews.filter { !$0.isHidden }.flatMap { [$0] + shown($0) }
     }
     session.flashCue(String(repeating: "긴 안내 ", count: 30))
     window.setFrame(NSRect(x: 0, y: 0, width: 640, height: 600), display: true); relayout()

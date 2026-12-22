@@ -118,12 +118,12 @@ import WebKit
     // The presenter window: the switch with its state, at its smallest width too.
     guard let controls = show.translationControls, let content = show.presenter.contentView else { check(false, "the presenter window has the switch"); return }
     check(controls.check.title == "번역 켜짐" && controls.check.state == .on && !controls.languages.isHidden, "the switch says that it is on")
-    for width in [CGFloat(640), 1200] {
+    for width in [CGFloat(640), 1200, 640, 1200] {
         show.presenter.setFrame(NSRect(x: 0, y: 0, width: width, height: 620), display: true)
         content.layoutSubtreeIfNeeded()
         // What gave way in the narrow window comes back in the wide one.
         let row = controls.check.superview as? NSStackView
-        let gone = (row?.detachedViews ?? []).compactMap { ($0 as? NSButton)?.title }
+        let gone = (row?.arrangedSubviews ?? []).filter(\.isHidden).compactMap { ($0 as? NSButton)?.title }
         let always = ["이전", "다음", "화면 맞바꾸기", "휴대폰 리모컨…", "발표 종료"]
         let shown = (row?.arrangedSubviews ?? []).filter { !$0.isHidden && $0.superview != nil && $0.window != nil }
         let titles = shown.compactMap { ($0 as? NSButton)?.title }
@@ -164,8 +164,14 @@ import WebKit
     guard await wait(10, { main.session != nil }), let plain = main.session else { check(false, "the next presentation starts"); return }
     let opened = service.opened.count, starts = source.started
     await pause(0.6)
-    check(service.opened.count == opened && source.started == starts && plain.captionView.superview == nil && plain.translationControls?.languages.isHidden == true,
+    check(service.opened.count == opened && source.started == starts && plain.captionView.superview == nil,
           "the next presentation is without translation and does not listen")
+    for width in [CGFloat(640), 1200] {
+        plain.presenter.setFrame(NSRect(x: 0, y: 0, width: width, height: 620), display: true)
+        plain.presenter.contentView?.layoutSubtreeIfNeeded()
+        check(plain.translationControls?.languages.isHidden == true && plain.translationControls?.check.isHidden == false,
+              "at \(Int(width)) points its presenter window has the box without the language menu")
+    }
     plain.stop()
 }
 
