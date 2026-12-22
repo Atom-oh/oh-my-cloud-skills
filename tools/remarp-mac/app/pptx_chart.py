@@ -252,7 +252,7 @@ class Chart:
 
     def font(self, node, size=1000):
         """(size in pixels, colour, bold) of a text properties element, then the chart's own."""
-        levels = [find(node, "p/pPr/defRPr"), find(self.root, "txPr/p/pPr/defRPr")]
+        levels = [find(node, "p/r/rPr"), find(node, "p/pPr/defRPr"), find(self.root, "txPr/p/pPr/defRPr")]
         size = next((whole(n.get("sz"), size) for n in levels if n is not None and n.get("sz")), size)
         color = next((self.paint.color(find(n, "solidFill"), TEXT) for n in levels
                       if find(n, "solidFill") is not None), TEXT)
@@ -327,7 +327,7 @@ class Chart:
             first = self.series[0]
             items = [(name, first.points.get(i) or self.accent(i), "pie") for i, name in enumerate(first.names)]
         else:
-            items = [(s.title, (s.line or self.accent(0)) if kind == "lineChart" else s.fill, kind)
+            items = [(s.title, (s.line or self.accent(whole(val(s.node, "idx")))) if kind == "lineChart" else s.fill, kind)
                      for kind, _, series in self.groups for s in series]
         removed = {whole(val(entry, "idx"), -1) for entry in node.findall("./{*}legendEntry") if on(entry, "delete")}
         items = [item for i, item in enumerate(items) if i not in removed][:200]

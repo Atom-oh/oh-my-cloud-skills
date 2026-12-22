@@ -18,7 +18,7 @@ MAX_DEPTH = 64
 ELEMENTS = set("svg g path rect circle ellipse line polyline polygon text tspan defs linearGradient radialGradient "
                "stop clipPath style title desc".split())
 # Dropping these changes nothing visible, so it is not reported.
-INVISIBLE = {"metadata", "script", "title", "desc"}
+INVISIBLE = {"metadata", "script"}
 PRESENTATION = set("fill fill-opacity fill-rule stroke stroke-width stroke-opacity stroke-linecap stroke-linejoin "
                    "stroke-miterlimit stroke-dasharray stroke-dashoffset opacity color clip-path clip-rule display "
                    "visibility overflow stop-color stop-opacity font-family font-size font-weight font-style "

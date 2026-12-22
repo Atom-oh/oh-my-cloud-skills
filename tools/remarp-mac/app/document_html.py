@@ -755,7 +755,8 @@ class PowerPoint(Presentation):
                 picture = f'<div style="position:absolute;inset:0;{shadow}">{picture}</div>'
                 shadow = ""
         filled = fill not in ("", "transparent")
-        if not color and not shadow and not picture and name in ("rect", "ellipse"):
+        turned = mirror and fill in self.gradients  # CSS would keep the gradient's direction
+        if not color and not shadow and not picture and not turned and name in ("rect", "ellipse"):
             round_box = "border-radius:50%;" if name == "ellipse" else ""
             return (f"background:{fill};{round_box}" if filled else ""), "", area
         if not color and not filled:
