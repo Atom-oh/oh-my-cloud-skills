@@ -81,6 +81,7 @@ import os
             await restoreAccount(session, accounts: accounts)
             HomeMetrics.signposter.endInterval("account.restore", interval)
             HomeMetrics.log.info("account.restore ms=\(HomeMetrics.milliseconds(since: started))")
+            controller.translation.cleanUp() // a session that a crash or quitting left behind
         }
     }
 
@@ -106,6 +107,10 @@ import os
                 try verifyOwner()
                 return token
             }, send: { try await network.send($0) })
+        }
+        // The platform calls of the phone's relay and of live translation are authorized alike.
+        controller.translation.service = PlatformSpeech(connect: { WebSpeechSocket($0) }) { [weak controller] in
+            (controller?.relayConfig?()).map { PlatformSpeech.Account(base: $0.base, token: $0.token, send: $0.send) }
         }
         controller.platformBase = session.baseURL
         session.onChange = { [weak controller, weak self, weak session] state in
@@ -394,11 +399,17 @@ import os
 
     @objc func showPhoneRemote(_ sender: Any?) { main?.showPhone(.local(.lan)) }
     @objc func showPhoneRelay(_ sender: Any?) { main?.connectRelay() }
+    @objc func toggleTranslation(_ sender: Any?) {
+        if let session = main?.session { session.toggleTranslation() } else { main?.translation.toggle() }
+    }
 
     @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
         case #selector(showPhoneRemote(_:)), #selector(showPhoneRelay(_:)):
             return main?.canConnectPhone == true
+        case #selector(toggleTranslation(_:)):
+            item.state = main?.translation.isOn == true ? .on : .off
+            return main != nil
         default: return true
         }
     }
@@ -407,6 +418,7 @@ import os
     func applicationWillTerminate(_ notification: Notification) {
         main?.pendingPhone?.end()
         main?.session?.stop()
+        main?.translation.presentationEnded()
         PublicationViewer.finishSession()
         CustomerClipboard.clear()
     }

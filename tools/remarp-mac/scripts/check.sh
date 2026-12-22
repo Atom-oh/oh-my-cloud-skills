@@ -11,7 +11,7 @@ failed=0
 guards=false
 [[ "${1:-}" == --update-guards ]] && guards=true
 # Checks the update guards must run: a skip there is a failure, never a pass.
-required=(RemoteCheck URLImportCheck RelayCheck PhoneRemoteCheck HomeCheck HomeCheckFolders HomeCheckCovers)
+required=(RemoteCheck URLImportCheck RelayCheck PhoneRemoteCheck TranslationCheck HomeCheck HomeCheckFolders HomeCheckCovers)
 result() { # name status [reason]
     local status="$2" reason="${3:-}"
     if [[ "$status" == SKIP && "$guards" == true && " ${required[*]} " == *" $1 "* ]]; then
@@ -227,6 +227,11 @@ page="$work/page"
 cp -R tests/fixtures/page "$page"
 REMARP_LIBRARY="$work/page-library" swift_check PageEditCheck page-edit-check "${app_sources[@]}" tests/swift/PageEditCheck/main.swift -- "$page"
 swift_check RehearsalCheck rehearsal-check "${app_sources[@]}" tests/swift/RehearsalCheck/main.swift -- "$PWD/tests/fixtures/steps.remarp.md"
+# Live translation with a fake sound source and a fake platform: the switch, the captions on the
+# slide and the controls beside every start.
+mkdir -p "$work/translation-home"
+CFFIXED_USER_HOME="$work/translation-home" REMARP_LIBRARY="$work/translation-library" swift_check TranslationCheck translation-check \
+    "${app_sources[@]}" tests/swift/TranslationCheck/*.swift -- "$PWD/tests/fixtures/steps.remarp.md" "${REMARP_EVIDENCE:-$work/evidence}/translation"
 # HTML pages Remarp did not build: edited in place (render and bytes before and after), and the
 # app's own pen, from a test bundle so its mouse events reach its own windows only.
 # REMARP_EVIDENCE=<dir> keeps their snapshots and measurements.
