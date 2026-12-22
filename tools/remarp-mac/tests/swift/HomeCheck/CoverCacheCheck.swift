@@ -182,7 +182,7 @@ private let fixtureCatalog = Data("""
               && gallery.loadMetrics.firstRowsSource == "snapshot",
               "a relaunch shows the stored public and customer catalogs at once (\(gallery.rows.count) rows)")
         pump {
-            gallery.memoryCover(for: row("intro"))?.image != nil
+            server.waiting == 1 && gallery.memoryCover(for: row("intro"))?.image != nil
                 && customers.allSatisfy { gallery.memoryCover(for: $0)?.image != nil }
         }
         check(server.waiting == 1 && gallery.loadMetrics.complete == nil && gallery.memoryCover(for: row("intro"))?.image != nil,
@@ -341,9 +341,10 @@ private let fixtureCatalog = Data("""
     }
 }
 
-/// Covers that finish after the network changed their row: a refused customer's cover never returns
-/// to the disk, and a cover of a replaced version is neither shown nor stored. Every step is held
-/// at a gate, so the order never depends on a delay.
+/// The network changes a stored row while its cover renders: a refused customer leaves the screen at
+/// once and its late cover never returns to the disk; a cover of a replaced version is neither shown
+/// nor stored. Then a rename, a deletion and a 401 reach the stored catalog. Every step is held at a
+/// gate, so the order never depends on a delay.
 @MainActor func checkLateCovers(_ root: URL) {
     try? FileManager.default.removeItem(at: root)
     let suite = "dev.remarp.check.late." + UUID().uuidString
@@ -370,9 +371,13 @@ private let fixtureCatalog = Data("""
         gallery.serverList = list
         let network = Gate(), finish = Gate(), capture = Gate()
         var rendered: [String] = []
+        var lateDone = false
         gallery.render = { item in
             rendered.append(item.target.slug + "@" + (item.updatedAt ?? "-"))
-            if item == old { await capture.wait() }
+            if item == old {
+                await capture.wait()
+                lateDone = true
+            }
             return HomeCover(image: fixtureImage(0.3), author: nil)
         }
         gallery.fetch = { append, events in
@@ -394,23 +399,52 @@ private let fixtureCatalog = Data("""
         check(capture.waiting && network.waiting, "a stored customer row's cover renders while the network is held (\(rendered))")
         network.open()
         pump { finish.waiting }
-        capture.open()
-        // One render at a time: the public cover renders only after the late one has finished.
-        pump { gallery.memoryCover(for: open[0])?.image != nil && (refused || gallery.memoryCover(for: new)?.version == new.updatedAt) }
-        check(gallery.memoryCover(for: open[0])?.image != nil, "the next cover renders after the late one (\(rendered))")
         if refused {
-            check(list.store?.covers.count == 0 && list.store?.customerRows("acme") == nil,
-                  "a cover that finishes after its customer was refused does not return to the disk")
+            check(finish.waiting && gallery.loadMetrics.complete == nil && !gallery.rows.contains { $0.target.customer != nil }
+                  && gallery.memoryCover(for: old) == nil && list.store?.customerRows("acme") == nil,
+                  "a refused customer leaves the screen and the disk before the load ends")
+        }
+        capture.open()
+        pump { lateDone && gallery.memoryCover(for: open[0])?.image != nil && (refused || gallery.memoryCover(for: new)?.version == new.updatedAt) }
+        check(lateDone && gallery.memoryCover(for: open[0])?.image != nil, "the late cover finishes and the public one renders (\(rendered))")
+        finish.open()
+        pump { gallery.loadMetrics.complete != nil }
+        check(gallery.rows.contains { $0.target.customer != nil } == !refused, "the finished load shows only the customers it may read")
+        if refused {
+            check(list.store?.covers.count == 0 && gallery.memoryCover(for: old) == nil,
+                  "a cover that finishes after its customer was refused does not return to the disk or the screen")
         } else {
             check(gallery.memoryCover(for: new)?.version == new.updatedAt && rendered.contains("brief@2026-12-09T00:00:00Z")
                   && list.store?.covers.cover(for: old) == nil && list.store?.covers.cover(for: new)?.image != nil,
                   "a cover of a replaced version is dropped and the new version renders and is stored (\(rendered))")
+            // The next load shows the stored rows first: they follow a rename and a deletion.
+            let stalled = Gate()
+            gallery.fetch = { _, _ in
+                await stalled.wait()
+                return true
+            }
+            func shownFirst() -> [String] { gallery.rows.filter { $0.target.customer != nil }.map(\.title) }
+            let deck = PublishDirectory.Deck(slug: "brief", customer: "acme", title: new.title, headRev: 1, owned: true, editable: true, takenDown: nil)
+            gallery.rename(deck, to: "새 제목")
+            gallery.reload()
+            check(shownFirst() == ["새 제목"] && list.store?.customerRows("acme")?.first?.updatedAt == new.updatedAt,
+                  "a renamed customer deck keeps its new title on the next load (\(shownFirst()))")
+            gallery.remove(deck)
+            gallery.reload()
+            check(shownFirst().isEmpty && list.store?.customerRows("acme")?.isEmpty == true && list.store?.covers.count == 0,
+                  "a deleted customer deck does not come back from the stored catalog")
+            stalled.open()
+            // A 401 for the customer lists removes every stored one, and nothing of them stays shown.
+            list.store?.saveCustomer("acme", body: newBody)
+            gallery.fetch = { _, _ in throw AccountError.server(401) }
+            gallery.reload()
+            check(shownFirst() == [new.title], "the stored customer row shows before the server answers")
+            pump { list.store?.customerCatalogs().isEmpty == true }
+            check(list.store?.customerCatalogs().isEmpty == true && gallery.rows.isEmpty, "a 401 removes every stored customer list")
         }
-        finish.open()
-        pump { gallery.loadMetrics.complete != nil }
-        check(gallery.rows.contains { $0.target.customer != nil } == !refused, "the finished load shows only the customers it may read")
         gallery.reset()
         accounts.removeAll()
+        withExtendedLifetime(window) {}
     }
 }
 

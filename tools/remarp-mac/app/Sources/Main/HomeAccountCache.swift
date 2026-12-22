@@ -3,11 +3,11 @@ import os
 
 /// The signed-in account's private home lists on disk, one folder per platform base and Cognito
 /// `sub`, apart from the shared public cache: the 내 초안 list, customer catalogs and customer covers.
-/// It holds lists and first-slide covers only: no draft or deck body, token, password or customer
-/// password. `HomeServerList` opens an account's store only once the session reports that account
-/// signed in (a restore has refreshed its tokens), and removes every other account's folder then.
-/// Losing the session (`sessionChanged`) removes every account of the base. Folders are 0700 and
-/// files 0600.
+/// It holds lists and first-slide covers (with the deck's author name) only: no draft or deck body,
+/// token, password or customer password. `HomeServerList` opens an account's store only once the
+/// session reports that account signed in (a restore has refreshed its tokens), and removes every
+/// other account's folder then. Losing the session (`sessionChanged`) removes every account of the
+/// base. Folders are 0700 and files 0600.
 final class HomeAccountCache {
     let base: URL
     /// The folder of this base's accounts.
@@ -147,44 +147,59 @@ final class HomeAccountStore {
     /// validation as a server reply.
     func saveCustomer(_ name: String, body: Data) {
         guard let rows = try? JSONSerialization.jsonObject(with: body) as? [[String: Any]] else { removeCustomer(name); return }
-        let kept = rows.map { $0.filter { Self.catalogFields.contains($0.key) } }
-        guard let list = try? JSONSerialization.data(withJSONObject: kept, options: .sortedKeys),
-              list.count <= Self.maxListBytes, prepareOwnerOnly(protected + [customersFolder]),
-              let data = try? JSONEncoder().encode(Catalog(name: name, saved: now().timeIntervalSince1970, rows: list)),
-              writeOwnerOnly(data, to: customerFile(name)) else {
+        writeCustomer(name, rows: rows.map { $0.filter { Self.catalogFields.contains($0.key) } }, saved: now().timeIntervalSince1970)
+        pruneCustomers()
+    }
+
+    /// The server accepted a new title for one customer deck, or its deletion (`title` nil): the
+    /// stored row follows. The catalog keeps the age of the server reply it came from.
+    func updateRow(_ slug: String, customer name: String, title: String?) {
+        guard let data = try? Data(contentsOf: customerFile(name)) else { return }
+        guard let stored = try? JSONDecoder().decode(Catalog.self, from: data),
+              var rows = try? JSONSerialization.jsonObject(with: stored.rows) as? [[String: Any]] else { removeCustomer(name); return }
+        if let title {
+            for index in rows.indices where rows[index]["slug"] as? String == slug { rows[index]["title"] = title }
+        } else {
+            rows.removeAll { $0["slug"] as? String == slug }
+        }
+        writeCustomer(name, rows: rows, saved: stored.saved)
+    }
+
+    /// Replace one customer's file. A catalog that cannot be kept leaves nothing older behind.
+    private func writeCustomer(_ name: String, rows: [[String: Any]], saved: Double) {
+        guard let list = try? JSONSerialization.data(withJSONObject: rows, options: .sortedKeys),
+              let data = try? JSONEncoder().encode(Catalog(name: name, saved: saved, rows: list)), data.count <= Self.maxListBytes,
+              prepareOwnerOnly(protected + [customersFolder]), writeOwnerOnly(data, to: customerFile(name)) else {
             removeCustomer(name)
             return
         }
-        pruneCustomers()
+    }
+
+    /// The catalog in `file`: nil when it does not decode, expired, or belongs to another name.
+    private func readCustomer(_ file: URL) -> (name: String, rows: [HomePublication])? {
+        guard let data = try? Data(contentsOf: file), let stored = try? JSONDecoder().decode(Catalog.self, from: data),
+              customerFile(stored.name).lastPathComponent == file.lastPathComponent,
+              Date(timeIntervalSince1970: stored.saved) >= now().addingTimeInterval(-maxAge),
+              let rows = try? HomePublication.decode(stored.rows, customer: stored.name, base: base) else { return nil }
+        return (stored.name, rows)
     }
 
     /// One customer's stored rows: nil when none are stored (or they expired); empty when the
     /// customer's last catalog was empty.
     func customerRows(_ name: String) -> [HomePublication]? {
         let file = customerFile(name)
-        guard let data = try? Data(contentsOf: file) else { return nil }
-        guard let stored = try? JSONDecoder().decode(Catalog.self, from: data), stored.name == name,
-              Date(timeIntervalSince1970: stored.saved) >= now().addingTimeInterval(-maxAge),
-              let rows = try? HomePublication.decode(stored.rows, customer: name, base: base) else {
-            try? FileManager.default.removeItem(at: file)
-            return nil
-        }
-        return rows
+        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+        guard let stored = readCustomer(file) else { removeCustomer(name); return nil }
+        return stored.rows
     }
 
     /// Every stored customer catalog, by customer name.
     func customerCatalogs() -> [(name: String, rows: [HomePublication])] {
         let files = (try? FileManager.default.contentsOfDirectory(atPath: customersFolder.path)) ?? []
         var result: [(name: String, rows: [HomePublication])] = []
-        for file in files.sorted() {
+        for file in files {
             let url = customersFolder.appendingPathComponent(file)
-            guard url.pathExtension == "json", let data = try? Data(contentsOf: url),
-                  let stored = try? JSONDecoder().decode(Catalog.self, from: data),
-                  customerFile(stored.name) == url, let rows = customerRows(stored.name) else {
-                try? FileManager.default.removeItem(at: url)
-                continue
-            }
-            result.append((stored.name, rows))
+            if let stored = readCustomer(url) { result.append(stored) } else { try? FileManager.default.removeItem(at: url) }
         }
         return result.sorted { $0.name < $1.name }
     }
@@ -214,7 +229,7 @@ final class HomeAccountStore {
         return covers.store(cover, for: item)
     }
 
-    /// The server refused this customer's list (401/403/404): its catalog and covers go.
+    /// The server refused this customer's list (403 or 404): its catalog and covers go.
     func removeCustomer(_ name: String) {
         try? FileManager.default.removeItem(at: customerFile(name))
         covers.removeAll(prefix: HomeCoverCache.customerPrefix(name))
@@ -245,7 +260,4 @@ final class HomeAccountStore {
             }
         }
     }
-
-    /// The whole account folder.
-    func wipe() { try? FileManager.default.removeItem(at: folder) }
 }

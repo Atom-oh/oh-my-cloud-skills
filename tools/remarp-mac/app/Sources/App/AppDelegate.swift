@@ -78,12 +78,17 @@ import os
         Task {
             let started = ProcessInfo.processInfo.systemUptime
             let interval = HomeMetrics.signposter.beginInterval("account.restore", id: HomeMetrics.signposter.makeSignpostID())
-            await session.restore()
+            await restoreAccount(session, accounts: accounts)
             HomeMetrics.signposter.endInterval("account.restore", interval)
             HomeMetrics.log.info("account.restore ms=\(HomeMetrics.milliseconds(since: started))")
-            // A launch that found no session reports no change, so settle the stored lists here too.
-            accounts.sessionChanged(session.state, hasStoredSession: session.hasStoredSession)
         }
+    }
+
+    /// The launch restore. A launch that found no session reports no change, so the stored lists
+    /// are settled here as well as on every report (`bindAccount`).
+    func restoreAccount(_ session: AccountSession, accounts: HomeAccountCache) async {
+        await session.restore()
+        accounts.sessionChanged(session.state, hasStoredSession: session.hasStoredSession)
     }
 
     /// Both launch and the native regression harness use the same platform actions.

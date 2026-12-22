@@ -370,7 +370,7 @@ import WebKit
                 adopt(seeded)
                 rows = seeded
                 rebuild()
-                markFirstRows("snapshot")
+                markFirstRows(publicRows.isEmpty ? "account" : "snapshot")
                 schedule()
                 status.stringValue = "목록 불러오는 중…"
             }
@@ -416,6 +416,12 @@ import WebKit
                     if case .directory(let list) = event { names = list }
                     // Only this load, for the account that still owns the list, changes its store.
                     self.accountStore?.apply(event)
+                    // What the server refused leaves the screen now, not when the load ends.
+                    switch event {
+                    case .refused(let name): self.dropCustomers { $0 == name }
+                    case .denied: self.dropCustomers { _ in true }
+                    case .loaded, .directory: break
+                    }
                 })
                 guard let self, self.epoch == current else { return }
                 keptSnapshot = keptSnapshot || self.provisionalPublic
@@ -476,17 +482,32 @@ import WebKit
         rebuild()
     }
 
+    /// Remove the refused customers' rows and covers in memory. A cover still rendering for one of
+    /// them is cancelled with its row (`rebuild`).
+    private func dropCustomers(where refused: (String) -> Bool) {
+        provisionalCustomers = provisionalCustomers.filter { !refused($0) }
+        let gone = rows.filter { $0.target.customer.map(refused) == true }
+        guard !gone.isEmpty else { return }
+        for item in gone { covers[item.identity] = nil }
+        let identities = Set(gone.map(\.identity))
+        rows.removeAll { identities.contains($0.identity) }
+        rebuild()
+    }
+
     private func index(of deck: PublishDirectory.Deck) -> Int? {
         rows.firstIndex { $0.target.slug == deck.slug && $0.target.customer == deck.customer }
     }
 
     func rename(_ deck: PublishDirectory.Deck, to name: String) {
+        // The stored row follows, so the next load does not show the old title first.
+        if let customer = deck.customer { accountStore?.updateRow(deck.slug, customer: customer, title: name) }
         guard let row = index(of: deck) else { return }
         rows[row].title = name
         rebuild()
     }
 
     func remove(_ deck: PublishDirectory.Deck) {
+        if let customer = deck.customer { accountStore?.updateRow(deck.slug, customer: customer, title: nil) }
         guard let row = index(of: deck) else { return }
         let item = rows.remove(at: row)
         covers[item.identity] = nil

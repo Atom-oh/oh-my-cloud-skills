@@ -146,8 +146,18 @@ func checkHomeAccountCache() async throws {
     betaStatus = 503
     try await browse(session, list)
     check(list.store?.customerRows("beta")?.count == 1, "a transient customer failure keeps that customer's stored list")
+    // The refusal applies when it arrives, although the customer listed before it has not answered.
     betaStatus = 403
-    try await browse(session, list)
+    network.holdWhen = { $0.url?.path == "/api/v1/customers/acme/catalog" }
+    let slowSession = session, slowList = list
+    let slow = Task { @MainActor in try await browse(slowSession, slowList) }
+    await waitUntil { network.pending != nil && slowList.store?.customerRows("beta") == nil }
+    check(network.pending != nil && slowList.store?.customerRows("beta") == nil,
+          "a 403 for one customer applies before an earlier, slower customer answers")
+    network.holdWhen = nil
+    network.pending?.resume()
+    network.pending = nil
+    try await slow.value
     check(list.store?.customerRows("beta") == nil && list.store?.covers.cover(for: betaRow) == nil
           && list.store?.customerRows("acme")?.count == 1 && list.store?.covers.cover(for: acmeRow)?.image != nil,
           "a 403 for one customer removes that customer's list and covers only")
@@ -201,12 +211,14 @@ func checkHomeAccountCache() async throws {
     check(list.store?.customerCatalogs().isEmpty == true, "a 403 for the customer directory removes every stored customer list")
     directoryStatus = 200
     try await browse(session, list)
-    workspaceStatus = 403
-    await list.load()?.value
-    check(list.store?.drafts() == nil, "a 403 for the workspace removes the stored 내 초안 list")
-    workspaceStatus = 200
-    await list.load()?.value
-    check(list.store?.drafts()?.count == 2, "the workspace list is stored again")
+    for status in [403, 401] {
+        workspaceStatus = status
+        await list.load()?.value
+        check(list.store != nil && list.store?.drafts() == nil, "a \(status) for the workspace removes the stored 내 초안 list")
+        workspaceStatus = 200
+        await list.load()?.value
+        check(list.store?.drafts()?.count == 2, "the workspace list is stored again after a \(status)")
+    }
 
     // Another account on the same Mac never sees the first account's lists, and they leave the disk.
     let first = accounts.folder(for: "u-1")
@@ -257,4 +269,78 @@ func checkHomeAccountCache() async throws {
     aged.now = { Date().addingTimeInterval(31 * 86_400) }
     check(aged.drafts() == nil, "a stored list older than 30 days is not shown")
     accounts.removeAll()
+}
+
+/// The app's own wiring removes the stored lists: the real `bindAccount` and `restoreAccount`, with
+/// the real window between the session and the list.
+@MainActor
+func checkAccountCacheHooks() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("account-hooks-" + UUID().uuidString, isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let network = FakeTransport(), web = FakeWeb(), keychain = FakeStore()
+    var tokenStatus = 200
+    network.handler = platform { request in
+        switch request.url?.path ?? "" {
+        case "/oauth2/token":
+            guard tokenStatus == 200 else { return (tokenStatus, Data(#"{"error":"invalid_grant"}"#.utf8)) }
+            return (200, accountToken("u-1", groups: []))
+        case "/catalog.json": return (200, Data("[]".utf8))
+        case "/api/v1/workspace":
+            return (200, Data(#"{"canPublish":false,"decks":[],"drafts":[{"slug":"plan","title":"내 계획","updatedAt":"2026-12-20T09:00:00Z","revision":3}]}"#.utf8))
+        default: return (200, Data("{}".utf8))
+        }
+    }
+    approve(web)
+    let accounts = HomeAccountCache(base: sessionBase, root: root)
+    /// The lists an earlier launch stored for this account, with or without its stored session.
+    @MainActor func seed(session stored: Bool) {
+        accounts.open("u-1", grants: []).saveDrafts([PublishDirectory.Draft(slug: "plan", title: "내 계획", updatedAt: "2026-12-20T09:00:00Z", revision: 3)])
+        keychain.items = stored ? [sessionHost: "stored"] : [:]
+    }
+    @MainActor func launch() -> (main: MainWindowController, session: AccountSession, delegate: AppDelegate) {
+        let session = makeSession(network, web, keychain)
+        let main = MainWindowController(rememberLayout: false)
+        let delegate = AppDelegate()
+        delegate.attach(ImportController(main: main, downloadSupport: root.appendingPathComponent("support", isDirectory: true)))
+        delegate.bindAccount(main, session: session, network: network)
+        main.sidebar.gallery.render = { _ in HomeCover(image: nil, author: nil, retryable: true) }
+        main.serverList.accountCache = HomeAccountCache(base: sessionBase, root: root)
+        return (main, session, delegate)
+    }
+
+    // An ordinary sign-in and sign-out.
+    var app = launch()
+    try await app.session.signIn()
+    await waitUntil { accounts.accountCount == 1 && app.main.serverList.store?.drafts()?.count == 1 }
+    check(app.main.serverList.store?.drafts()?.count == 1, "the app stores the signed-in account's 내 초안 list")
+    _ = await app.session.signOut()
+    check(app.main.serverList.store == nil && accounts.accountCount == 0, "signing out in the app removes the stored private lists")
+
+    // A launch that cannot reach the server, then a sign-out. The window sees signedOut twice.
+    seed(session: true)
+    tokenStatus = 503
+    app = launch()
+    await app.delegate.restoreAccount(app.session, accounts: accounts)
+    check(app.main.serverList.store == nil && app.session.hasStoredSession && accounts.accountCount == 1, "an offline launch of the app keeps the stored private lists")
+    _ = await app.session.signOut()
+    check(accounts.accountCount == 0, "signing out in the app after an offline launch removes the stored private lists")
+
+    // A restored session that the server later rejects.
+    seed(session: true)
+    tokenStatus = 200
+    app = launch()
+    await app.delegate.restoreAccount(app.session, accounts: accounts)
+    check(app.main.serverList.account == "u-1" && app.main.serverList.store != nil && accounts.accountCount == 1, "the app's launch restore opens the stored private lists")
+    tokenStatus = 400
+    _ = try? await app.session.refresh()
+    check(app.main.serverList.store == nil && accounts.accountCount == 0, "a rejected session in the app removes the stored private lists")
+
+    // Lists on disk, but no session to restore: the session reports nothing, the launch settles it.
+    seed(session: false)
+    tokenStatus = 200
+    app = launch()
+    check(accounts.accountCount == 1, "the stored private lists are on disk before the launch restore")
+    await app.delegate.restoreAccount(app.session, accounts: accounts)
+    check(app.main.serverList.store == nil && accounts.accountCount == 0, "a launch with no session to restore removes the stored private lists")
+    withExtendedLifetime(app.delegate) {}
 }

@@ -347,6 +347,16 @@ struct Publication: Codable {
             var results: [Int: Result<Data, Error>] = [:]
             var delivered = 0
             while let answer = try await group.next() {
+                // A refusal applies as soon as it arrives; an earlier, slower customer never delays it.
+                if case .failure(let error) = answer.1 {
+                    try checkSession()
+                    let refusal = error as? AccountError
+                    if refusal == .server(401) {
+                        group.cancelAll()
+                        throw error
+                    }
+                    if refusal == .server(403) || refusal == .server(404) { onCustomers(.refused(names[answer.0])) }
+                }
                 results[answer.0] = answer.1
                 // Deliver in order, as soon as every earlier customer has answered.
                 while let ready = results.removeValue(forKey: delivered) {
@@ -361,13 +371,6 @@ struct Publication: Codable {
                         if !rows.isEmpty { append(rows) }
                     } catch {
                         try checkSession()
-                        if error as? AccountError == .server(401) {
-                            group.cancelAll()
-                            throw error
-                        }
-                        if error as? AccountError == .server(403) || error as? AccountError == .server(404) {
-                            onCustomers(.refused(name))
-                        }
                         complete = false
                     }
                 }
