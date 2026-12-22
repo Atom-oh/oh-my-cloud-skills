@@ -5,7 +5,7 @@ title: "Remarp for Mac user guide"
 
 # Remarp for Mac user guide
 
-Remarp for Mac opens a deck, lets you edit it lightly, publishes it to the Remarp platform (`presentation.atomai.click`) and presents it. This guide covers release **0.3.18 (build 20)** of the personal channel. The app's labels are Korean; they appear here as you see them on screen.
+Remarp for Mac opens a deck, lets you edit it lightly, publishes it to the Remarp platform (`presentation.atomai.click`) and presents it. This guide covers release **0.3.18 (build 20)** of the personal channel. The app's labels are Korean; they appear here as you see them on screen. Items marked **0.3.19 or later** are not in 0.3.18, so check your version before you rely on them.
 
 | I want to | Go to |
 | --- | --- |
@@ -42,7 +42,7 @@ The home screen's **발표자료** tab lists the public decks. You can browse an
 
 ## Publish {#publish}
 
-Publishing needs a [platform sign-in](#sign-in) and a saved working copy. A deck opened from a URL cannot be published.
+Publishing needs a [platform sign-in](#sign-in) and a saved working copy. A deck opened from a URL cannot be published as it is. In 0.3.19 or later, for a deck that was not made with Remarp, choose **파일 → 편집 가능한 사본 만들기…** and **원본 디자인 그대로 편집 (권장)**, then publish that copy. The publish window shows the source address; check the copyright and your permission to share first.
 
 1. Choose **게시** in the toolbar, **파일 → 초안 게시…**, or **게시…** on a recent item on the home screen.
 2. In **게시 대상**, choose a public folder (전체 공개) or a customer (고객 전용).
@@ -88,13 +88,24 @@ The platform's web dashboard (고객 관리) also lets an administrator type the
 
 ## Present {#present}
 
-Press **발표 시작** (⌥⌘P) to start from the current slide, or **재생 → 처음부터 발표** (⇧⌥⌘P) to start from the first one. The **발표 방식** control in the toolbar chooses **자동 발표자 모드** (presenter view when you have two displays) or **전체 화면만** (slides only). The Mac does not sleep its display or lock during a presentation.
+Press **발표 시작** (⌥⌘P) to start from the current slide, or **재생 → 처음부터 발표** (⇧⌥⌘P) to start from the first one. The **발표 방식** control in the toolbar chooses **자동 발표자 모드** (presenter view when you have two displays) or **전체 화면만** (slides only). 0.3.19 or later adds a third choice, **창 두 개로 발표** ([Two windows on one display](#two-windows)). The Mac does not sleep its display or lock during a presentation.
 
 ### One display {#one-display}
 
 The slide fills the screen. For five seconds a hint shows **Esc 종료 · P 발표자 화면**. Press **P** to open the presenter view with the current slide, the next slide, notes and the timer, and press P again to return to the slide. If the note editor has the cursor, click outside it first.
 
-With one display, **everything you see is what the audience sees** when your screen is projected or shared. Open the presenter view only for rehearsal.
+With one display, **everything you see is what the audience sees** when your screen is projected or shared. Open the presenter view only for rehearsal. In 0.3.19 or later, for a video meeting you can use [two windows](#two-windows) instead and share only the slide window.
+
+### Two windows on one display (0.3.19 or later) {#two-windows}
+
+Set **발표 방식** to **창 두 개로 발표** to see the slide and the notes together on one display. The slide opens in a normal, resizable 16:9 window named **슬라이드**, and the presenter window opens beside it. Keys in either window, the pen and the phone remote drive the same deck.
+
+- In a video meeting, share **only the 슬라이드 window**. Sharing the whole screen also shows your notes.
+- **P** hides or shows the notes, **화면 맞바꾸기** changes sides, and closing either window ends the presentation. The next presentation opens the windows where you left them, while they still fit the display.
+- With a second display connected, this mode presents like 자동 발표자 모드. If you unplug that display, the two windows open on the Mac.
+- On a mirrored display the slide fills the screen alone and P opens nothing. The two windows come back when mirroring ends.
+
+How Zoom, Teams or Meet capture the slide window, also while it is covered or minimized, has not been checked on a real Mac. Try it in your meeting app first.
 
 ### Two displays {#two-displays}
 
@@ -106,7 +117,7 @@ When macOS reports mirroring, the presentation starts with the slide alone and P
 
 This protection has limits:
 
-- A video meeting that shares your **whole screen** is not mirroring. If you press P on one display, the meeting sees your notes. Share only the slide window, or use two displays and share the audience screen.
+- A video meeting that shares your **whole screen** is not mirroring. If you press P on one display, the meeting sees your notes. Share only the slide window (in 0.3.19 or later, use [two windows on one display](#two-windows)), or use two displays and share the audience screen.
 - If macOS reports **AirPlay** mirroring as one ordinary display, P would show the notes to the audience. Behavior on real HDMI and AirPlay hardware has not been verified.
 
 Before a talk, check with the actual projector or meeting: press P and confirm what the audience sees.
@@ -119,6 +130,7 @@ Before a talk, check with the actual projector or meeting: press P and confirm w
 | Left / PageUp | Previous |
 | Down / Up | Steps on the current slide |
 | P | Presenter view on or off |
+| A slide number, then Enter | Jump to that slide from the presenter window (0.3.19 or later); Esc drops the number |
 | B | Black out the audience slide; press again to show it |
 | F / ⌘F | Show or hide the deck's own menu on the audience slide |
 | O / I / U / Y | Pen / highlighter / eraser / magnifier |
@@ -158,13 +170,11 @@ Choose **remarp → 플랫폼에 로그인…** or **로그인…** on the home 
 - You need to sign in to publish, to open your own published decks and drafts, to manage customers and to use the internet phone relay.
 - On the web, signing in returns you to the page you started from, and the signed-in header links to customer materials and the publishing dashboard.
 
-## Known limitations in 0.3.18 {#known-limitations}
+## Known limitations {#known-limitations}
 
-The first two are changed in the source for 0.3.19, which is not released yet. The Mac app README on `main` already describes that newer behavior.
-
-- **앱에서 발표** on the home screen shows no speaker notes, on the Mac or the phone. To present with notes, present from your working copy. A public copy of a Markdown deck does not contain the notes at all.
-- In the presenter view, picking a slide from the slide list or search inside a preview, or pressing Home or End there, does not move the audience screen. Move with the arrow keys.
+- In 0.3.18, **앱에서 발표** on the home screen shows no speaker notes, on the Mac or the phone; present from your working copy instead. In 0.3.19 or later, the presenter window and a paired phone show the notes that the published pages carry. A public copy of a Markdown deck does not contain notes in either version.
+- In 0.3.18, picking a slide from the slide list or search inside a presenter preview, or pressing Home or End there, does not move the audience screen; move with the arrow keys. In 0.3.19 or later, a pick in the next-slide preview moves the audience screen and the phone.
 - Publishing again does not stop on a newer version made earlier on the web or with the CLI; see [Publish again](#publish-again).
-- Full-screen start, mirroring and the phone remote were not all verified on real projectors and phones. Rehearse with your own equipment.
+- Full-screen start, mirroring, two windows and the phone remote were not all verified on real projectors, meeting apps and phones. Rehearse with your own equipment.
 
 For the web pages and command line of [presentation.atomai.click](https://presentation.atomai.click/), see the [platform user guide (Korean)](https://github.com/Atom-oh/reactive_presentation/blob/main/platform/USER_GUIDE.md). For build, packaging and internal behavior, see the [Mac app README](https://github.com/Atom-oh/oh-my-cloud-skills/blob/main/tools/remarp-mac/README.md).
