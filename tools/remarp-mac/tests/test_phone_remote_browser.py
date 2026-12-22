@@ -340,6 +340,70 @@ class DeckCardTest(unittest.TestCase):
         self.page.evaluate("__remarpApi().handleNavigationAction('prev')")
         self.assertEqual(self.app.tick()["index"], 4)
 
+    def speaker(self, links=()):
+        """What HomePresentation reads once the viewer is prepared: one title and note per slide."""
+        self.page.evaluate("links => __remarpPresenter.prepareViewer(links)", list(links))
+        return self.page.evaluate("__remarpPresenter.speaker()")
+
+    def viewer_page(self, name, body):
+        address = "https://viewer.example/notes/" + name
+        self.page.route(address, lambda route: route.fulfill(content_type="text/html; charset=utf-8", body="<!doctype html>" + body))
+        return address
+
+    def test_catalog_viewer_gives_the_presenter_each_slides_note(self):
+        rows = self.speaker()
+        self.assertEqual([row["notes"] for row in rows], [
+            "도입 말입니다.↓\n첫째를 말합니다.↓\n둘째를 말합니다.", "레이아웃 노트입니다.", "단계 카드 노트↓하나↓둘↓셋",
+            "명시 카드 노트", "마지막 노트입니다."])
+        self.assertEqual([row["title"] for row in rows],
+                         self.page.evaluate("deck.slides.map(s => s.querySelector('h1,h2,h3').textContent.trim())"))
+        self.assertIsNone(self.app.tick()["card"], "the phone gets the note, not the page's card")
+        for index in range(5):
+            self.go(index)
+            shown = self.page.evaluate("document.body.innerText")
+            self.assertFalse([row["notes"] for row in rows if row["notes"] in shown], "the audience page never shows a note")
+
+    def test_catalog_viewer_reads_timed_and_missing_notes(self):
+        # The runtime keeps {text, timing} for a note with data-timing; a slide's own .notes block
+        # is audience text there, not its note.
+        self.page.evaluate("() => { deck.presenterNotes = {3: {text: ' 시간 노트 ', timing: '2:00'}}; "
+                           "deck.slides[1].insertAdjacentHTML('beforeend', '<div class=\"notes\">청중용 참고</div>'); }")
+        self.assertEqual([row["notes"] for row in self.speaker()], ["", "", "시간 노트", "", ""])
+
+    def test_catalog_blocks_give_notes_in_the_shown_order(self):
+        def serve(route):
+            name = route.request.url.split("/")[-1].split("?")[0]
+            path = self.deck.parent / route.request.url.partition("/catalog/")[2].split("?")[0]
+            if name == "index.html":
+                route.fulfill(content_type="text/html", body="<body>Index</body>")
+            elif name in ("first.html", "second.html"):
+                html = self.deck.read_text(encoding="utf-8")
+                script = f"<script>deck.presenterNotes = {{1: '{name} 하나 ↓ 둘', 5: '{name} 다섯'}};</script></body>"
+                route.fulfill(content_type="text/html", body=html.replace("</body>", script))
+            elif path.is_file():
+                route.fulfill(path=path)
+            else:
+                route.abort()
+
+        self.page.route("https://viewer.example/catalog/**", serve)
+        self.page.goto("https://viewer.example/catalog/index.html")
+        rows = self.speaker("https://viewer.example/catalog/" + name + ".html" for name in ("first", "second"))
+        self.assertEqual({i: row["notes"] for i, row in enumerate(rows) if row["notes"]},
+                         {0: "first.html 하나 ↓ 둘", 4: "first.html 다섯", 5: "second.html 하나 ↓ 둘", 9: "second.html 다섯"})
+        # The shown block renders the note, so its ↓ marks stay badges the notes pane can follow.
+        self.page.evaluate("__remarpApi().showSlide(5)")
+        self.assertIn("rp-step-mark", self.page.evaluate("text => __remarpPresenter.notes(text)", rows[5]["notes"]) or "")
+
+    def test_catalog_viewer_reads_notes_of_pages_remarp_did_not_build(self):
+        self.page.goto(self.viewer_page("aside.html", """<style>.slide{height:100vh}</style><main class="slide-deck">
+            <div class="slide"><h2>하나</h2>보이는 글<aside class="notes">비공개 노트</aside></div>
+            <div class="slide">둘째</div></main>"""))
+        self.assertEqual(self.speaker(), [{"title": "하나", "notes": "비공개 노트"}, {"title": "슬라이드 2", "notes": ""}])
+        self.assertNotIn("비공개", self.page.evaluate("document.body.innerText"))
+        self.page.goto(self.viewer_page("single.html", '<html data-rp-web-slides="1"><body><section><h1>한 장</h1>'
+                                        '<aside class="notes">한 장 노트</aside></section></body></html>'))
+        self.assertEqual(self.speaker(), [{"title": "한 장", "notes": "한 장 노트"}])
+
     def test_assist_respects_existing_steps_and_opt_in_cues(self):
         self.page.evaluate("__remarpPresenter.setCueCounts([9, 3, 0, 0, 0])")
         navigate = "action => __remarpPresenter.navigate(__remarpApi(), action)"

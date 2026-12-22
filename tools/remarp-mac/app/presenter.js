@@ -307,9 +307,22 @@
   }
 
   // The native app resolves access before loading a viewer or a local block index.
-  // Never export its speaker markup to the phone.
+  // Its keyword cards stay off. Its notes reach the app through speaker() alone: the presenter
+  // window shows them and a paired phone gets them, never the audience page.
   async function prepareViewer(links) {
     window.__remarpPresenter.phoneCard = () => null;
+    // Read from the running page, so a note has the index the runtime gives its slide.
+    function describe(page, api, slides) {
+      const authored = api.presenterNotes; // 1-based: text, or { text, timing }
+      return Array.from(slides, (slide, i) => {
+        const row = page.__remarpDescribe(slide, i);
+        if (authored) {
+          const note = authored[i + 1];
+          row.notes = String((note && typeof note === 'object' ? note.text || note.notes : note) || '').trim();
+        }
+        return row;
+      });
+    }
     function preparePage(page) {
       const doc = page.document;
       if (doc.querySelector('#gate-form, input[type=password]')) throw Error('Customer authentication required');
@@ -326,6 +339,7 @@
       }
       if (!api || api.totalSlides !== slides.length || typeof api.handleNavigationAction !== 'function' ||
           typeof api.nextVisibleIndex !== 'function') throw Error('Unsupported viewer');
+      page.__remarpPresenter.speaker = () => describe(page, api, slides);
       api.showSlide(0, false);
       page.__remarpPresenter.stage(true);
       return api;
@@ -394,6 +408,8 @@
     window.__remarpApi = () => combined;
     window.__remarpPresenter.cue = () => active.page.__remarpPresenter.cue();
     window.__remarpPresenter.stage = value => active.page.__remarpPresenter.stage(value);
+    window.__remarpPresenter.notes = text => active.page.__remarpPresenter.notes(text);
+    window.__remarpPresenter.speaker = () => blocks.flatMap(block => block.page.__remarpPresenter.speaker());
     showSlide(0);
     return blocks.map(block => block.api.totalSlides);
   }

@@ -1,7 +1,7 @@
 import Foundation
 
 struct PublishDirectory: Decodable {
-    struct Deck: Decodable, Equatable {
+    struct Deck: Codable, Equatable {
         let slug: String
         let customer: String?
         let title: String

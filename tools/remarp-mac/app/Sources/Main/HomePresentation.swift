@@ -61,6 +61,31 @@ import WebKit
         show.player.load(URLRequest(url: item.viewer, timeoutInterval: 15))
     }
 
+    /// The notes stay in the app: the presenter window and a paired phone show them, never the
+    /// audience page. A deck whose notes cannot be read is still presented, without them.
+    private func readNotes(from view: DeckView, into show: PresentationController, count: Int) {
+        view.callAsyncJavaScript("return window.__remarpPresenter.speaker()", arguments: [:], in: nil, in: .page) { [weak self, weak show] result in
+            guard let self, let show, self.controller === show else { return }
+            show.slides = Self.speakerSlides(try? result.get(), count: count)
+            show.next.load(URLRequest(url: self.item.viewer, timeoutInterval: 15))
+        }
+    }
+
+    /// One row per slide the viewer counted, within a total text budget (as ForeignProbe keeps), or
+    /// none: a partial list would put notes on the wrong slides.
+    static func speakerSlides(_ value: Any?, count: Int) -> [Slide] {
+        guard let rows = value as? [[String: Any]], rows.count == count else { return [] }
+        var budget = 8 << 20
+        var slides: [Slide] = []
+        for row in rows {
+            guard let title = row["title"] as? String, let notes = row["notes"] as? String else { return [] }
+            budget -= title.utf8.count + notes.utf8.count
+            guard budget >= 0 else { return [] }
+            slides.append(Slide(title: title, body: "", notes: notes))
+        }
+        return slides
+    }
+
     func releaseViews() {
         loading?.cancel()
         timeout?.cancel()
@@ -145,7 +170,7 @@ import WebKit
                 view.preparedViewer = self.item.viewer
                 if view === show.player {
                     self.slideCounts = counts
-                    show.next.load(URLRequest(url: self.item.viewer, timeoutInterval: 15))
+                    self.readNotes(from: view, into: show, count: counts.reduce(0, &+))
                 } else {
                     self.timeout?.cancel()
                     self.onReady?(show)

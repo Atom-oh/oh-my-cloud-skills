@@ -7,6 +7,36 @@ The window has a sidebar of slide thumbnails, the slide on a stage at its own as
 speaker notes under it, and an editing inspector on the right that stays collapsed until you
 need it. It uses system fonts and colours and follows light and dark appearance.
 
+## 0.3.18 (20) release notes
+
+With one display, 발표 시작 now fills the screen with the slide. A hint shows the keys for five
+seconds: Esc ends the presentation and P opens the presenter view; press P again for the slide.
+A mirrored display also starts with the slide alone, and P only shows a short message there so
+the notes stay off the shared picture. Projectors that mirror only each other now count as the
+second display and receive the slide.
+
+게시 now scores the deck before the final confirmation. The confirmation shows the score and up
+to four findings with slide numbers, such as empty slides, dense text, missing speaker notes,
+broken images or exposed keys. Matched sensitive values are masked. The score never blocks
+publishing; see [Pre-publish check](#pre-publish-check).
+
+Home keeps public covers and the public catalog on this Mac, so they appear sooner after a
+relaunch while Remarp checks for changes. It also keeps your 내 초안 list, customer catalogs and
+customer covers, separately for each account. These appear only after your sign-in is restored
+for that account. Signing out or signing in with another account removes them. Customer
+catalogs load up to four at a time.
+
+In 고객 관리…, creating a path or resetting a password now starts with a password you type
+(at least eight characters). Choose 자동 생성 to have the server generate one.
+
+Closing the phone QR panel keeps the relay or local Wi-Fi link, even before the first scan.
+Click the toolbar status to reopen it, or choose 리모컨 끄기 to disconnect. Signing in or
+cancelling sign-in keeps local Wi-Fi pairings. Account changes still end relay links.
+
+The editor keeps its sidebar choice, and Home returns to the tab and row you opened from.
+Clicking a gallery group heading only folds or unfolds it. A selection in another group and a
+paired phone stay as they are.
+
 ## 0.3.17 (19) release notes
 
 Home uses the full window for the catalog. Public topics are available before sign-in.
@@ -280,7 +310,10 @@ controls (it stays light when macOS uses dark appearance):
   revision gets its own copy. Local copies and private scripts stay on this Mac.
   앱에서 발표 (재생 ▸ 선택한 서버 자료를 앱에서 발표, ⌥⌘Return) starts the published slides
   directly. A block index loads its linked slides in order. Closing the preview cancels
-  preparation. Esc ends the show and returns to the selected row.
+  preparation. Esc ends the show and returns to the selected row. The presenter window (P on one
+  display) and a paired phone show the speaker notes the published pages carry; the slide itself
+  never does. A deck published from a Markdown working copy carries none, and note edits kept on
+  this Mac apply only to an opened copy, so open the working copy to present with those.
   Customer previews, opening and direct playback use the signed-in account’s read access.
   After a denial, check access and refresh the list. Failed loads offer 다시 시도.
   Public covers and the last public `catalog.json` are cached on disk under
@@ -288,23 +321,33 @@ controls (it stays light when macOS uses dark appearance):
   `HomeCatalog/` folders, one folder or file per platform base, files 0600. On the next launch the stored catalog appears
   at once while Remarp revalidates it with `If-None-Match`, and a public cover is read from disk
   when its row's `updatedAt` is unchanged. A cover is kept for 30 days after its last use, within
-  300 covers and 100 MB. A result without an image is retried after an hour. Opening a deck or
-  signing in keeps public covers. The signed-in account's 내 초안 list, customer catalogs and
-  customer covers are cached separately in `HomeAccounts/`, one 0700 folder per platform base and
+  300 covers and 100 MB. A result without an image is retried after an hour. Stored covers appear
+  first; at most two others render at once, the selected and visible rows before the rest. When
+  those are ready, Remarp stores the covers of the remaining rows in the background, one at a time
+  and at most 60 per load, so scrolling and the next launch read them from disk. This also runs
+  while another section of the home shows, waits while a presentation or a platform request runs, and
+  stops when a cache is nearly full. Opening a deck or signing in keeps public covers. The signed-in
+  account's 내 초안 list, own published decks (내 게시본 관리, with topic folders), customer catalogs
+  and customer covers are cached separately in `HomeAccounts/`, one 0700 folder per platform base and
   account (named by a hash of the base and the Cognito `sub`), files 0600. They appear only after
   the stored session is restored and reports that same account, then refresh from the server. The
   cache holds lists and first-slide covers (with the deck's author name) only: no draft or deck
   body, token, password or customer password. A stored customer catalog keeps only the row fields
   the home reads. Signing out, another account signing in, or a launch with no session to restore
-  removes them; a change of the account's groups removes its customer entries; a 401 or 403 for
-  the drafts removes them; a 403 for the customer directory, or a 401 for any customer list,
-  removes every customer entry, and a 403 or 404 for one customer removes that customer. Refused
+  removes them; a change of the account's groups removes its customer entries and published deck
+  list; a 401 or 403 for the workspace removes the drafts and that list; a 403 for the customer
+  directory, or a 401 for any customer list, removes every customer entry, and a 403 or
+  404 for one customer removes that customer. Refused
   customers leave the screen at once. Renaming or deleting a customer deck updates its stored row.
   Lists are kept 30 days; customer covers follow the cover rules within 200 covers and 50 MB, and
-  at most 200 customer catalogs are kept. The workspace deck list stays in memory only. Customer
+  at most 200 customer catalogs are kept. Stored published decks show at once, as earlier rows do
+  during any refresh, and every change is checked against the server. Customer
   catalogs load up to four at a time.
   Home timings go to the unified log: `log stream --level info --predicate 'subsystem ==
-  "studio.reactive.presenter" AND category == "home"'` (also as signposts in Instruments).
+  "studio.reactive.presenter" AND category == "home"'` (also as signposts in Instruments). A cover
+  that is not on disk logs the reason, and a replaced catalog request logs `source=cancelled`.
+  `covers.visibleReady` is the time from the first visible row to its covers; `covers.visibleDone`
+  counts from the start of the load and includes the catalog request.
   The editor's slide thumbnails (`~/Library/Caches/remarp/thumbnails`) are pruned at launch to
   folders used in the last 30 days, at most 400 folders and 500 MB.
   Viewer previews and HTML copies use explicit author metadata in the document head.
@@ -891,7 +934,8 @@ Tapping the time pauses the timer. 처음부터 goes to the first slide at its f
   the presenter window stay in step, and the deck ignores a press during a slide transition, as
   it does for keys. Notes are the presenter's notes: the Markdown source, a built HTML deck's
   notes, or the edits kept on this Mac. Every deck the app presents works this way, including
-  PDF, PPTX and URL decks.
+  PDF, PPTX and URL decks. A server deck presented from Home sends the notes in its published
+  pages, but not its keyword cards.
 - In local mode the server listens only while the remote is on. It answers only peers whose address is on this Mac
   or in a private range (RFC 1918 private IPv4, IPv6 unique local `fc00::/7`, link-local and loopback, including
   IPv4-mapped forms), refuses connections over
@@ -1151,11 +1195,12 @@ scripts/check.sh                                    # WebKit and core checks, sc
   another account never sees the stored customer rows or covers and removes the first account's
   folder, that a grant change removes the customer entries, that a refused customer leaves the
   screen before the load ends and a late cover does not bring it back, that signing out removes every account
-  folder, that a changed `updatedAt` renders again, the cover cache lifetimes and caps, and
+  folder, that a changed `updatedAt` renders again, that stored covers show while other rows render, that
+  the background fill stores the rows off screen and pauses for a presentation, the cover cache lifetimes and caps, and
   thumbnail pruning. Its `home metric` lines (first rows and visible covers done, with a fixture
   render delay) appear in the check log and as `home/home-covers-*.json` evidence. AuthCheck covers
-  the same account cache against the synthetic platform: a relaunch shows the stored 내 초안 list
-  only after the restore, and refusals, grant changes, account switches and sign-out remove it.
+  the same account cache against the synthetic platform: a relaunch shows the stored 내 초안 and
+  published deck lists only after the restore, and refusals, grant changes, account switches and sign-out remove it.
 
 `check.sh` stops at the first Swift harness run through `swift_check` that ends on a signal (a
 crash) and reports it as FAIL, rather than going on to the next check. Set `REMARP_EVIDENCE` to a folder to keep the

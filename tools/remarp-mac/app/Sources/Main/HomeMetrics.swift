@@ -23,6 +23,10 @@ struct HomeLoadMetrics {
     var firstRowsSource: String?
     var complete: Int?
     var visibleDone: Int?
+    /// When rows first showed, and how long their covers then took. `visibleDone` also counts the
+    /// catalog request and the time another home section was open.
+    var shown: TimeInterval?
+    var visibleReady: Int?
     var visibleCount = 0
     var covers: [Source: Int] = [:]
     /// Rows whose cover arrived from disk or a render during this load.
@@ -33,6 +37,7 @@ struct HomeLoadMetrics {
         if let firstRows { result["firstRowsMs"] = firstRows }
         if let firstRowsSource { result["firstRowsSource"] = firstRowsSource }
         if let complete { result["completeMs"] = complete }
+        if let visibleReady { result["visibleReadyMs"] = visibleReady }
         if let visibleDone { result["visibleDoneMs"] = visibleDone; result["visibleCount"] = visibleCount }
         return result
     }
