@@ -1005,8 +1005,11 @@ new permission; TTOBAK uses its own microphone and system audio permissions.
 - The end of the presentation, or quitting Remarp, stops the translation it started. TTOBAK also
   stops after ten minutes without speech, or when Remarp has not asked for captions for 30
   seconds. Remarp never stops an interpretation you started in TTOBAK. Turning it off while it is
-  still starting takes effect once TTOBAK has answered the start; quitting Remarp then leaves it
-  to TTOBAK's 30 seconds.
+  still starting takes effect once TTOBAK has answered the start. Quitting Remarp before that
+  answer sends no stop: TTOBAK may still start listening, and ends it about 30 seconds later.
+- Not verified on a real Mac yet: the captions with a real microphone, their delay, and when
+  TTOBAK really stops listening, including after Remarp quits before the start is answered.
+  These were tested only with a fake TTOBAK here and fake audio capture in TTOBAK.
 
 What is said is sent to AWS through TTOBAK's account to be recognized and translated; tell the
 people in the room first. Remarp keeps the captions in memory only and never logs them.
