@@ -147,7 +147,7 @@ On the phone, **이전** and **다음** move; swipe up to step back and down to 
 ## PDF {#pdf}
 
 - **Use a PDF or PowerPoint file as slides:** import it. Each PDF page becomes one picture (up to 500 pages). PPTX text, shapes, tables and pictures keep their positions, but fonts and effects can differ and charts or SmartArt may be missing. Check the preview before presenting.
-- **Save a deck as a PDF:** the Mac app does not export PDF. Open the published deck in a browser and use the platform's **PDF로 저장** button. It downloads the stored PDF file when the deck has one and otherwise opens the browser's print dialog. See the [platform user guide (Korean)](https://github.com/Atom-oh/reactive_presentation/blob/main/platform/USER_GUIDE.md) for details.
+- **Save a deck as a PDF:** the Mac app does not export PDF; the platform makes one for you. Each time you publish or restore a deck, it generates a PDF of that version within a few minutes, and decks that were already published have one too. In a browser, click **PDF로 저장** on the deck or on its card in the list to download the file. Before the PDF is ready, or if generating it failed, the button opens the browser's print dialog. The generated PDF leaves out speaker notes and hidden slides, and shows tabs, quizzes and steppers in their opening state. A customer deck's PDF needs the same password as the deck. See the [platform user guide (Korean)](https://github.com/Atom-oh/reactive_presentation/blob/main/platform/USER_GUIDE.md) for details.
 
 ## Sign in and accounts {#sign-in}
 
