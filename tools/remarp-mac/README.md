@@ -837,9 +837,11 @@ display by default.
   the deck directly while the pen is on; with the pen off the view takes no mouse, so clicks reach
   the page again. Ink is not saved with the deck.
 - To jump, type a slide number in the presenter window and press Enter (Esc drops the number), or
-  pick a slide in the next-slide preview: its slide list (point at the top right corner), search
-  or sidebar, Home and End. The audience screen and the phone move to that slide, and the
-  preview shows the one after it. A deck that advances by itself in the preview moves nothing.
+  pick a slide in the next-slide preview: click a row of its slide list (point at the top right
+  corner), or press Home or End after clicking the preview. The audience screen and the phone move
+  to that slide, and the preview shows the one after it. A deck that advances by itself in the
+  preview moves nothing. A result of the deck's own search works too, but the presenter's shortcut
+  keys (Space, digits, O, P and the others) do not reach its search box.
 - Keys: → Space PgDn next, ← PgUp previous, ↑ ↓ steps, P presenter view on or off, Esc turns
   the pen off or ends the session. In the main window the notes follow the slide however it
   moves, including clicks inside the deck. 발표 방식 ▸ 전체 화면만 presents without the presenter
