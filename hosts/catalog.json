@@ -2,7 +2,7 @@
   "plugins": {
     "agent-dash": {
       "name": "agent-dash",
-      "version": "3.0.10",
+      "version": "3.0.11",
       "description": "Claude Code mod that shows which agents are working, who delegated to whom and who is waiting, with an opt-in subagent model policy.",
       "author": {
         "name": "atomoh"
@@ -10,7 +10,7 @@
     },
     "aws-content-plugin": {
       "name": "aws-content-plugin",
-      "version": "3.0.10",
+      "version": "3.0.11",
       "description": "AWS cloud content creation plugin — presentations, architecture diagrams, animated diagrams, documents, GitBook sites, and brochures",
       "author": {
         "name": "atomoh"
@@ -18,7 +18,7 @@
     },
     "aws-ops-plugin": {
       "name": "aws-ops-plugin",
-      "version": "3.0.10",
+      "version": "3.0.11",
       "description": "AWS/EKS infrastructure operations and troubleshooting plugin — EKS cluster management, networking, IAM, observability, storage, database, and cost optimization",
       "author": {
         "name": "atomoh"
@@ -26,7 +26,7 @@
     },
     "co-agent": {
       "name": "co-agent",
-      "version": "3.0.10",
+      "version": "3.0.11",
       "description": "Collaborate with other AI agents (Kiro CLI and the opposite host CLI) — multi-AI code/architecture review, decision support when you're unsure, ADR co-authoring, and autonomous consensus/harness implementation pipelines. Claude chairs in Claude Code; Codex chairs in Codex.",
       "author": {
         "name": "atomoh"
@@ -34,7 +34,7 @@
     },
     "iac-diff-dash": {
       "name": "iac-diff-dash",
-      "version": "3.0.10",
+      "version": "3.0.11",
       "description": "Claude Code mod that shows Terraform plan and CloudFormation/CDK change-set changes in a pane ranked by destroy risk; actions only hand prompts to Claude.",
       "author": {
         "name": "atomoh"
@@ -42,7 +42,7 @@
     },
     "pr-dash": {
       "name": "pr-dash",
-      "version": "3.0.10",
+      "version": "3.0.11",
       "description": "Claude Code mod that shows a pull request's CI checks and AI review result in a pane, status line and toasts; actions only hand prompts to Claude.",
       "author": {
         "name": "atomoh"
@@ -50,7 +50,7 @@
     },
     "project-init": {
       "name": "project-init",
-      "version": "3.0.10",
+      "version": "3.0.11",
       "description": "Initialize and maintain Claude Code project structures with adaptive project detection, CLAUDE.md quality scoring, and auto-sync documentation workflows",
       "author": {
         "name": "whchoi98",

@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.0.11] - 2026-12-22
+
 ### Removed
 
 - CI review: the retired panel scripts (`run-panel.sh`, `synthesize.sh`, `panel_config.py`,
