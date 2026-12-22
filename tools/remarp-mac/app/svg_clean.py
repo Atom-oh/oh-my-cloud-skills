@@ -149,9 +149,9 @@ def clean(raw):
 def root_attributes(kept):
     """PowerPoint stretches a picture to its frame, so the drawing must scale with it."""
     if not kept.get("viewBox"):
-        size = [re.match(r"\d+(?:\.\d+)?", kept.get(key, "")) for key in ("width", "height")]
+        size = [re.fullmatch(r"(\d+(?:\.\d+)?)(?:px)?", kept.get(key, "")) for key in ("width", "height")]
         if all(size):
-            kept["viewBox"] = f"0 0 {size[0][0]} {size[1][0]}"
+            kept["viewBox"] = f"0 0 {size[0][1]} {size[1][1]}"
     if kept.get("viewBox"):
         kept["preserveAspectRatio"] = "none"
     return {"xmlns": SVG[1:-1], **kept}

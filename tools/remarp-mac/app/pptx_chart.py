@@ -215,7 +215,8 @@ class Chart:
                     raise CannotDraw("series")
                 series.append(Series(item, whole(val(item, "idx"), order) % 1000, self))
                 order += 1
-            self.groups.append((kind, node, series))
+            if series:
+                self.groups.append((kind, node, series))
         self.series = [s for _, _, series in self.groups for s in series]
         self.count = max((len(s.values) for s in self.series), default=0)
         if not self.count:

@@ -86,6 +86,19 @@ def detail(node, key, default=0):
         return default
 
 
+def placed(node):
+    """Whether every position inside an object can be read."""
+    try:
+        for xfrm in (n for n in node.iter() if tag(n) == "xfrm"):
+            number(xfrm, "rot")
+            for name, keys in (("off", "xy"), ("ext", ("cx", "cy")), ("chOff", "xy"), ("chExt", ("cx", "cy"))):
+                for key in keys:
+                    number(child(xfrm, name), key)
+    except ValueError:
+        return False
+    return True
+
+
 def enabled(value):
     return value in ("1", "true", "on")
 
@@ -515,6 +528,8 @@ class PowerPoint(Presentation):
             raise CannotDraw("EMF/WMF 그림은 변환하지 못해 자리만 표시했습니다")
         if not path.startswith("ppt/media/") or not path.lower().endswith((".png", ".jpg", ".jpeg", ".gif", ".svg")):
             raise CannotDraw("외부 연결 또는 지원하지 않는 형식의 이미지는 자리만 표시했습니다")
+        if path not in self.archive.NameToInfo:
+            raise CannotDraw("파일에 없는 이미지는 자리만 표시했습니다")
         if path not in self.images:
             if path.lower().endswith(".svg"):
                 try:
@@ -558,7 +573,11 @@ class PowerPoint(Presentation):
             child(n, "graphic/graphicData/" + kind) is not None for kind in ("tbl", "chart", "oleObj")))
         for node in tree:
             kind = tag(node)
-            if kind in OBJECTS:
+            # A damaged position refuses the document, but not in an object earlier versions left out.
+            if (kind == "AlternateContent" or kind == "graphicFrame" and child(node, "graphic/graphicData/tbl") is None) \
+                    and not placed(node):
+                self.lose("위치 값이 손상된 개체는 생략됩니다")
+            elif kind in OBJECTS:
                 yield node
             elif kind == "AlternateContent":
                 choice, fallback = [list(n) if n is not None else [] for n in (child(node, "Choice"), child(node, "Fallback"))]
@@ -680,7 +699,7 @@ class PowerPoint(Presentation):
             override = next((p for p in linked if p.startswith("ppt/theme/")), None)
             colors = child(self.xml(override), "clrScheme") if override else None
             if colors is not None:
-                self.palette = {tag(c): c[0].get("lastClr", c[0].get("val", "")) for c in colors if len(c)}
+                self.palette = {**self.palette, **{tag(c): c[0].get("lastClr", c[0].get("val", "")) for c in colors if len(c)}}
             mapping = child(root, "clrMapOvr")
             if mapping is not None:
                 self.mapping = {**self.mapping, **mapping.attrib}

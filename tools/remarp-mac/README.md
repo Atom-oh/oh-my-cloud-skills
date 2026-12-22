@@ -1137,7 +1137,8 @@ forwards, not against a compromised page origin.
   resource rules, imports built HTML, runs the AI CLIs and serves deck files on a loopback port
   with a random path, so ES modules have a real origin. Swift calls it with one JSON request
   per call through `core/include/remarp_core.h`.
-- `app/compile.py` — the only Python. It wraps the plugin's Remarp compiler and runs for a
+- `app/compile.py` — the entry point of the bundled Python. It wraps the plugin's Remarp compiler
+  and calls the modules beside it, such as `document_html.py` for PPTX and PDF imports. It runs for a
   moment on each import and save, and before each publish (`publish-check`); no Python process
   stays running.
 - `app/presenter.js` — injected into presentation views: stage mode, rich notes, the step cue

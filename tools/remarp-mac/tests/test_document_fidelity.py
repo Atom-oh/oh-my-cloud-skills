@@ -385,6 +385,18 @@ class Fidelity(unittest.TestCase):
         for value in ("expression(1)", "scale (2) env(x)", "urlx(#a)", "xxxxxxxxxxxxxxxxscale(1)", "(1)"):
             self.assertIsNone(svg_clean.safe_value(value), value)
 
+    def test_a_picture_missing_from_the_file_keeps_its_place(self):
+        for name in ("gone.svg", "gone.png"):
+            html, notice = self.draw(pic() + sp("rect", text=words("남은 글")), links={"img": f"../media/{name}"})
+            self.assertIn("변환하지 못한 개체: 그림 설명", html)
+            self.assertIn("남은 글", html)
+            self.assertIn("파일에 없는 이미지", notice)
+
+    def test_svg_size_becomes_a_view_box_only_in_pixels(self):
+        for size, box in (("10", True), ("10px", True), ("100%", False), ("10mm", False)):
+            svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="20"/>'
+            self.assertEqual(b'viewBox="0 0 10 20"' in svg_clean.clean(svg.encode())[0], box, size)
+
     def test_refused_svg_keeps_its_place(self):
         empty = b'<svg xmlns="http://www.w3.org/2000/svg">'
         bodies = {
@@ -521,6 +533,16 @@ class Fidelity(unittest.TestCase):
         self.assertEqual(html.count('stroke="#445566"'), 2)  # the second line and its legend entry
         self.assertRegex(html, r'font-size="48\.0" fill="#ABCDEF"[^>]*>제목')
 
+    def test_an_empty_group_and_a_partial_theme_override(self):
+        groups = f"<c:barChart>{AXES}</c:barChart><c:barChart>{series([1, 2])}{AXES}</c:barChart>"
+        override = f'<a:themeOverride {NS}><a:clrScheme><a:accent1><a:srgbClr val="00AA11"/></a:accent1></a:clrScheme></a:themeOverride>'
+        rels = '<rels><r Id="o" Target="../theme/override.xml"/></rels>'
+        styled = chart(groups).replace("<c:chart>", '<c:spPr><a:solidFill><a:schemeClr val="accent2"/></a:solidFill></c:spPr><c:chart>')
+        html, notice = self.chart(styled, **{"ppt/theme/override.xml": override, "ppt/charts/_rels/c.xml.rels": rels})
+        self.assertIn('fill="#00AA11"', html)
+        self.assertIn('fill="#445566"', html)
+        self.assertNotIn("테마 색상", notice)
+
     def test_a_cache_without_a_count_is_drawn(self):
         bars = re.sub(r"<c:ptCount[^>]*/>", "", series([10, 20]))
         self.assertIn(">항목1<", self.chart(chart(f"<c:barChart>{bars}{AXES}</c:barChart>"))[0])
@@ -601,6 +623,18 @@ class Fidelity(unittest.TestCase):
               <a:lnRef idx="{index}"><a:schemeClr val="accent2"/></a:lnRef></a:insideH></a:tcBdr></a:tcStyle></a:wholeTbl>
               </a:tblStyle></a:tblStyleLst>"""
             self.assertIn(">ab<", self.draw(self.table("", "{A}", ["ab"], ["cd"]), parts={"ppt/tableStyles.xml": styles})[0])
+
+    def test_a_damaged_position_in_a_newly_drawn_object_does_not_refuse_the_deck(self):
+        """Earlier versions skipped these objects unread; a shape or table still refuses the document."""
+        def damaged(shape):
+            return re.sub(r'(<a:off x=)"[^"]*"', r'\1"1pt"', shape)
+        wrapped = f'<mc:AlternateContent><mc:Choice Requires="a14">{sp("rect")}</mc:Choice></mc:AlternateContent>'
+        for shape in (frame("<x/>"), wrapped):
+            html, notice = self.draw(damaged(shape) + sp("rect", text=words("그대로")))
+            self.assertIn("그대로", html)
+            self.assertIn("위치 값이 손상된 개체는 생략됩니다 (슬라이드 1)", notice)
+        with self.assertRaisesRegex(ValueError, "숫자 값"):
+            self.draw(damaged(sp("rect")))
 
     def test_document_limits_are_not_hidden_by_a_fallback(self):
         bars = chart(f"<c:barChart>{series([1, 2])}{AXES}</c:barChart>")
