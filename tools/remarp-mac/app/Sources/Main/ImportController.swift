@@ -162,8 +162,10 @@ import AppKit
         guard let deck = main.deck else { return }
         let slide = main.position
         guard !deck.origin.isEmpty else {
-            // A converted document keeps no link to the PPTX or PDF, which it never writes to.
-            let why = deck.isDocumentHTML ? "PPTX·PDF에서 가져온 작업본은 원본 문서를 다시 읽지 않습니다." : "이 초안에는 연결된 원본이 없습니다."
+            // A converted document keeps no link to the PPTX or PDF, which it never writes to; a
+            // copy fetched from a web address is not fetched again over the edits made here.
+            let why = deck.source.map { "웹 주소(\($0.url.absoluteString))에서 가져온 작업본은 원본을 다시 받지 않습니다." }
+                ?? (deck.isDocumentHTML ? "PPTX·PDF에서 가져온 작업본은 원본 문서를 다시 읽지 않습니다." : "이 초안에는 연결된 원본이 없습니다.")
             Dialogs.alert("새로고침할 수 없습니다", why + " 새 작업본을 만들려면 원본 파일이나 URL을 다시 가져오세요.", style: .warning)
             return
         }
@@ -243,6 +245,21 @@ import AppKit
         await display(deck, slide: slide)
     }
 
+    /// The copyright notice of a copy made from someone else's page.
+    static let ownershipNotice = "다른 사람의 자료일 수 있습니다. 저작권과 공유 범위를 확인하고, 게시할 때는 원작자 표기와 허락을 받으세요."
+    /// What a Markdown draft keeps of a page, and what it loses.
+    static let markdownLoss = "텍스트와 이미지만 새 Markdown 초안에 복사합니다. 원본의 테마, 레이아웃, 애니메이션은 사라집니다."
+    static let keepDesign = "원본 디자인 그대로 편집 (권장)"
+    static let textOnly = "글자만 Markdown 초안으로"
+
+    /// The choice offered for a deck opened by web address: its source, the copyright notice and
+    /// what each way keeps.
+    static func remoteChoice(_ remote: URL) -> String {
+        "출처: \(remote.absoluteString)\n\n\(ownershipNotice)\n\n" +
+        "\(keepDesign): 페이지와 같은 사이트의 이미지, CSS, 스크립트를 이 Mac의 작업본으로 가져옵니다. 테마, 레이아웃, 애니메이션은 그대로이고 슬라이드의 글자를 고칠 수 있습니다. 다른 사이트의 리소스는 가져오지 않습니다. 스크립트가 화면을 그리는 덱은 글자를 고칠 수 없고 발표 전용으로 가져옵니다. 가져온 페이지의 스크립트는 이 Mac에서 실행되며, 다른 작업본과 분리된 주소에서 열립니다.\n\n" +
+        "\(textOnly): \(markdownLoss)"
+    }
+
     func rebuild() async {
         // A Remarp page keeps its markup only as HTML: plain text would lose layout, nested tags,
         // scripts and animations. It is edited in place instead (or presented as built).
@@ -251,10 +268,20 @@ import AppKit
             await refuseDraft(deck)
             return
         }
-        guard !deck.editable || deck.isForeignPage, main.stage.isReady,
-              Dialogs.alert("편집 가능한 초안으로 변환", "텍스트와 이미지를 새 작업본에 복사합니다. 원본 레이아웃과 애니메이션은 달라질 수 있습니다.",
-                            ok: "변환", cancel: "취소"), await main.saveBeforeLeaving(),
-              isIdle, main.deck == deck else { return }
+        guard !deck.editable || deck.isForeignPage, main.stage.isReady else { return }
+        if let remote = deck.remote {
+            // A deck opened by address: copy the page with its design (recommended), or its text.
+            switch Dialogs.choose("편집 가능한 사본 만들기", Self.remoteChoice(remote), options: [Self.keepDesign, Self.textOnly]) {
+            case 0?:
+                await importDesign(deck, from: remote)
+                return
+            case 1?: break
+            default: return
+            }
+        } else if !Dialogs.alert("글자만 Markdown 초안으로 변환", Self.markdownLoss, ok: "변환", cancel: "취소") {
+            return
+        }
+        guard await main.saveBeforeLeaving(), isIdle, main.deck == deck else { return }
         var refused = false
         await reserving {
             do {
@@ -295,6 +322,36 @@ import AppKit
         }
         // Outside the reservation, so its reload can run; awaited, so rebuild() returns after it.
         if refused { await refuseDraft(deck) }
+    }
+
+    /// Copy a deck opened by web address into a working copy that keeps its design: the page and
+    /// its same-origin files are fetched (URLImport) and committed like a local HTML import. The
+    /// address deck stays shown when anything fails.
+    private func importDesign(_ deck: Deck, from remote: URL) async {
+        // A note being typed on the address deck is kept before the copy replaces it.
+        guard await main.saveBeforeLeaving(), isIdle, main.deck == deck else { return }
+        var notice: String?
+        var editable = false
+        await reserving {
+            main.setActivity("\(remote.host ?? "URL")에서 가져오는 중…")
+            defer { main.setActivity(nil) }
+            do {
+                let staged = try await URLImport.fetch(remote, title: deck.title)
+                let copy = try await main.store.importFetched(staged.reply)
+                guard main.canReadCopy(copy.origin) else {
+                    await refreshRecent()
+                    return
+                }
+                await display(copy)
+                editable = copy.editable
+                notice = ([copy.notice ?? ""] + staged.warnings).filter { !$0.isEmpty }.joined(separator: "\n\n")
+            } catch {
+                Dialogs.alert("가져오지 못했습니다", error.localizedDescription + "\n\n웹 주소의 덱은 그대로 열려 있습니다.", style: .warning)
+            }
+        }
+        if let notice, !notice.isEmpty {
+            Dialogs.alert(editable ? "원본 디자인으로 가져왔습니다" : "발표 전용으로 가져왔습니다", notice)
+        }
     }
 
     /// Say why a Remarp deck is not converted to a draft, and offer the way to edit it: the

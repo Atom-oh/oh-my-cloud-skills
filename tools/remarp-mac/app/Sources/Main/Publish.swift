@@ -251,7 +251,13 @@ struct Publication: Codable {
         } else if let modified = stored?.stored.lastModified {
             request.setValue(modified, forHTTPHeaderField: "If-Modified-Since")
         }
-        let (data, response) = try await transport.send(request)
+        let reply: (Data, HTTPURLResponse)
+        do { reply = try await transport.send(request) } catch {
+            // A newer load or an opened deck replaced this request; that is not a server failure.
+            if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled { source = "cancelled" }
+            throw error
+        }
+        let (data, response) = reply
         if response.statusCode == 304, let stored {
             source = "304"
             return stored.publications

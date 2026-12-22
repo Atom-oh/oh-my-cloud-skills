@@ -27,17 +27,28 @@ extension NSToolbarItem.Identifier {
         toolbar.delegate = self
         toolbar.displayMode = .iconAndLabel
         toolbar.allowsUserCustomization = false
-        presenterMode.addItems(withTitles: ["자동 발표자 모드", "전체 화면만"])
-        presenterMode.selectItem(at: UserDefaults.standard.bool(forKey: "presenterOff") ? 1 : 0)
-        presenterMode.toolTip = "자동: 모니터가 둘이면 발표자 화면을 함께 열고, 하나면 슬라이드를 전체 화면으로 시작합니다 (P로 발표자 화면 전환). 전체 화면만: 슬라이드만 엽니다."
+        presenterMode.addItems(withTitles: ["자동 발표자 모드", "전체 화면만", "창 두 개로 발표"])
+        presenterMode.selectItem(at: UserDefaults.standard.bool(forKey: "presenterOff") ? 1 : modeWithPresenter)
+        presenterMode.toolTip = "자동: 모니터가 둘이면 발표자 화면을 함께 열고, 하나면 슬라이드를 전체 화면으로 시작합니다 (P로 발표자 화면 전환). 전체 화면만: 슬라이드만 엽니다. 창 두 개: 모니터가 하나일 때 슬라이드 창과 노트 창을 나란히 엽니다. 화면을 공유할 때는 ‘슬라이드’ 창만 고르세요."
         presenterMode.target = self
         presenterMode.action = #selector(modeChanged)
     }
 
     /// Whether Present opens the presenter window on the other display. With one display the slide
     /// starts full screen either way, and P opens the presenter view.
-    var presenterEnabled: Bool { presenterMode.indexOfSelectedItem == 0 }
-    @objc private func modeChanged() { UserDefaults.standard.set(!presenterEnabled, forKey: "presenterOff") }
+    var presenterEnabled: Bool { presenterMode.indexOfSelectedItem != 1 }
+    /// Whether Present on one display opens the slide and the notes in two windows.
+    var twoWindows: Bool { presenterMode.indexOfSelectedItem == 2 }
+    /// The mode 발표자 화면 사용 turns on: the last one that was not 전체 화면만.
+    private var modeWithPresenter: Int { UserDefaults.standard.bool(forKey: "presenterWindows") ? 2 : 0 }
+    @objc func modeChanged() {
+        UserDefaults.standard.set(!presenterEnabled, forKey: "presenterOff")
+        if presenterEnabled { UserDefaults.standard.set(twoWindows, forKey: "presenterWindows") }
+    }
+    func togglePresenter() {
+        presenterMode.selectItem(at: presenterEnabled ? 1 : modeWithPresenter)
+        modeChanged()
+    }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         [.toggleSidebar, .home, .importDeck, .myDecks, .publishDeck, .openURL, .recent, .reload, .flexibleSpace, .editor, .presenterMode, .phone, .present]

@@ -266,7 +266,8 @@ import AppKit
     private func show(page: Bool) {
         sourceBox.isHidden = page
         textsBox.isHidden = !page
-        writeButton.isHidden = !page
+        // A copy fetched from a web address has no HTML file to write to.
+        writeButton.isHidden = !page || buffer?.writesOrigin != true
         markdownActions.forEach { $0.isHidden = page || buffer?.isHTML == true }
         hidesForPage.forEach { $0.isHidden = page }
         // The column attaches a row again as it is shown; constraints need it in the view tree.

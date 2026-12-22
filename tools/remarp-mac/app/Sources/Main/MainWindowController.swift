@@ -27,7 +27,7 @@ import WebKit
     let dropHint = NSTextField(labelWithString: "놓으면 엽니다")
     private(set) var deck: Deck?
     private(set) var session: PresentationController? {
-        didSet { updateDeckActions() }
+        didSet { presentationChanged() }
     }
     private enum PhoneTarget: Equatable {
         case deck(String, URL?)
@@ -56,7 +56,13 @@ import WebKit
     /// A reload rebuilding the current deck. Note saves wait for it and use the reloaded deck.
     var reloading: Task<Void, Never>?
     private(set) var startingPresentation = false {
-        didSet { updateDeckActions() }
+        didSet { presentationChanged() }
+    }
+    private var presenting: Bool { session != nil || startingPresentation }
+    /// The home's background covers never compete with a show; they go on when it has ended.
+    private func presentationChanged() {
+        updateDeckActions()
+        if presenting { sidebar.gallery.stopPrefetch() } else { sidebar.gallery.scheduleSoon() }
     }
     /// A long core call in progress, shown in the status bar.
     private var activity: String?
@@ -253,6 +259,7 @@ import WebKit
         home.attach(gallery)
         gallery.onPlaybackChange = { [weak self] in self?.updateDeckActions() }
         gallery.onPresent = { [weak self] in self?.presentPublication(nil) }
+        gallery.prefetchPaused = { [weak self] in self?.presenting ?? true }
         gallery.onInvalidatePresentation = { [weak self] in
             guard let self else { return }
             if self.deck == nil { self.pendingPhone?.end() }
@@ -842,7 +849,7 @@ import WebKit
         guard !writingOrigin else { return }
         writingOrigin = true
         defer { writingOrigin = false }
-        guard let first = deck, first.isPage, session == nil, await saveIfNeeded(),
+        guard let first = deck, first.writesOrigin, session == nil, await saveIfNeeded(),
               let deck = deck, deck.id == first.id, !inspector.busy else { return }
         let name = (deck.origin as NSString).lastPathComponent
         guard Dialogs.alert("원본 HTML에 쓰기", "저장한 텍스트를 \(name)에 씁니다. 바뀐 텍스트만 고치고 나머지 마크업, 스타일, 스크립트, 노트는 그대로 둡니다. 쓰기 전에 지금 파일을 작업본에 백업합니다.",
@@ -1294,6 +1301,7 @@ import WebKit
 
     private func beginPresentation(_ show: PresentationController, from slide: Int) {
         show.presenterEnabled = toolbar.presenterEnabled
+        show.twoWindows = toolbar.twoWindows
         show.startSlide = slide
         show.onOpenPhone = { [weak self] in self?.connectPhone(nil) }
         if let pairing {
@@ -1355,8 +1363,7 @@ import WebKit
         }
     }
     func togglePresenterView(_ sender: Any?) {
-        toolbar.presenterMode.selectItem(at: toolbar.presenterEnabled ? 1 : 0)
-        UserDefaults.standard.set(!toolbar.presenterEnabled, forKey: "presenterOff")
+        toolbar.togglePresenter()
     }
     func toggleEditor(_ sender: Any?) {
         guard deck?.editable == true else { NSSound.beep(); return }

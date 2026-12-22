@@ -11,7 +11,7 @@ failed=0
 guards=false
 [[ "${1:-}" == --update-guards ]] && guards=true
 # Checks the update guards must run: a skip there is a failure, never a pass.
-required=(RemoteCheck RelayCheck PhoneRemoteCheck HomeCheck HomeCheckFolders HomeCheckCovers)
+required=(RemoteCheck URLImportCheck RelayCheck PhoneRemoteCheck HomeCheck HomeCheckFolders HomeCheckCovers)
 result() { # name status [reason]
     local status="$2" reason="${3:-}"
     if [[ "$status" == SKIP && "$guards" == true && " ${required[*]} " == *" $1 "* ]]; then
@@ -177,13 +177,15 @@ start_site() {
     mkdir -p "$site"
     local compiler="../../plugins/aws-content-plugin/skills/reactive-presentation/scripts/remarp_to_slides.py"
     python3 -B "$compiler" build tests/fixtures/steps.remarp.md -o "$site/deck" >"$work/site.log" 2>&1 || return 1
-    # The same deck missing one file, the deck at the host root, a plain page, a PDF, a foreign
-    # deck and a v1 deck with its framework. A step that fails says so in site.log.
+    # The same deck missing one file, the deck at the host root, a plain page, a PDF, foreign
+    # decks (one to copy with its files) and a v1 deck with its framework. A step that fails
+    # says so in site.log.
     if ! { cp -R "$site/deck" "$site/broken" && rm "$site/broken/common/deck-pen.css" &&
            cp -R "$site/deck/." "$site/" &&
            printf '<!doctype html><html><head><title>x</title></head><body>hi</body></html>' > "$site/plain.html" &&
            printf '%%PDF-1.4\n' > "$site/file.pdf" &&
            cp -R tests/fixtures/foreign "$site/foreign" &&
+           cp -R tests/fixtures/fetched "$site/fetched" &&
            cp -R ../../tests/fixtures/remarp-v1/basic "$site/v1" &&
            mkdir -p "$site/v1/_fw" &&
            cp -R ../../plugins/aws-content-plugin/skills/reactive-presentation/framework/4.0 "$site/v1/_fw/"
@@ -261,9 +263,13 @@ if [[ "$guards" == true ]]; then
     # on the loopback deck site. A site that cannot be prepared fails the guards.
     if start_site; then
         swift_check RemoteCheck remote-check "${app_sources[@]}" tests/swift/RelayCheck/RelayFixtures.swift tests/swift/RemoteCheck/main.swift -- "$(head -1 "$work/site.url")" "$site/deck/default.html"
+        # A deck opened by address copied with its same-origin files (design kept), on the same site.
+        REMARP_LIBRARY="$work/url-import-library" swift_check URLImportCheck url-import-check "${app_sources[@]}" \
+            tests/swift/URLImportCheck/main.swift -- "$(head -1 "$work/site.url")"
         stop_site
     else
         result RemoteCheck FAIL "could not prepare the fixture site (see $work/site.log)"
+        result URLImportCheck FAIL "could not prepare the fixture site"
         cat "$work/site.log" 2>/dev/null
     fi
     echo "logs: $work"
@@ -285,9 +291,12 @@ if start_site; then
     swift_check NotesEditCheck notes-edit-check "${app_sources[@]}" tests/swift/NotesEditCheck/main.swift -- \
         "$PWD/tests/fixtures/steps.remarp.md" "$site/deck/default.html"
     swift_check ForeignDeckCheck foreign-deck-check "${app_sources[@]}" tests/swift/ForeignDeckCheck/main.swift -- "$(head -1 "$work/site.url")" "$PWD/tests/fixtures/foreign"
+    REMARP_LIBRARY="$work/url-import-library" swift_check URLImportCheck url-import-check "${app_sources[@]}" \
+        tests/swift/URLImportCheck/main.swift -- "$(head -1 "$work/site.url")"
     stop_site
 else
     result RemoteCheck SKIP "could not prepare the fixture site (see $work/site.log)"
+    result URLImportCheck SKIP "could not prepare the fixture site"
     result NotesEditCheck SKIP "could not prepare the fixture site"
     result ForeignDeckCheck SKIP "could not prepare the fixture site"
 fi

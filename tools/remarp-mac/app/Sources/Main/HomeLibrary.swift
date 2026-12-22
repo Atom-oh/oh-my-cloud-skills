@@ -174,6 +174,9 @@ enum HomeAudience: Int, CaseIterable {
     /// The store of the account that owns the rows. It opens only when the session reports that
     /// account signed in, and closes with every reset.
     private(set) var store: HomeAccountStore?
+    /// `decks` came from the account's store and no reply of this launch has replaced them yet.
+    private var decksFromStore = false
+    private func storeLibrary() { store?.saveLibrary(decks, folders: topics) }
     /// The slug of the deck being deleted, so a second request for any deck waits.
     private(set) var deleting: String?
 
@@ -224,6 +227,7 @@ enum HomeAudience: Int, CaseIterable {
                                                  owned: row.owned, editable: row.editable, takenDown: row.takenDown,
                                                  folderId: row.folderId, folderRevision: row.folderRevision)
             decks.sort { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+            storeLibrary()
             onChange?()
         }
         onRenamePublication?(deck, result.deck.title)
@@ -264,6 +268,7 @@ enum HomeAudience: Int, CaseIterable {
         guard account == owner else { return }
         if let index = decks.firstIndex(where: { $0.slug == deck.slug && $0.customer == deck.customer }) {
             decks.remove(at: index)
+            storeLibrary()
             onChange?()
         }
         onDeletePublication?(deck)
@@ -321,8 +326,13 @@ enum HomeAudience: Int, CaseIterable {
                 let opened = accountCache.open(claims.sub, grants: next)
                 store = opened
                 drafts = opened.drafts() ?? []
-                let count = drafts.count
-                HomeMetrics.log.info("account.cache drafts=\(count) ms=\(HomeMetrics.milliseconds(since: started))")
+                if let library = opened.library() {
+                    decks = library.decks
+                    if let folders = library.folders { folderLookup = .loaded(folders) }
+                    decksFromStore = true
+                }
+                let count = drafts.count, published = decks.count
+                HomeMetrics.log.info("account.cache drafts=\(count) decks=\(published) ms=\(HomeMetrics.milliseconds(since: started))")
             }
             onChange?()
             return true
@@ -344,6 +354,7 @@ enum HomeAudience: Int, CaseIterable {
         running?.cancel()
         running = nil
         decks = []
+        decksFromStore = false
         drafts = []
         workspaceRead?.cancel()
         workspaceRead = nil
@@ -368,7 +379,7 @@ enum HomeAudience: Int, CaseIterable {
         let read = Task { try await fetch() }
         workspaceRead = read
         refreshing = true
-        if decks.isEmpty && topics == nil { phase = .loading }
+        if phase == .idle || (decks.isEmpty && topics == nil) { phase = .loading }
         onChange?()
         let task = Task { @MainActor [weak self] in
             let result = await read.result
@@ -377,12 +388,16 @@ enum HomeAudience: Int, CaseIterable {
             switch result {
             case .success(let listing):
                 self.decks = listing.decks
+                self.decksFromStore = false
+                let organizes = listing.canPublish || listing.isAdmin
+                if !organizes { self.folderLookup = .unsupported }
+                self.storeLibrary()
                 self.drafts = (listing.drafts ?? []).sorted {
                     $0.updatedAt == $1.updatedAt ? $0.slug < $1.slug : $0.updatedAt > $1.updatedAt
                 }
                 self.store?.saveDrafts(self.drafts)
                 self.phase = .loaded
-                if listing.canPublish || listing.isAdmin, let fetchFolders = self.fetchFolders {
+                if organizes, let fetchFolders = self.fetchFolders {
                     // The owned rows are usable immediately, even if the optional folder service stalls.
                     if self.topics == nil { self.folderLookup = .unsupported }
                     self.onChange?()
@@ -390,6 +405,7 @@ enum HomeAudience: Int, CaseIterable {
                         let lookup = try await fetchFolders()
                         guard mine == self.epoch, self.account == owner else { return }
                         self.folderLookup = lookup
+                        self.storeLibrary()
                     } catch {
                         guard mine == self.epoch, self.account == owner else { return }
                         if case .offline(let reason) = Self.describe(error), self.topics != nil {
@@ -407,6 +423,11 @@ enum HomeAudience: Int, CaseIterable {
                 // failures keep it for the next launch.
                 if error as? AccountError == .server(401) || error as? AccountError == .server(403) {
                     self.store?.removeDrafts()
+                    self.store?.removeLibrary()
+                    if self.decksFromStore {
+                        self.decks = []
+                        self.folderLookup = .unsupported
+                    }
                 }
                 self.phase = Self.describe(error)
             }

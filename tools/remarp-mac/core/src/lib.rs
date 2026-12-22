@@ -65,6 +65,11 @@ fn dispatch(request: &Value) -> Result<Value, String> {
         "read_html" => htmldeck::read_html(&text("text")),
         "publish_check" => library::Library::from_env().publish_check(request),
         "commit_probe" => library::Library::from_env().commit_probe(&text("id"), &text("generation"), &request["slides"], &request["texts"]),
+        "import_url_begin" => library::Library::from_env().url_begin(request),
+        "import_url_put" => library::Library::from_env().url_put(request),
+        "import_url_plan" => library::Library::from_env().url_plan(request),
+        "import_url" => library::Library::from_env().import_url(request),
+        "import_url_discard" => library::Library::from_env().url_discard(&text("staging")),
         "discard_probe" => library::Library::from_env().discard_probe(&text("id"), &text("generation")),
         "cover_references" => Ok(json!(build::cover_references(&text("path"), &text("text"), request["index"] == true)?)),
         "clean_viewers" => {
@@ -76,7 +81,7 @@ fn dispatch(request: &Value) -> Result<Value, String> {
             Ok(json!({"root": server.root, "base": server.base}))
         }
         "serve" => Ok(json!(server::shared(library::Library::from_env().root)?.base)),
-        "address" => Ok(json!(server::shared(library::Library::from_env().root)?.address(std::path::Path::new(&text("entry")))?)),
+        "address" => Ok(json!(server::address(library::Library::from_env().root, std::path::Path::new(&text("entry")))?)),
         "agent" => {
             let slide = request.get("text").or(request.get("body")).and_then(Value::as_str).unwrap_or("");
             agents::suggest(&text("provider"), &text("executable"), &text("model"), &text("instruction"), slide, &text("target")).map(Value::from)

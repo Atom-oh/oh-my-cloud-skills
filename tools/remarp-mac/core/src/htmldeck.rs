@@ -5,7 +5,8 @@ use std::sync::OnceLock;
 use regex::Regex;
 use serde_json::{json, Value};
 
-use crate::build::{page_references, resource_files, strip_remote_font_links, strip_remote_imports, unescape_html, with_policy, Files};
+use crate::build::{fetched_files, page_references, resource_files, strip_remote_font_links, strip_remote_imports, unescape_html, with_policy,
+                   Files, Skipped};
 
 macro_rules! regex {
     ($pattern:expr) => {{
@@ -152,6 +153,20 @@ pub fn foreign_page_package(folder: &Path, text: &str) -> Result<Files, String> 
     // The page's own notes stay as written (a <template class="notes"> included): the original is
     // only read, so asking for Remarp :::notes blocks would ask the user to change it.
     resource_files(folder, folder, &page, true)
+}
+
+/// The audience bundle of a page fetched from a web address, with the files fetched beside it in
+/// `folder`. Like [`foreign_page_package`], but a reference the folder cannot supply (another
+/// site, outside the page's folder, not fetched) stays in the markup and is left out of the
+/// bundle; the policy keeps the copy offline. Saves of such a copy package it the same way.
+pub fn fetched_page_package(folder: &Path, text: &str) -> Result<Files, String> {
+    let page = with_policy(&strip_font_stylesheets(&strip_remote_font_links(text)));
+    Ok(fetched_files(folder, &page)?.0)
+}
+
+/// What the page as fetched (its web-font links included) refers to that `folder` does not hold.
+pub fn fetched_report(folder: &Path, text: &str) -> Result<Skipped, String> {
+    Ok(fetched_files(folder, text)?.1)
 }
 
 /// Drop remote `<link>`s to web fonts other than Google's: a known font host, or an address that

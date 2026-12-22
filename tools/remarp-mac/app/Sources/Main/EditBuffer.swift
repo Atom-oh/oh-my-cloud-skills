@@ -9,6 +9,8 @@ struct EditBuffer: Equatable {
     var size: String
     /// A page deck: the slide's text nodes, as loaded and as edited.
     let isPage: Bool
+    /// The page's saved text can be written back to its HTML file (not for a fetched copy).
+    let writesOrigin: Bool
     let isHTML: Bool
     let textNodes: [PageText]
     var texts: [String]
@@ -32,6 +34,7 @@ struct EditBuffer: Equatable {
         notes = slide.notes
         size = sizes[String(index)].map(String.init) ?? ""
         isPage = deck.isPage
+        writesOrigin = deck.writesOrigin
         isHTML = deck.supportsPresentationAssist
         textNodes = slide.texts
         texts = slide.texts.map(\.text)

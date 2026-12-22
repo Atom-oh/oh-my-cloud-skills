@@ -61,6 +61,73 @@ final class ProbeWindow: AudienceWindow {
     onScreen(s.audience) && s.player.window === s.audience && s.audience.frame == s.audience.screen?.frame && !s.presenter.isVisible
 }
 
+/// Jumps made in the presenter window: a number then Enter, and a row of the slide list in the
+/// next-slide preview (a real click). The audience, the presenter's slide and the phone's card agree.
+@MainActor func checkJumps(_ s: PresentationController) async {
+    @MainActor func key(_ code: UInt16, _ text: String, in window: NSWindow) -> Bool {
+        s.handlesKey(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                      windowNumber: window.windowNumber, context: nil, characters: text,
+                                      charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!)
+    }
+    @MainActor func audience() async -> Int { (try? await s.player.evaluateJavaScript("deck.currentSlide") as? Int) ?? -1 }
+    @MainActor func reaches(_ index: Int) async -> Bool {
+        for _ in 0..<40 {
+            if await audience() == index && s.slideIndex == index && s.remoteState().index == index { return true }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        let shown = await audience()
+        print("     audience \(shown), presenter \(s.slideIndex), phone \(s.remoteState().index), wanted \(index)")
+        return false
+    }
+    check(key(18, "1", in: s.presenter) && key(36, "\r", in: s.presenter), "a number and Enter are the presenter window's")
+    check(await reaches(0), "1 and Enter move the audience and the phone to slide 1")
+    check(key(25, "9", in: s.presenter) && key(36, "\r", in: s.presenter) && s.cue.stringValue.contains("1부터 2까지"),
+          "a number past the last slide says the range (\(s.cue.stringValue))")
+    check(key(19, "2", in: s.presenter) && key(53, "\u{1b}", in: s.presenter) && !s.ended && !key(36, "\r", in: s.presenter),
+          "Esc drops the number and keeps the presentation")
+    try? await Task.sleep(nanoseconds: 700_000_000)
+    check(await reaches(0), "a refused or dropped number moves nothing")
+    check(!key(19, "2", in: s.audience), "digits in the audience window stay the deck's")
+
+    // The preview shows slide 2; its list opens from the top right corner.
+    for _ in 0..<30 {
+        if (try? await s.next.evaluateJavaScript("deck.currentSlide") as? Int) == 1 { break }
+        try? await Task.sleep(nanoseconds: 100_000_000)
+    }
+    try? await Task.sleep(nanoseconds: 500_000_000)
+    let place = "(function () { document.getElementById('rp-agenda').style.transition = 'none'; " +
+        "document.body.classList.add('rp-agenda-open'); " +
+        "var r = document.querySelector('.rp-agenda-row[data-goto=\"1\"]').getBoundingClientRect(), y = r.top + r.height / 2; " +
+        // A narrow preview cuts the row off: take a point where the row is really on top.
+        "for (var x = Math.max(r.left, 0) + 4; x < innerWidth; x += 4) { var e = document.elementFromPoint(x, y); " +
+        "if (e && e.closest('.rp-agenda-row[data-goto=\"1\"]')) return [x, y, innerWidth, innerHeight]; } return []; })()"
+    _ = try? await s.next.evaluateJavaScript(place)
+    try? await Task.sleep(nanoseconds: 200_000_000)
+    guard let at = try? await s.next.evaluateJavaScript(place) as? [Double], at.count == 4, at[2] > 0, at[3] > 0 else {
+        check(false, "the preview has a slide list"); return
+    }
+    let x = at[0] / at[2] * s.next.bounds.width, y = at[1] / at[3] * s.next.bounds.height
+    let point = s.next.convert(NSPoint(x: x, y: s.next.isFlipped ? y : s.next.bounds.height - y), to: nil)
+    // What reached the page, for a failure: event types, whether they are real, and their target.
+    _ = try? await s.next.evaluateJavaScript("window.__seen = []; ['mousedown', 'click'].forEach(function (t) { " +
+        "addEventListener(t, function (e) { __seen.push(t + ' ' + e.isTrusted + ' ' + e.target.className); }, true); }); 0")
+    // To the web view itself: this app is not active, and a window that is not key keeps the first
+    // click from a web view. The page still gets a real click.
+    @MainActor func mouse(_ type: NSEvent.EventType) -> NSEvent {
+        NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                           windowNumber: s.presenter.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+    }
+    s.next.mouseDown(with: mouse(.leftMouseDown))
+    try? await Task.sleep(nanoseconds: 80_000_000)
+    s.next.mouseUp(with: mouse(.leftMouseUp))
+    let moved = await reaches(1)
+    if !moved {
+        let seen = try? await s.next.evaluateJavaScript("JSON.stringify([__seen, deck.currentSlide, deck.hasOwnProperty('goTo'), innerWidth, innerHeight])") as? String
+        print("     preview \(seen ?? "nil"), row at \(at), view \(s.next.bounds), key \(s.presenter.isKeyWindow)")
+    }
+    check(moved, "a row of the preview's slide list moves the audience and the phone")
+}
+
 @MainActor func settle() async { try? await Task.sleep(nanoseconds: 950_000_000) }
 
 @MainActor func checkWindowReports(entry: URL, address: URL) async {
@@ -150,6 +217,119 @@ final class ProbeWindow: AudienceWindow {
     replacement.stop()
 }
 
+/// The slide in a normal window and the notes in another, side by side on the one display.
+@MainActor func bothWindows(_ s: PresentationController) -> Bool {
+    onScreen(s.audience) && s.audience.windowed && s.audience.level == .normal && s.audience.contentView === s.player &&
+        s.presenter.isVisible && s.current.liveView == nil && s.hint.superview == nil
+}
+
+@MainActor func wait(_ seconds: Double = 6, until done: @MainActor () -> Bool) async -> Bool {
+    for _ in 0..<Int(seconds * 10) {
+        if done() { return true }
+        try? await Task.sleep(nanoseconds: 100_000_000)
+    }
+    return done()
+}
+
+@MainActor func startTwoWindows(_ main: MainWindowController) async -> PresentationController {
+    main.toolbar.presenterMode.selectItem(at: 2)
+    main.presentFromStart(nil)
+    _ = await wait { main.session != nil }
+    guard let s = main.session else { check(false, "two windows start"); exit(1) }
+    _ = await wait { s.slideIndex == 0 }
+    return s
+}
+
+/// 창 두 개로 발표 on one display.
+@MainActor func checkTwoWindows(_ main: MainWindowController) async {
+    UserDefaults.standard.removeObject(forKey: WindowPair.key)
+    let s = await startTwoWindows(main)
+    await settle()
+    let area = s.audience.screen?.visibleFrame ?? .zero, slide = s.audience.frame, notes = s.presenter.frame
+    check(bothWindows(s) && !slide.intersects(notes) && area.contains(slide) && area.contains(notes),
+          "two windows start side by side on the display (slide \(slide), notes \(notes), area \(area))")
+    let page = s.player.frame.size
+    check(abs(page.width / page.height - 16.0 / 9.0) < 0.02 && s.audience.styleMask.contains(.resizable), "the slide window is 16:9 and resizable (\(page))")
+    check(s.audience.tabbingMode == .disallowed && s.presenter.tabbingMode == .disallowed, "the two windows never become tabs of one")
+    check(s.notes.window === s.presenter && s.box.text.contains("도입 말입니다"), "the notes are in the presenter window")
+    check(!main.canRestartForUpdate && main.window?.isVisible == false, "the main window is hidden")
+
+    // A key in the slide window moves both windows.
+    @MainActor func forward() async -> Bool {
+        for _ in 0..<6 where s.slideIndex == 0 {
+            _ = s.handlesKey(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                              windowNumber: s.audience.windowNumber, context: nil, characters: " ",
+                                              charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49)!)
+            _ = await wait(1) { s.slideIndex == 1 }
+        }
+        let shown = try? await s.player.evaluateJavaScript("deck.currentSlide") as? Int
+        return shown == 1 && s.slideIndex == 1 && s.box.index == 1
+    }
+    check(await forward(), "Space in the slide window moves the slide and the notes together")
+
+    let window = s.audience
+    let chosen = NSRect(x: slide.minX + 10, y: slide.minY + 10, width: slide.width - 32, height: slide.height - 18)
+    window.setFrame(chosen, display: true)
+    reactivate(); changeSpace()
+    mirror(false) // the notification alone, as a change of the Dock sends it
+    await settle()
+    check(s.audience === window && window.frame == chosen && bothWindows(s), "a window the presenter resized stays as it is (\(window.frame))")
+
+    s.togglePresenterView()
+    await settle()
+    check(onScreen(window) && window.frame == chosen && !s.presenter.isVisible, "P hides the notes and leaves the slide window")
+    s.togglePresenterView()
+    check(await wait { bothWindows(s) } && window.frame == chosen && s.presenter.frame == notes, "P brings the notes back beside it")
+
+    window.miniaturize(nil)
+    check(await wait { window.isMiniaturized }, "the slide window can be minimized")
+    reactivate(); changeSpace(); mirror(false)
+    await settle()
+    check(s.audience === window && window.isMiniaturized && s.presenter.isVisible, "a minimized slide window stays minimized")
+    s.first()
+    check(await wait { s.slideIndex == 0 && s.box.index == 0 }, "the deck still moves while its window is minimized")
+    window.deminiaturize(nil)
+    check(await wait { bothWindows(s) } && window.frame == chosen, "and comes back in its place")
+
+    s.exchange()
+    check(s.audience === window && window.frame.minX > s.presenter.frame.minX && window.frame.size == chosen.size &&
+          !window.frame.intersects(s.presenter.frame), "화면 맞바꾸기 changes the sides of the two windows")
+    s.exchange()
+
+    mirror(true)
+    try? await Task.sleep(nanoseconds: 500_000_000)
+    check(slideOnly(s) && !s.audience.windowed && !window.isVisible, "mirroring hides the notes and fills the screen with the slide")
+    s.togglePresenterView()
+    await settle()
+    check(slideOnly(s), "P opens no notes on a mirrored display")
+    mirror(false)
+    await settle()
+    check(bothWindows(s) && s.audience.frame == chosen && s.presenter.frame == notes,
+          "the end of mirroring brings the two windows back where they were (\(s.audience.frame))")
+    s.toggleBlackout()
+    check(s.blank.superview === s.player, "화면 가리기 covers the slide window")
+    s.toggleBlackout()
+
+    s.audience.setFrame(chosen, display: true)
+    s.audience.performClose(nil)
+    check(await wait { main.session == nil } && !s.audience.isVisible && !s.presenter.isVisible && main.window?.isVisible == true,
+          "closing the slide window ends the presentation")
+    let again = await startTwoWindows(main)
+    await settle()
+    check(bothWindows(again) && again.audience.frame == chosen, "the next start reuses the presenter's frames (\(again.audience.frame))")
+    again.presenter.performClose(nil)
+    check(await wait { main.session == nil } && !again.audience.isVisible, "closing the notes window ends the presentation too")
+
+    // Mirrored from the start: the slide alone, as in the other modes.
+    PresentationController.displayReader.isInMirrorSet = { _ in true }
+    let mirrored = await startTwoWindows(main)
+    await settle()
+    check(slideOnly(mirrored) && mirrored.hint.superview == nil, "a mirrored start in two windows shows the slide alone")
+    mirrored.stop()
+    PresentationController.displayReader = DisplayReader()
+    UserDefaults.standard.removeObject(forKey: WindowPair.key)
+}
+
 MainActor.assumeIsolated {
     NSApplication.shared.setActivationPolicy(.regular)
     PresentationController.hintSeconds = 10 // long enough to see over a slowly loading page
@@ -200,6 +380,7 @@ MainActor.assumeIsolated {
             await settle()
             check(onScreen(s.audience) && s.audience.frame == target && s.presenter.isKeyWindow == presenterWasKey,
                   "restoring the external audience keeps presenter focus")
+            await checkJumps(s)
             changeSpace()
             s.exchange()
             await settle()
@@ -230,6 +411,7 @@ MainActor.assumeIsolated {
             try? await Task.sleep(nanoseconds: 1_000_000_000)
             let slide = try? await s.player.evaluateJavaScript("deck.currentSlide") as? Int
             check(slide == 1 && s.slideIndex == 1, "the deck moves on and the presenter follows (\(slide ?? -1), \(s.slideIndex))")
+            await checkJumps(s)
 
             s.togglePresenterView()
             try? await Task.sleep(nanoseconds: 500_000_000)
@@ -276,6 +458,8 @@ MainActor.assumeIsolated {
         }
 
         s.stop()
+        if extended { print("RehearsalCheck SKIP two windows on one display (extended desktop)") }
+        else { await checkTwoWindows(main) }
         main.toolbar.presenterMode.selectItem(at: 1)
         main.presentFromStart(nil)
         for _ in 0..<250 where main.session == nil { try? await Task.sleep(nanoseconds: 20_000_000) }
@@ -302,6 +486,6 @@ MainActor.assumeIsolated {
         print(failures == 0 ? "PASS" : "FAILED \(failures)")
         exit(failures == 0 ? 0 : 1)
     }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 120) { print("FAIL timeout"); exit(1) }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 240) { print("FAIL timeout"); exit(1) }
     NSApplication.shared.run()
 }

@@ -11,6 +11,28 @@ The end-user guide, organized by task, is
 [Remarp for Mac user guide](../../doc-sites/docs/remarp-guide/mac-app.md). This file also records
 behavior details, build, packaging and release procedures.
 
+## 0.3.19 (21) release notes
+
+발표 방식 has a third choice, 창 두 개로 발표. On one display the slide opens in a normal window
+named 슬라이드 with the presenter window beside it. In a video call share only the 슬라이드 window:
+sharing the whole screen also shows the notes. The default is unchanged, and two displays are used
+as before.
+
+Home shows the visible stored covers before it renders a missing one, renders two covers at once and
+stores the covers of the remaining rows in the background. The signed-in account's published deck
+list and topic folders are also stored on this Mac, so 내 게시본 관리 appears at once.
+
+A server deck presented from Home shows the speaker notes its published pages carry, in the
+presenter window and on a paired phone. A deck published from a Markdown working copy carries
+none.
+
+In the presenter window, type a slide number and press Enter, or pick a slide in the next-slide
+preview, to move the audience screen and the phone.
+
+A deck opened by URL that Remarp did not build can be copied with its design through 파일 ▸ 편집
+가능한 사본 만들기…; see [Copying a URL deck to edit it](#copying-a-url-deck-to-edit-it). Files on
+other sites are not fetched.
+
 ## 0.3.18 (20) release notes
 
 With one display, 발표 시작 now fills the screen with the slide. A hint shows the keys for five
@@ -282,8 +304,9 @@ language switch), text a script made (lists built from data), text the page does
 repeated text whose copies a script changed, or a character reference the app cannot write back.
 Text outside every slide (menus, page headers) is not listed; the notice counts it. A page with no
 safe text opens for presenting only, as before. After an edit the node list must be the same and
-every other node byte for byte as written, or the save is refused. 편집 가능한 초안으로 변환 is
-still available for these pages. A URL is never edited.
+every other node byte for byte as written, or the save is refused. 편집 가능한 사본 만들기
+still makes a Markdown draft of these pages. A URL deck is edited through a copy (see "Copying a
+URL deck to edit it").
 
 Limits: text a script replaces only later (after a click, or on a timer that has not fired during
 the check) is offered for editing, and the page then shows what its script writes. Slides that a
@@ -314,7 +337,10 @@ controls (it stays light when macOS uses dark appearance):
   revision gets its own copy. Local copies and private scripts stay on this Mac.
   앱에서 발표 (재생 ▸ 선택한 서버 자료를 앱에서 발표, ⌥⌘Return) starts the published slides
   directly. A block index loads its linked slides in order. Closing the preview cancels
-  preparation. Esc ends the show and returns to the selected row.
+  preparation. Esc ends the show and returns to the selected row. The presenter window (P on one
+  display) and a paired phone show the speaker notes the published pages carry; the slide itself
+  never does. A deck published from a Markdown working copy carries none, and note edits kept on
+  this Mac apply only to an opened copy, so open the working copy to present with those.
   Customer previews, opening and direct playback use the signed-in account’s read access.
   After a denial, check access and refresh the list. Failed loads offer 다시 시도.
   Public covers and the last public `catalog.json` are cached on disk under
@@ -322,23 +348,33 @@ controls (it stays light when macOS uses dark appearance):
   `HomeCatalog/` folders, one folder or file per platform base, files 0600. On the next launch the stored catalog appears
   at once while Remarp revalidates it with `If-None-Match`, and a public cover is read from disk
   when its row's `updatedAt` is unchanged. A cover is kept for 30 days after its last use, within
-  300 covers and 100 MB. A result without an image is retried after an hour. Opening a deck or
-  signing in keeps public covers. The signed-in account's 내 초안 list, customer catalogs and
-  customer covers are cached separately in `HomeAccounts/`, one 0700 folder per platform base and
+  300 covers and 100 MB. A result without an image is retried after an hour. Stored covers appear
+  first; at most two others render at once, the selected and visible rows before the rest. When
+  those are ready, Remarp stores the covers of the remaining rows in the background, one at a time
+  and at most 60 per load, so scrolling and the next launch read them from disk. This also runs
+  while another section of the home shows, waits while a presentation or a platform request runs, and
+  stops when a cache is nearly full. Opening a deck or signing in keeps public covers. The signed-in
+  account's 내 초안 list, own published decks (내 게시본 관리, with topic folders), customer catalogs
+  and customer covers are cached separately in `HomeAccounts/`, one 0700 folder per platform base and
   account (named by a hash of the base and the Cognito `sub`), files 0600. They appear only after
   the stored session is restored and reports that same account, then refresh from the server. The
   cache holds lists and first-slide covers (with the deck's author name) only: no draft or deck
   body, token, password or customer password. A stored customer catalog keeps only the row fields
   the home reads. Signing out, another account signing in, or a launch with no session to restore
-  removes them; a change of the account's groups removes its customer entries; a 401 or 403 for
-  the drafts removes them; a 403 for the customer directory, or a 401 for any customer list,
-  removes every customer entry, and a 403 or 404 for one customer removes that customer. Refused
+  removes them; a change of the account's groups removes its customer entries and published deck
+  list; a 401 or 403 for the workspace removes the drafts and that list; a 403 for the customer
+  directory, or a 401 for any customer list, removes every customer entry, and a 403 or
+  404 for one customer removes that customer. Refused
   customers leave the screen at once. Renaming or deleting a customer deck updates its stored row.
   Lists are kept 30 days; customer covers follow the cover rules within 200 covers and 50 MB, and
-  at most 200 customer catalogs are kept. The workspace deck list stays in memory only. Customer
+  at most 200 customer catalogs are kept. Stored published decks show at once, as earlier rows do
+  during any refresh, and every change is checked against the server. Customer
   catalogs load up to four at a time.
   Home timings go to the unified log: `log stream --level info --predicate 'subsystem ==
-  "studio.reactive.presenter" AND category == "home"'` (also as signposts in Instruments).
+  "studio.reactive.presenter" AND category == "home"'` (also as signposts in Instruments). A cover
+  that is not on disk logs the reason, and a replaced catalog request logs `source=cancelled`.
+  `covers.visibleReady` is the time from the first visible row to its covers; `covers.visibleDone`
+  counts from the start of the load and includes the catalog request.
   The editor's slide thumbnails (`~/Library/Caches/remarp/thumbnails`) are pruned at launch to
   folders used in the last 30 days, at most 400 folders and 500 MB.
   Viewer previews and HTML copies use explicit author metadata in the document head.
@@ -606,6 +642,44 @@ cannot be edited. The query string, such as `?theme=dark`, is kept; the slide nu
 fragment is not. The status bar shows that presenting needs the network, and Recent lists the
 URL so it can be reopened, which runs the checks again.
 
+### Copying a URL deck to edit it
+
+For a deck not made with Remarp, 파일 ▸ 편집 가능한 사본 만들기… shows the source address and
+the notice "다른 사람의 자료일 수 있습니다. 저작권과 공유 범위를 확인하고, 게시할 때는 원작자
+표기와 허락을 받으세요." It then offers two ways:
+
+- 원본 디자인 그대로 편집 (권장) downloads the page again with the URL check's limits. It also
+  downloads the files the page uses from its own origin: images, styles, scripts and fonts.
+  It follows `url()` and `@import` (also the `@import "x.css"` form) through stylesheets that
+  import stylesheets. The files keep their relative paths in a private staging folder
+  (`<library>/.url-imports/<id>`, mode 0700). The page is then staged like an imported HTML
+  file (see "HTML pages not made with Remarp"). Its static text is edited in place (kind
+  `html`). A deck whose script draws the slides opens for presenting only, with the reason.
+- 글자만 Markdown 초안으로 keeps the earlier conversion. It copies text and images into a new
+  Markdown draft, and the theme, layout and animation are lost.
+
+The app does the downloads with URLSession. The core decides what to fetch, refuses unsafe
+paths and enforces the caps: 20 MB a file, 400 files and 200 MB in all. One file over a cap
+stops the import, and no working copy is left behind. The app never fetches files on other
+sites (CSS, scripts, images, web fonts), and it does not follow a redirect to another site.
+The result notice counts them as "원격 리소스 N개는 가져오지 않았습니다". It counts separately
+the root-relative or `../` paths outside the page's folder, and the files that failed to
+download, with their status. Those references stay in the
+markup, as do files behind more than 8 levels of references. The content security policy is
+unchanged, so the copy stays offline.
+
+The page's own scripts run on this Mac, and the dialog says so. Each fetched copy therefore gets
+its own loopback server (`server::address`). Another port is another origin, so the page cannot
+read the storage or files of other working copies. The shared server refuses fetched copies, also
+while the app is still looking for their slides. The copy's server repeats the page's policy as a
+response header, which covers a script placed before `<head>`. Navigation and form posts outside
+the deck's folder are cancelled, as for every deck.
+
+The working copy records where it came from: `origin_url`, `fetched_at`, the response's `ETag`
+and `Last-Modified`, and the SHA-256 of the page. It has no original file, so 원본 HTML에 쓰기
+is hidden and 원본에서 새로고침 explains that the page is not downloaded again. 초안 게시 shows
+the source address and the notice, and it never preselects a public destination for such a copy.
+
 ## Editing
 
 Select a slide and open the inspector (Edit, ⌥⌘I) to change its source, its speaker notes
@@ -782,7 +856,7 @@ it), or the ACL forbids replacing the file, the original is not replaced and the
 offers 다른 이름으로 저장… instead. When the file
 changed elsewhere since the import or the last write, the app asks before replacing it; cancel
 leaves both the file and the working copy as they are, and 원본에서 새로고침 picks up the other
-change instead. 편집 가능한 초안으로 변환 is refused for Remarp decks, because rebuilding them from
+change instead. 편집 가능한 사본 만들기 is refused for Remarp decks, because rebuilding them from
 plain text would drop their layout and scripts.
 
 A presenting-only working copy of a built Remarp HTML made before this feature becomes a page
@@ -837,11 +911,20 @@ the keys for five seconds: Esc ends the presentation and P opens the presenter v
 live slide appears beside the next slide and the notes for rehearsal. Press P outside the notes
 editor to switch back.
 
+To see the slide and the notes together on one display, choose 발표 방식 ▸ 창 두 개로 발표. The
+slide opens in a normal 16:9 window named 슬라이드 and the presenter window opens beside it; keys in
+either one move both. In a video call share only the 슬라이드 window: sharing the whole screen also
+shows the notes. Move and resize the windows as you like, and the next presentation on that
+display opens them there. P hides or shows the notes, 화면 맞바꾸기 changes the sides, and closing
+either window ends the presentation. While a second display is connected this mode presents as
+자동 발표자 모드 does; when it is unplugged, the two windows open on the Mac.
+
 A mirrored display also starts with the slide filling the screen. The audience sees the same
 picture, so the notes and the hint stay off it, and P only shows a short message. When mirroring
-ends, P works again. Mirroring that starts while the presenter view is open replaces it with the
-slide. If you unplug the second display during a presentation in 자동 발표자 모드, the presenter
-view opens on the Mac, unless the displays were exchanged; press P for the slide.
+ends, P works again, and 창 두 개로 발표 opens its two windows. Mirroring that starts while the
+presenter view is open replaces it with the slide. If you unplug the second display during a
+presentation in 자동 발표자 모드, the presenter view opens on the Mac, unless the displays were
+exchanged; press P for the slide.
 
 With extended displays, Remarp uses the built-in display (or the first display) and the
 first display that shows a different picture. Projectors that mirror only each other count as
@@ -870,6 +953,12 @@ display by default.
   rehearsal preview, the page scrolls or the slide changes. On the audience screen you can draw on
   the deck directly while the pen is on; with the pen off the view takes no mouse, so clicks reach
   the page again. Ink is not saved with the deck.
+- To jump, type a slide number in the presenter window and press Enter (Esc drops the number), or
+  pick a slide in the next-slide preview: click a row of its slide list (point at the top right
+  corner), or press Home or End after clicking the preview. The audience screen and the phone move
+  to that slide, and the preview shows the one after it. A deck that advances by itself in the
+  preview moves nothing. A result of the deck's own search works too, but the presenter's shortcut
+  keys (Space, digits, O, P and the others) do not reach its search box.
 - Keys: → Space PgDn next, ← PgUp previous, ↑ ↓ steps, P presenter view on or off, Esc turns
   the pen off or ends the session. In the main window the notes follow the slide however it
   moves, including clicks inside the deck. 발표 방식 ▸ 전체 화면만 presents without the presenter
@@ -919,7 +1008,8 @@ Tapping the time pauses the timer. 처음부터 goes to the first slide at its f
   the presenter window stay in step, and the deck ignores a press during a slide transition, as
   it does for keys. Notes are the presenter's notes: the Markdown source, a built HTML deck's
   notes, or the edits kept on this Mac. Every deck the app presents works this way, including
-  PDF, PPTX and URL decks.
+  PDF, PPTX and URL decks. A server deck presented from Home sends the notes in its published
+  pages, but not its keyword cards.
 - In local mode the server listens only while the remote is on. It answers only peers whose address is on this Mac
   or in a private range (RFC 1918 private IPv4, IPv6 unique local `fc00::/7`, link-local and loopback, including
   IPv4-mapped forms), refuses connections over
@@ -1086,6 +1176,9 @@ scripts/check.sh                                    # WebKit and core checks, sc
   exchange on extended displays. It checks audience recovery at startup, on activation and after simulated Space changes, including late events after stop.
   A test window simulates an off-screen WindowServer report while AppKit still sees the
   window. The log identifies which physical display configuration was skipped.
+  On one display it also exercises 창 두 개로 발표: both windows, keys from the slide window, resize,
+  minimize, P, simulated mirroring, closing and remembered frames. It does not share a window or
+  connect a projector.
 - CoreCheck: the core bridge and the deck store.
 - PresenterCheck: presenter mode in WebKit (stage mode, notes, step cue, pen). Set
   `REMARP_EXTRA_DECK` to a real deck to run it on that deck too (PresenterDeck).
@@ -1140,6 +1233,12 @@ scripts/check.sh                                    # WebKit and core checks, sc
 - ForeignDeckCheck covers HTML pages not made with Remarp using the fixtures in
   `tests/fixtures/foreign/`. Set `REMARP_FOREIGN_DECKS` to a colon-separated list of real deck
   files or `https` addresses to open them too and print their slide and note counts.
+- URLImportCheck opens `tests/fixtures/fetched/` by address from the loopback deck site. It copies
+  the deck with 원본 디자인 그대로 편집 and checks the files followed through CSS `url()` and
+  `@import`, the counts of remote, outside and missing references, the per-file cap, the
+  provenance, the hidden 원본 HTML에 쓰기, the refused reload, the Markdown way and cancelling.
+  It also checks that a redirect to another site is not requested and that the copy shares no
+  origin or storage with the next deck shown.
 - GeneralHTMLCheck opens the pages in `tests/fixtures/general/` (a scrolling page, one whose
   last block is shorter than the screen, sections that fit on one screen, scroll-snap sections,
   a deck driven by its own script, relative CSS, JS and images, canvas and CSS animation, and
@@ -1179,11 +1278,12 @@ scripts/check.sh                                    # WebKit and core checks, sc
   another account never sees the stored customer rows or covers and removes the first account's
   folder, that a grant change removes the customer entries, that a refused customer leaves the
   screen before the load ends and a late cover does not bring it back, that signing out removes every account
-  folder, that a changed `updatedAt` renders again, the cover cache lifetimes and caps, and
+  folder, that a changed `updatedAt` renders again, that stored covers show while other rows render, that
+  the background fill stores the rows off screen and pauses for a presentation, the cover cache lifetimes and caps, and
   thumbnail pruning. Its `home metric` lines (first rows and visible covers done, with a fixture
   render delay) appear in the check log and as `home/home-covers-*.json` evidence. AuthCheck covers
-  the same account cache against the synthetic platform: a relaunch shows the stored 내 초안 list
-  only after the restore, and refusals, grant changes, account switches and sign-out remove it.
+  the same account cache against the synthetic platform: a relaunch shows the stored 내 초안 and
+  published deck lists only after the restore, and refusals, grant changes, account switches and sign-out remove it.
 
 `check.sh` stops at the first Swift harness run through `swift_check` that ends on a signal (a
 crash) and reports it as FAIL, rather than going on to the next check. Set `REMARP_EVIDENCE` to a folder to keep the
@@ -1192,8 +1292,8 @@ update-test job uploads that folder as the `remarp-check-evidence` artifact.
 
 The release workflow's macOS `update-test` job runs `scripts/check.sh --update-guards`: the
 checks from EditFlowCheck through HomeCheck, then RemoteProtocolCheck, PhoneRemoteCheck,
-RelayCheck and RemoteCheck on the loopback deck site. Failure to prepare the site or a skipped
-HomeCheck, PhoneRemoteCheck, RelayCheck or RemoteCheck fails the job. The `build` job installs Playwright and Chromium
+RelayCheck, RemoteCheck and URLImportCheck on the loopback deck site. Failure to prepare the site
+or a skipped HomeCheck, PhoneRemoteCheck, RelayCheck, RemoteCheck or URLImportCheck fails the job. The `build` job installs Playwright and Chromium
 and requires the phone browser tests to run. It also runs `scripts/session-store-check.sh`
 separately. SessionStoreCheck reports which branch ran in the log and job summary. Macs with
 Secure Enclave check a round trip, directory permissions, host binding, tamper detection and

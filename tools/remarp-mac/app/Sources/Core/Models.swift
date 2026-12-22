@@ -30,6 +30,26 @@ struct Slide: Codable, Equatable {
     private enum CodingKeys: String, CodingKey { case title, body, notes, file, texts }
 }
 
+/// Where a working copy fetched from a web address came from (core `Library::import_url`):
+/// the page address, when it was fetched, the response's ETag and Last-Modified, and the SHA-256
+/// of the page bytes. Such a copy has no original file: it is never written back or read again.
+struct FetchedSource: Equatable {
+    var url: URL
+    var fetchedAt: String
+    var etag: String?
+    var lastModified: String?
+    var pageSHA256: String
+
+    init?(_ value: Any?) {
+        guard let d = value as? [String: Any], let text = d["url"] as? String, let url = URL(string: text) else { return nil }
+        self.url = url
+        fetchedAt = d["fetched_at"] as? String ?? ""
+        etag = d["etag"] as? String
+        lastModified = d["last_modified"] as? String
+        pageSHA256 = d["page_sha256"] as? String ?? ""
+    }
+}
+
 /// A working copy as the core describes it.
 struct Deck: Equatable {
     var id: String
@@ -63,6 +83,12 @@ struct Deck: Equatable {
     var sourceTitle = ""
     /// The user gave this working copy its own name (파일 ▸ 이름 변경…).
     var named = false
+    /// For a working copy fetched from a web address: where it came from. Nil otherwise.
+    var source: FetchedSource?
+    /// The copy's page came from a web address (possibly someone else's), not a file on this Mac.
+    var isFetched: Bool { source != nil }
+    /// A page deck whose saved text can be written back to the HTML file it came from.
+    var writesOrigin: Bool { isPage && !isFetched }
     /// A working copy kept on this Mac, which can be renamed; a deck presented from a URL cannot.
     var canRename: Bool { remote == nil && !id.hasPrefix("url:") }
 
@@ -119,6 +145,7 @@ struct Deck: Equatable {
         self.reason = d["reason"] as? String ?? ""
         self.sourceTitle = d["source_title"] as? String ?? ""
         self.named = d["named"] as? Bool == true
+        self.source = FetchedSource(d["source"])
     }
 }
 

@@ -13,6 +13,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [Remarp for Mac 0.3.19] - 2026-12-22
+
+### Added
+
+- remarp-mac: copy a deck opened by URL with its design. 파일 ▸ 편집 가능한 사본 만들기… (formerly
+  편집 가능한 초안으로 변환…) shows the source address and an ownership notice. It then offers
+  원본 디자인 그대로 편집 (권장) or 글자만 Markdown 초안으로. The first downloads the page and its
+  same-origin files, following CSS `url()` and `@import`, into a private staging folder within
+  per-file, total and count caps. It then imports the page like a local HTML file. Files on other
+  sites are not fetched and are counted in the notice. The copy records `origin_url`, `fetched_at`,
+  `ETag`, `Last-Modified` and the page's SHA-256, and it cannot be written back or reloaded.
+  The page's scripts run on this Mac, so each copy is served from its own loopback origin, apart
+  from the other working copies.
+  Publishing such a copy shows its source and preselects no public destination. The Markdown way
+  now says that the theme, layout and animation are lost.
+- remarp-mac: a third 발표 방식, 창 두 개로 발표. On one display the slide opens in a normal,
+  resizable 16:9 window named 슬라이드 with the presenter window beside it, and either window drives
+  the deck. P hides or shows the notes, and closing either window ends the presentation. A mirrored
+  display shows the slide alone, and two displays are used as before.
+- remarp-mac: slide jumps from the presenter window move the audience screen and the phone. Type a
+  slide number and press Enter (Esc drops it), or pick a slide in the next-slide preview through its
+  slide list, search results, Home, End or the page's own keys.
+
+### Changed
+
+- remarp-mac: Home shows stored covers first, renders two missing covers at once and stores the
+  covers of the remaining rows in the background, one at a time and at most 60 per load. The
+  signed-in account's published deck list and topic folders are stored per account, so
+  내 게시본 관리 appears at once. A cover page has 12 seconds to load instead of 5.
+
+### Fixed
+
+- remarp-mac: a server deck presented from Home shows the speaker notes of its published pages in
+  the presenter window and on a paired phone.
+
 ## [3.0.11] - 2026-12-22
 
 ### Removed

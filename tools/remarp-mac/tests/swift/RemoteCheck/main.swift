@@ -196,11 +196,25 @@ func check(_ ok: Bool, _ what: String) {
         check(controller.deck == nil && show.address.host == "127.0.0.1" && show.address == show.entry && show.address != customer.viewer &&
               !show.player.configuration.websiteDataStore.isPersistent &&
               show.player.configuration.websiteDataStore === show.next.configuration.websiteDataStore &&
-              show.onEditNote == nil && !show.box.editButton.isEnabled && show.slides.isEmpty,
-              "read-only presentation uses both authenticated viewer pages without local notes or a working copy")
-        let visible = try? await show.player.evaluateJavaScript("document.body.innerText")
-        check((visible as? String)?.contains("Private fixture") == false, "the audience never sees speaker notes")
+              show.onEditNote == nil && !show.box.editButton.isEnabled && show.box.controls.isHidden,
+              "read-only presentation uses both authenticated viewer pages without a working copy")
+        check(show.slides.map(\.notes) == ["Private fixture", ""], "the published notes reach the presenter (\(show.slides.map(\.notes)))")
+        for view in [show.player, show.next] {
+            let visible = try? await view.evaluateJavaScript("document.body.innerText")
+            check((visible as? String)?.contains("First slide") == true && (visible as? String)?.contains("Private fixture") == false,
+                  "neither slide view shows the speaker notes")
+        }
         await control(customerClient, show, "customer")
+        check(show.slideIndex == 0 && show.box.text == "Private fixture", "the notes pane holds the first slide's note")
+        // One display starts on the slide alone; P opens the notes and takes the audience window away.
+        if !show.presenter.isVisible { show.togglePresenterView() }
+        var pane = ""
+        for _ in 0..<40 where !pane.contains("Private fixture") {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            pane = (try? await show.notes.evaluateJavaScript("document.body.innerText") as? String) ?? ""
+        }
+        check(show.presenter.isVisible && pane.contains("Private fixture"), "the presenter window shows the published note (\(pane))")
+        check(customerClient.states().last?["notes"] as? String == "Private fixture", "the paired phone receives the published note")
         show.openRemote()
         check(prepared?.panel.isVisible == true, "reopen the paired QR during playback")
         prepared?.panel.performClose(nil)
@@ -210,6 +224,7 @@ func check(_ ok: Bool, _ what: String) {
         await waitFor { show.slideIndex == 1 }
         let index = try? await show.player.evaluateJavaScript("__remarpApi().currentSlide")
         check(index as? Int == 1, "next after closing the QR advances past the cover")
+        check(show.box.text.isEmpty && show.remoteState().notes.isEmpty, "a slide without a note does not keep the previous one")
         show.stop()
         await waitFor { customerClient.got("ended") }
         check(customerClient.got("ended") && prepared?.link.running == false && prepared?.url == nil, "ending the viewer clears the remote")
@@ -272,6 +287,11 @@ func check(_ ok: Bool, _ what: String) {
         check(publicPhone != nil && show.remote === publicPhone, "a public topic hands off its own link")
         let counts = try? await show.player.evaluateJavaScript("__remarpApi().totalSlides")
         check(counts as? Int == 3, "the index presents every block in order")
+        check(show.slides.map(\.notes) == ["Private fixture", "", "Last note"], "notes follow the blocks' order (\(show.slides.map(\.notes)))")
+        check(HomePresentation.speakerSlides([["title": "a", "notes": "b"]], count: 2).isEmpty &&
+              HomePresentation.speakerSlides([["title": "a"]], count: 1).isEmpty &&
+              HomePresentation.speakerSlides([["title": "a", "notes": "b"]], count: 1).map(\.notes) == ["b"],
+              "an incomplete list of notes is not used")
         show.stop()
     } else { check(false, "public block index opens as one presentation") }
     // AuthCheck dispatches Open and Return through AppDelegate and a signed manifest.

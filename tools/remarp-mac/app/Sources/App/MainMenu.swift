@@ -56,7 +56,7 @@ import AppKit
             item("내 발표자료", #selector(DeckActions.myDecks(_:))),
             recentItem,
             item("이름 변경…", #selector(DeckActions.renameDeck(_:))),
-            item("편집 가능한 초안으로 변환…", #selector(DeckActions.rebuildDraft(_:))),
+            item("편집 가능한 사본 만들기…", #selector(DeckActions.rebuildDraft(_:))),
             item("초안 게시…", #selector(DeckActions.publishDraft(_:))),
             item("원본에서 새로고침", #selector(DeckActions.reloadDeck(_:)), "r"),
             .separator(),
