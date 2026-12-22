@@ -30,13 +30,13 @@ enum TranslationProblem: Error, Equatable {
             // The socket's own messages are English; the page's are Korean and name the cause.
             let korean = reason.unicodeScalars.contains { (0xAC00...0xD7A3).contains($0.value) }
             return "TTOBAK이 번역을 시작하지 못했습니다." + (korean ? " " + reason.prefix(160) : " TTOBAK을 확인하세요.")
-        case .ended("idle"): return "10분 동안 말이 없어 번역이 꺼졌습니다. 필요하면 다시 켜세요."
-        // TTOBAK gives no reason after ten minutes without recognized speech.
-        case .ended(nil): return "번역이 꺼졌습니다. 10분 동안 말이 없으면 저절로 꺼집니다. 필요하면 다시 켜세요."
+        case .ended("silence"): return "10분 동안 말이 없어 번역이 꺼졌습니다. 필요하면 다시 켜세요."
+        case .ended("idle"): return "Remarp가 30초 동안 자막을 가져오지 못해 번역이 꺼졌습니다. 필요하면 다시 켜세요."
         case .ended("sleep"): return "Mac이 잠자기에 들어가 번역이 꺼졌습니다."
         case .ended("recording"): return "TTOBAK이 녹음을 시작해 번역이 꺼졌습니다."
         case .ended("network"): return "연결이 끊어져 번역이 꺼졌습니다. 네트워크를 확인한 뒤 다시 켜세요."
-        case .ended: return "TTOBAK에서 번역이 꺼졌습니다. 필요하면 다시 켜세요."
+        // No reason, or one this version does not know: signing out, for example.
+        case .ended: return "번역이 꺼졌습니다. 필요하면 다시 켜세요."
         case .cancelled: return "번역을 켜는 중에 취소했습니다."
         case .notInterpreting: return "번역이 켜져 있지 않습니다."
         }

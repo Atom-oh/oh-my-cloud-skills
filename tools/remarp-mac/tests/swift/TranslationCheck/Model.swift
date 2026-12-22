@@ -229,14 +229,15 @@ func checkProtocol() {
         await pause(0.1)
     }
     await started { $0.lines = [["id": "1", "translated": "Hello."]] }
-    server.edit { $0.active = false; $0.captions = ["stopped": "idle"] }
-    check(await wait { t.state == .failed(.ended("idle")) } && !t.isOn && t.captions.isEmpty && server.count("interpret_stop") == 0,
+    server.edit { $0.active = false; $0.captions = ["stopped": "silence"] }
+    check(await wait { t.state == .failed(.ended("silence")) } && !t.isOn && t.captions.isEmpty && server.count("interpret_stop") == 0,
           "ten silent minutes turn the switch off and say why")
     await started()
     server.edit { $0.active = false }
     check(await wait { t.state == .failed(.ended(nil)) } && !t.isOn && server.count("interpret_stop") == 0
-          && TranslationProblem.ended(nil).message.contains("10분") && TranslationProblem.ended(nil).message.contains("다시 켜세요"),
-          "an end without a reason is no problem: it names the silence and that it can be turned on again")
+          && TranslationProblem.ended(nil).message == TranslationProblem.ended("new").message
+          && !TranslationProblem.ended(nil).message.contains("10분") && TranslationProblem.ended("silence").message.contains("10분")
+          && TranslationProblem.ended("idle").message.contains("30초"), "an end without a reason, or with an unknown one, names no cause")
     t.toggle()
     check(await wait { t.state == .on }, "and it can")
     t.toggle()

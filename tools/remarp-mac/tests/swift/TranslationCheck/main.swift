@@ -138,11 +138,12 @@ import WebKit
     server.edit { $0.recording = false }
     _ = show.handlesKey(key)
     check(await wait { translation.state == .on }, "it starts again")
-    server.edit { $0.active = false } // ten minutes without speech
-    let silence = TranslationProblem.ended(nil).message
-    check(await wait { translation.state == .failed(.ended(nil)) } && controls.check.title == "번역 꺼짐" && controls.check.state == .off
+    server.edit { $0.active = false; $0.captions = ["stopped": "silence"] }
+    let silence = TranslationProblem.ended("silence").message
+    check(await wait { translation.state == .failed(.ended("silence")) } && controls.check.title == "번역 꺼짐" && controls.check.state == .off
           && controls.check.toolTip == silence && (show.presenter.isVisible ? show.cue.stringValue == silence : show.hint.text.stringValue == silence),
           "an end after a long silence is told, not as a problem")
+    server.edit { $0.captions = [:] }
     _ = show.handlesKey(key)
     check(await wait { translation.state == .on }, "and it can be turned on again")
     show.stop()
