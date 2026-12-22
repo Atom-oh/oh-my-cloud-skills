@@ -1265,11 +1265,12 @@ scripts/check.sh                                    # WebKit and core checks, sc
 - TranslationCheck: live translation with a fake sound source and a fake platform: the conversion of
   the sound at five sample rates, Transcribe's frames, the platform's answers and errors, moving to
   the next session before one ends, giving back every session, which of two recognizers gives each
-  caption, a platform without Whisper, how Whisper is asked for, refused and lost, every problem before and during a
-  presentation, turning it off while it starts, a language change, a lost connection, and the ways
-  it ends by itself. Then the box in the toolbar and on the home, the captions inside the slide
-  window, ⌥⌘T, and the end of the presentation. It never opens the microphone or the Mac's sound and
-  asks no permission, so `SpeechCapture.swift` and the real socket are compiled but not run.
+  caption, a platform without Whisper, how Whisper is asked for, refused and lost, every problem
+  before and during a presentation, turning it off while it starts, a language change, a lost
+  connection, and the ways it ends by itself. Then the box in the toolbar and on the home, the
+  captions inside the slide window, ⌥⌘T, and the end of the presentation. It never opens the
+  microphone or the Mac's sound and asks no permission, so `SpeechCapture.swift` and the real socket
+  are compiled but not run.
 - CoreCheck: the core bridge and the deck store.
 - PresenterCheck: presenter mode in WebKit (stage mode, notes, step cue, pen). Set
   `REMARP_EXTRA_DECK` to a real deck to run it on that deck too (PresenterDeck).
