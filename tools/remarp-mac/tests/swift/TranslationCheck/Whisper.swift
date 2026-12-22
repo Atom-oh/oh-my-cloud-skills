@@ -125,8 +125,9 @@ func checkJoin() {
 
     // A server without it, from the start to the end of a talk with two sessions.
     for languages in [TranslationLanguages(), .init(source: "ko", target: "en")] {
-        platform.seconds = 2
-        speech.timing.lead = 1
+        // The next session comes after 3 seconds and has 1.5 to take over.
+        platform.seconds = 6
+        speech.timing.lead = 3
         let asks = platform.count("GET", "/translation"), before = platform.streams.count
         if let (session, stream) = await open(languages) {
             speak(session, 0, 4)
