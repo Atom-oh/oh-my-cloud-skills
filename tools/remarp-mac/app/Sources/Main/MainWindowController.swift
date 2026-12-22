@@ -265,10 +265,12 @@ import WebKit
                 NSWorkspace.shared.open(settings)
             }
         }
-        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(translationSleeps),
-                                                          name: NSWorkspace.willSleepNotification, object: nil)
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.addObserver(self, selector: #selector(translationSleeps), name: NSWorkspace.willSleepNotification, object: nil)
+        workspace.addObserver(self, selector: #selector(translationWakes), name: NSWorkspace.didWakeNotification, object: nil)
     }
     @objc private func translationSleeps() { translation.sleep() }
+    @objc private func translationWakes() { translation.cleanUp() }
 
     /// The home's buttons send the window's own actions; an open, publish or rename counts as the
     /// user's choice.

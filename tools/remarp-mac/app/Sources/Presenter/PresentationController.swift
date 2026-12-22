@@ -992,7 +992,6 @@ class AudienceWindow: NSWindow {
     return field
 }
 
-/// Let a row be narrower than its views: these leave it, last first, when there is no room.
 /// Which views leave a row that is too narrow for all of them, in the order of `first`.
 @MainActor private func yielding(_ views: [NSView], spacing: CGFloat, in width: CGFloat, first: [NSView]) -> [NSView] {
     func needed(_ view: NSView) -> CGFloat { view.isHidden ? 0 : view.intrinsicContentSize.width + spacing }
@@ -1015,6 +1014,7 @@ class AudienceWindow: NSWindow {
     }
 }
 
+/// Let a row be narrower than its views: these leave it, last first, when there is no room.
 @MainActor private func giveWay(in row: NSStackView, _ views: [NSView]) {
     row.setClippingResistancePriority(.defaultLow, for: .horizontal)
     for (i, view) in views.enumerated() {

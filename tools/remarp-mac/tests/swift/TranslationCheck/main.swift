@@ -174,13 +174,17 @@ MainActor.assumeIsolated {
     NSApplication.shared.setActivationPolicy(.regular)
     let saved = Settings.translationLanguages
     for key in ["translationSource", "translationTarget"] { UserDefaults.standard.removeObject(forKey: key) }
+    let sessions = Settings.translationSessions
     checkParts()
+    checkWire()
     checkPlacement()
     Task { @MainActor in
         await checkModel()
+        await checkPlatform()
         for key in ["translationSource", "translationTarget"] { UserDefaults.standard.removeObject(forKey: key) }
         await checkWindows()
         Settings.translationLanguages = saved
+        Settings.translationSessions = sessions
         print(failures == 0 ? "PASS" : "FAILED \(failures)")
         exit(failures == 0 ? 0 : 1)
     }

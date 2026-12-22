@@ -94,7 +94,7 @@ extension NSToolbarItem.Identifier {
         case .translation:
             guard let translation else { return nil }
             let item = NSToolbarItem(itemIdentifier: id)
-            item.paletteLabel = "실시간 번역"
+            item.paletteLabel = "실시간 번역" // no label: the checkbox carries the name
             item.view = translation.row()
             // In the overflow menu of a narrow window.
             let menu = NSMenuItem(title: "실시간 번역", action: #selector(AppDelegate.toggleTranslation(_:)), keyEquivalent: "")

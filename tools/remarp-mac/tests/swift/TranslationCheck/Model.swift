@@ -30,7 +30,7 @@ func checkParts() {
     } } }
     check(valid && L(source: "xx", target: "auto") == L(), "no choice and no stored value leaves the same language twice or an unknown one")
     let messages: [TranslationProblem] = [.systemTooOld, .microphoneDenied, .noAudio, .signInRequired, .notAllowed, .limited(nil), .tooManySessions,
-                                          .language, .network, .translation, .unavailable, .silence, .sleep]
+                                          .language, .network, .blocked, .busy, .translation, .unavailable, .silence, .sleep]
     check(Set(messages.map(\.message)).count == messages.count && TranslationProblem.limited("내일 09:00").message.contains("내일 09:00"),
           "no two problems read the same, and a used-up limit says when it returns")
     func filler(_ text: String) -> Bool { SpeechSegment(id: "", text: text, isFinal: true, language: nil).isFiller }
@@ -100,7 +100,7 @@ func checkParts() {
 }
 @MainActor func pause(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
 
-let fastTiming = LiveTranslation.Timing(retries: [0.02, 0.02, 0.02], tick: 0.03, silence: 60, stall: 60)
+let fastTiming = LiveTranslation.Timing(retries: [0.02, 0.02, 0.02], busy: 1.5, tick: 0.03, silence: 60, stall: 60)
 
 @MainActor func checkModel() async {
     let source = FakeSource(), service = FakeService()
@@ -167,6 +167,8 @@ let fastTiming = LiveTranslation.Timing(retries: [0.02, 0.02, 0.02], tick: 0.03,
     _ = await wait { t.captions.contains("[en] 빠른 문장") }
     check(await wait { t.captions == ["[en] 느린 문장", "[en] 빠른 문장"] }, "a slow translation takes its place in the order of speech")
 
+    check(service.requests.last?.previous == ["안녕하세요 여러분", "느린 문장"], "each goes with what was said before in its language")
+
     // Another language during the presentation.
     let before = service.last
     t.choose(source: "en"); t.choose(target: "ko")
@@ -193,6 +195,23 @@ let fastTiming = LiveTranslation.Timing(retries: [0.02, 0.02, 0.02], tick: 0.03,
     service.last?.end()
     check(await wait { t.state == .failed(.network) } && !t.isOn && !source.listening && service.live == 0 && service.opened.count == opened + 3,
           "after three more tries it stops and says so")
+    service.openProblem = nil
+
+    // Refusals after connecting, and what counts as a try.
+    t.toggle()
+    _ = await wait { t.state == .on }
+    let times = service.opened.count
+    service.last?.end(TranslationProblem.busy)
+    await pause(0.15)
+    check(t.state == .reconnecting && service.opened.count == times, "a busy server is given more time")
+    check(await wait { t.state == .on }, "before the next try")
+    service.last?.end(TranslationProblem.blocked)
+    check(await wait { service.opened.count == times + 2 && t.state == .on }, "a network that worked before is tried again")
+    for _ in 0..<4 { let session = service.last; session?.end(); _ = await wait { service.last !== session || !t.isOn } }
+    check(await wait { t.state == .failed(.network) }, "connections that hear nothing are not made for ever")
+    service.openProblem = .blocked
+    t.toggle()
+    check(await wait { t.state == .failed(.blocked) }, "a blocked port is told at once at the start")
     service.openProblem = nil
 
     // Off, on, and quick changes.
@@ -222,7 +241,9 @@ let fastTiming = LiveTranslation.Timing(retries: [0.02, 0.02, 0.02], tick: 0.03,
 
     // How it can end by itself.
     await on(); service.translationProblem = .network
-    for i in 0..<3 { service.last?.say("e\(i)", "문장 \(i)", "ko-KR") }
+    service.last?.say("e", "실패한 문장", "ko-KR")
+    check(await wait { t.captions == ["실패한 문장"] } && t.state == .on, "a sentence that cannot be translated shows as it was said")
+    for i in 0..<9 { service.last?.say("e\(i)", "문장 \(i)", "ko-KR") }
     check(await wait { t.state == .failed(.translation) } && !source.listening, "translation that keeps failing turns it off")
     await on(); service.translationProblem = .limited(nil)
     service.last?.say("l", "한도", "ko-KR")
@@ -250,5 +271,8 @@ let fastTiming = LiveTranslation.Timing(retries: [0.02, 0.02, 0.02], tick: 0.03,
     t.presentationEnded()
     check(!t.included && !t.isOn && t.state == .off, "the end of the presentation clears the box")
     await quiet("and nothing listens after it")
+    let cleaned = service.cleaned
+    t.cleanUp()
+    check(await wait { service.cleaned == cleaned + 1 } && made == 1, "after sleep and at launch only old sessions are ended")
     check(made == 1 && told.count == 6, "problems during a presentation open no dialog (\(told.count))")
 }

@@ -39,7 +39,7 @@ final class CaptionView: NSView {
     /// The text and its box in a flipped view of `size`: at most three rows. When there is more,
     /// the older line goes first, then the text gets smaller, and last its end is cut.
     static func placement(_ lines: [String], in size: NSSize) -> Placement? {
-        guard let last = lines.last, size.width > 40, size.height > 40 else { return nil }
+        guard let last = lines.last, !last.isEmpty, size.width > 40, size.height > 40 else { return nil }
         let base = max(size.height * 0.043, 11), width = (size.width * 0.8).rounded(.down)
         let choices = [(lines.joined(separator: "\n"), base), (last, base), (last, base * 0.85), (last, base * 0.7)]
         for (index, (string, points)) in choices.enumerated() {

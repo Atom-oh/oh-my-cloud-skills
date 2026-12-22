@@ -979,8 +979,8 @@ display by default.
 video player shows subtitles. Remarp listens to the microphone and to the sound of the Mac, such as
 the other side of a video call. It needs macOS 14.2 or later and the platform sign-in.
 
-> Not finished: the platform side of recognition and translation is not connected yet, so the box
-> answers that the server is not available.
+> Needs the platform's `/api/v1/translation` routes. Until they are deployed, the box answers that
+> the server is not available yet.
 
 - Check 실시간 번역 before you start. The box is beside ▶ 발표 시작 in the toolbar and under 앱에서
   발표 on the home, and applies to every way to start. It is always clear at first: after each
@@ -1002,18 +1002,33 @@ the other side of a video call. It needs macOS 14.2 or later and the platform si
   the slide window, so a video call that shares only 슬라이드 shows them, and 화면 가리기 covers
   them. The phone and the presenter's snapshot of the slide do not show them.
 - The end of the presentation, quitting Remarp, sleep, and ten minutes without speech turn it off.
-  A lost connection is made again up to five times, with growing pauses.
+  A lost connection is made again up to three times, after 1, 2 and 5 seconds. A sentence that
+  cannot be translated shows as it was said; ten in a row turn it off.
+- Quitting Remarp stops everything at once, but the platform hears of it only at the next launch, so
+  the rest of that session counts toward the day's limit until then.
+- Recognition uses port 8443. Some company and guest networks block it; Remarp then says so, and
+  another network such as a phone's hotspot helps.
+- The platform limits the use for each day and tells when the limit resets. One connection lasts 55
+  minutes at most, so a longer talk moves to a new one shortly before; a sentence spoken at that
+  moment can be cut in two.
 - Not verified on a real Mac yet: the two permission questions, capture with a real microphone,
   headphones and a video call, and the captions' delay. When 시스템 오디오 is denied, macOS gives
   silence without an error, so only the microphone is captioned and Remarp cannot say why.
 
-What is said is sent to AWS to be recognized and translated; tell the people in the room first.
-Remarp never writes the sound or the text to disk or to a log.
+What is said is sent to AWS to be recognized and translated; tell the people in the room first. The
+sound is processed in Seoul, but the text can be translated outside Korea. Remarp never writes the
+sound or the text to disk or to a log, but the AWS services may keep content to improve themselves
+unless the AWS account opts out, so do not promise that nothing is stored.
 
 `app/Sources/Presenter/SpeechCapture.swift` captures: a Core Audio tap of every process and the
 default microphone in one private aggregate device. It opens again when the devices or their rate
 change. `app/Sources/Core/SpeechAudio.swift` mixes them to 16-bit mono at 16 kHz, and
-`app/Sources/Presenter/LiveTranslation.swift` is the switch. A notarized build needs the microphone
+`app/Sources/Presenter/LiveTranslation.swift` is the switch.
+`app/Sources/Presenter/PlatformSpeech.swift` reserves a session on the platform, sends the sound
+straight to Amazon Transcribe with the signed address it gets, and has each sentence translated.
+The address is a secret and is never logged. `app/Sources/Core/SpeechWire.swift` has Transcribe's
+frames and the platform's answers. A session that could not be ended (a crash, sleep, no network) is
+remembered by its ID and ended after waking or at the next launch. A notarized build needs the microphone
 entitlement in `app/remarp.entitlements`, which `scripts/finalize-release.sh` signs in.
 
 ### Phone remote
@@ -1223,11 +1238,12 @@ scripts/check.sh                                    # WebKit and core checks, sc
   minimize, P, simulated mirroring, closing and remembered frames. It does not share a window or
   connect a projector.
 - TranslationCheck: live translation with a fake sound source and a fake platform: the conversion of
-  the sound at five sample rates, every problem before and during a presentation, turning it off
+  the sound at five sample rates, Transcribe's frames, the platform's answers and errors, moving to
+  the next session before one ends, giving back every session, every problem before and during a presentation, turning it off
   while it starts, a language change, a lost connection, and the ways it ends by itself. Then the
   box in the toolbar and on the home, the captions inside the slide window, ⌥⌘T, and the end of the
   presentation. It never opens the microphone or the Mac's sound and asks no permission, so
-  `SpeechCapture.swift` is compiled but not run.
+  `SpeechCapture.swift` and the real socket are compiled but not run.
 - CoreCheck: the core bridge and the deck store.
 - PresenterCheck: presenter mode in WebKit (stage mode, notes, step cue, pen). Set
   `REMARP_EXTRA_DECK` to a real deck to run it on that deck too (PresenterDeck).

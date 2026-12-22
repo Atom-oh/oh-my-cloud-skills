@@ -4,7 +4,7 @@ import Foundation
 enum TranslationProblem: Error, Equatable {
     case systemTooOld, microphoneDenied, noAudio
     case signInRequired, notAllowed, limited(String?), tooManySessions, language
-    case network, translation, unavailable
+    case network, blocked, busy, translation, unavailable
     /// It ended by itself, which is not a fault.
     case silence, sleep
 
@@ -19,6 +19,8 @@ enum TranslationProblem: Error, Equatable {
         case .tooManySessions: return "이 계정으로 이미 실시간 번역을 쓰고 있습니다. 다른 Mac에서 끈 뒤 다시 켜세요."
         case .language: return "선택한 언어 조합은 지원하지 않습니다. 다른 언어를 고르세요."
         case .network: return "음성 인식 서버에 연결하지 못했습니다. 네트워크를 확인한 뒤 다시 켜세요."
+        case .blocked: return "로그인 서버와는 연결되지만 음성 인식 서버(포트 8443)에 연결하지 못했습니다. 회사나 손님용 네트워크가 막았을 수 있습니다. 휴대폰 핫스팟 같은 다른 네트워크에서 다시 켜세요."
+        case .busy: return "실시간 번역 서버가 잠시 바쁩니다. 잠시 뒤 다시 켜세요."
         case .translation: return "번역이 계속 실패해 껐습니다. 잠시 뒤 다시 켜세요."
         case .unavailable: return "실시간 번역 서버를 아직 사용할 수 없습니다."
         case .silence: return "10분 동안 말이 없어 번역이 꺼졌습니다. 필요하면 다시 켜세요."
@@ -28,7 +30,7 @@ enum TranslationProblem: Error, Equatable {
 
     var endedByItself: Bool { self == .silence || self == .sleep }
     /// Worth connecting again without asking anyone.
-    var temporary: Bool { self == .network }
+    var temporary: Bool { self == .network || self == .busy }
 }
 
 /// What the speaker says and what the captions show. `auto` listens for Korean and English and

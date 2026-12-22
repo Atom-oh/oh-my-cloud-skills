@@ -35,6 +35,13 @@ enum Settings {
         }
     }
 
+    /// Translation sessions the platform may still hold for this user, with when they end by
+    /// themselves (Unix seconds). A crash, sleep or a lost network leaves one behind.
+    static var translationSessions: [String: Double] {
+        get { defaults.dictionary(forKey: "translationSessions") as? [String: Double] ?? [:] }
+        set { defaults.set(newValue.isEmpty ? nil : newValue, forKey: "translationSessions") }
+    }
+
     /// Deck URLs presented recently, newest first (at most 12).
     struct RecentURL { var url: URL; var title: String; var touched: Date }
 

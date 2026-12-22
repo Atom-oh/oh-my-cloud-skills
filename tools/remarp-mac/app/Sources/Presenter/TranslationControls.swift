@@ -48,7 +48,7 @@ import AppKit
 
     static func tip(_ translation: LiveTranslation) -> String {
         if translation.presenting, case .failed(let problem) = translation.state { return problem.message }
-        return "마이크와 이 Mac의 소리를 번역해 슬라이드 아래쪽에 자막으로 보여 줍니다 (⌥⌘T). 필요할 때만 켜세요. 소리와 글자는 번역을 위해 AWS로 전송되며 저장하지 않습니다."
+        return "마이크와 이 Mac의 소리를 번역해 슬라이드 아래쪽에 자막으로 보여 줍니다 (⌥⌘T). 필요할 때만 켜세요. 소리와 글자는 번역을 위해 AWS로 전송됩니다."
     }
 
     @objc private func toggle() {

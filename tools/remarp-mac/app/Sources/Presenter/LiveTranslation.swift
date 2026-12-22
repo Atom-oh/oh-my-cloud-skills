@@ -11,7 +11,8 @@ import Foundation
 
 /// One connection to speech recognition.
 @MainActor protocol SpeechSession: AnyObject {
-    var segments: AsyncThrowingStream<SpeechSegment, Error> { get }
+    /// Nil is an answer without words: recognition works, also while nobody speaks.
+    var segments: AsyncThrowingStream<SpeechSegment?, Error> { get }
     func send(_ audio: Data)
     func close()
 }
@@ -21,12 +22,15 @@ import Foundation
     /// Whether it can start now, without starting it.
     func check(_ languages: TranslationLanguages) async throws
     func open(_ languages: TranslationLanguages) async throws -> SpeechSession
-    func translate(_ text: String, from: String, to: String) async throws -> String
+    /// `previous`: up to two sentences said before it in the same language, oldest first.
+    func translate(_ text: String, from: String, to: String, previous: [String]) async throws -> String
+    /// Ends the sessions that could not be ended when they were over.
+    func cleanUp() async
 }
 
 /// Live translation of what is said, as captions on the slide (CaptionView). Rarely used, so it is
 /// off until someone turns it on, that is never remembered, and while it is off nothing listens
-/// and nothing is sent. Neither the sound nor the text is stored or logged.
+/// and nothing is sent. Remarp writes neither the sound nor the text to disk or to a log.
 @MainActor final class LiveTranslation {
     static let changed = Notification.Name("remarp.translation.changed")
 
@@ -37,7 +41,9 @@ import Foundation
     /// Seconds. The checks shorten them.
     struct Timing {
         /// Pauses before connecting again after each failure in a row; then it gives up.
-        var retries = [0.5, 1, 2, 4, 8]
+        var retries = [1.0, 2, 5]
+        /// The shortest pause when the server is busy.
+        var busy = 10.0
         var tick = 0.4
         /// Without speech for this long it turns itself off, as listening costs money.
         var silence = 600.0
@@ -72,6 +78,8 @@ import Foundation
     /// Finished sentences, oldest first; the text is empty until it has been translated.
     private var lines: [CaptionLine] = []
     private var track = CaptionTrack()
+    /// The last finished sentences as they were said, for the context of the next one.
+    private var said: [(text: String, language: String)] = []
     private var untranslated = 0
     private var heard: TimeInterval = 0, sounded: TimeInterval = 0
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
@@ -117,6 +125,9 @@ import Foundation
     }
 
     func sleep() { if worker != nil { end(.sleep) } }
+
+    /// After sleep and at launch.
+    func cleanUp() { Task { await service?.cleanUp() } }
 
     // MARK: Before the presentation
 
@@ -184,6 +195,7 @@ import Foundation
         if capturing { source.stop() }
         capturing = false
         lines = []
+        said = []
         track = CaptionTrack()
         untranslated = 0
         show([])
@@ -191,34 +203,44 @@ import Foundation
 
     private func listen(_ chosen: TranslationLanguages, _ mine: Int) async throws {
         let service = try await prepare(chosen, connecting: true)
-        var failures = 0
+        var failures = 0, worked = false
         while run == mine {
+            var problem = TranslationProblem.network
             do {
                 let session = try await service.open(chosen)
                 guard run == mine else { session.close(); return }
                 self.session = session
-                if !capturing { try await capture() }
-                guard run == mine else { return }
-                set(.on)
+                if !capturing {
+                    heard = now
+                    try await capture()
+                }
                 for try await segment in session.segments {
                     guard run == mine else { return }
+                    set(.on)
+                    worked = true
+                    guard let segment else { continue }
                     failures = 0
                     hear(segment, chosen, service, mine)
                 }
-            } catch let problem as TranslationProblem where !problem.temporary { throw problem } catch {}
+            } catch {
+                problem = error as? TranslationProblem ?? .network
+                // A network that let recognition through before is only interrupted.
+                guard problem.temporary || (problem == .blocked && worked) else { throw problem }
+            }
             guard run == mine else { return }
             // Recognition ends a long session, or the network went away: connect again.
             session?.close(); session = nil
-            guard failures < timing.retries.count else { throw TranslationProblem.network }
+            guard failures < timing.retries.count else { throw problem }
             set(.reconnecting)
-            try await Task.sleep(nanoseconds: UInt64(timing.retries[failures] * 1_000_000_000))
+            let pause = problem == .busy ? max(timing.retries[failures], timing.busy) : timing.retries[failures]
+            try await Task.sleep(nanoseconds: UInt64(pause * 1_000_000_000))
             failures += 1
         }
     }
 
     private func capture() async throws {
         capturing = true
-        heard = now; sounded = now
+        sounded = now
         if ticker == nil { tick() }
         try await source.start(onAudio: { [weak self] piece in
             guard let self, self.capturing else { return }
@@ -249,8 +271,10 @@ import Foundation
         source.stop()
         sounded = now
         Task { [weak self] in
-            do { try await self?.capture() } catch {
-                guard let self, self.run == mine else { return }
+            // It may have been turned off since.
+            guard let self, self.run == mine, self.capturing else { return }
+            do { try await self.capture() } catch {
+                guard self.run == mine else { return }
                 self.end(error as? TranslationProblem ?? .noAudio)
             }
         }
@@ -267,21 +291,28 @@ import Foundation
         let spoken = chosen.spoken(text, recognized: segment.language), wanted = chosen.caption(for: spoken)
         lines.append(CaptionLine(id: segment.id, text: spoken == wanted ? text : ""))
         lines = Array(lines.suffix(8))
+        let previous = said.filter { $0.language == spoken }.suffix(2).map(\.text)
+        said = Array((said + [(text, spoken)]).suffix(8))
         guard spoken != wanted else { refresh(); return }
         Task { [weak self] in
             do {
-                let translated = try await service.translate(text, from: spoken, to: wanted)
+                let translated = try await service.translate(text, from: spoken, to: wanted, previous: previous)
                 guard let self, self.run == mine else { return }
                 self.untranslated = 0
-                if let index = self.lines.firstIndex(where: { $0.id == segment.id }) { self.lines[index].text = translated }
-                self.refresh()
+                self.caption(segment.id, translated)
             } catch {
                 guard let self, self.run == mine else { return }
                 self.untranslated += 1
                 if let problem = error as? TranslationProblem, !problem.temporary { self.end(problem) }
-                else if self.untranslated >= 3 { self.end(.translation) }
+                else if self.untranslated >= 10 { self.end(.translation) }
+                else { self.caption(segment.id, text) } // what was said is better than a gap
             }
         }
+    }
+
+    private func caption(_ id: String, _ text: String) {
+        if let index = lines.firstIndex(where: { $0.id == id }) { lines[index].text = text }
+        refresh()
     }
 
     private func refresh() { show(track.update(lines.filter { !$0.text.isEmpty }, now: now)) }
