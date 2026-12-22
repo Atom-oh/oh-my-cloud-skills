@@ -60,16 +60,54 @@ enum SpeechWire {
               let object = (try? JSONSerialization.jsonObject(with: frame.payload)) as? [String: Any],
               let results = (object["Transcript"] as? [String: Any])?["Results"] as? [[String: Any]] else { return [] }
         return results.compactMap { result in
-            guard let id = result["ResultId"] as? String, let text = (result["Alternatives"] as? [[String: Any]])?.first?["Transcript"] as? String else { return nil }
-            return SpeechSegment(id: id, text: text, isFinal: result["IsPartial"] as? Bool == false, language: result["LanguageCode"] as? String)
+            let best = (result["Alternatives"] as? [[String: Any]])?.first
+            guard let id = result["ResultId"] as? String, let text = best?["Transcript"] as? String else { return nil }
+            var words: [SpeechSegment.Word] = []
+            for item in best?["Items"] as? [[String: Any]] ?? [] {
+                guard let content = item["Content"] as? String else { continue }
+                if item["Type"] as? String != "punctuation" { words.append(.init(text: content, start: number(item["StartTime"]))) }
+                else if !words.isEmpty { words[words.count - 1].text += content }
+            }
+            return SpeechSegment(id: id, text: text, isFinal: result["IsPartial"] as? Bool == false, language: result["LanguageCode"] as? String,
+                                 start: number(result["StartTime"]), end: number(result["EndTime"]), words: words)
         }
+    }
+    private static func number(_ value: Any?) -> Double { (value as? NSNumber)?.doubleValue ?? 0 }
+
+    /// What Whisper's server says. It speaks JSON and takes the sound without a frame.
+    enum Whisper: Equatable {
+        case ready, tokenAccepted, draft, sentence(String, start: Double, end: Double)
+        case refused(String), closed, other
+    }
+    static func whisper(_ message: Data) -> Whisper? {
+        guard let object = (try? JSONSerialization.jsonObject(with: message)) as? [String: Any], let type = object["type"] as? String else { return nil }
+        switch type {
+        case "ready": return .ready
+        case "token_ok": return .tokenAccepted
+        case "partial": return .draft
+        case "final":
+            let start = number(object["start"]), end = number(object["end"])
+            guard let text = object["text"] as? String, start >= 0, end > start else { return nil }
+            return .sentence(text.trimmingCharacters(in: .whitespacesAndNewlines), start: start, end: end)
+        case "refused": return .refused(object["reason"] as? String ?? "")
+        case "closed", "expired", "overloaded": return .closed
+        default: return .other
+        }
+    }
+    static func json(_ object: [String: Any]) -> String {
+        (try? JSONSerialization.data(withJSONObject: object)).map { String(decoding: $0, as: UTF8.self) } ?? ""
     }
 
     /// CRC-32 as zlib computes it.
     static func checksum(_ bytes: some Sequence<UInt8>) -> UInt32 {
-        ~bytes.reduce(~UInt32(0)) { sum, byte in
-            (0..<8).reduce(sum ^ UInt32(byte)) { value, _ in value >> 1 ^ (value & 1 == 1 ? 0xEDB8_8320 : 0) }
+        var sum = ~UInt32(0)
+        table.withUnsafeBufferPointer { table in
+            for byte in bytes { sum = sum >> 8 ^ table[Int((sum ^ UInt32(byte)) & 0xFF)] }
         }
+        return ~sum
+    }
+    private static let table: [UInt32] = (0..<256).map { index in
+        (0..<8).reduce(UInt32(index)) { value, _ in value >> 1 ^ (value & 1 == 1 ? 0xEDB8_8320 : 0) }
     }
 }
 
@@ -104,6 +142,12 @@ enum SpeechAPI {
         }
         if let open = object["open"] as? [Any], let limit = (limits["openSessions"] as? NSNumber)?.intValue, open.count >= limit { return .tooManySessions }
         return nil
+    }
+
+    /// Whether the server can recognize Korean with Whisper. Nil when this is no status answer.
+    static func offersWhisper(_ status: Data) -> Bool? {
+        guard let object = (try? JSONSerialization.jsonObject(with: status)) as? [String: Any] else { return nil }
+        return ((object["whisper"] as? [String: Any])?["languages"] as? [String])?.contains("ko") ?? false
     }
 
     static func longestText(in status: Data) -> Int? {

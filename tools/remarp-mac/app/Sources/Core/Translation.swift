@@ -87,7 +87,10 @@ struct TranslationLanguages: Equatable {
 
 /// What the recognizer heard: one sentence, revised until it is final.
 struct SpeechSegment: Equatable {
+    struct Word: Equatable { var text: String, start: Double }
     var id: String, text: String, isFinal: Bool, language: String?
+    /// Seconds of the sound, and the words with their punctuation.
+    var start = 0.0, end = 0.0, words: [Word] = []
 
     /// Only sounds of hesitation, which are not worth a caption.
     var isFiller: Bool {
