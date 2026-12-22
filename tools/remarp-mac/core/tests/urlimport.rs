@@ -354,6 +354,18 @@ fn an_import_in_a_comment_or_a_script_is_not_fetched() {
 }
 
 #[test]
+fn a_skipped_reference_is_counted_under_its_real_reason() {
+    let lib = library("url-reasons");
+    let page = br#"<html><body><div class="slide"><img src="../up.png"><img src="a/../../up2.png"><img src="/root.png">
+<img src=".hidden/a.png"><img src="a/b.tiff"><img src="a/../ok.png"></div></body></html>"#;
+    let plan = lib.url_begin(&json!({"url": "https://example.com/deck/", "page": build::encode(page)})).unwrap();
+    assert_eq!(plan["fetch"], json!(["ok.png"]));
+    assert_eq!(plan["outside"], 3, "above or at the site root");
+    let staged = lib.import_url(&json!({"staging": plan["staging"], "url": "https://example.com/deck/"})).unwrap();
+    assert_eq!(staged["skipped"], json!({"remote": 0, "outside": 3, "unsupported": 2, "failed": 1}));
+}
+
+#[test]
 fn only_allowed_addresses_and_foreign_pages_are_staged() {
     let lib = library("url-refuse");
     let page = build::encode(b"<html><body><div class=\"slide\">x</div></body></html>");

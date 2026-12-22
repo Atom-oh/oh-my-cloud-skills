@@ -30,7 +30,7 @@ pub const NO_ORIGIN: &str = "원본 위치가 기록되지 않은 작업본입�
 /// The longest working-copy name the app accepts, in characters.
 pub const NAME_LIMIT: usize = 120;
 /// A working copy fetched from a web address has no file to write back to or read again.
-pub const REMOTE_ORIGIN: &str = "웹 주소에서 가져온 작업본은 원본 HTML에 쓸 수 없습니다. 다른 이름으로 저장하세요.";
+pub const REMOTE_ORIGIN: &str = "웹 주소에서 가져온 작업본은 원본 HTML에 쓸 수 없습니다. 고친 내용은 이 Mac의 작업본에 저장됩니다.";
 pub const REMOTE_RELOAD: &str = "웹 주소에서 가져온 작업본은 원본에서 새로고침하지 않습니다. 새로 가져오려면 URL을 다시 열고 편집 가능한 사본을 만드세요.";
 /// The largest page or file one web-address import accepts (the app's page limit, 20 MB).
 pub const URL_FILE_LIMIT: usize = 20 << 20;
@@ -971,7 +971,7 @@ impl Library {
             warnings.push(format!("페이지 폴더 밖의 경로(/ 또는 ../로 시작)를 가리키는 리소스 {}개는 가져오지 않았습니다.", skipped.outside.len()));
         }
         if !skipped.unsupported.is_empty() {
-            warnings.push(format!("지원하지 않는 형식의 리소스 {}개는 가져오지 않았습니다.", skipped.unsupported.len()));
+            warnings.push(format!("지원하지 않는 형식이나 이름의 리소스 {}개는 가져오지 않았습니다.", skipped.unsupported.len()));
         }
         if !failed.is_empty() {
             let mut line = format!("가져오지 못한 리소스 {}개: {}", failed.len(), failed.iter().take(5).cloned().collect::<Vec<_>>().join(", "));

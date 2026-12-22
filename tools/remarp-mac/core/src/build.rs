@@ -353,7 +353,7 @@ pub struct Skipped {
     pub remote: Vec<String>,
     /// Same site but outside the page's folder: root-relative (`/img/a.png`) or above it (`../`).
     pub outside: Vec<String>,
-    /// A local reference of a type the bundle does not carry.
+    /// A local reference of a type or name (such as a leading dot) the bundle does not carry.
     pub unsupported: Vec<String>,
     /// A local reference that is not in the folder (not fetched, or its fetch failed).
     pub missing: Vec<String>,
@@ -457,11 +457,11 @@ fn collect(output: &Path, source: &Path, html: &str, allow_notes: bool, blocks: 
             }
             let normalized = join_normalized(if page_relative { &page } else { &name }, &percent_decode(path));
             if let Some(skipped) = lenient.as_deref_mut() {
-                if safe(&normalized).is_err() {
+                if normalized == ".." || normalized.starts_with("../") {
                     Skipped::add(&mut skipped.outside, link);
                     continue;
                 }
-                if !ext_allowed(&normalized) {
+                if safe(&normalized).is_err() || !ext_allowed(&normalized) {
                     Skipped::add(&mut skipped.unsupported, &normalized);
                     continue;
                 }
