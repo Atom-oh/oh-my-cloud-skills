@@ -7,6 +7,28 @@ The window has a sidebar of slide thumbnails, the slide on a stage at its own as
 speaker notes under it, and an editing inspector on the right that stays collapsed until you
 need it. It uses system fonts and colours and follows light and dark appearance.
 
+## 0.3.19 (21) release notes
+
+발표 방식 has a third choice, 창 두 개로 발표. On one display the slide opens in a normal window
+named 슬라이드 with the presenter window beside it. In a video call share only the 슬라이드 window:
+sharing the whole screen also shows the notes. The default is unchanged, and two displays are used
+as before.
+
+Home shows the visible stored covers before it renders a missing one, renders two covers at once and
+stores the covers of the remaining rows in the background. The signed-in account's published deck
+list and topic folders are also stored on this Mac, so 내 게시본 관리 appears at once.
+
+A server deck presented from Home shows the speaker notes its published pages carry, in the
+presenter window and on a paired phone. A deck published from a Markdown working copy carries
+none.
+
+In the presenter window, type a slide number and press Enter, or pick a slide in the next-slide
+preview, to move the audience screen and the phone.
+
+A deck opened by URL that Remarp did not build can be copied with its design through 파일 ▸ 편집
+가능한 사본 만들기…; see [Copying a URL deck to edit it](#copying-a-url-deck-to-edit-it). Files on
+other sites are not fetched.
+
 ## 0.3.18 (20) release notes
 
 With one display, 발표 시작 now fills the screen with the slide. A hint shows the keys for five
