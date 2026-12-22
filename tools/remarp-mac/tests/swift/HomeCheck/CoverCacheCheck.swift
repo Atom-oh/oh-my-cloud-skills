@@ -84,7 +84,7 @@ func metricLine(_ name: String, _ metrics: HomeLoadMetrics) -> String {
     func ms(_ value: Int?) -> String { value.map { "\($0) ms" } ?? "-" }
     let covers = metrics.covers
     return "     home metric \(name): firstRows=\(ms(metrics.firstRows)) (\(metrics.firstRowsSource ?? "-")) " +
-        "visibleDone=\(ms(metrics.visibleDone)) visible=\(metrics.visibleCount) " +
+        "visibleReady=\(ms(metrics.visibleReady)) visibleDone=\(ms(metrics.visibleDone)) visible=\(metrics.visibleCount) " +
         "disk=\(covers[.disk] ?? 0) render=\(covers[.render] ?? 0) memory=\(covers[.memory] ?? 0) complete=\(ms(metrics.complete))"
 }
 
@@ -395,7 +395,8 @@ func coverRows(_ slugs: [String], customer: String? = nil, versioned: Bool = tru
     gate.open()
     pump { gallery.loadMetrics.visibleDone != nil }
     check(started == ["slow1", "slow2", "slow3"] && slow.allSatisfy { gallery.memoryCover(for: $0)?.image != nil }
-          && gallery.loadMetrics.covers[.disk] == 3 && gallery.loadMetrics.covers[.render] == 3,
+          && gallery.loadMetrics.covers[.disk] == 3 && gallery.loadMetrics.covers[.render] == 3
+          && gallery.loadMetrics.visibleReady != nil,
           "each missing cover renders once (\(started), \(gallery.loadMetrics.covers))")
     gallery.reset()
     withExtendedLifetime(window) {}

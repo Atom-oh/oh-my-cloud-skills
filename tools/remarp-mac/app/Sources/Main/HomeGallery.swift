@@ -734,6 +734,7 @@ import WebKit
     private func schedule() {
         guard !refreshingSelection, !rebuilding, !rows.isEmpty else { return }
         let candidates = self.candidates
+        if loadMetrics.shown == nil, !candidates.isEmpty { loadMetrics.shown = ProcessInfo.processInfo.systemUptime }
         for item in candidates where covers[item.identity] == nil && captures[item.identity] == nil {
             let version = Version(identity: item.identity, updatedAt: item.updatedAt)
             guard !missed.contains(version) else { continue }
@@ -756,6 +757,11 @@ import WebKit
             capture(item, background: false)
         }
         guard missing.isEmpty else { return }
+        if let shown = loadMetrics.shown, loadMetrics.visibleReady == nil, !candidates.isEmpty {
+            let elapsed = HomeMetrics.milliseconds(since: shown), count = Set(candidates.map(\.identity)).count
+            loadMetrics.visibleReady = elapsed
+            HomeMetrics.log.info("covers.visibleReady visible=\(count) ms=\(elapsed)")
+        }
         markVisibleDone(candidates)
         prefetch()
     }

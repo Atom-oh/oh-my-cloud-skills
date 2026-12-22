@@ -343,6 +343,8 @@ controls (it stays light when macOS uses dark appearance):
   Home timings go to the unified log: `log stream --level info --predicate 'subsystem ==
   "studio.reactive.presenter" AND category == "home"'` (also as signposts in Instruments). A cover
   that is not on disk logs the reason, and a replaced catalog request logs `source=cancelled`.
+  `covers.visibleReady` is the time from the first visible row to its covers; `covers.visibleDone`
+  counts from the start of the load and includes the catalog request.
   The editor's slide thumbnails (`~/Library/Caches/remarp/thumbnails`) are pruned at launch to
   folders used in the last 30 days, at most 400 folders and 500 MB.
   Viewer previews and HTML copies use explicit author metadata in the document head.
