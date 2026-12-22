@@ -616,8 +616,10 @@ MainActor.assumeIsolated {
     let controls = shown(window.contentView!).filter { $0 is NSButton || $0 is NSSegmentedControl }
     let outside = controls.filter { !bounds.insetBy(dx: -1, dy: -1).contains($0.convert($0.bounds, to: nil)) }
     let titles = controls.compactMap { ($0 as? NSButton)?.title }
-    check(near(window.frame.width, 640) && outside.isEmpty, "the presenter window stays 640 wide with its controls inside " +
-          "(\(window.frame.width), needs \(window.contentView!.fittingSize.width), outside \(outside.count))")
+    let squeezed = controls.filter { $0.frame.width < $0.intrinsicContentSize.width - 1 }
+    check(near(window.frame.width, 640) && near(bounds.width, 640) && outside.isEmpty && squeezed.isEmpty,
+          "the presenter window stays 640 wide with its controls whole and inside " +
+          "(\(window.frame.width), content \(bounds.width), outside \(outside.count), squeezed \(squeezed.count))")
     check(["이전", "다음", "화면 맞바꾸기", "발표 종료"].allSatisfy(titles.contains), "and keeps its main buttons (\(titles))")
     window.setFrame(NSRect(x: 0, y: 0, width: 1200, height: 800), display: true); relayout()
     let restored = shown(window.contentView!).compactMap { ($0 as? NSButton)?.title }
