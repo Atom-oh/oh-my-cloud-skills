@@ -6,87 +6,89 @@ func check(_ ok: Bool, _ what: String) {
     if !ok { failures += 1 }
 }
 
-// MARK: Pure parts
+// MARK: Languages, captions and sound
 
-func checkProtocol() {
+func checkParts() {
     typealias L = TranslationLanguages
     let first = L()
-    check(first.twoWay && first.title == "한국어 ↔ 영어", "Korean and English both ways is the default")
-    check(first.request["sourceLang"] as? String == "auto" && first.request["targetLang"] as? String == "auto"
-          && first.request["languages"] as? [String] == ["ko", "en"] && first.request["quiet"] as? Bool == true
-          && first.request["overlay"] as? Bool == false, "both ways asks for auto to auto, quietly and without TTOBAK's caption windows")
+    check(first.twoWay && first.title == "한국어 ↔ 영어" && first.caption(for: "ko") == "en" && first.caption(for: "en") == "ko",
+          "Korean and English both ways is the default")
+    check(first.spoken("안녕하세요", recognized: nil) == "ko" && first.spoken("Hello", recognized: nil) == "en"
+          && first.spoken("OK", recognized: "ko-KR") == "ko", "a sentence's language is what was recognized, else its script")
     var pair = L(source: "ko", target: "en")
-    check(pair.title == "한국어 → 영어" && pair.request["sourceLang"] as? String == "ko" && pair.request["targetLang"] as? String == "en"
-          && pair.request["languages"] as? [String] == ["en"], "a fixed pair names its target in languages")
+    check(pair.title == "한국어 → 영어" && pair.caption(for: "ko") == "en" && pair.spoken("Hello", recognized: "en-US") == "ko",
+          "a chosen pair does not change with what is heard")
     pair.choose(source: "en")
     check(pair == L(source: "en", target: "ko"), "the speaker's language cannot be the captions' too: they change places")
     pair.choose(target: "en")
     check(pair == L(source: "ko", target: "en"), "and back from the other side")
-    // Every order of choices leaves a pair TTOBAK takes.
     var valid = true
-    for a in ["auto", "ko", "en", "ja", "zh"] { for b in ["ko", "en", "ja", "zh"] { for c in ["auto", "ko", "en", "ja", "zh"] {
+    for a in L.sources { for b in L.targets { for c in L.sources {
         var tried = L()
-        tried.choose(source: a); tried.choose(target: b); valid = valid && (tried.twoWay || L.pairs(tried.source, tried.target)) && (tried.twoWay || tried.target == b)
-        tried.choose(source: c); valid = valid && (tried.twoWay || L.pairs(tried.source, tried.target)) && tried.source == c
+        tried.choose(source: a); tried.choose(target: b); valid = valid && tried.target == b && tried.source != b
+        tried.choose(source: c); valid = valid && tried.source == c && tried.target != c && tried.target != L.auto
     } } }
-    check(valid && !L.pairs("ja", "zh") && !L.pairs("zh", "ja") && !L.pairs("en", "en") && L.pairs("ja", "ko"),
-          "no choice leaves the same language twice, or Japanese with Chinese")
-
-    let line = TtobakWire.line("status")
-    let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any]
-    check(line.last == 0x0A && line.filter { $0 == 0x0A }.count == 1 && object?["v"] as? Int == 1 && object?["action"] as? String == "status"
-          && (object?["id"] as? String)?.range(of: "^[A-Za-z0-9_-]{1,64}$", options: .regularExpression) != nil,
-          "a request is one line with a version and a plain id")
-    let stop = (try? JSONSerialization.jsonObject(with: TtobakWire.stop("s-1"))) as? [String: Any]
-    check(stop?["action"] as? String == "interpret_stop" && stop?["session"] as? String == "s-1", "a stop names its session")
-    func problem(_ reply: String) -> TranslationProblem? {
-        do { _ = try TtobakWire.data(from: Data(reply.utf8)); return nil } catch { return error as? TranslationProblem }
-    }
-    func refused(_ code: String) -> TranslationProblem? { problem("{\"ok\":false,\"error\":{\"code\":\"\(code)\",\"message\":\"x\"}}") }
-    check(problem("{\"ok\":true}") == nil && problem("nonsense") == .noAnswer && problem("[]") == .noAnswer, "only a reply that says ok is one")
-    check(refused("login_required") == .loginRequired && refused("app_not_ready") == .notReady && refused("permission_required") == .permission
-          && refused("busy") == .busy && refused("unsupported_feature") == .updateNeeded && refused("bad_request") == .language
-          && refused("start_failed") == .refused("x"), "each refusal has its own message")
-
-    typealias S = TtobakWire.Status
-    let all = Array(TtobakWire.features)
-    check(S(["signedIn": true]).problem == .updateNeeded && S(["signedIn": true, "features": ["interpret_quiet"]]).problem == .updateNeeded,
-          "a TTOBAK that does not list the features needs an update")
-    check(S(["features": all, "signedIn": NSNull()]).problem == .notReady && S(["features": all, "signedIn": false]).problem == .loginRequired
-          && S(["features": all, "signedIn": true]).problem == nil, "it must have loaded and be signed in")
-    check(S(["features": all, "signedIn": true, "native": ["recording": true]]).problem == .recording
-          && S(["features": all, "signedIn": true, "updateBusyReasons": ["uploading"]]).problem == .recording
-          && S(["features": all, "signedIn": true, "updateBusyReasons": ["interpreting"]]).problem == .interpreting,
-          "a recording, its upload or TTOBAK's own interpretation comes first")
-    let messages: [TranslationProblem] = [.systemTooOld, .notInstalled, .notRunning, .notReady, .loginRequired, .permission, .recording,
-                                          .interpreting, .busy, .updateNeeded, .language, .noAnswer, .stopUnconfirmed]
-    check(Set(messages.map(\.message)).count == messages.count, "no two problems read the same")
-    check(TranslationProblem.systemTooOld.message.contains("14.2") && TranslationProblem.updateNeeded.message.contains("업데이트"),
-          "an old macOS and an old TTOBAK say what to update")
-    check(!TranslationProblem.refused("The caption windows could not open.").message.contains("caption")
-          && TranslationProblem.refused("마이크를 찾지 못했습니다.").message.contains("마이크를 찾지 못했습니다."),
-          "TTOBAK's Korean reason is shown, its English one is not")
-
-    let feed = TtobakWire.Captions(["active": true, "phase": "reconnecting", "session": "s", "lines": [
-        ["id": "1", "original": "안녕", "translated": ""], ["id": "2", "original": "Hi", "translated": " Hi\n there "],
-        ["original": "no id", "translated": "x"]]])
-    check(feed.active && feed.reconnecting && !feed.over && feed.session == "s" && feed.lines == [.init(id: "2", text: "Hi there")],
-          "only translated lines are taken, on one row, and never what was said")
-    check(TtobakWire.Captions(["active": false, "phase": "stopped"]).over && !TtobakWire.Captions(["active": false]).over,
-          "a stopped session is told apart from one not reported yet")
+    check(valid && L(source: "xx", target: "auto") == L(), "no choice and no stored value leaves the same language twice or an unknown one")
+    let messages: [TranslationProblem] = [.systemTooOld, .microphoneDenied, .noAudio, .signInRequired, .notAllowed, .limited(nil), .tooManySessions,
+                                          .language, .network, .translation, .unavailable, .silence, .sleep]
+    check(Set(messages.map(\.message)).count == messages.count && TranslationProblem.limited("내일 09:00").message.contains("내일 09:00"),
+          "no two problems read the same, and a used-up limit says when it returns")
+    func filler(_ text: String) -> Bool { SpeechSegment(id: "", text: text, isFinal: true, language: nil).isFiller }
+    check(filler("어...") && filler("Um, uh.") && filler("?") && !filler("네") && !filler("Umbrella") && !filler("3"), "hesitation is told from words")
 
     var track = CaptionTrack()
-    typealias Line = TtobakWire.Captions.Line
-    let a = Line(id: "a", text: "First."), b = Line(id: "b", text: "Second."), c = Line(id: "c", text: "Third.")
+    let a = CaptionLine(id: "a", text: "First."), b = CaptionLine(id: "b", text: "Second."), c = CaptionLine(id: "c", text: "Third.")
     check(track.update([a], now: 0) == ["First."] && track.update([a, b], now: 1) == ["First.", "Second."]
           && track.update([a, b, c], now: 2) == ["Second.", "Third."], "the last two lines are on screen")
     let hold = CaptionTrack.hold("Second.")
     check(track.update([a, b, c], now: 1.1 + hold) == ["Third."] && track.update([a, b, c], now: 60) == [], "each line leaves after its reading time")
-    check(track.update([a, b, c, Line(id: "d", text: "New.")], now: 61) == ["New."], "and does not come back with the next one")
     check(CaptionTrack.hold(String(repeating: "가", count: 600)) == 12 && CaptionTrack.hold("") == 4, "between 4 and 12 seconds")
+
+    /// Feeds `seconds` of a tone through the mixer in Core Audio's small buffers.
+    func mixed(rate: Double, skip: Int, microphone: Int, channels: [Int], seconds: Double, _ value: (_ channel: Int, _ time: Double) -> Double) -> [Int16] {
+        var mixer = SpeechMixer(skip: skip, microphone: microphone, rate: rate), out = Data(), sizes = Set<Int>(), frame = 0
+        let total = Int(rate * seconds)
+        while frame < total {
+            let count = min(512, total - frame)
+            var base = 0
+            let raw: [[Float]] = channels.map { width in
+                defer { base += width }
+                return (0..<count * width).map { Float(value(base + $0 % width, Double(frame + $0 / width) / rate)) }
+            }
+            var buffers: [SpeechMixer.Buffer] = []
+            func feed(_ index: Int) {
+                guard index < raw.count else {
+                    for piece in mixer.add(buffers) { sizes.insert(piece.count); out.append(piece) }
+                    return
+                }
+                raw[index].withUnsafeBufferPointer { buffers.append(.init(channels: channels[index], samples: $0)); feed(index + 1) }
+            }
+            feed(0)
+            frame += count
+        }
+        check(sizes == [3200], "\(Int(rate)) Hz comes out in tenths of a second")
+        return out.withUnsafeBytes { bytes in stride(from: 0, to: bytes.count, by: 2).map { Int16(littleEndian: bytes.loadUnaligned(fromByteOffset: $0, as: Int16.self)) } }
+    }
+    func level(_ samples: [Int16]) -> Double { sqrt(samples.map { Double($0) * Double($0) }.reduce(0, +) / Double(max(samples.count, 1))) / 32_767 }
+    func crossings(_ samples: [Int16]) -> Int { zip(samples, samples.dropFirst()).filter { ($0 < 0) != ($1 < 0) }.count }
+    for rate in [48_000.0, 44_100, 24_000, 16_000, 8_000] {
+        let tone = mixed(rate: rate, skip: 0, microphone: 1, channels: [1, 2], seconds: 1) { channel, time in channel == 0 ? 0.5 * sin(2 * .pi * 440 * time) : 0 }
+        check(tone.count == 16_000 && abs(crossings(tone) - 880) <= 3 && abs(level(tone) - 0.5 / 2.0.squareRoot()) < 0.02,
+              "a 440 Hz voice at \(Int(rate)) Hz keeps its pitch, length and level (\(tone.count), \(crossings(tone)), \(level(tone)))")
+    }
+    let system = mixed(rate: 48_000, skip: 0, microphone: 1, channels: [1, 2], seconds: 0.5) { channel, _ in channel == 0 ? 0.1 : 0.3 }
+    check(system.allSatisfy { abs(Double($0) / 32_767 - 0.4) < 0.001 }, "the microphone and the Mac's sound are added, stereo not twice")
+    let headset = mixed(rate: 48_000, skip: 1, microphone: 0, channels: [1, 2], seconds: 0.5) { channel, _ in channel == 0 ? 0.9 : 0.3 }
+    check(headset.allSatisfy { abs(Double($0) / 32_767 - 0.3) < 0.001 }, "an input that was not chosen is left out")
+    let loud = mixed(rate: 48_000, skip: 0, microphone: 1, channels: [1, 2], seconds: 0.5) { _, _ in 0.9 }
+    check(loud.allSatisfy { $0 == 32_767 }, "too loud a sum is cut, not wrapped around")
+    let high = mixed(rate: 48_000, skip: 0, microphone: 1, channels: [1], seconds: 0.5) { _, time in 0.5 * sin(2 * .pi * 15_000 * time) }
+    check(level(high) < 0.12, "sound above what 16 kHz carries is mostly removed (\(level(high)))")
+    var empty = SpeechMixer(skip: 0, microphone: 1, rate: 48_000)
+    check(empty.add([]).isEmpty && empty.add([.init(channels: 2, samples: UnsafeBufferPointer(start: nil, count: 0))]).isEmpty, "an empty buffer gives nothing")
 }
 
-// MARK: The model against a TTOBAK on a real socket
+// MARK: The switch
 
 @MainActor func wait(_ seconds: Double = 5, _ done: () -> Bool) async -> Bool {
     let end = Date().addingTimeInterval(seconds)
@@ -98,258 +100,155 @@ func checkProtocol() {
 }
 @MainActor func pause(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
 
-@MainActor func model(_ server: FakeTtobak) -> LiveTranslation {
-    let translation = LiveTranslation()
-    translation.socket = TtobakSocket(path: server.path)
-    translation.timing = .init(poll: 0.05, retry: 0.05, loading: 0.3, opening: 2, start: 1.5, stop: 1, short: 1, settling: 0.3)
-    translation.systemSupported = true
-    translation.installed = { true }
-    translation.openTtobak = { _ in }
-    return translation
-}
+let fastTiming = LiveTranslation.Timing(retries: [0.02, 0.02, 0.02], tick: 0.03, silence: 60, stall: 60)
 
-@MainActor func checkModel(_ server: FakeTtobak) async {
-    // Before a presentation: the box, and what is missing.
-    let t = model(server)
-    var told: [TranslationProblem] = [], notices: [String] = []
-    t.onProblem = { told.append($0); return false }
-    t.onNotice = { notices.append($0) }
-    check(!t.included && !t.isOn && t.state == .off, "translation starts off")
-    t.presentationStarted(); t.presentationEnded()
-    await pause(0.2)
-    check(server.requests.isEmpty, "a presentation without it never contacts TTOBAK")
-
-    t.installed = { false }
-    t.toggle()
-    check(t.included && t.isChecking, "checking the box asks TTOBAK")
-    check(await wait { !t.isChecking } && told == [.notInstalled] && !t.included, "without TTOBAK it says so and clears the box")
-    t.installed = { true }
-    t.toggle()
-    check(await wait { !t.isChecking } && told.last == .notRunning && !t.included, "a TTOBAK that is not running is named")
-    t.systemSupported = false
-    t.toggle()
-    check(await wait { !t.isChecking } && told.last == .systemTooOld && !t.included, "an older macOS is named first")
+@MainActor func checkModel() async {
+    let source = FakeSource(), service = FakeService()
+    var made = 0, told: [TranslationProblem] = []
+    let t = LiveTranslation { made += 1; return source }
+    t.timing = fastTiming
     t.systemSupported = true
+    t.onProblem = { told.append($0) }
+    check(!t.included && !t.isOn && t.state == .off, "translation starts off")
+    t.service = service
+    t.presentationStarted(); t.presentationEnded(); t.sleep()
+    await pause(0.1)
+    check(made == 0 && service.checks == 0 && service.opened.isEmpty, "a presentation without it opens no sound and asks no server")
 
-    // Opening it from the question waits for its page, then keeps the box.
-    var openings = 0
-    t.onProblem = { told.append($0); return $0 == .notRunning }
-    t.openTtobak = { _ in
-        openings += 1
-        server.edit { $0.signedIn = nil }
-        check(server.open(), "the fake TTOBAK listens")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { server.edit { $0.signedIn = true } }
-    }
+    // Before a presentation: the box, and what is missing.
     t.toggle()
-    await pause(0.2)
-    check(await wait { !t.isChecking } && openings == 1 && t.included && t.sources.contains("ja"),
-          "opening TTOBAK waits until it is ready, keeps the box and takes its languages")
+    check(t.included && t.isChecking, "checking the box asks at once")
+    check(await wait { !t.isChecking } && t.included && told.isEmpty && source.asked == 1 && service.checks == 1, "permissions and the account are fine, so it stays")
+    check(source.started == 0 && service.opened.isEmpty, "and still nothing listens")
     t.toggle()
     check(!t.included, "the box clears without a question")
-
-    for (what, problem, change) in [
-        ("an old TTOBAK", TranslationProblem.updateNeeded, { $0.features = [] }),
-        ("a signed-out TTOBAK", .loginRequired, { $0.signedIn = false }),
-        ("a recording", .recording, { $0.recording = true }),
-        ("TTOBAK's own interpretation", .interpreting, { $0.active = true }),
-    ] as [(String, TranslationProblem, (inout FakeTtobak.State) -> Void)] {
-        server.reset(); server.edit(change)
+    t.toggle(); t.toggle()
+    await pause(0.1)
+    check(!t.included && !t.isChecking && told.isEmpty, "cleared while it asks, it stays clear")
+    for problem in [TranslationProblem.signInRequired, .limited(nil), .language] {
+        let asked = source.asked
+        service.refusal = problem
         t.toggle()
-        check(await wait { !t.isChecking } && told.last == problem && !t.included && server.count("interpret") == 0,
-              "\(what) is told before the presentation and nothing starts")
-        // The same during a presentation.
-        t.presentationStarted(); t.toggle()
-        check(await wait { t.state == .failed(problem) } && !t.isOn && server.count("interpret") == 0 && server.count("interpret_stop") == 0,
-              "\(what) during a presentation turns the switch off, and nothing is started or stopped")
-        t.presentationEnded()
+        check(await wait { !t.isChecking } && told.last == problem && !t.included && source.asked == asked,
+              "\(problem) is told before the presentation, without a permission question")
     }
+    service.refusal = nil
+    source.problem = .microphoneDenied
+    t.toggle()
+    check(await wait { !t.isChecking } && told.last == .microphoneDenied && !t.included, "a denied microphone clears the box")
+    source.problem = nil
+    t.systemSupported = false
+    t.toggle()
+    check(await wait { !t.isChecking } && told.last == .systemTooOld && !t.included, "an older macOS is named")
+    t.systemSupported = true
+    t.service = nil
+    t.toggle()
+    check(await wait { !t.isChecking } && told.last == .unavailable && !t.included, "no server is named")
+    t.service = service
 
     // With the presentation.
-    server.reset()
-    server.edit { $0.lines = [["id": "1", "original": "안녕하세요", "translated": "Hello."]] }
     t.toggle()
     _ = await wait { !t.isChecking }
-    check(server.count("interpret") == 0, "a checked box alone starts nothing")
     t.presentationStarted()
     check(t.isOn && t.state == .starting, "it starts with the presentation")
-    check(await wait { t.captions == ["Hello."] } && t.state == .on, "and its captions arrive")
-    let sent = server.requests.first { $0["action"] as? String == "interpret" } ?? [:]
-    check(sent["quiet"] as? Bool == true && sent["overlay"] as? Bool == false && sent["sourceLang"] as? String == "auto"
-          && sent["targetLang"] as? String == "auto" && sent["languages"] as? [String] == ["ko", "en"] && sent["session"] == nil,
-          "the request asks for a quiet start with captions only here")
-    check(server.requests.allSatisfy { $0["session"] == nil }, "neither a start nor captions name a session")
-    server.edit { $0.lines.append(["id": "2", "original": "반갑습니다", "translated": "Nice to meet you."]) }
-    check(await wait { t.captions == ["Hello.", "Nice to meet you."] }, "a new line joins the one before")
+    check(await wait { t.state == .on } && source.listening && service.live == 1 && service.opened == [TranslationLanguages()], "and listens")
+    source.onAudio?(Data([1, 2]))
+    check(service.last?.audio == [Data([1, 2])], "the sound goes to recognition")
+    service.last?.say("1", "안녕하", "ko-KR", final: false)
+    await pause(0.05)
+    check(t.captions.isEmpty && service.requests.isEmpty, "an unfinished sentence is neither shown nor translated")
+    service.last?.say("1", " 안녕하세요\n 여러분 ", "ko-KR")
+    check(await wait { t.captions == ["[en] 안녕하세요 여러분"] } && service.requests == [.init(text: "안녕하세요 여러분", from: "ko", to: "en")], "a finished one is")
+    service.last?.say("1", "안녕하세요 여러분", "ko-KR"); service.last?.say("2", "음...", "ko-KR"); service.last?.say("3", "Good morning.", "en-US")
+    check(await wait { t.captions == ["[en] 안녕하세요 여러분", "[ko] Good morning."] } && service.requests.count == 2,
+          "English goes the other way; a repeated sentence and hesitation are left out")
+    service.delays["느린 문장"] = 0.2
+    service.last?.say("4", "느린 문장", "ko-KR"); service.last?.say("5", "빠른 문장", "ko-KR")
+    _ = await wait { t.captions.contains("[en] 빠른 문장") }
+    check(await wait { t.captions == ["[en] 느린 문장", "[en] 빠른 문장"] }, "a slow translation takes its place in the order of speech")
 
-    // Another language: TTOBAK starts again with it.
-    check(notices.isEmpty, "no cost notice for both ways")
-    t.choose(source: "ko")
-    check(notices == [LiveTranslation.costNotice], "choosing Korean speech says that it can cost more")
-    check(await wait { server.count("interpret") == 2 && t.state == .on } && server.count("interpret_stop") == 1
-          && server.requests.last { $0["action"] as? String == "interpret" }?["sourceLang"] as? String == "ko",
-          "a new language stops and starts the session")
-    check(Settings.translationLanguages == TranslationLanguages(source: "ko", target: "en"), "the languages are remembered")
+    // Another language during the presentation.
+    let before = service.last
+    t.choose(source: "en"); t.choose(target: "ko")
+    check(await wait { t.state == .on && service.live == 1 && service.opened.last == TranslationLanguages(source: "en", target: "ko") }
+          && before?.closed == true && t.captions.isEmpty && source.listening, "other languages start recognition again")
+    check(Settings.translationLanguages == TranslationLanguages(source: "en", target: "ko"), "the languages are remembered")
     t.choose(source: "auto")
-    _ = await wait { server.count("interpret") == 3 && t.state == .on }
+    _ = await wait { t.state == .on && service.live == 1 }
 
-    t.presentationEnded()
-    check(t.captions.isEmpty && !t.included && !t.isOn, "the end of the presentation clears the captions and the box")
-    check(await wait { t.state == .off } && !server.now.active && server.count("interpret_stop") == 3, "and TTOBAK stops listening")
-    let quiet = server.requests.count
-    await pause(0.4)
-    check(server.requests.count == quiet, "once off, TTOBAK is left alone")
-    check(!LiveTranslation().included, "that it was on is not remembered")
+    // The network goes away and comes back.
+    var opened = service.opened.count
+    let lost = service.last
+    service.openProblem = .network
+    lost?.end(URLError(.networkConnectionLost))
+    check(await wait { t.state == .reconnecting }, "a lost connection is named")
+    service.openProblem = nil
+    check(await wait { t.state == .on } && service.opened.count > opened && lost?.closed == true && service.live == 1 && source.listening, "and made again, still listening")
+    service.last?.say("6", "다시 연결", "ko-KR")
+    check(await wait { t.captions == ["[en] 다시 연결"] }, "with captions after it")
+    service.last?.end()
+    check(await wait { t.state == .on && service.live == 1 && service.last?.closed == false && service.sessions.count >= 2 }, "a session the server ends is replaced")
+    opened = service.opened.count
+    service.openProblem = .network
+    service.last?.end()
+    check(await wait { t.state == .failed(.network) } && !t.isOn && !source.listening && service.live == 0 && service.opened.count == opened + 3,
+          "after three more tries it stops and says so")
+    service.openProblem = nil
 
-    // On and off during a presentation, also while TTOBAK is still starting.
-    server.reset()
-    server.edit { $0.startDelay = 0.6; $0.stopErrors = ["busy"] }
-    t.presentationStarted()
+    // Off, on, and quick changes.
+    @MainActor func on() async { if !t.isOn { t.toggle() }; _ = await wait { t.state == .on } }
+    @MainActor func quiet(_ what: String) async {
+        let opened = service.opened.count
+        await pause(0.15)
+        check(!source.listening && service.live == 0 && service.opened.count == opened && t.captions.isEmpty, what)
+    }
+    await on()
+    check(t.isOn, "it can be turned on again")
     t.toggle()
-    _ = await wait { server.count("interpret") == 1 }
-    t.toggle()
-    await pause(0.2)
-    check(t.state == .stopping && !t.isOn && server.count("interpret_stop") == 0, "turned off while it starts, it waits for the session's name")
-    check(await wait { t.state == .off } && !server.now.active && server.count("interpret") == 1 && server.count("interpret_stop") == 2
-          && server.count("captions") == 0, "and then stops that session, again when TTOBAK is busy")
-    server.edit { $0.startDelay = 0.4 }
-    t.toggle()
-    _ = await wait { server.count("interpret") == 2 }
-    t.toggle(); t.toggle()
-    check(await wait { t.state == .on } && t.isOn && server.now.active && server.count("interpret") == 2 && server.count("interpret_stop") == 2,
-          "off and on again keeps the start under way")
-    t.toggle()
-    check(await wait { t.state == .off } && !server.now.active, "and off again ends off")
+    check(!t.isOn && t.state == .off && !source.listening && service.live == 0, "turned off, it stops listening at once")
+    service.openDelay = 0.1
+    t.toggle(); await pause(0.03); t.toggle()
+    await quiet("turned off while it connects, nothing is left open")
+    t.toggle(); await pause(0.03); t.toggle(); t.toggle()
+    check(await wait { t.state == .on } && service.live == 1 && source.listening, "off and on again ends on, once")
+    service.openDelay = 0
 
-    server.reset(); server.edit { $0.signedIn = nil }
+    // A late translation belongs to a run that is over.
+    service.delays["늦은 문장"] = 0.1
+    service.last?.say("7", "늦은 문장", "ko-KR")
+    _ = await wait { service.requests.last?.text == "늦은 문장" }
     t.toggle()
-    _ = await wait { server.count("status") >= 1 }
-    t.toggle()
-    check(t.state == .stopping, "turned off while TTOBAK loads, it no longer says that it starts")
-    check(await wait { t.state == .off } && server.count("interpret") == 0 && server.count("interpret_stop") == 0, "and nothing was started or stopped")
+    await quiet("a translation that comes after the end is dropped")
 
     // How it can end by itself.
-    @MainActor func started(_ change: @escaping (inout FakeTtobak.State) -> Void = { _ in }) async {
-        _ = await wait { t.state == .off || { if case .failed = t.state { return true }; return false }() }
-        server.reset(); server.edit(change)
-        t.toggle()
-        _ = await wait { t.state == .on }
-        await pause(0.1)
-    }
-    await started { $0.lines = [["id": "1", "translated": "Hello."]] }
-    server.edit { $0.active = false; $0.captions = ["stopped": "silence"] }
-    check(await wait { t.state == .failed(.ended("silence")) } && !t.isOn && t.captions.isEmpty && server.count("interpret_stop") == 0,
-          "ten silent minutes turn the switch off and say why")
-    await started()
-    server.edit { $0.active = false }
-    check(await wait { t.state == .failed(.ended(nil)) } && !t.isOn && server.count("interpret_stop") == 0
-          && TranslationProblem.ended(nil).message == TranslationProblem.ended("new").message
-          && !TranslationProblem.ended(nil).message.contains("10분") && TranslationProblem.ended("silence").message.contains("10분")
-          && TranslationProblem.ended("idle").message.contains("30초"), "an end without a reason, or with an unknown one, names no cause")
-    t.toggle()
-    check(await wait { t.state == .on }, "and it can")
-    t.toggle()
-    // Line ids start again with each session.
-    await started { $0.lines = [["id": "s0", "translated": "Old."]] }
-    _ = await wait { t.captions == ["Old."] }
-    server.edit { $0.session = "two"; $0.active = false; $0.lines = [] }
-    _ = await wait { t.state == .failed(.ended("replaced")) }
-    check(t.captions.isEmpty, "the end of a session clears its lines")
-    server.edit { $0.lines = [["id": "s0", "translated": "New."]] }
-    t.toggle()
-    check(await wait { t.captions == ["New."] }, "a new session's first line shows although its id was used before")
-    t.toggle()
-    await started()
-    server.edit { $0.active = false; $0.captions = ["stopped": "user"] }
-    check(await wait { t.state == .off } && !t.isOn, "stopping it in TTOBAK turns the switch off without a warning")
-    await started { $0.session = "mine" }
-    server.edit { $0.session = "other"; $0.lines = [["id": "9", "translated": "Not ours."]] }
-    check(await wait { t.state == .failed(.ended("replaced")) } && t.captions.isEmpty && server.count("interpret_stop") == 0 && server.now.active,
-          "another session is neither shown nor stopped")
-    await started { $0.startError = "permission_required" }
-    check(await wait { t.state == .failed(.permission) } && server.count("interpret_stop") == 0, "a missing permission is named, with nothing to stop")
-    await started { $0.silentStart = true }
-    check(await wait { t.state == .failed(.noAnswer) } && server.count("interpret_stop") == 0,
-          "a start without an answer has no session to stop, so nothing is sent")
-    server.reset(); server.edit { $0.silentStart = true }
-    t.toggle()
-    _ = await wait { server.count("interpret") == 1 }
-    t.toggle()
-    check(await wait { t.state == .failed(.stopUnconfirmed) } && server.count("interpret_stop") == 0, "turned off meanwhile, it says that it may still listen")
-    await started { $0.session = nil }
-    t.toggle()
-    check(await wait { t.state == .failed(.stopUnconfirmed) } && server.count("interpret_stop") == 0, "a session without a name is not stopped either, and that is told")
-    let asked = server.requests.count
-    await pause(0.3)
-    check(server.requests.count == asked, "nor are its captions asked for, so TTOBAK ends it")
-    await started()
-    server.edit { $0.captionsError = "timeout" }
-    check(await wait { t.state == .failed(.noAnswer) } && server.count("interpret_stop") == 1, "captions that stay away stop the session")
-    await started()
-    server.edit { $0.stopErrors = ["stop_failed"] }
-    t.toggle()
-    check(await wait { t.state == .failed(.stopUnconfirmed) }, "a stop TTOBAK cannot confirm is told")
-    t.toggle()
-    check(await wait { t.state == .on } && server.count("interpret_stop") == 2, "the next start first stops what may still run")
-    // After a timeout, "not interpreting" does not confirm that the capture has stopped.
-    @MainActor func timedOut() async {
-        t.toggle(); _ = await wait { t.state == .off }
-        await started()
-        server.edit { $0.stopErrors = ["timeout"] }
-        t.toggle(); _ = await wait { t.state == .failed(.stopUnconfirmed) }
-        server.edit { $0.active = false }
-    }
-    await timedOut()
-    told = []
-    t.presentationEnded()
-    check(await wait { told == [.stopUnconfirmed] } && t.state == .failed(.stopUnconfirmed) && server.count("interpret_stop") == 2,
-          "a repeated stop that finds nothing running after a timeout stays unconfirmed, and says so")
-    t.presentationStarted(); t.toggle()
-    check(await wait { t.state == .on } && server.count("interpret_stop") == 2, "a new start is still possible, without a third stop")
-    await timedOut()
-    server.edit { $0.startError = "start_failed" }
-    t.toggle()
-    let both = TranslationProblem.unconfirmedStart(.refused("The app said start_failed."))
-    check(await wait { t.state == .failed(both) } && both.message.contains("시작하지 못했습니다") && both.message.contains("꺼졌는지도 확인하지 못했으니"),
-          "a start that fails then names both: that it did not start, and that the last one may still listen")
-    server.edit { $0.startError = nil }
-    t.toggle()
-    check(await wait { t.state == .on }, "and the next one can start")
-    t.toggle()
-    check(await wait { t.state == .off } && !server.now.active, "a confirmed stop ends the doubt")
-    t.toggle(); _ = await wait { t.state == .on }
-    // A stop that comes too late, when TTOBAK runs another session.
-    t.toggle()
-    t.timing.poll = 5
-    await started { $0.session = "mine" }
-    server.edit { $0.session = "newer" }
-    t.toggle()
-    check(await wait { t.state == .off } && server.count("interpret_stop") == 1 && server.now.active, "a late stop leaves a newer session running, and is not repeated")
-    t.timing.poll = 0.05
-    await started()
-    server.edit { $0.stopErrors = ["bad_request"] }
-    t.toggle()
-    _ = await wait { t.state == .failed(.stopUnconfirmed) }
-    server.edit { $0.active = false }
-    t.toggle()
-    check(await wait { t.state == .on } && server.count("interpret_stop") == 1, "a name TTOBAK does not take is not sent again")
+    await on(); service.translationProblem = .network
+    for i in 0..<3 { service.last?.say("e\(i)", "문장 \(i)", "ko-KR") }
+    check(await wait { t.state == .failed(.translation) } && !source.listening, "translation that keeps failing turns it off")
+    await on(); service.translationProblem = .limited(nil)
+    service.last?.say("l", "한도", "ko-KR")
+    check(await wait { t.state == .failed(.limited(nil)) }, "a used-up limit turns it off at once")
+    service.translationProblem = nil
+    await on(); service.last?.end(TranslationProblem.tooManySessions)
+    check(await wait { t.state == .failed(.tooManySessions) } && !source.listening, "a refusal is not tried again")
+    await on(); source.onFailure?()
+    check(t.state == .failed(.noAudio) && service.live == 0, "without sound it stops")
+    await on(); t.sleep()
+    check(t.state == .failed(.sleep) && !source.listening, "sleep turns it off")
+    t.timing.silence = 0.2
+    await on()
+    service.last?.say("s", "말", "ko-KR", final: false); await pause(0.12); service.last?.say("s", "말하는 중", "ko-KR", final: false)
+    await pause(0.12)
+    check(t.state == .on, "speech keeps it on, also before a sentence is finished")
+    check(await wait { t.state == .failed(.silence) } && !source.listening && service.live == 0, "a long silence turns it off")
+    t.timing.silence = 60
+    t.timing.stall = 0.1
+    await on()
+    let starts = source.started
+    check(await wait { source.started > starts } && t.state == .on && service.live == 1, "sound that stops coming is opened again, in the same session")
+    t.timing.stall = 60
 
-    // Quitting, and TTOBAK going away.
-    server.reset(); server.edit { $0.active = true }
-    t.quit()
-    check(server.count("interpret_stop") == 1 && !server.now.active, "quitting stops it before the app is gone")
-    _ = await wait { !t.isOn }
-    server.reset(); server.edit { $0.startDelay = 0.4 }
-    t.toggle(); _ = await wait { server.count("interpret") == 1 }
-    t.quit()
-    check(server.count("interpret_stop") == 0, "quitting while it starts sends nothing, as there is no name yet")
-    _ = await wait { t.state == .on }
-    server.quit()
-    check(await wait { t.state == .failed(.notRunning) } && !t.isOn, "a TTOBAK that quits turns the switch off")
     t.presentationEnded()
-    check(server.unnamedStops == 0, "no stop was ever sent without its session")
-    unlink(server.path)
-
-    var long = TtobakSocket()
-    long.path = "/tmp/" + String(repeating: "x", count: 200)
-    check((try? long.exchange(TtobakWire.line("status"), timeout: 1)) == nil, "a path too long for a socket is refused, not cut")
+    check(!t.included && !t.isOn && t.state == .off, "the end of the presentation clears the box")
+    await quiet("and nothing listens after it")
+    check(made == 1 && told.count == 6, "problems during a presentation open no dialog (\(told.count))")
 }

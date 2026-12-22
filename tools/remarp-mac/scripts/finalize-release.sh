@@ -37,7 +37,8 @@ sign "$nested/XPCServices/Downloader.xpc" --preserve-metadata=entitlements
 sign "$nested/Autoupdate"
 sign "$nested/Updater.app"
 sign "$framework"
-sign "$app"
+# With the hardened runtime, macOS gives no microphone sound without this entitlement.
+sign "$app" --entitlements app/remarp.entitlements
 codesign --verify --deep --strict "$app"
 codesign --verify -R="certificate leaf[subject.OU] = \"$team_id\"" "$app" \
     || fail "The signing identity does not match the installer team pin."

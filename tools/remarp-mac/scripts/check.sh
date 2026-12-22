@@ -227,8 +227,8 @@ page="$work/page"
 cp -R tests/fixtures/page "$page"
 REMARP_LIBRARY="$work/page-library" swift_check PageEditCheck page-edit-check "${app_sources[@]}" tests/swift/PageEditCheck/main.swift -- "$page"
 swift_check RehearsalCheck rehearsal-check "${app_sources[@]}" tests/swift/RehearsalCheck/main.swift -- "$PWD/tests/fixtures/steps.remarp.md"
-# Live translation against a fake TTOBAK on a local socket: the switch, the captions on the slide
-# and the controls beside every start.
+# Live translation with a fake sound source and a fake platform: the switch, the captions on the
+# slide and the controls beside every start.
 mkdir -p "$work/translation-home"
 CFFIXED_USER_HOME="$work/translation-home" REMARP_LIBRARY="$work/translation-library" swift_check TranslationCheck translation-check \
     "${app_sources[@]}" tests/swift/TranslationCheck/*.swift -- "$PWD/tests/fixtures/steps.remarp.md" "${REMARP_EVIDENCE:-$work/evidence}/translation"

@@ -10,7 +10,7 @@ import AppKit
     private let translation: LiveTranslation
     /// What the menu was built from. Captions change several times a minute, and rebuilding it then
     /// would disturb a menu that is open.
-    private var listed: [[String]] = []
+    private var listed: [String] = []
 
     init(_ translation: LiveTranslation) {
         self.translation = translation
@@ -34,22 +34,21 @@ import AppKit
     }
 
     static func title(_ translation: LiveTranslation) -> String {
-        if translation.isChecking { return "TTOBAK 확인 중…" }
+        if translation.isChecking { return "번역 확인 중…" }
         guard translation.presenting else { return "실시간 번역" }
         switch translation.state {
         case .off: return "실시간 번역"
         case .starting: return "번역 준비 중…"
         case .on: return "번역 켜짐"
         case .reconnecting: return "번역 다시 연결 중…"
-        case .stopping: return "번역 끄는 중…"
-        case .failed(.ended): return "번역 꺼짐"
+        case .failed(let problem) where problem.endedByItself: return "번역 꺼짐"
         case .failed: return "번역 문제"
         }
     }
 
     static func tip(_ translation: LiveTranslation) -> String {
         if translation.presenting, case .failed(let problem) = translation.state { return problem.message }
-        return "말하는 내용을 TTOBAK이 번역하고 슬라이드 아래쪽에 자막으로 보여 줍니다 (⌥⌘T). 필요할 때만 켜세요. 소리와 글자는 번역을 위해 AWS로 전송됩니다."
+        return "마이크와 이 Mac의 소리를 번역해 슬라이드 아래쪽에 자막으로 보여 줍니다 (⌥⌘T). 필요할 때만 켜세요. 소리와 글자는 번역을 위해 AWS로 전송되며 저장하지 않습니다."
     }
 
     @objc private func toggle() {
@@ -64,20 +63,19 @@ import AppKit
         check.state = translation.isOn ? .on : .off
         languages.isHidden = !translation.isOn
         let chosen = translation.languages
-        let list = [[chosen.source, chosen.target], translation.sources, translation.targets]
+        let list = [chosen.source, chosen.target]
         guard list != listed else { return }
         listed = list
         languages.removeAllItems()
         languages.addItem(withTitle: chosen.title) // the button's own title
         add(header: "말하는 언어")
-        for code in translation.sources {
-            add(code, title: TranslationLanguages.name(code) + (code == "ko" ? " (비용이 더 들 수 있음)" : ""),
-                on: code == chosen.source, #selector(chooseSource))
+        for code in TranslationLanguages.sources {
+            add(code, title: TranslationLanguages.name(code), on: code == chosen.source, #selector(chooseSource))
         }
         guard !chosen.twoWay else { return }
         languages.menu?.addItem(.separator())
         add(header: "번역 언어")
-        for code in translation.targets where TranslationLanguages.pairs(chosen.source, code) {
+        for code in TranslationLanguages.targets where code != chosen.source {
             add(code, title: TranslationLanguages.name(code), on: code == chosen.target, #selector(chooseTarget))
         }
     }

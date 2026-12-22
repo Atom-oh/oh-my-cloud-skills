@@ -975,57 +975,46 @@ display by default.
 
 ### Live translation
 
-실시간 번역 shows translated captions at the bottom centre of the slide while you speak, as a video
-player shows subtitles. The [TTOBAK](https://ttobak.atomai.click) Mac app does the listening,
-recognition and translation; Remarp turns it on and off and draws the captions. It needs macOS
-14.2 or later and a TTOBAK that is running, signed in and recent enough to list
-`interpret_quiet`, `interpret_languages` and `interpret_captions` in its status. Remarp needs no
-new permission; TTOBAK uses its own microphone and system audio permissions.
+실시간 번역 shows translated captions at the bottom centre of the slide while people speak, as a
+video player shows subtitles. Remarp listens to the microphone and to the sound of the Mac, such as
+the other side of a video call. It needs macOS 14.2 or later and the platform sign-in.
+
+> Not finished: the platform side of recognition and translation is not connected yet, so the box
+> answers that the server is not available.
 
 - Check 실시간 번역 before you start. The box is beside ▶ 발표 시작 in the toolbar and under 앱에서
   발표 on the home, and applies to every way to start. It is always clear at first: after each
-  presentation and each launch you check it again. While it is clear, Remarp neither runs
-  anything for it nor contacts TTOBAK.
-- Checking the box asks TTOBAK at once whether it can start, so a problem shows before the
-  presentation: not installed, not running, not signed in, recording or saving a recording,
-  interpreting already, too old, or macOS older than 14.2.
+  presentation and each launch you check it again. While it is clear, nothing listens and nothing
+  is sent.
+- Checking the box asks at once for what is missing, so nothing has to be answered behind the slide:
+  the sign-in, then macOS's two permission questions, 마이크 and 시스템 오디오. macOS has no call that
+  asks for system audio alone, so the first check in each launch captures half a second of sound and
+  drops it.
 - While the box is checked, a menu beside it chooses the languages. 자동 (한국어 ↔ 영어), the
   default, captions Korean speech in English and English speech in Korean. Otherwise choose the
-  spoken language and the caption language; Japanese and Chinese appear when TTOBAK offers them,
-  but not together. Remarp remembers the languages. Korean alone can start TTOBAK's GPU server
-  for speech recognition, which costs more, so choosing it shows a notice.
+  spoken language and the caption language. Remarp remembers the languages.
 - During the presentation, the switch in the presenter window or ⌥⌘T (재생 ▸ 실시간 번역) turns it on
   or off and shows whether it is starting, on, reconnecting or has a problem. On one display
   without the presenter window, a problem shows on the slide for a moment. The presentation goes
-  on in every case. Changing the languages restarts the translation.
+  on in every case. Changing the languages starts the recognition again.
 - A caption appears after a sentence has been recognized and translated, not word by word. The
   last two lines show, each for 4 to 12 seconds depending on its length. The captions are part of
   the slide window, so a video call that shares only 슬라이드 shows them, and 화면 가리기 covers
   them. The phone and the presenter's snapshot of the slide do not show them.
-- The end of the presentation, or quitting Remarp, stops the translation it started. TTOBAK also
-  stops after ten minutes without speech, or when Remarp has not asked for captions for 30
-  seconds. After a long silence, such as a demo, Remarp says that it is off and can be turned on
-  again; it does not turn itself back on. Remarp never stops an interpretation you started in
-  TTOBAK. Turning it off while it is still starting takes effect once TTOBAK has answered the
-  start. Quitting Remarp before that answer sends no stop: TTOBAK may still start listening, and
-  ends it about 30 seconds later. When TTOBAK does not confirm a stop, Remarp says that it may
-  still be listening. It keeps saying so until a later stop or start is confirmed.
-- Not verified on a real Mac yet: the captions with a real microphone, their delay, and when
-  TTOBAK really stops listening, including after Remarp quits before the start is answered.
-  These were tested only with a fake TTOBAK here and fake audio capture in TTOBAK.
+- The end of the presentation, quitting Remarp, sleep, and ten minutes without speech turn it off.
+  A lost connection is made again up to five times, with growing pauses.
+- Not verified on a real Mac yet: the two permission questions, capture with a real microphone,
+  headphones and a video call, and the captions' delay. When 시스템 오디오 is denied, macOS gives
+  silence without an error, so only the microphone is captioned and Remarp cannot say why.
 
-What is said is sent to AWS through TTOBAK's account to be recognized and translated; tell the
-people in the room first. Remarp keeps the captions in memory only and never logs them.
+What is said is sent to AWS to be recognized and translated; tell the people in the room first.
+Remarp never writes the sound or the text to disk or to a log.
 
-Remarp talks to TTOBAK over its local control socket
-(`~/Library/Application Support/ttobak/control.sock`), which only the same macOS user can open:
-one JSON line per request (`status`, `interpret`, `captions`, `interpret_stop`) and one per reply.
-It asks for `captions` every 0.4 seconds while translation is on. Every `interpret_stop` carries
-the `session` that the answered `interpret` named, so a late stop cannot end a newer
-interpretation; without a session Remarp sends no stop. It checks the features in
-`status` first because an older TTOBAK ignores fields it does not know: it would come to the
-front and open its own caption windows. `app/Sources/Core/TranslationProtocol.swift` holds the
-messages and `app/Sources/Presenter/LiveTranslation.swift` the switch.
+`app/Sources/Presenter/SpeechCapture.swift` captures: a Core Audio tap of every process and the
+default microphone in one private aggregate device. It opens again when the devices or their rate
+change. `app/Sources/Core/SpeechAudio.swift` mixes them to 16-bit mono at 16 kHz, and
+`app/Sources/Presenter/LiveTranslation.swift` is the switch. A notarized build needs the microphone
+entitlement in `app/remarp.entitlements`, which `scripts/finalize-release.sh` signs in.
 
 ### Phone remote
 
@@ -1233,13 +1222,12 @@ scripts/check.sh                                    # WebKit and core checks, sc
   On one display it also exercises 창 두 개로 발표: both windows, keys from the slide window, resize,
   minimize, P, simulated mirroring, closing and remembered frames. It does not share a window or
   connect a projector.
-- TranslationCheck: live translation against a fake TTOBAK on a local socket: the protocol, every
-  problem before and during a presentation, turning it off while it starts, a language change, a
-  session that ends by itself, stops that name their session, and a TTOBAK that quits or does not
-  answer. Then the box in the
-  toolbar and on the home, the captions inside the slide window, ⌥⌘T, and the end of the
-  presentation. It uses no TTOBAK, microphone or network, so real captions, their delay and
-  TTOBAK staying in the background are not checked.
+- TranslationCheck: live translation with a fake sound source and a fake platform: the conversion of
+  the sound at five sample rates, every problem before and during a presentation, turning it off
+  while it starts, a language change, a lost connection, and the ways it ends by itself. Then the
+  box in the toolbar and on the home, the captions inside the slide window, ⌥⌘T, and the end of the
+  presentation. It never opens the microphone or the Mac's sound and asks no permission, so
+  `SpeechCapture.swift` is compiled but not run.
 - CoreCheck: the core bridge and the deck store.
 - PresenterCheck: presenter mode in WebKit (stage mode, notes, step cue, pen). Set
   `REMARP_EXTRA_DECK` to a real deck to run it on that deck too (PresenterDeck).

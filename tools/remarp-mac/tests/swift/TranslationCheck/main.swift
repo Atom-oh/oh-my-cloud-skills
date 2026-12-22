@@ -1,5 +1,6 @@
-// Live translation: its protocol, the switch against a fake TTOBAK on a real local socket, and
-// the captions and controls in the app's windows. No TTOBAK, microphone or network is used.
+// Live translation: the languages, the sound's conversion, the switch with a fake sound source and
+// a fake platform, and the captions and controls in the app's windows. The microphone, the Mac's
+// sound, permission questions and the network are never used.
 // Run by scripts/check.sh: translation-check <deck.remarp.md> <evidence folder>
 import AppKit
 import WebKit
@@ -53,15 +54,15 @@ import WebKit
 
 /// The box is beside every start, the captions are in the slide's own window, and both end with
 /// the presentation.
-@MainActor func checkWindows(_ server: FakeTtobak) async {
+@MainActor func checkWindows() async {
     let main = MainWindowController()
     let opener = ImportController(main: main)
     let translation = main.translation
-    translation.socket = TtobakSocket(path: server.path)
-    translation.timing = .init(poll: 0.1, retry: 0.1, loading: 0.5, opening: 1, start: 5, stop: 3, short: 2, settling: 1)
+    let source = FakeSource(), service = FakeService()
+    translation.makeSource = { source }
+    translation.service = service
+    translation.timing = fastTiming
     translation.systemSupported = true
-    translation.installed = { true }
-    translation.openTtobak = { _ in }
     main.window?.setFrame(NSRect(x: 40, y: 40, width: 1280, height: 800), display: true)
     main.showWindow(nil)
     guard let item = main.toolbar.toolbar.items.first(where: { $0.itemIdentifier == .translation }),
@@ -74,24 +75,23 @@ import WebKit
           "and so does the home beside 앱에서 발표")
     if let frame = main.window?.contentView?.superview { save(frame, "home-off") }
 
-    // A click asks TTOBAK; its answer is a dialog, not a failed presentation.
+    // A click asks at once; the answer is a dialog, not a failed presentation.
     var asked: [String] = []
     Dialogs.answer = { asked.append($0); return false }
-    server.edit { $0.signedIn = false }
+    service.refusal = .signInRequired
     home.check.performClick(nil)
     check(await wait { !translation.isChecking } && asked == ["실시간 번역을 켤 수 없습니다"] && bar.check.state == .off && home.check.state == .off,
-          "a signed-out TTOBAK is told at the click, and the box clears")
-    server.edit { $0.signedIn = true }
+          "being signed out is told at the click, and the box clears")
+    service.refusal = nil
     home.check.performClick(nil)
     check(await wait { !translation.isChecking } && bar.check.state == .on && home.check.state == .on && !bar.languages.isHidden && !home.languages.isHidden,
           "checking one box checks both and shows the languages")
-    check(bar.languages.title == "한국어 ↔ 영어" && titles(bar) == ["말하는 언어", "자동 (한국어 ↔ 영어)", "한국어 (비용이 더 들 수 있음)", "영어", "일본어", "중국어"],
+    check(bar.languages.title == "한국어 ↔ 영어" && titles(bar) == ["말하는 언어", "자동 (한국어 ↔ 영어)", "한국어", "영어", "일본어", "중국어"],
           "both ways is chosen and needs no translation language (\(titles(bar)))")
     translation.choose(source: "ja")
-    check(titles(bar).suffix(3) == ["번역 언어", "한국어", "영어"], "Japanese speech offers no Japanese or Chinese captions (\(titles(bar)))")
-    asked = []
+    check(titles(bar).suffix(4) == ["번역 언어", "한국어", "영어", "중국어"], "Japanese speech offers no Japanese captions (\(titles(bar)))")
     translation.choose(source: "ko")
-    check(asked == ["비용이 더 들 수 있습니다"] && bar.languages.title == "한국어 → 영어", "Korean speech tells the cost before the presentation")
+    check(bar.languages.title == "한국어 → 영어" && home.languages.title == "한국어 → 영어", "both menus name the chosen pair")
     if let frame = main.window?.contentView?.superview { save(frame, "home-on") }
 
     // A real deck, started from the toolbar.
@@ -99,10 +99,12 @@ import WebKit
     for _ in 0..<80 where !main.stage.isReady { await pause(0.1) }
     check(main.deck != nil && bar.check.state == .on, "opening a deck keeps the box")
     if let frame = main.window?.contentView?.superview { save(frame, "editor-on") }
-    server.edit { $0.lines = [["id": "1", "original": "안녕하세요", "translated": "Hello, everyone."]] }
+    check(source.started == 0 && service.opened.isEmpty, "nothing listens before the presentation")
     main.present(nil)
     guard await wait(10, { main.session != nil }), let show = main.session else { check(false, "the presentation starts"); return }
-    check(await wait { show.captionView.superview === show.player } && show.captionView.lines == ["Hello, everyone."],
+    _ = await wait { translation.state == .on }
+    service.last?.say("1", "안녕하세요")
+    check(await wait { show.captionView.superview === show.player } && show.captionView.lines == ["[en] 안녕하세요"],
           "the captions arrive with the presentation")
     check(show.captionView.window === show.player.window && show.captionView.frame == show.player.bounds && show.captionView.superview !== show.next,
           "they are inside the slide's window, over the whole slide")
@@ -137,53 +139,47 @@ import WebKit
                                windowNumber: show.audience.windowNumber, context: nil, characters: "t",
                                charactersIgnoringModifiers: "t", isARepeat: false, keyCode: 17)!
     check(show.handlesKey(key) && !translation.isOn && show.captionView.superview == nil, "⌥⌘T turns it off and clears the captions at once")
-    check(await wait { translation.state == .off } && !server.now.active && !show.ended, "the presentation goes on without it")
-    server.edit { $0.recording = true }
+    check(translation.state == .off && !source.listening && service.live == 0 && !show.ended, "the presentation goes on without it")
+    source.problem = .microphoneDenied
     check(show.handlesKey(key), "⌥⌘T turns it on")
-    let message = TranslationProblem.recording.message
-    check(await wait { translation.state == .failed(.recording) } && (show.presenter.isVisible ? show.cue.stringValue == message
-          : show.hint.superview === show.player && show.hint.text.stringValue == message), "a recording in TTOBAK is told where the presenter looks")
+    let message = TranslationProblem.microphoneDenied.message
+    check(await wait { translation.state == .failed(.microphoneDenied) } && (show.presenter.isVisible ? show.cue.stringValue == message
+          : show.hint.superview === show.player && show.hint.text.stringValue == message), "a denied microphone is told where the presenter looks")
     check(controls.check.title == "번역 문제" && controls.check.toolTip == message, "and stays on the switch")
-    server.edit { $0.recording = false }
+    source.problem = nil
     _ = show.handlesKey(key)
     check(await wait { translation.state == .on }, "it starts again")
-    server.edit { $0.active = false; $0.captions = ["stopped": "silence"] }
-    let silence = TranslationProblem.ended("silence").message
-    check(await wait { translation.state == .failed(.ended("silence")) } && controls.check.title == "번역 꺼짐" && controls.check.state == .off
+    translation.timing.silence = 0.1
+    let silence = TranslationProblem.silence.message
+    check(await wait { translation.state == .failed(.silence) } && controls.check.title == "번역 꺼짐" && controls.check.state == .off
           && controls.check.toolTip == silence && (show.presenter.isVisible ? show.cue.stringValue == silence : show.hint.text.stringValue == silence),
           "an end after a long silence is told, not as a problem")
-    server.edit { $0.captions = [:] }
+    translation.timing.silence = 60
     _ = show.handlesKey(key)
     check(await wait { translation.state == .on }, "and it can be turned on again")
     show.stop()
-    check(await wait { main.session == nil && translation.state == .off } && !server.now.active && bar.check.state == .off && bar.languages.isHidden,
-          "the end of the presentation stops TTOBAK and clears the box for the next one")
+    check(await wait { main.session == nil && translation.state == .off } && !source.listening && service.live == 0 && bar.check.state == .off && bar.languages.isHidden,
+          "the end of the presentation stops listening and clears the box for the next one")
     main.present(nil)
     guard await wait(10, { main.session != nil }), let plain = main.session else { check(false, "the next presentation starts"); return }
-    let requests = server.requests.count
+    let opened = service.opened.count, starts = source.started
     await pause(0.6)
-    check(server.requests.count == requests && plain.captionView.superview == nil && plain.translationControls?.languages.isHidden == true,
-          "the next presentation is without translation and leaves TTOBAK alone")
+    check(service.opened.count == opened && source.started == starts && plain.captionView.superview == nil && plain.translationControls?.languages.isHidden == true,
+          "the next presentation is without translation and does not listen")
     plain.stop()
 }
 
 MainActor.assumeIsolated {
-    signal(SIGPIPE, SIG_IGN)
     setvbuf(stdout, nil, _IOLBF, 0)
     NSApplication.shared.setActivationPolicy(.regular)
     let saved = Settings.translationLanguages
     for key in ["translationSource", "translationTarget"] { UserDefaults.standard.removeObject(forKey: key) }
-    checkProtocol()
+    checkParts()
     checkPlacement()
     Task { @MainActor in
-        let path = "/tmp/remarp-\(UUID().uuidString.prefix(8)).sock"
-        await checkModel(FakeTtobak(path))
+        await checkModel()
         for key in ["translationSource", "translationTarget"] { UserDefaults.standard.removeObject(forKey: key) }
-        let server = FakeTtobak(path)
-        check(server.open(), "the fake TTOBAK listens again")
-        await checkWindows(server)
-        server.quit()
-        unlink(path)
+        await checkWindows()
         Settings.translationLanguages = saved
         print(failures == 0 ? "PASS" : "FAILED \(failures)")
         exit(failures == 0 ? 0 : 1)

@@ -413,7 +413,7 @@ import os
     func applicationWillTerminate(_ notification: Notification) {
         main?.pendingPhone?.end()
         main?.session?.stop()
-        main?.translation.quit()
+        main?.translation.presentationEnded()
         PublicationViewer.finishSession()
         CustomerClipboard.clear()
     }

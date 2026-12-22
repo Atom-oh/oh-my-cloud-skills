@@ -13,8 +13,7 @@ import WebKit
     private var sidebarCollapsed = false
     private var sidebarToggleIndex: Int?
     let toolbar = MainToolbar()
-    /// Outlives each presentation, so a stop that TTOBAK has not confirmed yet still finishes.
-    let translation = LiveTranslation()
+    let translation = LiveTranslation { SpeechCapture() }
     let status = StatusBar()
     /// Shown while no deck is open (see HomeView).
     let home = HomeView()
@@ -256,27 +255,20 @@ import WebKit
 
     var isShowingEmptyState: Bool { !home.isHidden }
 
-    /// What live translation has to say goes to the presentation, or to a dialog before it.
+    /// A problem before the presentation, with the way to fix it where there is one.
     private func wireTranslation() {
-        translation.onNotice = { [weak self] text in
-            if let session = self?.session { session.tell(text) }
-            else { Dialogs.alert("비용이 더 들 수 있습니다", text) }
-        }
         translation.onProblem = { problem in
-            if problem == .stopUnconfirmed {
-                Dialogs.alert("실시간 번역을 끄지 못했습니다", problem.message, style: .warning)
-                return false
-            }
             let title = "실시간 번역을 켤 수 없습니다"
-            switch problem {
-            case .notRunning, .loginRequired, .permission, .updateNeeded:
-                return Dialogs.alert(title, problem.message, ok: "TTOBAK 열기", cancel: "취소", style: .warning)
-            default:
-                Dialogs.alert(title, problem.message, style: .warning)
-                return false
+            guard problem == .microphoneDenied else { Dialogs.alert(title, problem.message, style: .warning); return }
+            if Dialogs.alert(title, problem.message, ok: "시스템 설정 열기", cancel: "취소", style: .warning),
+               let settings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
+                NSWorkspace.shared.open(settings)
             }
         }
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(translationSleeps),
+                                                          name: NSWorkspace.willSleepNotification, object: nil)
     }
+    @objc private func translationSleeps() { translation.sleep() }
 
     /// The home's buttons send the window's own actions; an open, publish or rename counts as the
     /// user's choice.

@@ -20,6 +20,8 @@
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSLocalNetworkUsageDescription</key><string>휴대폰 리모컨이 같은 Wi‑Fi의 휴대폰과 연결합니다.</string>
+<key>NSMicrophoneUsageDescription</key><string>실시간 번역을 켜면 말하는 내용을 듣고 번역해 슬라이드에 자막으로 보여 줍니다. 소리는 저장하지 않습니다.</string>
+<key>NSAudioCaptureUsageDescription</key><string>실시간 번역을 켜면 화상 회의 상대처럼 이 Mac에서 나는 소리도 번역해 슬라이드에 자막으로 보여 줍니다. 소리는 저장하지 않고 화면은 기록하지 않습니다.</string>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 <key>NSPrincipalClass</key><string>NSApplication</string>
 <key>CFBundleURLTypes</key><array><dict>
