@@ -95,6 +95,8 @@ func holdsDisplayAwake() -> Bool {
     if fromStart { main.presentFromStart(nil) } else { main.present(nil) }
     for _ in 0..<80 where main.session == nil { await wait(0.1) }
     guard let s = main.session else { return nil }
+    // One display starts on the slide alone. These checks use the presenter window: P opens it.
+    if !s.presenter.isVisible { s.togglePresenterView() }
     for _ in 0..<80 where s.slideIndex < 0 { await wait(0.1) }
     return s
 }

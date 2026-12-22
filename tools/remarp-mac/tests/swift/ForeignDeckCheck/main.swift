@@ -222,6 +222,8 @@ MainActor.assumeIsolated {
         for _ in 0..<50 where main.session == nil { await wait(100) }
         await wait(3000)
         if let session = main.session {
+            // One display starts on the slide alone; the presenter view follows the deck.
+            if !session.presenter.isVisible { session.togglePresenterView() }
             for _ in 0..<3 { session.advance(); await wait(600) } // two steps, then slide 2
             await wait(1000)
             check(session.slideIndex == 1, "the presenter follows the deck to slide 2 (\(session.slideIndex))")
