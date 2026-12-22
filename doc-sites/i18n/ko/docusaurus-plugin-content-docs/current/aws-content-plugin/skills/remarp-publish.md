@@ -39,6 +39,6 @@ Mac 앱에서 게시하려면 [Remarp for Mac 사용 가이드](../../remarp-gui
 
 고객 덱은 원래 고객을 유지합니다. 스킬은 고객을 만들거나 편집자를 바꾸거나 고객 비밀번호를 다루지 않습니다. `--overwrite`, `--allow-common-changes`, `--refresh-viewer`는 먼저 묻지 않고 붙이지 않습니다. 받은 뒤 다른 사람이 덱을 게시했거나 공용 `common/` 파일이 바뀌게 되면 아무것도 게시하지 않고 어떻게 할지 묻습니다. 오타 하나를 고쳐도 게시 전에 덱 전체가 content-review PASS를 받아야 합니다. 플랫폼에는 고치지 않은 슬라이드에 대한 이전 심사 기록이 없기 때문입니다. 수정한 뒤에는 통과하지 못한 부분만 다시 심사합니다.
 
-게시 전에 스킬은 이 덱을 Remarp Mac 앱에서 관리하는지 묻습니다. Mac 앱에서 관리하는 덱은 다음 수정도 그 Mac 프로젝트에서 게시하는 것이 원칙입니다. Mac 앱 0.3.18은 게시 창을 열기 전에 다른 클라이언트가 게시한 더 새로운 버전을 거부하지 않으므로, Mac 프로젝트에서 다시 게시하면 그 로컬 파일이 여기서 고친 내용을 덮어씁니다. 덱을 관리하는 사람에게 [먼저 새 버전을 받으라고](../../remarp-guide/mac-app.md#publish-again) 알려 주세요.
+게시 전에 스킬은 이 덱을 Remarp Mac 앱에서 관리하는지 묻습니다. Mac 앱에서 관리하는 덱은 다음 수정도 그 Mac 프로젝트에서 게시하는 것이 원칙입니다. Mac 앱은 0.3.19에서도 게시 창을 열기 전에 다른 클라이언트가 게시한 더 새로운 버전을 거부하지 않으므로, Mac 프로젝트에서 다시 게시하면 그 로컬 파일이 여기서 고친 내용을 덮어씁니다. 덱을 관리하는 사람에게 [먼저 새 버전을 받으라고](../../remarp-guide/mac-app.md#publish-again) 알려 주세요.
 
 [스킬, 도우미, 안전 규칙](https://github.com/Atom-oh/oh-my-cloud-skills/blob/main/plugins/aws-content-plugin/skills/remarp-publish/SKILL.md)

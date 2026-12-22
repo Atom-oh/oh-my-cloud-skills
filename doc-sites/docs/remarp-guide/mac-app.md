@@ -5,7 +5,7 @@ title: "Remarp for Mac user guide"
 
 # Remarp for Mac user guide
 
-Remarp for Mac opens a deck, lets you edit it lightly, publishes it to the Remarp platform (`presentation.atomai.click`) and presents it. This guide covers release **0.3.18 (build 20)** of the personal channel. The app's labels are Korean; they appear here as you see them on screen. Items marked **0.3.19 or later** are not in 0.3.18, so check your version before you rely on them.
+Remarp for Mac opens a deck, lets you edit it lightly, publishes it to the Remarp platform (`presentation.atomai.click`) and presents it. This guide covers release **0.3.19 (build 21)** of the personal channel. The app's labels are Korean; they appear here as you see them on screen. Items marked **0.3.19 or later** need that version; if one is missing on your Mac, [update the app](#install-and-update).
 
 | I want to | Go to |
 | --- | --- |
@@ -38,7 +38,7 @@ Drop a file or folder on the window, or use **파일 → 가져오기…** (⌘O
 
 An import makes a working copy on this Mac. Saving changes the working copy, not your original file. The one exception is a built HTML deck, where **원본 HTML에 쓰기** writes back after you confirm. After the original changes, use **원본에서 새로고침** (⌘R).
 
-The home screen's **발표자료** tab lists the public decks. You can browse and play them without signing in. **앱에서 발표** plays the published slides directly, and **열기** makes a local working copy, which needs sign-in.
+The home screen's **발표자료** tab lists the public decks. You can browse and play them without signing in. **앱에서 발표** plays the published slides directly, and **열기** makes a local working copy, which needs sign-in. In 0.3.19 or later, a deck played with **앱에서 발표** shows the speaker notes that its published pages carry, in the presenter window and on a paired phone. A deck published from Markdown carries none.
 
 ## Publish {#publish}
 
@@ -138,6 +138,8 @@ Before a talk, check with the actual projector or meeting: press P and confirm w
 | ⌘+ / ⌘− | Larger or smaller notes |
 | Esc | Turn the pen off; if it is off, end the presentation |
 
+In 0.3.19 or later, you can also pick a slide in the next-slide preview of the presenter view: use its slide list (point at its top right corner), or click the preview and press Home or End. The audience screen and the phone move to that slide.
+
 The pointer (laser) is on the presenter view's pen bar. These keys differ from the keys in a web browser, which depend on the framework version inside the deck. For decks built with this plugin's current framework, see [Keyboard shortcuts](./keyboard-shortcuts.md) and [Presenting a deck someone else created](../aws-content-plugin/presenter-guide.md). For other decks on `presentation.atomai.click`, see the [platform user guide (Korean)](https://github.com/Atom-oh/reactive_presentation/blob/main/platform/USER_GUIDE.md). Test your clicker before the talk.
 
 ## Phone remote {#phone-remote}
@@ -170,11 +172,12 @@ Choose **remarp → 플랫폼에 로그인…** or **로그인…** on the home 
 - You need to sign in to publish, to open your own published decks and drafts, to manage customers and to use the internet phone relay.
 - On the web, signing in returns you to the page you started from, and the signed-in header links to customer materials and the publishing dashboard.
 
-## Known limitations {#known-limitations}
+## Known limitations in 0.3.19 {#known-limitations}
 
-- In 0.3.18, **앱에서 발표** on the home screen shows no speaker notes, on the Mac or the phone; present from your working copy instead. In 0.3.19 or later, the presenter window and a paired phone show the notes that the published pages carry. A public copy of a Markdown deck does not contain notes in either version.
-- In 0.3.18, picking a slide from the slide list or search inside a presenter preview, or pressing Home or End there, does not move the audience screen; move with the arrow keys. In 0.3.19 or later, a pick in the next-slide preview moves the audience screen and the phone.
+- The public copy of a Markdown deck contains no speaker notes, so **앱에서 발표** shows none. Present from your working copy.
 - Publishing again does not stop on a newer version made earlier on the web or with the CLI; see [Publish again](#publish-again).
 - Full-screen start, mirroring, two windows and the phone remote were not all verified on real projectors, meeting apps and phones. Rehearse with your own equipment.
+
+If you are still on 0.3.18, **앱에서 발표** shows no notes and picking a slide inside a presenter preview does not move the audience screen; [update the app](#install-and-update).
 
 For the web pages and command line of [presentation.atomai.click](https://presentation.atomai.click/), see the [platform user guide (Korean)](https://github.com/Atom-oh/reactive_presentation/blob/main/platform/USER_GUIDE.md). For build, packaging and internal behavior, see the [Mac app README](https://github.com/Atom-oh/oh-my-cloud-skills/blob/main/tools/remarp-mac/README.md).
