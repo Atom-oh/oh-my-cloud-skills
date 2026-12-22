@@ -138,6 +138,13 @@ import WebKit
     server.edit { $0.recording = false }
     _ = show.handlesKey(key)
     check(await wait { translation.state == .on }, "it starts again")
+    server.edit { $0.active = false } // ten minutes without speech
+    let silence = TranslationProblem.ended(nil).message
+    check(await wait { translation.state == .failed(.ended(nil)) } && controls.check.title == "번역 꺼짐" && controls.check.state == .off
+          && controls.check.toolTip == silence && (show.presenter.isVisible ? show.cue.stringValue == silence : show.hint.text.stringValue == silence),
+          "an end after a long silence is told, not as a problem")
+    _ = show.handlesKey(key)
+    check(await wait { translation.state == .on }, "and it can be turned on again")
     show.stop()
     check(await wait { main.session == nil && translation.state == .off } && !server.now.active && bar.check.state == .off && bar.languages.isHidden,
           "the end of the presentation stops TTOBAK and clears the box for the next one")

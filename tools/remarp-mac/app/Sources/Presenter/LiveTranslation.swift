@@ -243,7 +243,7 @@ import AppKit
             // It may have started after all, and nothing names it.
             throw TranslationProblem.stopUnconfirmed
         }
-        track = CaptionTrack()
+        track = CaptionTrack() // line ids start again with each session
         guard wanted else { return }
         set(.on)
         poll()
@@ -321,7 +321,7 @@ import AppKit
                 show([])
                 set(.off)
             } else {
-                lost(.ended(foreign ? nil : new.stopped))
+                lost(.ended(foreign ? "replaced" : new.stopped))
             }
             return false
         }

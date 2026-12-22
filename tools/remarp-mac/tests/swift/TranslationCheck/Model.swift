@@ -233,11 +233,29 @@ func checkProtocol() {
     check(await wait { t.state == .failed(.ended("idle")) } && !t.isOn && t.captions.isEmpty && server.count("interpret_stop") == 0,
           "ten silent minutes turn the switch off and say why")
     await started()
+    server.edit { $0.active = false }
+    check(await wait { t.state == .failed(.ended(nil)) } && !t.isOn && server.count("interpret_stop") == 0
+          && TranslationProblem.ended(nil).message.contains("10분") && TranslationProblem.ended(nil).message.contains("다시 켜세요"),
+          "an end without a reason is no problem: it names the silence and that it can be turned on again")
+    t.toggle()
+    check(await wait { t.state == .on }, "and it can")
+    t.toggle()
+    // Line ids start again with each session.
+    await started { $0.lines = [["id": "s0", "translated": "Old."]] }
+    _ = await wait { t.captions == ["Old."] }
+    server.edit { $0.session = "two"; $0.active = false; $0.lines = [] }
+    _ = await wait { t.state == .failed(.ended("replaced")) }
+    check(t.captions.isEmpty, "the end of a session clears its lines")
+    server.edit { $0.lines = [["id": "s0", "translated": "New."]] }
+    t.toggle()
+    check(await wait { t.captions == ["New."] }, "a new session's first line shows although its id was used before")
+    t.toggle()
+    await started()
     server.edit { $0.active = false; $0.captions = ["stopped": "user"] }
     check(await wait { t.state == .off } && !t.isOn, "stopping it in TTOBAK turns the switch off without a warning")
     await started { $0.session = "mine" }
     server.edit { $0.session = "other"; $0.lines = [["id": "9", "translated": "Not ours."]] }
-    check(await wait { t.state == .failed(.ended(nil)) } && t.captions.isEmpty && server.count("interpret_stop") == 0 && server.now.active,
+    check(await wait { t.state == .failed(.ended("replaced")) } && t.captions.isEmpty && server.count("interpret_stop") == 0 && server.now.active,
           "another session is neither shown nor stopped")
     await started { $0.startError = "permission_required" }
     check(await wait { t.state == .failed(.permission) } && server.count("interpret_stop") == 0, "a missing permission is named, with nothing to stop")

@@ -40,6 +40,7 @@ import AppKit
         case .on: return "번역 켜짐"
         case .reconnecting: return "번역 다시 연결 중…"
         case .stopping: return "번역 끄는 중…"
+        case .failed(.ended): return "번역 꺼짐"
         case .failed: return "번역 문제"
         }
     }

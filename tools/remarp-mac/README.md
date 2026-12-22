@@ -1004,9 +1004,11 @@ new permission; TTOBAK uses its own microphone and system audio permissions.
   them. The phone and the presenter's snapshot of the slide do not show them.
 - The end of the presentation, or quitting Remarp, stops the translation it started. TTOBAK also
   stops after ten minutes without speech, or when Remarp has not asked for captions for 30
-  seconds. Remarp never stops an interpretation you started in TTOBAK. Turning it off while it is
-  still starting takes effect once TTOBAK has answered the start. Quitting Remarp before that
-  answer sends no stop: TTOBAK may still start listening, and ends it about 30 seconds later.
+  seconds. After a long silence, such as a demo, Remarp says that it is off and can be turned on
+  again; it does not turn itself back on. Remarp never stops an interpretation you started in
+  TTOBAK. Turning it off while it is still starting takes effect once TTOBAK has answered the
+  start. Quitting Remarp before that answer sends no stop: TTOBAK may still start listening, and
+  ends it about 30 seconds later.
 - Not verified on a real Mac yet: the captions with a real microphone, their delay, and when
   TTOBAK really stops listening, including after Remarp quits before the start is answered.
   These were tested only with a fake TTOBAK here and fake audio capture in TTOBAK.
