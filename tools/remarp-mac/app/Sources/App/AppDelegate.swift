@@ -60,10 +60,14 @@ import os
         let session = AccountSession(baseURL: Settings.platformBaseURL, transport: PlatformNetwork.session(),
                                      web: SystemWebAuthenticator(), store: LocalSessionStore())
         bindAccount(controller, session: session, network: PlatformNetwork.session())
-        // Public covers and the public catalog persist across launches; nothing account-bound does.
+        // Public covers and the public catalog persist across launches. The signed-in account's
+        // 내 초안 list, customer catalogs and customer covers persist in that account's own folder
+        // and show only once the restored session reports the same account (HomeServerList).
         let gallery = controller.sidebar.gallery
         gallery.coverCache = HomeCoverCache(base: session.baseURL)
         gallery.catalogSnapshot = HomeCatalogSnapshot(base: session.baseURL)
+        let accounts = HomeAccountCache(base: session.baseURL)
+        controller.serverList.accountCache = accounts
         gallery.coverCache?.prune()
         if let thumbnails = opener?.renderer.cache {
             Task.detached(priority: .background) { ThumbnailRenderer.prune(thumbnails) }
@@ -74,10 +78,17 @@ import os
         Task {
             let started = ProcessInfo.processInfo.systemUptime
             let interval = HomeMetrics.signposter.beginInterval("account.restore", id: HomeMetrics.signposter.makeSignpostID())
-            await session.restore()
+            await restoreAccount(session, accounts: accounts)
             HomeMetrics.signposter.endInterval("account.restore", interval)
             HomeMetrics.log.info("account.restore ms=\(HomeMetrics.milliseconds(since: started))")
         }
+    }
+
+    /// The launch restore. A launch that found no session reports no change, so the stored lists
+    /// are settled here as well as on every report (`bindAccount`).
+    func restoreAccount(_ session: AccountSession, accounts: HomeAccountCache) async {
+        await session.restore()
+        accounts.sessionChanged(session.state, hasStoredSession: session.hasStoredSession)
     }
 
     /// Both launch and the native regression harness use the same platform actions.
@@ -97,8 +108,13 @@ import os
             }, send: { try await network.send($0) })
         }
         controller.platformBase = session.baseURL
-        session.onChange = { [weak controller, weak self] state in
+        session.onChange = { [weak controller, weak self, weak session] state in
             controller?.setAccount(state)
+            // Not through setAccount: it ignores a repeated signedOut, which is what signing out
+            // after an offline launch reports.
+            if let session {
+                controller?.serverList.accountCache?.sessionChanged(state, hasStoredSession: session.hasStoredSession)
+            }
             Task { await self?.opener?.refreshRecent() }
         }
         controller.onSignIn = {

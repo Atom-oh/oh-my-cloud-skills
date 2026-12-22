@@ -824,7 +824,7 @@ MainActor.assumeIsolated {
         append([claude, publicRows[1]])
         await withCheckedContinuation { resumeCatalog = $0 }
         append(clients)
-        customers(["hana", "coupang", "empty"])
+        customers(.directory(["coupang", "empty", "hana"]))
         return true
     }
     controller.serverList.load()

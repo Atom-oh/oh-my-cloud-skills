@@ -290,8 +290,20 @@ controls (it stays light when macOS uses dark appearance):
   at once while Remarp revalidates it with `If-None-Match`, and a public cover is read from disk
   when its row's `updatedAt` is unchanged. A cover is kept for 30 days after its last use, within
   300 covers and 100 MB. A result without an image is retried after an hour. Opening a deck or
-  signing in keeps public covers. Customer covers, drafts and workspace lists stay in memory only
-  and are cleared on every account change. Customer catalogs load up to four at a time.
+  signing in keeps public covers. The signed-in account's 내 초안 list, customer catalogs and
+  customer covers are cached separately in `HomeAccounts/`, one 0700 folder per platform base and
+  account (named by a hash of the base and the Cognito `sub`), files 0600. They appear only after
+  the stored session is restored and reports that same account, then refresh from the server. The
+  cache holds lists and first-slide covers (with the deck's author name) only: no draft or deck
+  body, token, password or customer password. A stored customer catalog keeps only the row fields
+  the home reads. Signing out, another account signing in, or a launch with no session to restore
+  removes them; a change of the account's groups removes its customer entries; a 401 or 403 for
+  the drafts removes them; a 403 for the customer directory, or a 401 for any customer list,
+  removes every customer entry, and a 403 or 404 for one customer removes that customer. Refused
+  customers leave the screen at once. Renaming or deleting a customer deck updates its stored row.
+  Lists are kept 30 days; customer covers follow the cover rules within 200 covers and 50 MB, and
+  at most 200 customer catalogs are kept. The workspace deck list stays in memory only. Customer
+  catalogs load up to four at a time.
   Home timings go to the unified log: `log stream --level info --predicate 'subsystem ==
   "studio.reactive.presenter" AND category == "home"'` (also as signposts in Instruments).
   The editor's slide thumbnails (`~/Library/Caches/remarp/thumbnails`) are pruned at launch to
@@ -1172,11 +1184,17 @@ scripts/check.sh                                    # WebKit and core checks, sc
   whole and receive a click (`home-narrow-delete-button.png`); `home-delete-confirm.png` is the
   confirmation as AppKit draws it. HomeCheckCovers then runs the disk caches across a relaunch in
   two processes sharing one cache folder: the first stores public covers and the catalog with its
-  ETag, and the second must show the stored rows and covers before the 304 arrives. It checks that
-  customer covers never reach the disk or the next account, that a changed `updatedAt` renders
-  again, the cover cache lifetimes and caps, and thumbnail pruning. Its `home metric` lines (first
-  rows and visible covers done, with fixture network and render delays) appear in the check log and
-  as `home/home-covers-*.json` evidence.
+  ETag and the signed-in account's customer catalog and covers, and the second must show the stored
+  public and customer rows and covers while the catalog request is held (the fixture answers only
+  when the check releases it). It checks that customer covers never reach the shared cache, that
+  another account never sees the stored customer rows or covers and removes the first account's
+  folder, that a grant change removes the customer entries, that a refused customer leaves the
+  screen before the load ends and a late cover does not bring it back, that signing out removes every account
+  folder, that a changed `updatedAt` renders again, the cover cache lifetimes and caps, and
+  thumbnail pruning. Its `home metric` lines (first rows and visible covers done, with a fixture
+  render delay) appear in the check log and as `home/home-covers-*.json` evidence. AuthCheck covers
+  the same account cache against the synthetic platform: a relaunch shows the stored 내 초안 list
+  only after the restore, and refusals, grant changes, account switches and sign-out remove it.
 
 `check.sh` stops at the first Swift harness run through `swift_check` that ends on a signal (a
 crash) and reports it as FAIL, rather than going on to the next check. Set `REMARP_EVIDENCE` to a folder to keep the
