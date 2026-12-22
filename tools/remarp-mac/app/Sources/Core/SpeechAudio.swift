@@ -65,3 +65,29 @@ struct SpeechMixer {
         }
     }
 }
+
+/// Finds the pauses between sentences in the pieces of sound, where one recognizer can hand over to
+/// another without cutting a word.
+struct SpeechPauses {
+    /// This many quiet pieces in a row (tenths of a second) are a pause.
+    static let length = 4
+    /// The level of the room: it falls at once and rises slowly, so speech does not become the norm.
+    private var room = 3_000.0
+    private var quiet = 0
+
+    /// Whether a pause lasts at the end of this piece.
+    mutating func add(_ piece: Data) -> Bool {
+        let samples = piece.count / 2
+        guard samples > 0 else { return quiet >= Self.length }
+        let power = piece.withUnsafeBytes { bytes in
+            (0..<samples).reduce(0.0) { sum, index in
+                let value = Double(Int16(littleEndian: bytes.loadUnaligned(fromByteOffset: index * 2, as: Int16.self)))
+                return sum + value * value
+            }
+        }
+        let level = (power / Double(samples)).squareRoot()
+        room = min(level, room * 1.01 + 0.1)
+        quiet = level <= max(room * 2.5, 60) ? quiet + 1 : 0
+        return quiet >= Self.length
+    }
+}

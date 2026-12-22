@@ -220,20 +220,78 @@ extension FakePlatform {
     _ = await wait { stored().isEmpty }
     check(stored().isEmpty && platform.sockets.allSatisfy(\.closed), "every one of them is given back and closed")
 
-    // Longer than one session may last.
-    platform.seconds = 0.4
-    let first = await open(), before = platform.sockets.count
-    platform.seconds = 3300
-    check(await wait { platform.sockets.count == before + 1 } && first?.closed == false && first?.sent.last == SpeechWire.audio(Data()), "shortly before its end the next session takes over, and the old one hears the end of its sound")
-    let second = platform.socket
-    first?.answer(#"{"Transcript":{"Results":[{"ResultId":"last","IsPartial":false,"Alternatives":[{"Transcript":"Last."}]}]}}"#)
-    check(await wait { heard.contains { $0?.id == "last" } }, "its last words still arrive")
-    check(await wait { first?.closed == true && stored().count == 1 } && !ended && second?.closed == false, "then only the new one is left")
-    let id = stored().first ?? "?"
-    _ = try? await speech.translate("x", from: "en", to: "ko", previous: [])
-    check(platform.calls.last?.path.contains("/\(id)/") == true, "which translates from now on")
-    second?.lose()
-    _ = await wait { ended && stored().isEmpty }
+    // Longer than one session may last: the next one takes over at a pause.
+    func piece(_ level: Int16) -> Data { (0..<1600).map { ($0 % 2 == 0 ? level : -level).littleEndian }.withUnsafeBytes { Data($0) } }
+    let speech1 = piece(4_000), room = piece(20), silence = Data(count: 3200), end = SpeechWire.audio(Data())
+    func words(_ id: String, final: Bool = true) -> String {
+        #"{"Transcript":{"Results":[{"ResultId":"\#(id)","IsPartial":\#(!final),"Alternatives":[{"Transcript":"\#(id)"}]}]}}"#
+    }
+    let nothing = #"{"Transcript":{"Results":[]}}"#
+    @MainActor func overlap(_ patience: Double = 60) async -> (SpeechSession, FakeSocket, FakeSocket)? {
+        speech.timing.patience = patience
+        platform.seconds = 6
+        speech.timing.lead = 5.9
+        let before = platform.sockets.count
+        guard let session = try? await speech.open(both), let old = platform.socket else { check(false, "a session opens"); return nil }
+        listen(session)
+        platform.seconds = 3300
+        guard await wait(5, { platform.sockets.count == before + 2 }), let new = platform.socket else { check(false, "the next session opens before the end"); return nil }
+        return (session, old, new)
+    }
+    if let (session, old, new) = await overlap() {
+        for _ in 0..<6 { session.send(room) }
+        check(!old.sent.contains(end) && new.sent.allSatisfy { $0 == SpeechWire.audio(silence) } && new.sent.count == 6, "until it answers, the next one hears silence and the pause is not used")
+        for _ in 0..<5 { session.send(speech1) }
+        new.answer(nothing)
+        await pause(0.1)
+        for _ in 0..<3 { session.send(speech1); session.send(room) }
+        check(!old.sent.contains(end) && old.sent.count == 17, "in the middle of speech it still waits")
+        for _ in 0..<4 { session.send(room) }
+        let handed = new.sent.count
+        session.send(speech1)
+        check(old.sent.last == end && old.sent.filter { $0 == end }.count == 1 && new.sent.count == handed + 1 && new.sent.last == SpeechWire.audio(speech1),
+              "at a pause it takes over: the old one hears the end, and the next word goes to the new one only")
+        new.answer(words("new"))
+        await pause(0.1)
+        check(!heard.contains { $0?.id == "new" }, "what the new one hears waits")
+        old.answer(words("old"))
+        await pause(0.05)
+        old.lose()
+        check(await wait { heard.compactMap { $0?.id } == ["old", "new"] } && old.closed && !new.closed && !ended, "for the last words of the old one, so the order is that of the speech")
+        check(await wait { stored().count == 1 }, "then only the new session is left")
+        let id = stored().first ?? "?"
+        _ = try? await speech.translate("x", from: "en", to: "ko", previous: [])
+        check(platform.calls.last?.path.contains("/\(id)/") == true, "which translates from now on")
+        session.close()
+    }
+    if let (session, old, new) = await overlap(0.3) {
+        new.answer(nothing)
+        await pause(0.4)
+        session.send(speech1)
+        check(old.sent.last == end, "speech without a pause is not waited for longer than that")
+        new.answer(words("new"))
+        check(await wait { heard.contains { $0?.id == "new" } } && old.closed, "an old one that says nothing more holds the captions up only for a moment")
+        session.close()
+    }
+    if let (session, old, new) = await overlap() {
+        new.refuse("LimitExceededException")
+        _ = await wait { new.closed }
+        for _ in 0..<6 { session.send(room) }
+        old.answer(words("on"))
+        check(await wait { heard.contains { $0?.id == "on" } } && !old.sent.contains(end) && !ended, "a next one that is refused changes nothing")
+        session.close()
+    }
+    if let (session, old, new) = await overlap() {
+        new.answer(nothing)
+        await pause(0.1)
+        old.lose()
+        _ = await wait { old.closed }
+        session.send(speech1)
+        check(new.sent.last == SpeechWire.audio(speech1) && !ended, "when the old one is lost early, the next one takes over at once")
+        session.close()
+    }
+    check(await wait { stored().isEmpty } && platform.sockets.allSatisfy(\.closed), "and every session is given back")
+    speech.timing.lead = 0.1
     platform.seconds = 0.4
     let only = await open()
     platform.answers = [("/sessions", 429, #"{"code":"limit_reached"}"#)]

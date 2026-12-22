@@ -1009,8 +1009,9 @@ the other side of a video call. It needs macOS 14.2 or later and the platform si
 - Recognition uses port 8443. Some company and guest networks block it; Remarp then says so, and
   another network such as a phone's hotspot helps.
 - The platform limits the use for each day and tells when the limit resets. One connection lasts 55
-  minutes at most, so a longer talk moves to a new one shortly before; a sentence spoken at that
-  moment can be cut in two.
+  minutes at most, so a longer talk moves to a new one shortly before. The change happens at a pause
+  in the speech, so no sentence is lost or shown twice. Only if nobody pauses for ten seconds can a
+  sentence be cut in two.
 - Not verified on a real Mac yet: the two permission questions, capture with a real microphone,
   headphones and a video call, and the captions' delay. When 시스템 오디오 is denied, macOS gives
   silence without an error, so only the microphone is captioned and Remarp cannot say why.
@@ -1239,11 +1240,11 @@ scripts/check.sh                                    # WebKit and core checks, sc
   connect a projector.
 - TranslationCheck: live translation with a fake sound source and a fake platform: the conversion of
   the sound at five sample rates, Transcribe's frames, the platform's answers and errors, moving to
-  the next session before one ends, giving back every session, every problem before and during a presentation, turning it off
-  while it starts, a language change, a lost connection, and the ways it ends by itself. Then the
-  box in the toolbar and on the home, the captions inside the slide window, ⌥⌘T, and the end of the
-  presentation. It never opens the microphone or the Mac's sound and asks no permission, so
-  `SpeechCapture.swift` and the real socket are compiled but not run.
+  the next session before one ends, giving back every session, every problem before and during a
+  presentation, turning it off while it starts, a language change, a lost connection, and the ways
+  it ends by itself. Then the box in the toolbar and on the home, the captions inside the slide
+  window, ⌥⌘T, and the end of the presentation. It never opens the microphone or the Mac's sound and
+  asks no permission, so `SpeechCapture.swift` and the real socket are compiled but not run.
 - CoreCheck: the core bridge and the deck store.
 - PresenterCheck: presenter mode in WebKit (stage mode, notes, step cue, pen). Set
   `REMARP_EXTRA_DECK` to a real deck to run it on that deck too (PresenterDeck).

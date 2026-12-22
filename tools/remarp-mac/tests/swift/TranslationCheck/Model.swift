@@ -84,6 +84,22 @@ func checkParts() {
     check(loud.allSatisfy { $0 == 32_767 }, "too loud a sum is cut, not wrapped around")
     let high = mixed(rate: 48_000, skip: 0, microphone: 1, channels: [1], seconds: 0.5) { _, time in 0.5 * sin(2 * .pi * 15_000 * time) }
     check(level(high) < 0.12, "sound above what 16 kHz carries is mostly removed (\(level(high)))")
+    /// The pieces at whose end a pause lasts, for sound of these levels.
+    func paused(_ levels: [Double]) -> [Int] {
+        var pauses = SpeechPauses(), out: [Int] = []
+        for (index, level) in levels.enumerated() {
+            let piece = (0..<1600).map { Int16(level * sin(Double($0) * 0.35)).littleEndian }.withUnsafeBytes { Data($0) }
+            if pauses.add(piece) { out.append(index) }
+        }
+        return out
+    }
+    let voice = (0..<30).map { [6000.0, 3000, 1500, 5000, 900][$0 % 5] }
+    for noise in [0.0, 80, 300] {
+        let found = paused([Double](repeating: noise, count: 5) + voice.map { $0 + noise } + [Double](repeating: noise, count: 6) + voice.map { $0 + noise })
+        check(found == [3, 4, 38, 39, 40], "in a room at level \(Int(noise)) a pause is found after 0.4 seconds, and none in speech (\(found))")
+    }
+    check(paused([100, 100, 100] + voice + [100, 100, 100] + voice).isEmpty, "a breath is not a pause")
+    check(paused([Double](repeating: 50, count: 10) + [Double](repeating: 400, count: 400)).contains { $0 > 100 }, "a room that became louder is learnt")
     var empty = SpeechMixer(skip: 0, microphone: 1, rate: 48_000)
     check(empty.add([]).isEmpty && empty.add([.init(channels: 2, samples: UnsafeBufferPointer(start: nil, count: 0))]).isEmpty, "an empty buffer gives nothing")
 }
