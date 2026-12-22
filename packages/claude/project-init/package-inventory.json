@@ -1,10 +1,10 @@
 {
   "host": "claude",
   "plugin": "project-init",
-  "version": "3.0.10",
+  "version": "3.0.11",
   "files": {
     ".claude-plugin/plugin.json": {
-      "sha256": "041fa779c4ab9a8bb40032b42068070a52f0f43adfafe20ef70eae9b0d609cee",
+      "sha256": "b06ea49044981f202098113295fd82b6ac5d5a0d197d436f45444f270276ae2d",
       "executable": false
     },
     "CLAUDE.md": {

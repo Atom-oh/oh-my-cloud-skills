@@ -1,6 +1,6 @@
 {
   "name": "aws-content-plugin",
-  "version": "3.0.10",
+  "version": "3.0.11",
   "description": "AWS cloud content creation plugin — presentations, architecture diagrams, animated diagrams, documents, GitBook sites, and brochures",
   "author": {
     "name": "atomoh"
