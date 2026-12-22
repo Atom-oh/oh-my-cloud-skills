@@ -82,21 +82,32 @@ final class HomeCoverCache {
         (directory.appendingPathComponent(key + ".json"), directory.appendingPathComponent(key + ".png"))
     }
 
+    /// Why the last `cover(for:)` found nothing, for the home log.
+    enum Miss: String { case unversioned, absent, damaged, expired, retry }
+    private(set) var lastMiss: Miss?
+
     /// The stored cover of this exact version, if any. `negatives: false` skips an image-less
     /// result so an explicit retry renders again.
     func cover(for item: HomePublication, negatives: Bool = true) -> HomeCover? {
-        guard let key = key(for: item) else { return nil }
+        lastMiss = nil
+        guard let key = key(for: item) else { lastMiss = .unversioned; return nil }
         let (metaURL, imageURL) = files(key)
-        guard let data = try? Data(contentsOf: metaURL) else { return nil }
+        guard let data = try? Data(contentsOf: metaURL) else { lastMiss = .absent; return nil }
         let date = now()
-        guard let meta = try? JSONDecoder().decode(Meta.self, from: data), meta.updatedAt == item.updatedAt,
-              CachePrune.modified(metaURL) >= date.addingTimeInterval(-maxAge) else {
+        guard let meta = try? JSONDecoder().decode(Meta.self, from: data), meta.updatedAt == item.updatedAt else {
+            lastMiss = .damaged
+            remove(key)
+            return nil
+        }
+        guard CachePrune.modified(metaURL) >= date.addingTimeInterval(-maxAge) else {
+            lastMiss = .expired
             remove(key)
             return nil
         }
         switch meta.outcome {
         case "image":
             guard let png = try? Data(contentsOf: imageURL), let image = NSImage(data: png), image.isValid else {
+                lastMiss = .damaged
                 remove(key)
                 return nil
             }
@@ -104,14 +115,36 @@ final class HomeCoverCache {
             return HomeCover(image: image, author: meta.author)
         case "none", "gated":
             guard Date(timeIntervalSince1970: meta.created) >= date.addingTimeInterval(-negativeAge) else {
+                lastMiss = .expired
                 remove(key)
                 return nil
             }
-            return negatives ? HomeCover(image: nil, author: nil, gated: meta.outcome == "gated") : nil
+            guard negatives else { lastMiss = .retry; return nil }
+            return HomeCover(image: nil, author: nil, gated: meta.outcome == "gated")
         default:
+            lastMiss = .damaged
             remove(key)
             return nil
         }
+    }
+
+    /// True when `cover(for:)` would answer, without decoding the image or marking it used.
+    func contains(_ item: HomePublication) -> Bool {
+        guard let key = key(for: item) else { return false }
+        let (metaURL, imageURL) = files(key)
+        let date = now()
+        guard let data = try? Data(contentsOf: metaURL), let meta = try? JSONDecoder().decode(Meta.self, from: data),
+              meta.updatedAt == item.updatedAt, CachePrune.modified(metaURL) >= date.addingTimeInterval(-maxAge) else { return false }
+        if meta.outcome == "image" { return CachePrune.size(of: imageURL) > 0 }
+        return Date(timeIntervalSince1970: meta.created) >= date.addingTimeInterval(-negativeAge)
+    }
+
+    /// Room for another cover without pruning a stored one: below the count cap and nine tenths of
+    /// the byte cap.
+    var hasRoom: Bool {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        let bytes = names.reduce(0) { $0 + CachePrune.size(of: directory.appendingPathComponent($1)) }
+        return names.filter { $0.hasSuffix(".json") }.count < maxCount && bytes < maxBytes / 10 * 9
     }
 
     /// Keep a finished capture. A transient failure (`retryable`) is never stored.

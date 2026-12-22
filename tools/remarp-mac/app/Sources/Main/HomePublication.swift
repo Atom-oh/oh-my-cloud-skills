@@ -111,7 +111,9 @@ struct HomeCover {
     private let root: URL
     private var denied = false
     private var finished = false
-    private let pageTimeout = 5
+    /// Seconds for one page load. A page that takes longer gives no cover and nothing is stored, so
+    /// it renders again on every launch: leave room above the slowest decks (about 5 s in the field).
+    private let pageTimeout = 12
     private var failed = false
 
     init(_ publication: HomePublication) {

@@ -271,6 +271,73 @@ func checkHomeAccountCache() async throws {
     accounts.removeAll()
 }
 
+/// 내 게시본 관리 across a relaunch: the account's own decks and folders show before the workspace
+/// answers, follow a rename and a deletion, and leave with a refusal, a grant change or their age.
+@MainActor
+func checkStoredLibrary() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("account-library-" + UUID().uuidString, isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    typealias Deck = PublishDirectory.Deck
+    let accounts = HomeAccountCache(base: sessionBase, root: root)
+    let intro = Deck(slug: "intro", customer: nil, title: "소개", headRev: 3, owned: true, editable: true, takenDown: nil,
+                     folderId: "claude", folderRevision: 2)
+    let plan = Deck(slug: "plan", customer: "acme", title: "고객 계획", headRev: 1, owned: true, editable: true, takenDown: nil)
+    let folders = [try PublishDirectory.Folder.parse(["id": "claude", "name": "Claude"])]
+    @MainActor func launch(groups: [String] = []) -> HomeServerList {
+        let list = HomeServerList()
+        list.accountCache = accounts
+        list.accountChanged(.signedIn(IdClaims(sub: "u-1", name: "u-1", email: "", groups: groups, exp: Date().addingTimeInterval(3600))))
+        return list
+    }
+
+    var list = launch()
+    check(list.decks.isEmpty && list.store?.library() == nil, "a first launch has no stored published decks")
+    list.fetch = { PublishDirectory(canPublish: true, decks: [intro, plan]) }
+    list.fetchFolders = { .loaded(folders) }
+    await list.load()?.value
+    check(list.store?.library()?.decks == [intro, plan] && list.store?.library()?.folders == folders,
+          "the published decks and folders are stored after the workspace read")
+    check(ownerOnly(root.appendingPathComponent("HomeAccounts")), "the stored deck list is owner-only")
+
+    // A relaunch while the server has not answered, then offline.
+    list = launch()
+    check(list.decks == [intro, plan] && list.topics == folders && list.phase == .idle && !list.canOrganize,
+          "a relaunch shows the stored published decks and folders before the workspace answers")
+    check(list.homeRows(search: "", audience: .all, collapsed: []).contains { $0.title == "Claude" }, "stored decks keep their topic folder")
+    var answer: CheckedContinuation<PublishDirectory, Error>?
+    list.fetch = { try await withCheckedThrowingContinuation { answer = $0 } }
+    let first = list.load()
+    await waitUntil { answer != nil }
+    check(list.phase == .loading && list.refreshing && list.decks == [intro, plan] && !list.canOrganize, "the stored decks stay while the workspace loads")
+    answer?.resume(throwing: URLError(.notConnectedToInternet))
+    await first?.value
+    if case .offline = list.phase {} else { check(false, "offline is reported over stored decks (\(list.phase))") }
+    check(list.decks == [intro, plan] && list.store?.library()?.decks.count == 2, "an offline launch keeps the stored published decks")
+
+    // A deletion reaches the stored list even if the read after it fails.
+    list.fetch = { throw URLError(.notConnectedToInternet) }
+    list.removeDeck = { _, _ in }
+    try await list.delete(plan)
+    check(list.store?.library()?.decks == [intro], "a deleted deck leaves the stored list at once")
+
+    // A refusal removes the stored list, from the screen as well.
+    for status in [401, 403] {
+        list.store?.saveLibrary([intro, plan], folders: folders)
+        list = launch()
+        list.fetch = { throw AccountError.server(status) }
+        await list.load()?.value
+        check(list.decks.isEmpty && list.topics == nil && list.store?.library() == nil, "a \(status) for the workspace removes the stored published decks")
+    }
+
+    // The stored list belongs to one set of groups and expires.
+    list.store?.saveLibrary([intro, plan], folders: nil)
+    list = launch(groups: ["admins"])
+    check(list.decks.isEmpty && list.store?.library() == nil, "a grant change removes the stored published decks")
+    list.store?.saveLibrary([intro], folders: nil)
+    list.store?.now = { Date().addingTimeInterval(31 * 86_400) }
+    check(list.store?.library() == nil, "stored published decks older than 30 days are not shown")
+}
+
 /// The app's own wiring removes the stored lists: the real `bindAccount` and `restoreAccount`, with
 /// the real window between the session and the list.
 @MainActor
