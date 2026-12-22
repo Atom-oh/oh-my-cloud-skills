@@ -17,6 +17,7 @@ from pptx_shapes import CannotDraw, tag
 from rebuild import LIMIT, REL, LimitError, Presentation, paragraphs
 
 DRAWING = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+TEXT_EFFECTS = "글자의 그림자와 윤곽선은 생략되고 글자 그라데이션은 단색으로 표시됩니다"
 # Path commands of all freeforms in one document. Past it they are drawn as rectangles.
 FREEFORM_LIMIT = 1000000
 # Pieces of the drawing objects are drawn from; other children of a slide's tree are reported.
@@ -380,8 +381,9 @@ class PowerPoint(Presentation):
                 kinds = {tag(n) for n in layer.iter()}
                 if kinds & {"timing", "transition", "videoFile", "audioFile", "hlinkClick"}:
                     self.lose("애니메이션, 링크, 미디어는 정적으로 단순화됩니다")
-                if kinds & {"effectDag", "scene3d", "sp3d", "innerShdw", "glow", "softEdge", "reflection", "prstTxWarp"}:
-                    self.lose("입체, 안쪽 그림자, 네온, 반사, 글자 변형 효과는 생략됩니다")
+                if kinds & {"effectDag", "scene3d", "sp3d", "innerShdw", "glow", "softEdge", "reflection", "prstTxWarp",
+                            "prstShdw", "blur", "fillOverlay"}:
+                    self.lose("입체, 안쪽 그림자, 네온, 반사, 글자 변형 같은 효과는 생략됩니다")
             notes, _ = self.related(links, "notesSlides")
             lines = []
             if notes is not None:
@@ -561,7 +563,8 @@ class PowerPoint(Presentation):
             elif kind == "AlternateContent":
                 choice, fallback = [list(n) if n is not None else [] for n in (child(node, "Choice"), child(node, "Fallback"))]
                 # A choice this converter knows, then the picture saved for older apps, then the choice's place.
-                usable = choice and all(map(known, choice))
+                # An equation is kept as the picture older apps get.
+                usable = choice and all(known(n) and n.find(".//{*}oMath") is None for n in choice)
                 branch = choice if usable or not any(tag(n) in OBJECTS for n in fallback) else fallback
                 yield from (n for n in branch if tag(n) in OBJECTS)
                 if not any(tag(n) in OBJECTS for n in branch):
@@ -616,6 +619,7 @@ class PowerPoint(Presentation):
                 cw = number(extent, "cx") * self.scale or w or 1
                 ch = number(extent, "cy") * self.scale or h or 1
                 fill = self.fill(child(shape, "grpSpPr")) or group.fill
+                style += self.shadow([], [child(shape, "grpSpPr")])
                 inner = Group(w / cw, h / ch, number(offset, "x") * self.scale, number(offset, "y") * self.scale,
                               group.mx * flip[0], group.my * flip[1], fill)
                 content = self.shapes(shape, links, foreground, depth + 1, inner)
@@ -761,6 +765,8 @@ class PowerPoint(Presentation):
             fill, css = "", f"background:{fill};" if name == "rect" else ""
         ink, pen = self.svg(fill, out), self.svg(color, out)
         dash = DASHES.get(attr([child(line, "prstDash")], "val"), "")
+        if attr([line], "cmpd", "sng") != "sng":
+            self.lose("겹선은 한 줄로 표시됩니다")
         if dash:
             dash = ' stroke-dasharray="' + " ".join(f"{float(n) * max(size, 1):.1f}" for n in dash.split()) + '"'
         heads = []
@@ -995,8 +1001,10 @@ class PowerPoint(Presentation):
             margins["left"] = margins["right"] = 0
         for side, margin in margins.items():
             style += f"padding-{side}:{margin:g}px;"
-        if attr(body_props, "vert", "horz") != "horz":
+        if attr([cell] + body_props, "vert", "horz") != "horz":
             self.lose("세로쓰기와 회전된 글자는 가로쓰기로 표시될 수 있습니다")
+        if detail(next((n for n in body_props if n is not None and "numCol" in n.attrib), None), "numCol", 1) > 1:
+            self.lose("여러 단으로 나눈 글은 한 단으로 표시됩니다")
         factor = number(first(body_props, "normAutofit"), "fontScale", 100000) / 100000
         heading = role in ("title", "ctrTitle")
         group = "titleStyle" if heading else ("bodyStyle" if role in ("body", "obj", "subTitle") else "otherStyle")
@@ -1042,6 +1050,8 @@ class PowerPoint(Presentation):
             for run in p:
                 if tag(run) == "br":
                     runs.append("<br>")
+                elif run.find(".//{*}oMath") is not None or tag(run) == "oMath":
+                    self.lose("수식은 생략됩니다")
                 elif tag(run) in ("r", "fld", "t"):
                     t = run if tag(run) == "t" else child(run, "t")
                     if t is not None and t.text:
@@ -1068,7 +1078,8 @@ class PowerPoint(Presentation):
         number of each level."""
         for deeper in [n for n in counts if n > level]:
             del counts[deeper]
-        mark = next((c for n in levels if n is not None for c in n if tag(c) in ("buNone", "buChar", "buAutoNum")), None)
+        mark = next((c for n in levels if n is not None for c in n
+                     if tag(c) in ("buNone", "buChar", "buAutoNum", "buBlip")), None)
         kind = tag(mark) if mark is not None else "buNone"
         face = attr([first(levels, "buFont")], "typeface")
         if kind == "buAutoNum":
@@ -1080,6 +1091,9 @@ class PowerPoint(Presentation):
         else:
             counts.pop(level, None)
             label = symbols(mark.get("char", "")[:1], face, ascii_too=True) if kind == "buChar" else ""
+            if kind == "buBlip":
+                label, face = "•", ""
+                self.lose("그림 글머리 기호는 점으로 표시됩니다")
             if label and 0xF000 <= ord(label) <= 0xF0FF:
                 label = "•"
         if not label:
@@ -1107,6 +1121,14 @@ class PowerPoint(Presentation):
             if fill is not None:
                 color = self.color(fill, "#000")
                 break
+            if child(node, "gradFill") is not None:
+                color = self.flat(self.fill(node)) or color
+                self.lose(TEXT_EFFECTS)
+                break
+        outline = child(props[0], "ln")
+        if not whole and (outline is not None and child(outline, "noFill") is None or
+                          child(props[0], "effectLst/outerShdw") is not None):
+            self.lose(TEXT_EFFECTS)
         style = f"font-size:{size:g}px;font-weight:{weight};font-style:{italic};color:{color};"
         if not whole:
             lines = [name for key, none, name in (("u", "none", "underline"), ("strike", "noStrike", "line-through"))

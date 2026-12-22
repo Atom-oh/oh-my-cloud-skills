@@ -420,6 +420,48 @@ class Fidelity(unittest.TestCase):
             self.assertIn("변환하지 못한 개체", html)
             self.assertIn("자리만 표시했습니다", notice)
 
+    def test_every_simplified_detail_is_reported(self):
+        black = '<a:srgbClr val="000000"/>'
+        stop = f'<a:gradFill><a:gsLst><a:gs pos="0">{black.replace("000000", "123456")}</a:gs></a:gsLst></a:gradFill>'
+        effect = lambda name: sp("rect", RED + f'<a:effectLst><a:{name}>{black}</a:{name}></a:effectLst>')
+        body = lambda props: sp("rect", text=words("글", body=props))
+        run = lambda props: sp("rect", text=words("글", f"<a:rPr>{props}</a:rPr>"))
+        cell = lambda props: frame(f'<a:tbl><a:tblPr/><a:tblGrid><a:gridCol w="635000"/></a:tblGrid><a:tr h="9"><a:tc>'
+                                   f'<a:txBody><a:p/></a:txBody><a:tcPr vert="vert">{props}</a:tcPr></a:tc></a:tr></a:tbl>')
+        blip = '<a:blipFill><a:blip r:embed="img"/>{}</a:blipFill>'.format
+        cases = {
+            "효과": [effect(name) for name in ("innerShdw", "prstShdw", "glow", "blur")] + [
+                sp("rect", RED + "<a:sp3d/>"), body("").replace("<a:bodyPr />", "<a:bodyPr><a:prstTxWarp/></a:bodyPr>")],
+            "글자의 그림자와 윤곽선": [run(f"<a:effectLst><a:outerShdw>{black}</a:outerShdw></a:effectLst>"),
+                              run(f"<a:ln>{RED}</a:ln>"), run(stop)],
+            "세로쓰기": [body('vert="vert270"'), cell("")],
+            "여러 단": [body('numCol="2"')],
+            "패턴": [sp("rect", f'<a:pattFill prst="pct20"><a:fgClr>{black}</a:fgClr></a:pattFill>')],
+            "색 보정": [pic(extra=f"<a:{name}/>") for name in ("duotone", "lum", "grayscl", "clrChange")],
+            "바둑판식": [sp("rect", blip("<a:tile/>"))],
+            "대각선": [cell(f'<a:lnTlToBr w="9">{RED}</a:lnTlToBr>')],
+            "표 칸의 그림": [cell(blip(""))],
+            "겹선": [sp("rect", f'<a:ln w="99999" cmpd="dbl">{RED}</a:ln>')],
+            "그림 글머리": [sp("rect", text=words("글", para="<a:pPr><a:buBlip/></a:pPr>"))],
+            "수식": [sp("rect", text='<p:txBody><a:p><m:oMath xmlns:m="m"/></a:p></p:txBody>')],
+        }
+        for word, shapes in cases.items():
+            for shape in shapes:
+                with self.subTest(word, shape=shape[-200:]):
+                    html, notice = self.draw(shape, links={"img": "../media/p.gif"}, parts={"ppt/media/p.gif": b"GIF89a"})
+                    self.assertRegex(notice, f"{word}.*슬라이드 1")
+        self.assertIn("color:#123456", self.draw(run(stop))[0])
+        # These two are drawn, so they need no report.
+        group = (f'<p:grpSp><p:grpSpPr>{xfrm(0, 0, 9, 9)}<a:effectLst><a:outerShdw dist="6350">{black}</a:outerShdw>'
+                 f'</a:effectLst></p:grpSpPr>{sp("rect")}</p:grpSp>')
+        self.assertIn("filter:drop-shadow(1.0px", self.draw(group)[0])
+        self.assertIn('stroke="url(#', self.draw(sp("rect", RED + f'<a:ln w="9999">{stop}</a:ln>'))[0])
+        # An equation comes with a picture for apps that cannot draw it.
+        html, _ = self.draw('<mc:AlternateContent><mc:Choice Requires="a14">' + cases["수식"][0] + f"</mc:Choice><mc:Fallback>{pic()}"
+                            "</mc:Fallback></mc:AlternateContent>", links={"img": "../media/p.gif"},
+                            parts={"ppt/media/p.gif": b"GIF89a"})
+        self.assertIn("<img", html)
+
     # Charts
 
     def chart(self, xml, at=(0, 0, 400, 300), **parts):
