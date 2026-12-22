@@ -73,10 +73,12 @@ if [[ ! -f "$icon" || scripts/make-icon.swift -nt "$icon" ||
     iconutil -c icns "$iconset" -o "$icon"
 fi
 cp "$icon" "$dest/Contents/Resources/AppIcon.icns"
-# document_html.py renders PPTX and PDF imports into v1 pages; assist_api.py is the optional AI SDK
+# document_html.py renders PPTX and PDF imports into v1 pages, with pptx_shapes.py, pptx_chart.py and
+# svg_clean.py for the drawings; assist_api.py is the optional AI SDK
 # bridge (its SDK is installed in the user's Python, never bundled or needed to import a document).
 # publish_check.py scores the audience folder before the publish confirmation.
-cp app/rebuild.py app/compile.py app/document_html.py app/assist_api.py app/techniques.py app/publish_check.py \
+cp app/rebuild.py app/compile.py app/document_html.py app/pptx_shapes.py app/pptx_chart.py app/svg_clean.py \
+   app/assist_api.py app/techniques.py app/publish_check.py \
    app/presenter.js app/compat.js \
    "$dest/Contents/Resources/app/"
 vendor="$dest/Contents/Resources/vendor"

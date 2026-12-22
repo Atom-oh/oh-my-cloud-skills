@@ -16,6 +16,8 @@ sys.path[:0] = [str(APP), str(COMPILER / "scripts")]
 import compile as tool  # noqa: E402
 
 PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0RUAAAAASUVORK5CYII="
+NOT_SVG = base64.b64encode(b"<html><script>alert(1)</script></html>").decode()
+SVG = base64.b64encode(b'<svg xmlns="http://www.w3.org/2000/svg"/>').decode()
 IMAGE = "images/" + "a" * 64 + ".png"
 
 
@@ -67,9 +69,11 @@ class Document(unittest.TestCase):
         request = {"title": "x.pdf", "pages": [{"lines": []}]}
         html = page(f'<img src="{IMAGE}" alt="">')
         for assets in ({"deck.css": "Ym9keXt9"}, {"images/../x.png": PNG}, {"images/.hidden.png": PNG},
-                       {"images/x.svg": PNG}, {"index.html": PNG}, {IMAGE: "not base64!"}, {IMAGE: 7}):
+                       {"images/x.svg": PNG}, {"images/x.svg": NOT_SVG}, {"images/x.webp": PNG}, {"index.html": PNG}, {IMAGE: "not base64!"}, {IMAGE: 7}):
             with self.assertRaises(ValueError, msg=assets):
                 document(request, {"html": html, "assets": assets, "notice": ""})
+        self.assertEqual(list(document(request, {"html": html, "assets": {IMAGE: PNG, "images/x.svg": SVG}, "notice": ""})["assets"]),
+                         [IMAGE, "images/x.svg"])
         for reply in ({"html": "<html><body>plain</body></html>", "assets": {}, "notice": ""},
                       {"html": None, "assets": {}, "notice": ""}, {"html": html, "assets": [], "notice": ""}):
             with self.assertRaises(ValueError, msg=reply):

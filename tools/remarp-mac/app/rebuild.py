@@ -17,6 +17,17 @@ LIMIT = 96 << 20
 REL = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 
 
+class LimitError(ValueError):
+    """The document is over a size limit: always refused whole, never handled for one object."""
+
+
+def parse_xml(raw):
+    """Untrusted XML of a PPTX part: UTF-8 only, no DTD and no entities."""
+    if len(raw) > 8 << 20 or b"\0" in raw or re.search(rb"<!\s*(DOCTYPE|ENTITY)", raw, re.I):
+        raise ValueError("허용되지 않는 PPTX XML입니다.")
+    return ET.fromstring(raw.decode("utf-8-sig"))
+
+
 class Presentation:
     def __init__(self, archive):
         self.archive = archive
@@ -27,14 +38,11 @@ class Presentation:
         size = self.archive.getinfo(name).file_size
         self.remaining -= size
         if self.remaining < 0:
-            raise ValueError("PPTX 압축 해제 한도를 초과했습니다.")
+            raise LimitError("PPTX 압축 해제 한도를 초과했습니다.")
         return self.archive.read(name)
 
     def xml(self, name):
-        raw = self.read(name)
-        if len(raw) > 8 << 20 or b"\0" in raw or re.search(rb"<!\s*(DOCTYPE|ENTITY)", raw, re.I):
-            raise ValueError("허용되지 않는 PPTX XML입니다.")
-        return ET.fromstring(raw.decode("utf-8-sig"))
+        return parse_xml(self.read(name))
 
     def relationships(self, name):
         folder, file = posixpath.split(name)
