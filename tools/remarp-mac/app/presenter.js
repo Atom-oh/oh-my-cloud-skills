@@ -245,6 +245,65 @@
     return penState(c);
   }
 
+  /* The next-slide preview is a live deck, so a jump the presenter makes in it (slide list,
+   * search, sidebar, Home and End, a page's own keys) would move the preview alone. preview()
+   * keeps such a jump for the app, which reads it with takeJump() and moves the audience.
+   * follow() is the app's own move of the preview. Only a real click or key press counts: a
+   * deck that advances by itself never drives the audience. */
+  var INPUT = /^(click|key|mouse|pointer|touch)/;
+  var JUMP_MS = 1500; // how long after the input a page may start to move
+  var blocks = null;  // the block pages of a combined viewer
+  var previewing = false, jump = null, touched = null, followed = 0;
+  function preview() {
+    if (previewing) return;
+    previewing = true;
+    (blocks || [{ page: window, offset: 0 }]).forEach(function (block) {
+      var page = block.page;
+      page.addEventListener('click', touch, true);
+      page.addEventListener('keydown', touch, true);
+      var fw = page.__remarpApi && page.__remarpApi();
+      if (!fw || typeof fw.goTo !== 'function') return;
+      var goTo = fw.goTo;
+      fw.goTo = function (index) {
+        var e = page.event;
+        if (!e || !e.isTrusted || !INPUT.test(e.type)) return goTo.call(fw, index);
+        jump = block.offset + index;
+      };
+    });
+  }
+  // A page that moves without goTo is noticed by its slide changing after the input.
+  function touch(e) {
+    if (!e.isTrusted || Date.now() - followed < 300) return; // the app's move may still be settling
+    var api = window.__remarpApi();
+    if (!api) return;
+    var at = api.currentSlide;
+    if (touched && touched.at !== at) return; // already moving
+    var control = e.target.closest && e.target.closest('a, button, input, [role], [onclick]');
+    touched = { at: at, time: Date.now(), turn: e.type === 'click' && !control, seen: null };
+  }
+  function takeJump() {
+    var to = jump;
+    jump = null;
+    if (to !== null) { touched = null; return to; }
+    var api = window.__remarpApi();
+    if (!touched || !api) return null;
+    var at = api.currentSlide;
+    if (at === touched.at) {
+      if (Date.now() - touched.time > JUMP_MS) touched = null;
+      return null;
+    }
+    if (at !== touched.seen) { touched.seen = at; return null; } // still scrolling, perhaps
+    // A click that only turns the page means the slide that was clicked, not the one after it.
+    to = touched.turn && at === touched.at + 1 ? touched.at : at;
+    touched = null;
+    return to;
+  }
+  function follow(api, index) {
+    jump = touched = null;
+    followed = Date.now();
+    api.showSlide(index, false);
+  }
+
   // The native app resolves access before loading a viewer or a local block index.
   // Never export its speaker markup to the phone.
   async function prepareViewer(links) {
@@ -274,7 +333,7 @@
     // Keep each block's runtime, styles and relative assets in its original document.
     // Swift has checked the links and permits only these frame destinations.
     document.body.replaceChildren();
-    const blocks = await Promise.all(links.map(src => new Promise((resolve, reject) => {
+    blocks = await Promise.all(links.map(src => new Promise((resolve, reject) => {
       const frame = document.createElement('iframe');
       frame.setAttribute('data-remarp-local-block', '');
       frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;visibility:hidden';
@@ -339,6 +398,7 @@
 
   window.__remarpPresenter = {
     prepareViewer, stage: stage, cue: cue, notes: notes, pen: pen, phoneCard: phoneCard,
-    resetCue: resetCue, setCueCounts: setCueCounts, navigate: navigate
+    resetCue: resetCue, setCueCounts: setCueCounts, navigate: navigate,
+    preview: preview, takeJump: takeJump, follow: follow
   };
 })();
