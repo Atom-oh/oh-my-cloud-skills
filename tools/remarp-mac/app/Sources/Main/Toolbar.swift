@@ -10,6 +10,7 @@ extension NSToolbarItem.Identifier {
     static let reload = Self("remarp.reload")
     static let editor = Self("remarp.editor")
     static let presenterMode = Self("remarp.presenterMode")
+    static let translation = Self("remarp.translation")
     static let phone = Self("remarp.phone")
     static let present = Self("remarp.present")
 }
@@ -21,6 +22,8 @@ extension NSToolbarItem.Identifier {
     let recentMenu = NSMenu(title: "최근 작업본")
     let presenterMode = NSPopUpButton()
     private(set) var editorItem: NSToolbarItem?
+    /// Set before the toolbar is shown.
+    var translation: TranslationControls?
 
     override init() {
         super.init()
@@ -51,7 +54,7 @@ extension NSToolbarItem.Identifier {
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.toggleSidebar, .home, .importDeck, .myDecks, .publishDeck, .openURL, .recent, .reload, .flexibleSpace, .editor, .presenterMode, .phone, .present]
+        [.toggleSidebar, .home, .importDeck, .myDecks, .publishDeck, .openURL, .recent, .reload, .flexibleSpace, .editor, .presenterMode, .translation, .phone, .present]
     }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         toolbarDefaultItemIdentifiers(toolbar) + [.space]
@@ -87,6 +90,17 @@ extension NSToolbarItem.Identifier {
             let item = NSToolbarItem(itemIdentifier: id)
             item.label = "발표 방식"
             item.view = presenterMode
+            return item
+        case .translation:
+            guard let translation else { return nil }
+            let item = NSToolbarItem(itemIdentifier: id)
+            item.paletteLabel = "실시간 번역" // no label: the checkbox carries the name
+            item.view = translation.row()
+            // In the overflow menu of a narrow window.
+            let menu = NSMenuItem(title: "실시간 번역", action: #selector(AppDelegate.toggleTranslation(_:)), keyEquivalent: "")
+            item.menuFormRepresentation = menu
+            // It has to be in view wherever 발표 시작 is.
+            item.visibilityPriority = .high
             return item
         case .phone:
             let item = button(id, "휴대폰 연결", "iphone", #selector(DeckActions.connectPhone(_:)),

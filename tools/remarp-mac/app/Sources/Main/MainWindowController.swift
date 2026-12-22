@@ -13,6 +13,7 @@ import WebKit
     private var sidebarCollapsed = false
     private var sidebarToggleIndex: Int?
     let toolbar = MainToolbar()
+    let translation = LiveTranslation { SpeechCapture() }
     let status = StatusBar()
     /// Shown while no deck is open (see HomeView).
     let home = HomeView()
@@ -160,6 +161,8 @@ import WebKit
             MainActor.assumeIsolated { self?.picker.update() }
         }
         window.contentViewController = split
+        toolbar.translation = TranslationControls(translation)
+        wireTranslation()
         window.toolbar = toolbar.toolbar
         if rememberLayout {
             placeWindow(window)
@@ -252,11 +255,29 @@ import WebKit
 
     var isShowingEmptyState: Bool { !home.isHidden }
 
+    /// A problem before the presentation, with the way to fix it where there is one.
+    private func wireTranslation() {
+        translation.onProblem = { problem in
+            let title = "실시간 번역을 켤 수 없습니다"
+            guard problem == .microphoneDenied else { Dialogs.alert(title, problem.message, style: .warning); return }
+            if Dialogs.alert(title, problem.message, ok: "시스템 설정 열기", cancel: "취소", style: .warning),
+               let settings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
+                NSWorkspace.shared.open(settings)
+            }
+        }
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.addObserver(self, selector: #selector(translationSleeps), name: NSWorkspace.willSleepNotification, object: nil)
+        workspace.addObserver(self, selector: #selector(translationWakes), name: NSWorkspace.didWakeNotification, object: nil)
+    }
+    @objc private func translationSleeps() { translation.sleep() }
+    @objc private func translationWakes() { translation.cleanUp() }
+
     /// The home's buttons send the window's own actions; an open, publish or rename counts as the
     /// user's choice.
     private func wireHome() {
         let gallery = sidebar.gallery
         home.attach(gallery)
+        gallery.setTranslation(TranslationControls(translation))
         gallery.onPlaybackChange = { [weak self] in self?.updateDeckActions() }
         gallery.onPresent = { [weak self] in self?.presentPublication(nil) }
         gallery.prefetchPaused = { [weak self] in self?.presenting ?? true }
@@ -1269,7 +1290,7 @@ import WebKit
             self.setActivity(nil)
             self.beginPresentation(show, from: 0)
         }
-        request.prepare(loadViewer: gallery.loadViewer) { [weak self, weak request] in
+        request.prepare(loadViewer: gallery.loadViewer, translation: translation) { [weak self, weak request] in
             guard let self, let request, self.publication === request else { return }
             self.session = nil
             self.cancelPublication()
@@ -1345,7 +1366,8 @@ import WebKit
                 let address = try await store.address(for: deck)
                 guard self.deck == deck else { return }
                 if pendingPhone != nil { checkViewerSession?() }
-                let session = PresentationController(entry: deck.entry, address: address, slides: NoteOverrides.slides(of: deck)) { [weak self] in
+                let session = PresentationController(entry: deck.entry, address: address, slides: NoteOverrides.slides(of: deck),
+                                                     translation: translation) { [weak self] in
                     guard let self = self else { return }
                     self.session = nil
                     self.picker.update()

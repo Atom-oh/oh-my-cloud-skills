@@ -11,6 +11,21 @@ The end-user guide, organized by task, is
 [Remarp for Mac user guide](../../doc-sites/docs/remarp-guide/mac-app.md). This file also records
 behavior details, build, packaging and release procedures.
 
+## 0.3.20 (22) release notes
+
+실시간 번역 shows translated captions at the bottom of the slide while people speak. It is off by
+default: check the box beside ▶ 발표 시작, or under 앱에서 발표 on the home, before each presentation
+that needs it. 자동 (한국어 ↔ 영어) is the default, and Japanese and Chinese can be chosen. It needs
+macOS 14.2 or later, a platform sign-in other than the shared demo account, and a network that lets
+port 8443 through. The captions come from Amazon Transcribe; they can move to Whisper once the
+platform offers it, without an update of the app. See [Live translation](#live-translation) for
+where the sound and the text go and what has not been verified on a real Mac.
+
+Opening a PPTX now keeps shapes, connectors, arrowheads, shadows, gradients, SVG pictures, table
+styles and bar, line, area, pie and doughnut charts looking like the original. Text and tables stay
+editable; charts are pictures. Decks that were already imported do not change: open the PPTX again.
+EMF pictures, SmartArt and radar charts still show an empty place that the import notice names.
+
 ## 0.3.19 (21) release notes
 
 발표 방식 has a third choice, 창 두 개로 발표. On one display the slide opens in a normal window
@@ -228,9 +243,10 @@ across app updates. See [Platform sign-in](#platform-sign-in) for legacy item cl
     shapes and letters as SVG, bitmaps as PNG. Their letters cannot be edited. Such a picture is
     drawn whole or not at all: one that is damaged, too large or uses a record the app does not
     draw is treated like linked images, other charts and SmartArt, which are not converted. A
-    dashed box keeps their place, and the import notice names the kind and the slides. Speaker notes stay in the working copy. A picture keeps its author's
-    alternative text; one marked decorative gets an empty one. A picture used many times is
-    stored and counted against the size limits once.
+    dashed box keeps their place, and the import notice names the kind and the slides.
+    Speaker notes stay in the working copy. A picture keeps its author's alternative text; one
+    marked decorative gets an empty one. A picture used many times is stored and counted against
+    the size limits once.
   - PDFKit draws each page as one image, preserving its proportions. Individual letters and
     shapes in the image cannot be edited. The image's alternative text is the page number
     ("PDF 1페이지"), never its text. Extracted text, when available, stays in the private
@@ -981,6 +997,74 @@ display by default.
   show the slide; the presenter window keeps showing the slide and marks it `화면 가림`. In a
   rehearsal (one display) there is no audience slide to cover, so only the mark changes.
 
+### Live translation
+
+실시간 번역 shows translated captions at the bottom centre of the slide while people speak, as a
+video player shows subtitles. Remarp listens to the microphone and to the sound of the Mac, such as
+the other side of a video call. It needs macOS 14.2 or later and the platform sign-in.
+
+> Needs the platform's `/api/v1/translation` routes. On a platform without them, the box answers
+> that the server is not available yet. The shared demo account is refused by default.
+
+- Check 실시간 번역 before you start. The box is beside ▶ 발표 시작 in the toolbar and under 앱에서
+  발표 on the home, and applies to every way to start. It is always clear at first: after each
+  presentation and each launch you check it again. While it is clear, nothing listens and nothing
+  is sent.
+- Checking the box asks at once for what is missing, so nothing has to be answered behind the slide:
+  the sign-in, then macOS's two permission questions, 마이크 and 시스템 오디오. macOS has no call that
+  asks for system audio alone, so the first check in each launch captures half a second of sound and
+  drops it.
+- While the box is checked, a menu beside it chooses the languages. 자동 (한국어 ↔ 영어), the
+  default, captions Korean speech in English and English speech in Korean. Otherwise choose the
+  spoken language and the caption language. Remarp remembers the languages.
+- During the presentation, the switch in the presenter window or ⌥⌘T (재생 ▸ 실시간 번역) turns it on
+  or off and shows whether it is starting, on, reconnecting or has a problem. On one display
+  without the presenter window, a problem shows on the slide for a moment. The presentation goes
+  on in every case. Changing the languages starts the recognition again.
+- A caption appears after a sentence has been recognized and translated, not word by word. The
+  last two lines show, each for 4 to 12 seconds depending on its length. The captions are part of
+  the slide window, so a video call that shares only 슬라이드 shows them, and 화면 가리기 covers
+  them. The phone and the presenter's snapshot of the slide do not show them.
+- The end of the presentation, quitting Remarp, sleep, and ten minutes without speech turn it off.
+  A lost connection is made again up to three times, after 1, 2 and 5 seconds. A sentence that
+  cannot be translated shows as it was said; ten in a row turn it off.
+- Quitting Remarp stops everything at once, but the platform hears of it only at the next launch, so
+  the rest of that session counts toward the day's limit until then.
+- Recognition uses port 8443. Some company and guest networks block it; Remarp then says so, and
+  another network such as a phone's hotspot helps.
+- Korean speech can move to Whisper when the platform offers it. In TTOBAK's measurements it made
+  about half as many errors as Transcribe; talks have not been measured. The captions start with
+  Transcribe and move to Whisper by themselves when a server is ready, which can take a minute. They
+  go back to Transcribe when somebody speaks English or Whisper fails. There is nothing to choose,
+  and no sentence is shown twice. With another spoken language only Transcribe is used.
+- The platform limits the use for each day and tells when the limit resets. One connection lasts 55
+  minutes at most, so a longer talk moves to a new one shortly before. The change happens at a pause
+  in the speech, so no sentence is lost or shown twice. Only if nobody pauses for ten seconds can a
+  sentence be cut in two.
+- Not verified on a real Mac yet: the two permission questions, capture with a real microphone,
+  headphones and a video call, and the captions' delay. When 시스템 오디오 is denied, macOS gives
+  silence without an error, so only the microphone is captioned and Remarp cannot say why.
+
+What is said is sent to AWS to be recognized and translated, with Whisper also to the platform's own
+server there; tell the people in the room first. The sound is processed in Seoul, but the text can
+be translated outside Korea. Remarp never writes the sound or the text to disk or to a log, but the
+AWS services may keep content to improve themselves unless the AWS account opts out, so do not
+promise that nothing is stored.
+
+`app/Sources/Presenter/SpeechCapture.swift` captures: a Core Audio tap of every process and the
+default microphone in one private aggregate device. It opens again when the devices or their rate
+change. `app/Sources/Core/SpeechAudio.swift` mixes them to 16-bit mono at 16 kHz, and
+`app/Sources/Presenter/LiveTranslation.swift` is the switch.
+`app/Sources/Presenter/PlatformSpeech.swift` reserves a session on the platform, sends the sound
+straight to Amazon Transcribe with the signed address it gets, and has each sentence translated.
+The address is a secret and is never logged. `app/Sources/Core/SpeechWire.swift` has Transcribe's
+frames, Whisper's messages and the platform's answers. `app/Sources/Presenter/WhisperHelper.swift`
+gets and keeps a place at Whisper, and `app/Sources/Core/SpeechJoin.swift` decides which of the two
+recognizers gives each caption: Transcribe hears the whole talk, and both are compared by the time
+in the sound. A session that could not be ended (a crash, sleep, no network) is
+remembered by its ID and ended after waking or at the next launch. A notarized build needs the microphone
+entitlement in `app/remarp.entitlements`, which `scripts/finalize-release.sh` signs in.
+
 ### Phone remote
 
 Open a working copy or select a server cover and click 휴대폰 연결 beside ▶. The default
@@ -1188,6 +1272,15 @@ scripts/check.sh                                    # WebKit and core checks, sc
   On one display it also exercises 창 두 개로 발표: both windows, keys from the slide window, resize,
   minimize, P, simulated mirroring, closing and remembered frames. It does not share a window or
   connect a projector.
+- TranslationCheck: live translation with a fake sound source and a fake platform: the conversion of
+  the sound at five sample rates, Transcribe's frames, the platform's answers and errors, moving to
+  the next session before one ends, giving back every session, which of two recognizers gives each
+  caption, a platform without Whisper, how Whisper is asked for, refused and lost, every problem
+  before and during a presentation, turning it off while it starts, a language change, a lost
+  connection, and the ways it ends by itself. Then the box in the toolbar and on the home, the
+  captions inside the slide window, ⌥⌘T, and the end of the presentation. It never opens the
+  microphone or the Mac's sound and asks no permission, so `SpeechCapture.swift` and the real socket
+  are compiled but not run.
 - CoreCheck: the core bridge and the deck store.
 - PresenterCheck: presenter mode in WebKit (stage mode, notes, step cue, pen). Set
   `REMARP_EXTRA_DECK` to a real deck to run it on that deck too (PresenterDeck).

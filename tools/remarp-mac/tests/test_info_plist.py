@@ -17,6 +17,17 @@ class InfoPlistTest(unittest.TestCase):
         declared = {s for t in info.get("CFBundleURLTypes", []) for s in t.get("CFBundleURLSchemes", [])}
         self.assertLessEqual(schemes_used, declared)
 
+    def test_live_translation_can_ask_for_sound(self):
+        # Without these texts macOS ends the app, or gives silence, instead of asking.
+        with (ROOT / "app/Info.plist").open("rb") as f:
+            info = plistlib.load(f)
+        for key in ("NSMicrophoneUsageDescription", "NSAudioCaptureUsageDescription"):
+            self.assertTrue(info.get(key), key)
+        with (ROOT / "app/remarp.entitlements").open("rb") as f:
+            self.assertIs(plistlib.load(f)["com.apple.security.device.audio-input"], True)
+        self.assertIn('sign "$app" --entitlements app/remarp.entitlements',
+                      (ROOT / "scripts/finalize-release.sh").read_text())
+
 
 if __name__ == "__main__":
     unittest.main()
