@@ -220,6 +220,13 @@ func checkProtocol() {
     t.toggle()
     check(await wait { t.state == .off } && !server.now.active, "and off again ends off")
 
+    server.reset(); server.edit { $0.signedIn = nil }
+    t.toggle()
+    _ = await wait { server.count("status") >= 1 }
+    t.toggle()
+    check(t.state == .stopping, "turned off while TTOBAK loads, it no longer says that it starts")
+    check(await wait { t.state == .off } && server.count("interpret") == 0 && server.count("interpret_stop") == 0, "and nothing was started or stopped")
+
     // How it can end by itself.
     @MainActor func started(_ change: @escaping (inout FakeTtobak.State) -> Void = { _ in }) async {
         _ = await wait { t.state == .off || { if case .failed = t.state { return true }; return false }() }

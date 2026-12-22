@@ -56,8 +56,6 @@ import AppKit
     private var running: (languages: TranslationLanguages, session: String?, since: TimeInterval)?
     /// A session started here that may still be listening: it is stopped before anything else.
     private var unsettled: String?
-    /// `interpret` was sent and has not been answered.
-    private var asking = false
     private var checking: Task<Void, Never>?, worker: Task<Void, Never>?, polling: Task<Void, Never>?
     private var track = CaptionTrack()
     private var opened: TimeInterval?
@@ -183,8 +181,8 @@ import AppKit
         wanted = on
         if !on {
             show([])
-            // Only the answer names the session to stop.
-            if asking { set(.stopping) }
+            // A start under way ends first: only its answer names the session to stop.
+            if worker != nil { set(.stopping) }
         } else if running == nil {
             set(.starting)
         }
@@ -234,8 +232,6 @@ import AppKit
         _ = try await ready { [weak self] in self?.wanted == true }
         guard wanted else { throw TranslationProblem.cancelled }
         let chosen = languages
-        asking = true
-        defer { asking = false }
         do {
             let data = try await ask("interpret", chosen.request, timeout: timing.start)
             running = (chosen, (data["session"] as? String).flatMap { $0.isEmpty ? nil : $0 }, now)
