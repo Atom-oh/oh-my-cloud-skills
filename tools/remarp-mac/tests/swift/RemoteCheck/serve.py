@@ -3,7 +3,10 @@ Prints its base URL on the first line, then serves until it is stopped.
 
 /slow answers with the deck page after two seconds. /slow?hold=<name> instead holds its answer
 until /release?name=<name> (at most 30 seconds); /started?name=<name> answers with how many
-held requests of that name have arrived, so a check waits for the request itself, not a time."""
+held requests of that name have arrived, so a check waits for the request itself, not a time.
+
+/fetched/away.gif redirects to another origin (this server as "localhost"), whose requests are
+counted under the name "away"."""
 import http.server
 import sys
 import threading
@@ -49,6 +52,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.page("""<meta name="author" content="Fixture author">
                 <style>body{margin:0}.slide{height:100vh;background:#2454d6;color:white;font:70px system-ui}</style>
                 <main class="slide-deck"><div class="slide">First slide<aside class="notes">Private fixture</aside></div><div class="slide">Second slide</div></main>""")
+        if parts.path == "/fetched/away.gif":
+            self.send_response(302)
+            self.send_header("Location", f"http://localhost:{self.server.server_port}/away-target.gif")
+            self.end_headers()
+            return
+        if parts.path == "/away-target.gif":
+            with lock:
+                started["away"] = started.get("away", 0) + 1
+            return self.answer("elsewhere")
         if parts.path == "/started":
             name = query.get("name", [""])[0]
             with lock:

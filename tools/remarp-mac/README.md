@@ -278,8 +278,9 @@ language switch), text a script made (lists built from data), text the page does
 repeated text whose copies a script changed, or a character reference the app cannot write back.
 Text outside every slide (menus, page headers) is not listed; the notice counts it. A page with no
 safe text opens for presenting only, as before. After an edit the node list must be the same and
-every other node byte for byte as written, or the save is refused. 편집 가능한 초안으로 변환 is
-still available for these pages. A URL is never edited.
+every other node byte for byte as written, or the save is refused. 편집 가능한 사본 만들기
+still makes a Markdown draft of these pages. A URL deck is edited through a copy (see "Copying a
+URL deck to edit it").
 
 Limits: text a script replaces only later (after a click, or on a timer that has not fired during
 the check) is offered for editing, and the page then shows what its script writes. Slides that a
@@ -615,6 +616,44 @@ cannot be edited. The query string, such as `?theme=dark`, is kept; the slide nu
 fragment is not. The status bar shows that presenting needs the network, and Recent lists the
 URL so it can be reopened, which runs the checks again.
 
+### Copying a URL deck to edit it
+
+For a deck not made with Remarp, 파일 ▸ 편집 가능한 사본 만들기… shows the source address and
+the notice "다른 사람의 자료일 수 있습니다. 저작권과 공유 범위를 확인하고, 게시할 때는 원작자
+표기와 허락을 받으세요." It then offers two ways:
+
+- 원본 디자인 그대로 편집 (권장) downloads the page again with the URL check's limits. It also
+  downloads the files the page uses from its own origin: images, styles, scripts and fonts.
+  It follows `url()` and `@import` (also the `@import "x.css"` form) through stylesheets that
+  import stylesheets. The files keep their relative paths in a private staging folder
+  (`<library>/.url-imports/<id>`, mode 0700). The page is then staged like an imported HTML
+  file (see "HTML pages not made with Remarp"). Its static text is edited in place (kind
+  `html`). A deck whose script draws the slides opens for presenting only, with the reason.
+- 글자만 Markdown 초안으로 keeps the earlier conversion. It copies text and images into a new
+  Markdown draft, and the theme, layout and animation are lost.
+
+The app does the downloads with URLSession. The core decides what to fetch, refuses unsafe
+paths and enforces the caps: 20 MB a file, 400 files and 200 MB in all. One file over a cap
+stops the import, and no working copy is left behind. The app never fetches files on other
+sites (CSS, scripts, images, web fonts), and it does not follow a redirect to another site.
+The result notice counts them as "원격 리소스 N개는 가져오지 않았습니다". It counts separately
+the root-relative or `../` paths outside the page's folder, and the files that failed to
+download, with their status. Those references stay in the
+markup, as do files behind more than 8 levels of references. The content security policy is
+unchanged, so the copy stays offline.
+
+The page's own scripts run on this Mac, and the dialog says so. Each fetched copy therefore gets
+its own loopback server (`server::address`). Another port is another origin, so the page cannot
+read the storage or files of other working copies. The shared server refuses fetched copies, also
+while the app is still looking for their slides. The copy's server repeats the page's policy as a
+response header, which covers a script placed before `<head>`. Navigation and form posts outside
+the deck's folder are cancelled, as for every deck.
+
+The working copy records where it came from: `origin_url`, `fetched_at`, the response's `ETag`
+and `Last-Modified`, and the SHA-256 of the page. It has no original file, so 원본 HTML에 쓰기
+is hidden and 원본에서 새로고침 explains that the page is not downloaded again. 초안 게시 shows
+the source address and the notice, and it never preselects a public destination for such a copy.
+
 ## Editing
 
 Select a slide and open the inspector (Edit, ⌥⌘I) to change its source, its speaker notes
@@ -791,7 +830,7 @@ it), or the ACL forbids replacing the file, the original is not replaced and the
 offers 다른 이름으로 저장… instead. When the file
 changed elsewhere since the import or the last write, the app asks before replacing it; cancel
 leaves both the file and the working copy as they are, and 원본에서 새로고침 picks up the other
-change instead. 편집 가능한 초안으로 변환 is refused for Remarp decks, because rebuilding them from
+change instead. 편집 가능한 사본 만들기 is refused for Remarp decks, because rebuilding them from
 plain text would drop their layout and scripts.
 
 A presenting-only working copy of a built Remarp HTML made before this feature becomes a page
@@ -1156,6 +1195,12 @@ scripts/check.sh                                    # WebKit and core checks, sc
 - ForeignDeckCheck covers HTML pages not made with Remarp using the fixtures in
   `tests/fixtures/foreign/`. Set `REMARP_FOREIGN_DECKS` to a colon-separated list of real deck
   files or `https` addresses to open them too and print their slide and note counts.
+- URLImportCheck opens `tests/fixtures/fetched/` by address from the loopback deck site. It copies
+  the deck with 원본 디자인 그대로 편집 and checks the files followed through CSS `url()` and
+  `@import`, the counts of remote, outside and missing references, the per-file cap, the
+  provenance, the hidden 원본 HTML에 쓰기, the refused reload, the Markdown way and cancelling.
+  It also checks that a redirect to another site is not requested and that the copy shares no
+  origin or storage with the next deck shown.
 - GeneralHTMLCheck opens the pages in `tests/fixtures/general/` (a scrolling page, one whose
   last block is shorter than the screen, sections that fit on one screen, scroll-snap sections,
   a deck driven by its own script, relative CSS, JS and images, canvas and CSS animation, and
@@ -1209,8 +1254,8 @@ update-test job uploads that folder as the `remarp-check-evidence` artifact.
 
 The release workflow's macOS `update-test` job runs `scripts/check.sh --update-guards`: the
 checks from EditFlowCheck through HomeCheck, then RemoteProtocolCheck, PhoneRemoteCheck,
-RelayCheck and RemoteCheck on the loopback deck site. Failure to prepare the site or a skipped
-HomeCheck, PhoneRemoteCheck, RelayCheck or RemoteCheck fails the job. The `build` job installs Playwright and Chromium
+RelayCheck, RemoteCheck and URLImportCheck on the loopback deck site. Failure to prepare the site
+or a skipped HomeCheck, PhoneRemoteCheck, RelayCheck, RemoteCheck or URLImportCheck fails the job. The `build` job installs Playwright and Chromium
 and requires the phone browser tests to run. It also runs `scripts/session-store-check.sh`
 separately. SessionStoreCheck reports which branch ran in the log and job summary. Macs with
 Secure Enclave check a round trip, directory permissions, host binding, tamper detection and

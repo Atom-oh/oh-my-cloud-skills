@@ -149,6 +149,25 @@ private final class FieldWatcher: NSObject, NSTextFieldDelegate {
         return a.runModal() == .alertFirstButtonReturn
     }
 
+    /// What `choose(...)` returns while `answer` is set and answers its title with true. Checks only.
+    static var choiceAnswer = 0
+    /// The last choice dialog's title and explanation, for the checks.
+    static private(set) var lastChoice: (title: String, message: String)?
+
+    /// A question with several actions, the first one the default, and 취소 (also Escape). The
+    /// index of the chosen action, or nil when cancelled.
+    static func choose(_ title: String, _ message: String, options: [String]) -> Int? {
+        lastChoice = (title, message)
+        if let answer = answer { return answer(title) ? choiceAnswer : nil }
+        let a = NSAlert()
+        a.messageText = title
+        a.informativeText = message
+        for option in options { a.addButton(withTitle: option) }
+        a.addButton(withTitle: "취소").keyEquivalent = "\u{1b}"
+        let chosen = a.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+        return options.indices.contains(chosen) ? chosen : nil
+    }
+
     /// Text fields (label, value, secret). Nil when cancelled.
     static func fields(_ title: String, _ message: String = "", _ rows: [(String, String, Bool)], ok: String) -> [String]? {
         if let answer = answer { return answer(title) ? rows.map { $0.1 } : nil }

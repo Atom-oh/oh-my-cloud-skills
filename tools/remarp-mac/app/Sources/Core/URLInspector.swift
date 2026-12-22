@@ -106,9 +106,12 @@ enum URLInspector {
     }
 
     /// The page, or nil once it passes `pageLimit`: the download stops there instead of reading
-    /// the whole body first.
-    static func download(_ url: URL, limit: Int = pageLimit) async throws -> (Data, URLResponse)? {
-        let (bytes, response) = try await session(pageTimeout).bytes(from: url)
+    /// the whole body first. `delegate` can refuse a redirect.
+    static func download(_ url: URL, limit: Int = pageLimit, delegate: URLSessionTaskDelegate? = nil) async throws -> (Data, URLResponse)? {
+        // A session stays in memory until it is invalidated, and one import makes many downloads.
+        let own = session(pageTimeout)
+        defer { own.finishTasksAndInvalidate() }
+        let (bytes, response) = try await own.bytes(from: url, delegate: delegate)
         if response.expectedContentLength > Int64(limit) { bytes.task.cancel(); return nil }
         var data = Data()
         data.reserveCapacity(max(0, min(Int(response.expectedContentLength), limit)))

@@ -849,7 +849,7 @@ import WebKit
         guard !writingOrigin else { return }
         writingOrigin = true
         defer { writingOrigin = false }
-        guard let first = deck, first.isPage, session == nil, await saveIfNeeded(),
+        guard let first = deck, first.writesOrigin, session == nil, await saveIfNeeded(),
               let deck = deck, deck.id == first.id, !inspector.busy else { return }
         let name = (deck.origin as NSString).lastPathComponent
         guard Dialogs.alert("원본 HTML에 쓰기", "저장한 텍스트를 \(name)에 씁니다. 바뀐 텍스트만 고치고 나머지 마크업, 스타일, 스크립트, 노트는 그대로 둡니다. 쓰기 전에 지금 파일을 작업본에 백업합니다.",
