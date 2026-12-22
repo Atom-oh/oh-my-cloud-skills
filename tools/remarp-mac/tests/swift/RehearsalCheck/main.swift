@@ -106,11 +106,24 @@ final class ProbeWindow: AudienceWindow {
     }
     let x = at[0] / at[2] * s.next.bounds.width, y = at[1] / at[3] * s.next.bounds.height
     let point = s.next.convert(NSPoint(x: x, y: s.next.isFlipped ? y : s.next.bounds.height - y), to: nil)
-    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-        s.presenter.sendEvent(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                                 windowNumber: s.presenter.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+    // What reached the page, for a failure: event types, whether they are real, and their target.
+    _ = try? await s.next.evaluateJavaScript("window.__seen = []; ['mousedown', 'click'].forEach(function (t) { " +
+        "addEventListener(t, function (e) { __seen.push(t + ' ' + e.isTrusted + ' ' + e.target.className); }, true); }); 0")
+    // To the web view itself: this app is not active, and a window that is not key keeps the first
+    // click from a web view. The page still gets a real click.
+    @MainActor func mouse(_ type: NSEvent.EventType) -> NSEvent {
+        NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                           windowNumber: s.presenter.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
     }
-    check(await reaches(1), "a row of the preview's slide list moves the audience and the phone")
+    s.next.mouseDown(with: mouse(.leftMouseDown))
+    try? await Task.sleep(nanoseconds: 80_000_000)
+    s.next.mouseUp(with: mouse(.leftMouseUp))
+    let moved = await reaches(1)
+    if !moved {
+        let seen = try? await s.next.evaluateJavaScript("JSON.stringify([__seen, deck.currentSlide, deck.hasOwnProperty('goTo'), innerWidth, innerHeight])") as? String
+        print("     preview \(seen ?? "nil"), row at \(at), view \(s.next.bounds), key \(s.presenter.isKeyWindow)")
+    }
+    check(moved, "a row of the preview's slide list moves the audience and the phone")
 }
 
 @MainActor func settle() async { try? await Task.sleep(nanoseconds: 950_000_000) }
