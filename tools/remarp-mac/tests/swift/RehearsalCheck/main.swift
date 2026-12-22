@@ -1,4 +1,4 @@
-// Check rehearsal and P on one display, or presenter focus and exchange on extended displays.
+// Check the full-screen start, rehearsal and P on one display, or presenter focus and exchange on extended displays.
 // Both configurations exercise audience recovery and session teardown.
 // Run by scripts/check.sh: rehearsal-check <deck.remarp.md>
 import AppKit
@@ -47,6 +47,18 @@ final class ProbeWindow: AudienceWindow {
 @MainActor func changeSpace() {
     NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.activeSpaceDidChangeNotification,
                                                object: NSWorkspace.shared)
+}
+
+/// Report the display as mirrored, or read CoreGraphics again, as a change of displays does.
+@MainActor func mirror(_ on: Bool) {
+    PresentationController.displayReader = DisplayReader()
+    if on { PresentationController.displayReader.isInMirrorSet = { _ in true } }
+    NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: NSApp)
+}
+
+/// The slide alone, filling the display, with no notes anywhere.
+@MainActor func slideOnly(_ s: PresentationController) -> Bool {
+    onScreen(s.audience) && s.player.window === s.audience && s.audience.frame == s.audience.screen?.frame && !s.presenter.isVisible
 }
 
 @MainActor func settle() async { try? await Task.sleep(nanoseconds: 950_000_000) }
@@ -140,6 +152,7 @@ final class ProbeWindow: AudienceWindow {
 
 MainActor.assumeIsolated {
     NSApplication.shared.setActivationPolicy(.regular)
+    PresentationController.hintSeconds = 10 // long enough to see over a slowly loading page
     Dialogs.answer = { _ in false }
     let main = MainWindowController()
     let opener = ImportController(main: main)
@@ -156,11 +169,26 @@ MainActor.assumeIsolated {
             exit(1)
         }
         for _ in 0..<50 where main.session == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
-        try? await Task.sleep(nanoseconds: 3_000_000_000)
         guard let s = main.session else { check(false, "the session starts"); exit(1) }
+        let extended = NSScreen.screens.count > 1
+        // The hint goes in before the page loads; the loaded page must not cover it.
+        for _ in 0..<40 {
+            if (try? await s.player.evaluateJavaScript("deck.currentSlide") as? Int) != nil { break }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        check(extended ? s.hint.superview == nil : s.hint.superview === s.player && s.player.subviews.last === s.hint,
+              "the Esc and P hint shows over the loaded slide on one display only")
+        if !extended {
+            s.player.layoutSubtreeIfNeeded()
+            let size = s.hint.frame.size
+            check(size.width > 100 && size.height > 20 && s.player.bounds.contains(s.hint.frame) &&
+                  s.hint.hitTest(NSPoint(x: s.hint.frame.midX, y: s.hint.frame.midY)) == nil,
+                  "the hint fits on the slide and takes no mouse (\(s.hint.frame))")
+        }
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
 
         check(!main.canRestartForUpdate, "a presentation blocks updater restart")
-        if s.current.liveView == nil {
+        if extended {
             print("RehearsalCheck SKIP single-display rehearsal (extended desktop)")
             let original = s.audience
             let target = original.frame
@@ -180,10 +208,16 @@ MainActor.assumeIsolated {
                   "exchange replaces the audience on its new display and cancels the previous check")
         } else {
             print("RehearsalCheck SKIP extended-display focus and exchange (single logical display)")
+            check(slideOnly(s), "one display starts with the slide in its own window, filling the screen (\(s.audience.frame))")
+            check(main.window?.isVisible == false, "the main window is hidden")
+            check(!NSApp.isActive || s.audience.isKeyWindow, "the full-screen slide takes the keys (app active: \(NSApp.isActive))")
+            for _ in 0..<100 where s.hint.superview != nil { try? await Task.sleep(nanoseconds: 100_000_000) }
+            check(s.hint.superview == nil && s.player.window === s.audience, "the hint leaves by itself")
+            s.togglePresenterView()
             reactivate()
             changeSpace()
             await settle()
-            check(s.presenter.isVisible && !s.audience.isVisible, "only the presenter window is on screen")
+            check(s.presenter.isVisible && !s.audience.isVisible, "P opens the presenter view alone")
             check(s.current.liveView === s.player && s.player.window === s.presenter,
                   "the live audience slide sits in the current-slide preview")
             let frame = s.player.frame
@@ -200,7 +234,7 @@ MainActor.assumeIsolated {
             s.togglePresenterView()
             try? await Task.sleep(nanoseconds: 500_000_000)
             check(s.audience.isVisible && s.player.window === s.audience && !s.presenter.isVisible,
-                  "P shows the audience screen with the slide")
+                  "P again shows the audience screen with the slide")
             s.audience.orderOut(nil)
             changeSpace()
             await settle()
@@ -212,9 +246,33 @@ MainActor.assumeIsolated {
             s.togglePresenterView()
             try? await Task.sleep(nanoseconds: 500_000_000)
             check(s.presenter.isVisible && !s.audience.isVisible && s.player.window === s.presenter,
-                  "P again returns to the presenter view")
+                  "P returns to the presenter view")
             let still = try? await s.player.evaluateJavaScript("deck.currentSlide") as? Int
             check(still == 1, "moving the slide between windows keeps its place (\(still ?? -1))")
+
+            mirror(true)
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            check(slideOnly(s), "mirroring that starts over the presenter view hides the notes and fills the screen")
+            s.stop()
+            main.present(nil)
+            for _ in 0..<50 where main.session == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
+            guard let m = main.session else { check(false, "a mirrored session starts"); exit(1) }
+            check(m.hint.superview == nil, "a mirrored start shows the audience no hint")
+            await settle()
+            check(slideOnly(m), "a mirrored display starts with the slide alone, filling the screen")
+            let swapped = m.swap
+            m.togglePresenterView()
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            check(slideOnly(m) && m.swap == swapped && m.presenterEnabled && m.hint.superview === m.player,
+                  "P while mirrored keeps the slide and says why")
+            mirror(false)
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            check(slideOnly(m), "the end of mirroring keeps the slide")
+            m.togglePresenterView()
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            check(m.presenter.isVisible && !m.audience.isVisible && m.hint.superview == nil,
+                  "P opens the presenter view once the display is private again")
+            m.stop()
         }
 
         s.stop()
@@ -244,6 +302,6 @@ MainActor.assumeIsolated {
         print(failures == 0 ? "PASS" : "FAILED \(failures)")
         exit(failures == 0 ? 0 : 1)
     }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 60) { print("FAIL timeout"); exit(1) }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 120) { print("FAIL timeout"); exit(1) }
     NSApplication.shared.run()
 }

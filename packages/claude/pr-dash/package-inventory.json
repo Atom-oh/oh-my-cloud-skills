@@ -1,10 +1,10 @@
 {
   "host": "claude",
   "plugin": "pr-dash",
-  "version": "3.0.10",
+  "version": "3.0.11",
   "files": {
     ".claude-plugin/plugin.json": {
-      "sha256": "439e5bc2c92615451038e722b24a0e0a1aedf78cd42c5bf3c710fa0bda32de98",
+      "sha256": "4cda4d7c1078a01c12cd47b2c2c5241d7ec423f223e065a322108ff1120f7d91",
       "executable": false
     },
     ".gitignore": {

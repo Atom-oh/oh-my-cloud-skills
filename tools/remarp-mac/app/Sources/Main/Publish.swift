@@ -270,10 +270,24 @@ struct Publication: Codable {
     /// At most this many customer catalogs are requested at once.
     static let customerCatalogConcurrency = 4
 
+    /// What the customer side of `browseCatalogs` learned, for the account's stored lists. The
+    /// caller decides what to keep; a refusal (403, or 404 for one customer) is never a transient
+    /// failure, which reports nothing.
+    enum CustomerCatalogEvent: Equatable {
+        /// This account may not read customer catalogs: not a publisher, or the directory said 403.
+        case denied
+        /// One customer's catalog answered with this body (already decoded once).
+        case loaded(String, Data)
+        /// One customer's catalog was refused (403 or 404).
+        case refused(String)
+        /// The finished directory: every customer name the account may read, sorted.
+        case directory([String])
+    }
+
     /// Catalogs authorize viewing only. Only the named customer API receives the ID token.
     /// Customer catalogs are read concurrently and delivered in the directory's order.
     func browseCatalogs(publicSnapshot: HomeCatalogSnapshot? = nil, allowCustomers: @MainActor () async -> Bool? = { true },
-                        onCustomers: ([String]) -> Void = { _ in }, append: ([HomePublication]) -> Void) async throws -> Bool {
+                        onCustomers: (CustomerCatalogEvent) -> Void = { _ in }, append: ([HomePublication]) -> Void) async throws -> Bool {
         try checkSession()
         var complete = true
         do {
@@ -286,7 +300,10 @@ struct Publication: Codable {
         }
 
         guard let permitted = await allowCustomers() else { return false }
-        guard permitted else { return complete }
+        guard permitted else {
+            if (try? checkSession()) != nil { onCustomers(.denied) }
+            return complete
+        }
         try checkSession()
         let customers: [[String: Any]]
         let listStarted = ProcessInfo.processInfo.systemUptime
@@ -297,6 +314,7 @@ struct Publication: Codable {
         } catch {
             try checkSession()
             if error as? AccountError == .server(401) || error as? AccountError == .notSignedIn { throw error }
+            if error as? AccountError == .server(403) { onCustomers(.denied) }
             return error as? AccountError == .server(403) && complete
         }
         HomeMetrics.log.info("customers.list count=\(customers.count) ms=\(HomeMetrics.milliseconds(since: listStarted))")
@@ -329,6 +347,16 @@ struct Publication: Codable {
             var results: [Int: Result<Data, Error>] = [:]
             var delivered = 0
             while let answer = try await group.next() {
+                // A refusal applies as soon as it arrives; an earlier, slower customer never delays it.
+                if case .failure(let error) = answer.1 {
+                    try checkSession()
+                    let refusal = error as? AccountError
+                    if refusal == .server(401) {
+                        group.cancelAll()
+                        throw error
+                    }
+                    if refusal == .server(403) || refusal == .server(404) { onCustomers(.refused(names[answer.0])) }
+                }
                 results[answer.0] = answer.1
                 // Deliver in order, as soon as every earlier customer has answered.
                 while let ready = results.removeValue(forKey: delivered) {
@@ -336,14 +364,13 @@ struct Publication: Codable {
                     delivered += 1
                     do {
                         // An empty batch always means an empty public catalog (HomeGallery relies on it).
-                        let rows = try HomePublication.decode(try ready.get(), customer: name, base: base)
+                        let body = try ready.get()
+                        let rows = try HomePublication.decode(body, customer: name, base: base)
+                        try checkSession()
+                        onCustomers(.loaded(name, body))
                         if !rows.isEmpty { append(rows) }
                     } catch {
                         try checkSession()
-                        if error as? AccountError == .server(401) {
-                            group.cancelAll()
-                            throw error
-                        }
                         complete = false
                     }
                 }
@@ -352,7 +379,7 @@ struct Publication: Codable {
         }
         HomeMetrics.log.info("customers.catalogs count=\(names.count) ms=\(HomeMetrics.milliseconds(since: catalogsStarted))")
         try checkSession()
-        onCustomers(seen.sorted())
+        onCustomers(.directory(seen.sorted()))
         return complete
     }
 

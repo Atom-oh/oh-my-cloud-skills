@@ -1,10 +1,10 @@
 {
   "host": "codex",
   "plugin": "co-agent",
-  "version": "3.0.10",
+  "version": "3.0.11",
   "files": {
     ".codex-plugin/plugin.json": {
-      "sha256": "ae70f83a2c99d368eae3fcf136d07d47c79e4795e5cb9f3ead15741ece076860",
+      "sha256": "321301d6e363de4fa7c023185ea81a33455cd9a8959f51fc07cbe600a995c959",
       "executable": false
     },
     "CLAUDE.md": {
