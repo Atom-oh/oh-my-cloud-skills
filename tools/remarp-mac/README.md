@@ -7,6 +7,10 @@ The window has a sidebar of slide thumbnails, the slide on a stage at its own as
 speaker notes under it, and an editing inspector on the right that stays collapsed until you
 need it. It uses system fonts and colours and follows light and dark appearance.
 
+The end-user guide, organized by task, is
+[Remarp for Mac user guide](../../doc-sites/docs/remarp-guide/mac-app.md). This file also records
+behavior details, build, packaging and release procedures.
+
 ## 0.3.19 (21) release notes
 
 발표 방식 has a third choice, 창 두 개로 발표. On one display the slide opens in a normal window
@@ -1304,15 +1308,19 @@ The remarp menu has `플랫폼에 로그인…` and `로그아웃`. The explicit
 
 The app encrypts the refresh token and its fixed deadline in a file under Application Support, scoped to the platform URL. Secure Enclave binds the key to this Mac. The session directory uses owner-only permissions. Other processes running as the same macOS user may also access the file. The app restores the session for up to 30 days from sign-in, including across updates. If Secure Enclave or local storage is unavailable the session lasts only until quit and the app shows a notice once per launch. Signing out removes the saved session and requests revocation.
 
-The platform address defaults to the production domain. Until the cutover, point the app at the temporary domain:
+The platform address defaults to the production domain. To point the app at another deployment:
 
 ```bash
-defaults write studio.reactive.presenter platformBaseURL https://<temporary-domain>
+defaults write studio.reactive.presenter platformBaseURL https://<platform-url>
 ```
 
 Only `https` addresses are accepted, plus `http://localhost` and `http://127.0.0.1` for local testing; anything else is ignored. Quit and reopen the app after changing it.
 
 ## Install
+
+This section describes the notarized (stable) channel, which is not set up yet: `scripts/install.sh`
+has empty Developer ID team and Sparkle key pins, so it stops with "Missing Remarp Developer ID team
+pin." Install from the [personal channel](#personal-channel-no-apple-developer-account) instead.
 
 On an Apple Silicon Mac with macOS 13 or later, in Terminal:
 
@@ -1362,9 +1370,11 @@ than the ad hoc 0.3.0 (2) builds already in use, so it is 0.3.1 (3) or later.
 A second, separate channel serves Macs without the notarized build. Its installer is
 `scripts/install-personal.sh`: plain POSIX `sh`, the same tools as `scripts/install.sh` except
 `spctl`, and the same lock, swap and rollback code. The platform is to serve that file unchanged
-from a pinned commit at `https://presentation.atomai.click/mac/install.sh`. That address answers
-404 until the platform pins a commit, and the installer has nothing to install until the first
-personal release is published; until both happen, there is nothing to run.
+from a pinned commit at `https://presentation.atomai.click/mac/install.sh`. Install with:
+
+```sh
+curl -fsSL https://presentation.atomai.click/mac/install.sh | sh
+```
 
 The installer takes the highest published `remarp-personal-vX.Y.Z` release from 0.3.1 on and
 ignores `remarp-vX.Y.Z`, drafts, pre-releases and other tags. The ZIP comes only from that

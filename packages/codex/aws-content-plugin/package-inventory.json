@@ -17576,7 +17576,7 @@
       "executable": false
     },
     "skills/remarp-publish/SKILL.md": {
-      "sha256": "83d74e4685a84424c4f465bf41b27eb340e45bb1a65cf411041fa5ce1fdf9a54",
+      "sha256": "a4fec1d350dd08fd10ee60db6be08f63511f74b292aef495a16b5bc62f054e11",
       "executable": false
     },
     "skills/remarp-publish/scripts/remarp_publish.py": {

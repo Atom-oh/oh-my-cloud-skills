@@ -161,8 +161,10 @@ Publish now?
 
 Ask in the same message whether the deck is also maintained in the Remarp Mac app. If it is,
 say before publishing that the platform guidance is to publish a Mac-managed deck's next change
-from its owning Mac project, and that the app rejects an unexpected server revision after
-another client publishes; publish from here only if the user still wants to.
+from its owning Mac project. Also say that the Mac app, including 0.3.19, does not reject a newer version
+published before its publish window opened: publishing again from that project puts its local
+files over this change unless the newer version is fetched there first. Publish from here only
+if the user still wants to.
 
 ### Step 7 — Publish and report
 

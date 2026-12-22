@@ -6,6 +6,7 @@ peer review, verified implementation pipelines, project documentation,
 and PR, agent and infrastructure-change views.
 
 [Documentation](https://skills.atomai.click/) ·
+[Remarp for Mac guide](doc-sites/docs/remarp-guide/mac-app.md) ·
 [Changelog](CHANGELOG.md) ·
 [Releases](https://github.com/Atom-oh/oh-my-cloud-skills/releases) ·
 [License](LICENSE)

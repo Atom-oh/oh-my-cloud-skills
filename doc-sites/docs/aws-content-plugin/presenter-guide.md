@@ -9,6 +9,8 @@ Use this guide when someone sends you a reactive-presentation slide deck to pres
 
 **First time? Follow [Start your presentation](#start-your-presentation), rehearse [the interactions](#operate-interactive-slides), and keep [the recovery table](#recover-during-a-talk) nearby.** The author should send you the presentation link and a slide-by-slide running order using the [handoff template](#author-handoff).
 
+If you present with the Mac app instead of a browser, follow the [Remarp for Mac user guide](../remarp-guide/mac-app.md#present); its keys differ from the ones below.
+
 These instructions describe the current default controls. A deck can customize its keys and interactions, and an older deck keeps the version with which it was built. Use the author's tested instructions when they differ.
 
 ## What to ask the author for {#what-you-need}

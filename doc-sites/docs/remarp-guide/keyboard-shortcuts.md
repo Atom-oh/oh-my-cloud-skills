@@ -35,7 +35,7 @@ The defaults below come from the current `SlideFramework.getKeyAction()` impleme
 | G | Toggle overview |
 | S | Toggle sidebar outside fullscreen |
 | T | Toggle the dark/light theme for the whole deck (slides pinned with `@theme` keep theirs). The choice is stored in this browser only |
-| H | Hide or unhide the current slide. Arrow keys and Space skip hidden slides; the sidebar (eye icon on each thumbnail), overview, search and `#N` still reach them. The presenter window has a Hide slide button. The choice is stored in this browser only |
+| H | Hide or unhide the current slide. Arrow keys and Space skip hidden slides; the sidebar (eye icon on each thumbnail), search and `#N` still reach them. The presenter window has a Hide slide button. The choice is stored in this browser only |
 | Escape | Leave pen mode while it is on, otherwise exit overview, otherwise exit fullscreen |
 
 Typing in an input or textarea does not navigate the deck. Touch swipes on the deck support previous/next navigation. Compare/tabs/Canvas behavior depends on the registered interaction for that slide.
@@ -93,7 +93,7 @@ The lens has these limits:
 
 ## Presenter and overview {#presenter-and-overview}
 
-Use N before presenting with a second display and verify window synchronization. Use G and select a slide to navigate the overview. Test custom key mappings in the actual generated deck, particularly when they replace a default.
+Use N before presenting with a second display and verify window synchronization. G shows all slides at once, but in the current framework selecting one only closes the overview and stays on the same slide; use the sidebar (S) or search (Ctrl+K / Command+K) to jump. Test custom key mappings in the actual generated deck, particularly when they replace a default.
 
 ## Step cue and Down marks {#step-cue}
 
