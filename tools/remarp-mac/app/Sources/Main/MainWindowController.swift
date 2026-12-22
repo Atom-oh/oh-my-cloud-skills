@@ -1301,6 +1301,7 @@ import WebKit
 
     private func beginPresentation(_ show: PresentationController, from slide: Int) {
         show.presenterEnabled = toolbar.presenterEnabled
+        show.twoWindows = toolbar.twoWindows
         show.startSlide = slide
         show.onOpenPhone = { [weak self] in self?.connectPhone(nil) }
         if let pairing {
@@ -1362,8 +1363,7 @@ import WebKit
         }
     }
     func togglePresenterView(_ sender: Any?) {
-        toolbar.presenterMode.selectItem(at: toolbar.presenterEnabled ? 1 : 0)
-        UserDefaults.standard.set(!toolbar.presenterEnabled, forKey: "presenterOff")
+        toolbar.togglePresenter()
     }
     func toggleEditor(_ sender: Any?) {
         guard deck?.editable == true else { NSSound.beep(); return }
