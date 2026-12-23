@@ -10,6 +10,7 @@ from html import escape
 from pathlib import Path
 from xml.etree.ElementTree import Element, ParseError, fromstring
 
+import metafile
 import pptx_shapes
 import svg_clean
 from pptx_chart import Chart
@@ -193,6 +194,7 @@ class Deck:
         self.losses = {}
         self.remaining = LIMIT
         self.html_remaining = LIMIT
+        self.metafiles = metafile.Budget()  # None leaves EMF and WMF pictures out
         self.ratio = None
         self.units = 0
 
@@ -238,6 +240,20 @@ class Deck:
             if data.startswith(header):
                 return self.store(data, ext)
         raise ValueError("지원하지 않는 이미지입니다.")
+
+    def layers(self, data):
+        """An EMF or WMF picture as (asset name, place, blend) from back to front, back layer first."""
+        self.charge(data)
+        layers = []
+        for layer in metafile.draw(data, self.metafiles):
+            if layer.ext == "svg":
+                clean, partial = svg_clean.clean(layer.data)
+                if partial:
+                    raise CannotDraw("metafile drawing")
+            layers.append(layer._replace(data=clean if layer.ext == "svg" else layer.data))
+        for layer in layers:
+            self.charge(layer.data)
+        return [(self.store(layer.data, layer.ext), layer.box, layer.multiply) for layer in layers]
 
     def add(self, width, height, body, notes="", hidden=False):
         if not (width > 0 and height > 0 and 0.01 <= width / height <= 100):
@@ -396,11 +412,14 @@ class PowerPoint(Presentation):
                         parts.append(f'<p {self.deck.unit()}>{escape(line)}</p>')
                     for blip in slide.findall(".//{*}blip"):
                         try:
-                            src = self.image_source(blip, rels)
+                            images = self.image_layers(blip, rels)
+                            if images and (len(images) > 1 or images[0][1:] != ((0, 0, 1, 1), False)):
+                                raise CannotDraw("EMF/WMF 그림은 변환하지 못해 자리만 표시했습니다")
                         except CannotDraw as exc:
                             self.lose(str(exc))
                         else:
-                            parts.append(f'<img src="{src}" alt="" style="max-width:100%;max-height:100%">')
+                            parts += [f'<img src="{src}" alt="" style="max-width:100%;max-height:100%">'
+                                      for src, *_ in images]
                 kinds = {tag(n) for n in layer.iter()}
                 if kinds & {"timing", "transition", "videoFile", "audioFile", "hlinkClick"}:
                     self.lose("애니메이션, 링크, 미디어는 정적으로 단순화됩니다")
@@ -528,14 +547,22 @@ class PowerPoint(Presentation):
         return (f'<div role="img" aria-label="{label}" style="position:absolute;inset:0;border:2px dashed #8a8f98;'
                 'background:repeating-linear-gradient(45deg,#8a8f9822 0 8px,transparent 8px 16px)"></div>')
 
-    def image_source(self, blip, links):
-        """The picture's asset name. Raises CannotDraw, with the report's words, when it has none."""
+    def image_layers(self, blip, links):
+        """The picture's assets as (name, place in fractions of the picture, whether it multiplies what is
+        below), from back to front. Raises CannotDraw, with the report's words, when it has none."""
         path = links.get(attr([blip], REL + "embed"), "")
         vector = links.get(attr([n for n in blip.iter() if tag(n) == "svgBlip"], REL + "embed"), "") if blip is not None else ""
         if vector and not (path.lower().endswith((".png", ".jpg", ".jpeg", ".gif")) and path in self.archive.NameToInfo):
             path = vector
         if path.lower().endswith((".emf", ".wmf")):
-            raise CannotDraw("EMF/WMF 그림은 변환하지 못해 자리만 표시했습니다")
+            if path not in self.images:
+                try:
+                    self.images[path] = self.deck.layers(self.read(path)) if self.deck.metafiles else None
+                except (CannotDraw, KeyError):
+                    self.images[path] = None
+            if self.images[path] is None:
+                raise CannotDraw("EMF/WMF 그림은 변환하지 못해 자리만 표시했습니다")
+            return self.images[path]
         if not path.startswith("ppt/media/") or not path.lower().endswith((".png", ".jpg", ".jpeg", ".gif", ".svg")):
             raise CannotDraw("외부 연결 또는 지원하지 않는 형식의 이미지는 자리만 표시했습니다")
         if path not in self.archive.NameToInfo:
@@ -550,14 +577,14 @@ class PowerPoint(Presentation):
                 self.images[path] = self.deck.image(self.read(path))
         if not self.images[path]:
             raise CannotDraw("안전하게 읽을 수 없는 SVG 그림은 자리만 표시했습니다")
-        return self.images[path]
+        return [(self.images[path], (0, 0, 1, 1), False)]
 
     def picture(self, fill, links, alt="", keep_place=True):
         if fill is None:
             return ""
         blip = child(fill, "blip")
         try:
-            src = self.image_source(blip, links)
+            layers = self.image_layers(blip, links)
         except CannotDraw as exc:
             if keep_place:
                 return self.missing(str(exc), alt)
@@ -573,9 +600,12 @@ class PowerPoint(Presentation):
             self.lose("바둑판식 이미지는 한 장으로 표시됩니다")
         if any(tag(n) not in ("alphaModFix", "extLst") for n in blip):
             self.lose("그림의 색 보정은 생략됩니다")
-        return ('<div style="position:absolute;inset:0;overflow:hidden;border-radius:inherit">'
-                f'<img src="{src}" alt="{alt}" style="position:absolute;left:{-100*left/w:g}%;'
-                f'top:{-100*top/h:g}%;width:{100/w:g}%;height:{100/h:g}%;opacity:{alpha:g}"></div>')
+        images = "".join(
+            f'<img src="{src}" alt="{alt if not i else ""}" style="position:absolute;left:{-100*(left-x)/w:g}%;'
+            f'top:{-100*(top-y)/h:g}%;width:{100*wide/w:g}%;height:{100*high/h:g}%;opacity:{alpha:g}'
+            f'{";mix-blend-mode:multiply" if multiply else ""}">'
+            for i, (src, (x, y, wide, high), multiply) in enumerate(layers))
+        return images and f'<div style="position:absolute;inset:0;overflow:hidden;border-radius:inherit">{images}</div>'
 
     def objects(self, tree):
         """The drawable children of a tree, with one branch taken of each alternative content."""
@@ -1222,7 +1252,13 @@ def render(request):
             raise ValueError("PPTX 파일 또는 크기를 확인하세요.")
         try:
             with zipfile.ZipFile(path) as archive:
-                PowerPoint(archive, deck).render()
+                try:
+                    PowerPoint(archive, deck).render()
+                except LimitError:
+                    # A document near the size limits keeps its place for EMF and WMF pictures instead.
+                    deck = Deck()
+                    deck.metafiles = None
+                    PowerPoint(archive, deck).render()
         except (KeyError, ParseError, zipfile.BadZipFile, UnicodeError, RuntimeError) as exc:
             raise ValueError("PPTX 파일의 슬라이드 또는 연결된 리소스를 읽을 수 없습니다.") from exc
     else:
