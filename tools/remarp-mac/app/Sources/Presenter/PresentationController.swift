@@ -859,7 +859,7 @@ class AudienceWindow: NSWindow {
     func first(attempt: Int = 0) {
         presses = 0
         let script = "window.__remarpPresenter?.resetCue(); \(DeckJS.ready) && (function (d) { if (d.transitioning) return 'busy'; " +
-            "const to = Math.max(0, d.nextVisibleIndex(-1, 1)); " +
+            "const to = Math.max(0, d.nextVisibleIndex?.(-1, 1) ?? 0); " + // a runtime from before hidden slides has none
             "if (d.currentSlide === to && d.totalSlides > 1) d.showSlide(to ? to - 1 : 1, false); " +
             "d.showSlide(to, false); return 'done'; })(\(DeckJS.api))"
         player.evaluateJavaScript(script) { [weak self] value, _ in
