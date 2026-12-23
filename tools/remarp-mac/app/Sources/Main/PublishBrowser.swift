@@ -308,9 +308,10 @@ import SwiftUI
             } else {
                 PublishDeckList(selection: $selection).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            if selection.canKeepPrivate { privacy }
             VStack(alignment: .leading, spacing: 4) {
                 if let choice = try? selection.choice() {
-                    Text(choice.scope + (choice.revision == nil ? " · 새 게시" : " · 기존 덱 갱신")).bold()
+                    Text(choice.audience + (choice.revision == nil ? " · 새 게시" : " · 기존 덱 갱신")).bold()
                     Text(choice.target.address(account.baseURL).absoluteString).textSelection(.enabled)
                     if let listing = choice.target.folderListing(account.baseURL) {
                         Text("폴더 목록 · " + listing.absoluteString).font(.caption).textSelection(.enabled)
@@ -330,6 +331,16 @@ import SwiftUI
                 }
             }
             .frame(minHeight: 58, alignment: .topLeading)
+        }
+    }
+
+    /// Only a new deck offers the choice; an existing one shows its state and says why it is fixed.
+    private var privacy: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Toggle("비공개로 게시", isOn: Binding(get: { selection.isPrivate }, set: { selection.keepsPrivate = $0 }))
+                .disabled(selection.update != nil || !selection.canChooseDeck)
+                .accessibilityHint(selection.privacyNote)
+            Text(selection.privacyNote).font(.caption).fixedSize(horizontal: false, vertical: true)
         }
     }
 

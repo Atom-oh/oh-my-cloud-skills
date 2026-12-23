@@ -449,6 +449,21 @@ original file or folder is never renamed or moved.
   request runs stops it, and its reply never reaches the other account's list. The list then
   loads again.
 
+### Making a private deck public
+
+A deck published with 비공개로 게시 (see Private publishing below) has the badge 비공개 under 내 게시본
+관리. 가져와서 열기 downloads its current version, which is how the owner checks it. 공개… appears only
+for a private deck the signed-in account owns, as a button, in the row's context menu and in the
+VoiceOver actions. The confirmation names the audience, the full address and the version, and says
+that the deck cannot become private again. 취소 is its default, as for a deletion.
+
+공개 sends `POST /api/v1/decks/{slug}/release` with only `{"baseRev": N}`, where `N` is the confirmed
+version. A newer version (409) makes nothing public. The server stores the change before it opens the
+address and rewrites the lists, and it accepts a repeat, so after a server error or a lost response
+the app sends the same request once more. If that fails too, it reads the deck and says whether the
+deck is still private or already public with its address and lists unconfirmed. The list and the
+catalog then load again.
+
 ### Deleting a published deck
 
 삭제… under 내 서버 발표자료 (or the row's context menu and VoiceOver actions) deletes one of your
@@ -1761,7 +1776,8 @@ Changing folders clears the typed slug and the selected deck.
 Arrow keys skip read-only and suspended rows. If an accessibility action forces
 an unavailable row into the selection, the app clears the target for safety.
 Choose 게시 내용 확인, check the audience, action, file count and URL, then choose
-확인한 주소로 전체 공개 게시 or 확인한 주소로 고객 전용 게시. The app validates or
+확인한 주소로 전체 공개 게시, 확인한 주소로 고객 전용 게시 or, for a private deck,
+확인한 주소로 비공개 게시. The app validates or
 creates the destination, remembers it and uploads the files. For HTML that may
 expose speaker notes, the title and button also warn about 노트 노출 가능.
 Check that viewers may read the notes.
@@ -1807,7 +1823,7 @@ on the next launch. Opening creates or resumes a
 working copy independently of workspace editing and publishing permissions.
 
 The publish sheet reads canPublish and decks from GET /api/v1/workspace. Each row supplies
-slug, title, headRev, optional customer, editable, optional takenDown and, for public decks,
+slug, title, headRev, optional customer, editable, optional takenDown and unreleased and, for public decks,
 optional folderId and folderRevision. Only editable,
 active decks can be updated by publishers. GET /api/v1/customers supplies folder names.
 If that lookup fails, the sheet retains the selection and blocks customer
@@ -1828,6 +1844,25 @@ using the saved manifest and request ID. Subsequent edits get a new version.
 Signing out retains local work.
 If you sign out or edit during a commit, the earlier version may already be live.
 Sign back in to the same account and check the current version before retrying.
+
+### Private publishing
+
+비공개로 게시 in 게시 대상 publishes a new deck that only its owner, the editors the owner added and
+admins can open. Its address, files and PDF answer 404 for everyone else, and it is in no list,
+customer page or search until its owner chooses 공개…. It is unrelated to 초안 게시, the menu command
+that publishes the local draft, and to the Markdown drafts of the web dashboard.
+
+- The audience is chosen at the upload, as always, and applies once the deck is public. The platform
+  fixes it when it creates the deck.
+- New versions of a private deck stay private. The sheet shows the checked box and does not let it be
+  changed: only 공개… makes a deck public.
+- A deck that is already public cannot take a private version. Its address, lists, files and PDF all
+  follow one current version, so the box is off and the sheet says to use a new deck path for a
+  private copy. The live version does not change.
+- The box appears only when `GET /api/v1/workspace` answers `unreleasedDecks: true`. The app creates
+  the deck with `unreleased: true` and uploads nothing unless the reply repeats it, because an older
+  platform ignores the field and would publish the deck. Every version of a private deck is sent with
+  `unreleased: true`, so the platform refuses it (409 `released`) if the deck became public meanwhile.
 
 ### Topic folders
 

@@ -20,6 +20,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   records as SVG and PNG within fixed limits. Letters stay sharp but cannot be edited. A picture that
   is damaged, too large or uses a record the reader does not draw keeps its place as a dashed box, and
   the import notice names it. Existing working copies do not change.
+- remarp-mac: 비공개로 게시 in 게시 대상 uploads a new deck that only its owner, its editors and admins can
+  open. Its address, the lists, search and the PDF do not show it. The owner checks it with 가져와서
+  열기 under 내 게시본 관리 and makes it public or customer-visible with 공개…, for the audience chosen at
+  the upload. New versions stay private until then. A deck that is already public keeps its live
+  version and cannot take a private one; a new deck path holds the private copy. The choice appears
+  only with a platform that supports it.
 
 ## [Remarp for Mac 0.3.20] - 2026-12-22
 

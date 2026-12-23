@@ -166,10 +166,12 @@ import SwiftUI
     static func confirmation(_ choice: PublishChoice, address: URL, draft: Deck, count: Int, retry: Bool,
                              baseURL: URL? = nil, check: PublishCheckOutcome? = nil) -> NSAlert {
         let target = choice.target
-        let scope = target.customer == nil ? "전체 공개" : "고객 전용"
+        let scope = choice.isPrivate ? "비공개" : target.customer == nil ? "전체 공개" : "고객 전용"
         let action = retry ? "이전 요청 재확인" : choice.existing == nil ? "새 게시" : "기존 덱 갱신"
         let warning = PublishCheck.exposesNotes(draft) ? "⚠️ 열람자가 내장 발표자 노트를 볼 수 있습니다. 원본 HTML 스크립트도 포함됩니다.\n\n" : ""
-        let audience = target.customer == nil ? choice.scope : target.scope + " (고객 비밀번호 보유자 열람)"
+        let opened = target.customer == nil ? choice.scope : target.scope + " (고객 비밀번호 보유자 열람)"
+        let audience = choice.isPrivate
+            ? "비공개 · 나와 편집자, 관리자만 열람합니다. 아래 주소는 공개하기 전까지 열리지 않습니다.\n공개한 뒤 · \(opened)" : opened
         let remote = choice.existing.map { "기존 덱 · \($0.title) (현재 버전 \($0.headRev))\n" } ?? ""
         // A copy fetched from a web address may be someone else's deck: say where it came from.
         let provenance = draft.source.map { "출처 · \($0.url.absoluteString)\n\(ImportController.ownershipNotice)\n\n" } ?? ""
@@ -256,7 +258,7 @@ extension MainWindowController {
                 let revision: Int
                 do {
                     revision = try await publisher.publish(snapshot, title: draft.title, target: target, revision: choice.revision,
-                                                           stateFile: state, preference: preference)
+                                                           isPrivate: choice.isPrivate, stateFile: state, preference: preference)
                 } catch AccountError.server(409) {
                     setActivity(nil)
                     guard Dialogs.alert("게시 버전 충돌", "서버와 게시 요청이 충돌했습니다. 목록을 다시 불러와 대상과 최신 버전을 확인하세요.",
@@ -267,12 +269,18 @@ extension MainWindowController {
                     Dialogs.alert("게시 결과를 확인하지 못했습니다",
                                   PublishConfirmation.uncertainMessage(target, baseURL: account.baseURL,
                                                                        hasLocalEdits: hasUnsavedEdits || notesPane.box.isEditing,
-                                                                       scope: choice.scope),
+                                                                       scope: choice.audience),
                                   style: .warning)
                     return
                 }
                 let completion = retry ? "이전 요청 재확인 완료" : "게시 완료"
                 let prior = publisher.confirmedPriorRevision.map { "이전 요청은 버전 \($0)에 이미 반영되었습니다.\n" } ?? ""
+                if choice.isPrivate {
+                    Dialogs.alert(retry ? completion : "비공개로 게시했습니다",
+                                  "\(prior)\(choice.audience) · 버전 \(revision)\n\(address.absoluteString)\n\n" +
+                                  "이 주소는 아직 열리지 않습니다. 홈 ▸ 내 게시본 관리에서 가져와서 열어 확인한 다음 공개…를 선택하세요.")
+                    return
+                }
                 let listing = target.folderListing(account.baseURL).map { "\n폴더 목록 · \($0.absoluteString)" } ?? ""
                 if Dialogs.alert(completion, "\(prior)\(choice.scope) · 버전 \(revision)\n\(address.absoluteString)\(listing)",
                                  ok: "브라우저에서 열기", cancel: "닫기") {

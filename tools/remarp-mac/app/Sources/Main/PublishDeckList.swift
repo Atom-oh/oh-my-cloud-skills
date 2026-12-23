@@ -195,7 +195,7 @@ import SwiftUI
         icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         icon.contentTintColor = .labelColor
         status.stringValue = !enabled ? "선택 불가" : deck.takenDown == true ? "게시 중단" :
-            deck.editable == true ? "현재 버전 \(deck.headRev)" : "읽기 전용"
+            deck.editable == true ? (deck.unreleased == true ? "비공개 · " : "") + "현재 버전 \(deck.headRev)" : "읽기 전용"
         status.font = .systemFont(ofSize: 12, weight: selectable ? .regular : .semibold)
         setAccessibilityLabel("\(deck.title), \(deck.slug), \(status.stringValue)")
         setAccessibilityValue(status.stringValue)

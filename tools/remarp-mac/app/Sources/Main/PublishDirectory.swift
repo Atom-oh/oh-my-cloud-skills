@@ -12,6 +12,9 @@ struct PublishDirectory: Decodable {
         /// Topic folder of a public deck. Missing means unfiled on a server with folders.
         var folderId: String? = nil
         var folderRevision: Int? = nil
+        /// Published but not public: only its owner, editors and admins can read it until its owner
+        /// makes it public. Unrelated to the Markdown `Draft` below.
+        var unreleased: Bool? = nil
 
         var available: Bool { editable == true && takenDown != true }
     }
@@ -54,6 +57,8 @@ struct PublishDirectory: Decodable {
     let canPublish: Bool
     let decks: [Deck]
     var drafts: [Draft]?
+    /// The server can keep a deck private. One that cannot would ignore the request and publish it.
+    var unreleasedDecks: Bool?
     var customers: [String] = []
     var customerFailure: String?
     var folderLookup = FolderLookup.unsupported
@@ -76,7 +81,7 @@ struct PublishDirectory: Decodable {
 
     func folder(_ id: String) -> Folder? { folders.first { $0.id == id } }
 
-    enum CodingKeys: CodingKey { case canPublish, decks, drafts }
+    enum CodingKeys: CodingKey { case canPublish, decks, drafts, unreleasedDecks }
 }
 
 /// A customer and a topic folder can share a name. They are separate cases and never compared as text.
@@ -130,6 +135,8 @@ struct PublishChoice {
     var newFolder: String?
     /// The deck part as typed, when the app changed it to fit the slug rules.
     var typedDeck: String?
+    /// 비공개로 게시: nobody but the owner, editors and admins can open it until the owner makes it public.
+    var isPrivate = false
     var revision: Int? { existing?.headRev }
 
     init(target: PublishTarget, existing: PublishDirectory.Deck?, folderLabel: String? = nil,
@@ -149,6 +156,9 @@ struct PublishChoice {
         guard target.customer == nil, let folderLabel else { return target.scope }
         return target.scope + (isFiled ? " · 폴더 " + folderLabel : " · " + folderLabel)
     }
+
+    /// Who can open it right after publishing.
+    var audience: String { isPrivate ? "비공개 (공개한 뒤 \(scope))" : scope }
 }
 
 /// A public `folder/deck` path typed under 새 게시: exactly one folder level, nothing deeper.
@@ -176,6 +186,25 @@ struct PublishSelection {
     var update: PublishDirectory.Deck?
     var directory: PublishDirectory?
     var selectionNotice: String?
+    /// The user's wish for a new deck. What applies is `isPrivate`.
+    var keepsPrivate = false
+
+    /// A new deck can be private when the server supports it. An existing deck keeps its state: a
+    /// private one stays private, and one that is already public cannot hold a private version.
+    var isPrivate: Bool {
+        if let update { return update.unreleased == true }
+        return keepsPrivate && canKeepPrivate
+    }
+
+    var canKeepPrivate: Bool { directory?.unreleasedDecks == true }
+
+    var privacyNote: String {
+        switch update.map({ $0.unreleased == true }) {
+        case nil: return "나와 편집자, 관리자만 열 수 있습니다. 확인한 다음 홈 ▸ 내 게시본 관리에서 공개합니다."
+        case true?: return "아직 비공개인 덱입니다. 새 버전도 비공개로 남습니다. 공개는 소유자가 홈 ▸ 내 게시본 관리에서 합니다."
+        case false?: return "이미 공개된 덱이라 새 버전이 바로 공개됩니다. 비공개로 먼저 보려면 새 덱 경로로 게시하세요."
+        }
+    }
 
     private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -324,6 +353,12 @@ struct PublishSelection {
     }
 
     func choice() throws -> PublishChoice {
+        var choice = try destination()
+        choice.isPrivate = isPrivate
+        return choice
+    }
+
+    private func destination() throws -> PublishChoice {
         guard let directory, directory.canPublish else { throw CoreError.failed("게시 권한이 없습니다.") }
         let customer: String?
         var topic: String?

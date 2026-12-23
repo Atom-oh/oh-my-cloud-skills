@@ -410,7 +410,8 @@ struct Publication: Codable {
         let drafts = listing.drafts?.filter {
             $0.revision > 0 && (try? PublishTarget(slug: $0.slug, customer: nil)) != nil
         }
-        return PublishDirectory(canPublish: listing.canPublish, decks: decks, drafts: drafts, isAdmin: listing.isAdmin)
+        return PublishDirectory(canPublish: listing.canPublish, decks: decks, drafts: drafts,
+                                unreleasedDecks: listing.unreleasedDecks, isAdmin: listing.isAdmin)
     }
 
     func privateDraft(_ item: PublishDirectory.Draft) async throws -> WebDraft {
@@ -501,6 +502,7 @@ struct Publication: Codable {
                                             editable: deck.editable, takenDown: reply["takenDown"] as? Bool ?? deck.takenDown)
         updated.folderId = deck.folderId
         updated.folderRevision = deck.folderRevision
+        updated.unreleased = reply["unreleased"] as? Bool ?? deck.unreleased
         return updated
     }
 
@@ -1181,8 +1183,50 @@ struct Publication: Codable {
         return .moved
     }
 
+    static let privateUnsupported = "서버가 비공개 게시를 지원하지 않아 멈췄습니다. 파일은 올리지 않았습니다. 관리자에게 문의하세요."
+    static let privateReleased = "이 덱은 그사이 공개되었습니다. 새 버전은 게시하지 않았습니다. 바로 공개해도 되면 파일 ▸ 초안 게시에서 덱을 다시 선택하세요."
+    static let releaseUnconfirmed = "공개 결과를 확인하지 못했습니다. 목록을 새로고침하세요. 비공개 표시가 남아 있으면 다시 공개하세요."
+    static let releaseUnsettled = "공개로 바꿨지만 주소와 목록에 반영되었는지 확인하지 못했습니다. 잠시 뒤 주소를 열어 보고, 계속 열리지 않으면 관리자에게 알리세요."
+
+    /// Make one of the user's private decks public at its address, for the audience it was uploaded for:
+    /// POST /api/v1/decks/{slug}/release with the version the user confirmed. It cannot be undone.
+    /// The server stores the change before it opens the address and rewrites the lists, and repeating
+    /// the request finishes those steps, so an unknown outcome is sent once more and then read back.
+    func release(_ deck: PublishDirectory.Deck) async throws -> PublishDirectory.Deck {
+        let path = "decks/" + (try PublishTarget(slug: deck.slug, customer: deck.customer)).slug
+        guard deck.owned == true, deck.unreleased == true, deck.headRev > 0 else {
+            throw CoreError.failed("내가 소유한 비공개 자료만 공개할 수 있습니다.")
+        }
+        // A refusal of the repeat says nothing about the first request, so it is read back as well.
+        for attempt in 0...1 {
+            do {
+                let released = try Self.renamed(deck, try await api(path + "/release", ["baseRev": deck.headRev]))
+                guard released.unreleased != true else { throw AuthError.malformed }
+                return released
+            } catch AccountError.server(409) where attempt == 0 {
+                throw CoreError.failed("그사이 새 버전이 게시되었거나 상태가 바뀌었습니다. 공개하지 않았습니다. 새로고침해 최신 버전을 확인한 다음 다시 공개하세요.")
+            } catch AccountError.server(403) where attempt == 0 {
+                throw CoreError.failed(lastErrorCode == "taken_down" ? "관리자가 게시를 중단한 자료라 공개할 수 없습니다. 관리자에게 문의하세요."
+                    : "이 자료를 공개할 권한이 없습니다. 게시 권한이 있는 소유자만 공개할 수 있습니다.")
+            } catch AccountError.server(404) where attempt == 0 {
+                throw CoreError.failed("자료를 찾을 수 없습니다. 목록을 새로고침한 다음 다시 선택하세요.")
+            } catch AccountError.server(let code) where code < 500 && attempt == 0 {
+                throw AccountError.server(code)
+            } catch let error where error is CancellationError || error is CoreError || error as? AccountError == .notSignedIn {
+                throw error
+            } catch {
+                if attempt == 0 { continue }
+            }
+        }
+        guard let latest = try? await api(path), let now = try? Self.renamed(deck, latest) else {
+            try checkSession()
+            throw CoreError.failed(Self.releaseUnconfirmed)
+        }
+        throw CoreError.failed(now.unreleased == true ? Self.releaseUnconfirmed : Self.releaseUnsettled)
+    }
+
     @discardableResult
-    func publish(_ files: [AudienceFile], title: String, target: PublishTarget, revision: Int?,
+    func publish(_ files: [AudienceFile], title: String, target: PublishTarget, revision: Int?, isPrivate: Bool = false,
                  stateFile: URL, preference: URL? = nil) async throws -> Int {
         outcomeUnknown = false
         confirmedPriorRevision = nil
@@ -1200,8 +1244,9 @@ struct Publication: Codable {
             }
         } else {
             // POST is create-only. A conflict must never turn into an update or discard pending state.
-            var create = ["slug": target.slug, "title": title]
+            var create: [String: Any] = ["slug": target.slug, "title": title]
             create["customer"] = target.customer
+            if isPrivate { create["unreleased"] = true }
             if let folder = target.folder {
                 // A folder that vanished never turns into an unfiled public deck.
                 let current: [PublishDirectory.Folder]
@@ -1237,6 +1282,10 @@ struct Publication: Codable {
               detail["customer"] as? String == target.customer else {
             throw CoreError.failed("덱 경로나 공개 범위가 선택과 다릅니다. 파일 ▸ 초안 게시에서 폴더와 덱을 다시 선택하세요.")
         }
+        // Before any file is sent. A server without private decks ignores the field and would publish.
+        guard !isPrivate || detail["unreleased"] as? Bool == true else {
+            throw CoreError.failed(revision == nil ? Self.privateUnsupported : Self.privateReleased)
+        }
         // Version commits never carry folder fields, so a republish keeps the classification.
         // A deck filed elsewhere, or a customer deck with a folder, is a different target.
         let remoteFolder = detail["folderId"]
@@ -1253,7 +1302,7 @@ struct Publication: Codable {
         if let preference { try JSONEncoder().encode(target).write(to: preference, options: .atomic) }
         // Only the next revision can be our pending commit. Replay it even after a local edit.
         if head != state.revision, state.hasPendingRequest(at: head) {
-            state = try await commit(path, state, stateFile, confirmedHead: head)
+            state = try await commit(path, state, stateFile, confirmedHead: head, isPrivate: isPrivate)
             confirmedPriorRevision = state.revision
         } else if head != state.revision {
             // The confirmed head supersedes both stale pending requests and cached hashes.
@@ -1268,7 +1317,7 @@ struct Publication: Codable {
         state.pendingHash = digest
         state.pendingFiles = manifest
         try JSONEncoder().encode(state).write(to: stateFile, options: .atomic)
-        return try await commit(path, state, stateFile, confirmedHead: head).revision
+        return try await commit(path, state, stateFile, confirmedHead: head, isPrivate: isPrivate).revision
     }
 
     private func upload(_ files: [AudienceFile], path: String) async throws {
@@ -1299,16 +1348,21 @@ struct Publication: Codable {
         }
     }
 
-    private func commit(_ path: String, _ state: Publication, _ stateFile: URL, confirmedHead: Int) async throws -> Publication {
+    private func commit(_ path: String, _ state: Publication, _ stateFile: URL, confirmedHead: Int,
+                        isPrivate: Bool) async throws -> Publication {
         guard let id = state.pendingID, let manifest = state.pendingFiles, let digest = state.pendingHash else {
             throw CoreError.failed("이전 게시 요청을 확인할 수 없습니다.")
         }
         let result: [String: Any]
         do {
-            result = try await api(path + "/versions", ["baseRev": state.revision, "requestId": id, "files": manifest])
+            var body: [String: Any] = ["baseRev": state.revision, "requestId": id, "files": manifest]
+            // The server then refuses the version if the deck was made public in the meantime.
+            if isPrivate { body["unreleased"] = true }
+            result = try await api(path + "/versions", body)
         } catch AccountError.server(409) {
             // Require another confirmation without replaying a known conflict.
             try JSONEncoder().encode(Publication(revision: confirmedHead)).write(to: stateFile, options: .atomic)
+            if lastErrorCode == "released" { throw CoreError.failed(Self.privateReleased) }
             throw AccountError.server(409)
         }
         guard let rev = result["rev"] as? Int, rev == state.revision + 1,

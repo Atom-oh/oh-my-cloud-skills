@@ -40,7 +40,7 @@ extension HomeServerList {
         func item(_ deck: PublishDirectory.Deck, level: Int) -> HomeRow {
             let path = (deck.customer.map { $0 + "/" } ?? "") + deck.slug
             return HomeRow(id: path, title: deck.title, detail: "/\(path) · v\(deck.headRev)",
-                           badge: HomeAudience.label(deck),
+                           badge: deck.unreleased == true ? "비공개" : HomeAudience.label(deck),
                            level: level, deck: deck, epoch: epoch)
         }
         if let scope {
