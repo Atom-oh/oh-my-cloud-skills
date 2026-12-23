@@ -333,14 +333,14 @@
       doc.head.appendChild(style);
       let api = page.__remarpApi();
       if (!api && slides.length === 1) {
-        api = { currentSlide: 0, totalSlides: 1, nextVisibleIndex: () => -1,
+        api = { currentSlide: 0, totalSlides: 1, nextVisibleIndex: (from, step) => from + step === 0 ? 0 : -1,
                 showSlide() {}, hideSidebar() {}, handleNavigationAction() {} };
         page.__remarpApi = () => api;
       }
       if (!api || api.totalSlides !== slides.length || typeof api.handleNavigationAction !== 'function' ||
           typeof api.nextVisibleIndex !== 'function') throw Error('Unsupported viewer');
       page.__remarpPresenter.speaker = () => describe(page, api, slides);
-      api.showSlide(0, false);
+      api.showSlide(Math.max(0, api.nextVisibleIndex(-1, 1)), false); // not a hidden first slide
       page.__remarpPresenter.stage(true);
       return api;
     }
@@ -378,11 +378,15 @@
       active.api.showSlide(index - active.offset, false);
     }
     function nextVisibleIndex(index, direction) {
-      const local = active.api.nextVisibleIndex(index - active.offset, direction);
-      if (local >= 0) return active.offset + local;
-      const neighbor = blocks[blocks.indexOf(active) + direction];
-      if (!neighbor) return -1;
-      return direction > 0 ? neighbor.offset : active.offset - 1;
+      const step = direction > 0 ? 1 : -1;
+      // Block by block: one whose remaining slides are all hidden is passed over.
+      for (let i = step > 0 ? 0 : blocks.length - 1; blocks[i]; i += step) {
+        const { api, offset } = blocks[i];
+        const from = Math.min(Math.max(index - offset, -1), api.totalSlides);
+        const local = api.nextVisibleIndex(from, step);
+        if (local >= 0) return offset + local;
+      }
+      return -1;
     }
     const combined = {
       get totalSlides() { return total; },
@@ -410,7 +414,7 @@
     window.__remarpPresenter.stage = value => active.page.__remarpPresenter.stage(value);
     window.__remarpPresenter.notes = text => active.page.__remarpPresenter.notes(text);
     window.__remarpPresenter.speaker = () => blocks.flatMap(block => block.page.__remarpPresenter.speaker());
-    showSlide(0);
+    showSlide(Math.max(0, nextVisibleIndex(-1, 1)));
     return blocks.map(block => block.api.totalSlides);
   }
 

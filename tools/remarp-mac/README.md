@@ -257,7 +257,8 @@ across app updates. See [Platform sign-in](#platform-sign-in) for legacy item cl
     drawn whole or not at all: one that is damaged, too large or uses a record the app does not
     draw is treated like linked images, other charts and SmartArt, which are not converted. A
     dashed box keeps their place, and the import notice names the kind and the slides.
-    Speaker notes stay in the working copy. A picture keeps its author's alternative text; one
+    Speaker notes stay in the working copy. A slide hidden in PowerPoint stays hidden (see "Hiding
+    slides"). A picture keeps its author's alternative text; one
     marked decorative gets an empty one. A picture used many times is stored and counted against
     the size limits once.
   - PDFKit draws each page as one image, preserving its proportions. Individual letters and
@@ -593,6 +594,9 @@ case the confirmation warns about. This is not the content-review-agent gate. It
 accuracy, terminology, language or message clarity, and its text-density rules estimate
 overflow from character counts.
 
+Slides hidden with 슬라이드 숨기기 are listed on the card, because their content is published with the
+page. The note costs no points.
+
 Slides are the outermost elements with the class `slide` (Remarp builds and format v1). Text
 inside a slide that is `hidden`, such as Remarp's `.rp-detail-store` detail bodies, is not
 counted (speaker notes under it still count, since they ship with the page); a slide's own `hidden` is ignored because decks hide the slides they do not show. A
@@ -767,6 +771,29 @@ notes, with their `↓` marks, for review one after the other. Claude Code로 �
 dialog copies a request for `/slide-fix` that names the original file, because edits made in
 the app stay in its working copy. Decks opened for presenting only cannot be edited.
 
+### Hiding slides
+
+재생 ▸ 슬라이드 숨기기, a right click on a slide in the sidebar, or H on the stage hides a slide, as
+PowerPoint's Hide Slide does; the same command (슬라이드 숨기기 취소) shows it again. Its thumbnail
+fades, an eye with a slash sits under its number, and the status bar says 숨김. Unsaved edits are
+saved first. At least one slide has to stay shown.
+
+A hidden slide is skipped on the audience screen, in the presenter window and its next-slide
+preview, by the phone remote (처음으로 goes to the first shown slide) and by → and ← on the editor's
+stage. A click in the sidebar still opens it for editing. ▶ on a hidden slide starts from the next
+shown one. As in PowerPoint, its number and Enter, or its row in the preview's slide list, still
+show it on purpose. A published copy, its web player and the platform's PDF skip it too.
+
+**Hidden is not private.** The slide's text and pictures stay in the published HTML, where anyone
+who can open the deck can read them in the page source or open the slide by its address. Delete
+the content before publishing if it must not be seen. The pre-publish check lists hidden slides.
+
+The mark is kept in the working copy's own source: `@hidden: true` in Markdown, or
+`data-hidden="true"` on the slide's element in an HTML v1, PPTX, PDF or built HTML copy (원본 HTML에
+쓰기 then writes it to the file with the changed text). A built HTML deck whose own slide runtime is
+older than this feature (a build from before November 2026) and an HTML page not made with Remarp
+cannot hide slides: nothing in those pages would skip them.
+
 ### Picking text on the slide
 
 While the inspector is open on an editable deck, the stage takes every click: a click on the
@@ -878,7 +905,7 @@ read-only. Text size and AI rewrites are not available for these decks, and spea
 which live in the page's script, are edited in the notes pane and kept on this Mac.
 
 원본 HTML에 쓰기… in the inspector writes the saved text back to the file. Only the changed text
-nodes differ from the file as imported; `<`, `>` and `&` you type are written as references, and
+nodes (and the start tag of a slide hidden or shown again) differ from the file as imported; `<`, `>` and `&` you type are written as references, and
 other references in an edited node (such as `&nbsp;`) are written as the characters they stand for.
 Line breaks typed into a text follow that text's own line ending (or its line's), so a page that
 mixes CRLF and LF keeps both. CDATA sections inside inline SVG or MathML are left as they are;
@@ -954,7 +981,7 @@ their own steps. Slides with existing navigation retain it.
 ## Presenting
 
 Present (▶, ⌥⌘P) starts from the slide on the stage; 재생 ▸ 처음부터 발표 (⇧⌥⌘P) starts from the
-first slide. With an extended display the audience sees the
+first slide. Hidden slides are skipped (see "Hiding slides"). With an extended display the audience sees the
 slides and the Mac shows the presenter window: elapsed time with pause, the current and next
 slide with a divider between them, and the notes under a second divider. Both divider
 positions are remembered.
@@ -1288,7 +1315,8 @@ scripts/check.sh                                    # WebKit and core checks, sc
   in-memory note store (no CLI, network or user defaults): input limits, PDF text, sequential
   requests, cancellation, stale replies and the per-working-copy notes and cards.
 - EditFlowCheck: edits against the real core, including overlapping saves, typing during a
-  save, opening a deck, and a slow AI call that must not hold up other core calls.
+  save, opening a deck, a slow AI call that must not hold up other core calls, and hiding a slide
+  from the menu, the sidebar and H.
 - PageEditCheck: a built Remarp HTML deck edited in place through the main window, saved into
   the working copy and written back to the file (confirmed, cancelled, and against a file
   changed elsewhere).
@@ -1353,7 +1381,7 @@ scripts/check.sh                                    # WebKit and core checks, sc
   temporary folder. It presents the steps fixture and binds the remote to loopback, driving it
   with a WebSocket client and a 390×844 WebKit page. It saves `phone-remote*.png` screenshots
   and checks the display-sleep assertion for its own PID only, including a run killed with
-  SIGKILL. With a second display it also checks that the QR panel opens away from the audience's.
+  SIGKILL. A presentation with a hidden first slide checks that every screen and the phone skip it. With a second display it also checks that the QR panel opens away from the audience's.
 - RelayCheck runs the internet relay against a mock relay on 127.0.0.1 and fake phones, with no
   real server or account: the contract's AES-GCM vector, pairing, invite reuse and expiry, the
   four-device limit, encryption, AAD and seq refusals, duplicate commands, the relay's acks

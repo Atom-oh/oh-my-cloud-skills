@@ -71,6 +71,11 @@ fn a_foreign_page_is_edited_in_place_and_written_back_byte_for_byte() {
     assert_eq!(first[0]["text"], "Serverless 도입 리뷰");
     assert_eq!(first[1]["text"], "2026년 하반기 아키텍처 점검 & 제안");
 
+    // No Remarp runtime would skip a hidden slide of this page, so hiding is refused.
+    assert_eq!((deck["hideable"].as_bool(), deck["slides"][0]["hidden"].as_bool()), (Some(false), Some(false)));
+    let hide = json!({"id": deck["id"], "generation": deck["generation"], "index": 0, "hidden": true});
+    assert_eq!(lib.set_hidden(&hide).unwrap_err(), remarp_core::library::NOT_HIDEABLE);
+
     // A save changes the working copy only.
     let saved = edit(&lib, &deck, 0, 1, "2027년 <계획> & 제안").unwrap();
     assert_eq!(saved["slides"][0]["texts"][1]["text"], "2027년 <계획> & 제안");

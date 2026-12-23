@@ -21,6 +21,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the upload. New versions stay private until then. A deck that is already public keeps its live
   version and cannot take a private one; a new deck path holds the private copy. The choice appears
   only with a platform that supports it.
+- remarp-mac: 슬라이드 숨기기. The 재생 menu, a right click in the sidebar or H on the stage hides a
+  slide or shows it again. Its thumbnail fades, the mark is saved in the deck, and the slide is
+  skipped on the audience screen, in the presenter window, by the phone remote, in a published copy
+  and in the platform's PDF. A slide hidden in an imported PPTX shows as hidden and can be shown
+  again. Hidden is not private: the slide's content stays in the published HTML source, and the
+  pre-publish check says so. HTML not made with Remarp, or built before Remarp could skip hidden
+  slides, is refused with the reason.
+
+### Fixed
+
+- remarp-mac: a presentation of a published or multi-block deck no longer opens on a hidden first
+  slide or stops on one at a block's edge, the phone's 처음으로 goes to the first shown slide, and
+  the home's cover of a published deck is its first shown slide.
+- remarp-mac: a Markdown draft made from a PPTX keeps its hidden slides hidden.
 
 ## [Remarp for Mac 0.3.21] - 2026-12-23
 

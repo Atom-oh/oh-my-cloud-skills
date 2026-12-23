@@ -50,6 +50,9 @@ struct PublishQuality: Equatable {
         Array(findings.filter { $0.severity != "info" }.prefix(limit))
     }
 
+    /// What publishing exposes without being a fault: shown beside the findings, never scored.
+    var notices: [Finding] { findings.filter { $0.rule == "hidden_slides" } }
+
     static func line(_ finding: Finding) -> String {
         guard !finding.slides.isEmpty else { return finding.message }
         return finding.message + " · 슬라이드 " + finding.slides.map(String.init).joined(separator: ", ")
@@ -202,6 +205,7 @@ struct CheckedBundle: Equatable {
             let rest = quality.findings.filter { $0.severity != "info" }.count - top.count
             if rest > 0 { notes.append("외 \(rest)건") }
             if let cap = quality.caps.first { notes.append(cap) }
+            notes += quality.notices.map(PublishQuality.line)
             for note in notes {
                 lines.append(note)
                 rows.append(HomeTheme.label(note, color: HomeTheme.textSecondary, wraps: true))

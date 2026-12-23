@@ -398,6 +398,28 @@ func holdsDisplayAwake() -> Bool {
     }
     s2.stop()
     check(!holdsDisplayAwake(), "ending the presentation releases the assertion")
+
+    // Hidden slides are skipped everywhere a presentation shows one. The deck's first slide is
+    // hidden and stays the slide on the stage, so both starts would have shown it.
+    main.showSlide(0)
+    check(await main.toggleHidden(0)?.value == true && main.deck?.slides.map(\.hidden) == [true, false], "slide 1 is hidden")
+    for fromStart in [false, true] {
+        for _ in 0..<50 where !main.stage.isReady { await wait(0.1) }
+        guard let s3 = await startSession(main, fromStart: fromStart) else { check(false, "a session with a hidden slide starts"); return }
+        for _ in 0..<50 where s3.slideIndex != 1 { await wait(0.1) }
+        s3.first()
+        await wait(1)
+        let shown = await js(s3.player, "deck.currentSlide") as? Int
+        let state = s3.remoteState()
+        check(shown == 1 && s3.slideIndex == 1 && state.index == 1 && state.nextIndex < 0,
+              "the audience, the presenter and the phone skip the hidden slide (from start: \(fromStart), audience \(shown ?? -1), phone \(state.index), next \(state.nextIndex))")
+        s3.handle(.prev)
+        await wait(1)
+        let back = await js(s3.player, "deck.currentSlide") as? Int
+        check(back == 1, "previous on the phone does not go back to it (\(back ?? -1))")
+        s3.stop()
+        await wait(0.5)
+    }
     window.orderOut(nil)
 }
 

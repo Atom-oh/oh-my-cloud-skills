@@ -48,7 +48,7 @@ fn tag_name(bytes: &[u8], from: usize) -> (String, usize) {
 }
 
 /// The end of a start tag beginning at `from` (just after `<`): the index after its `>`.
-fn start_tag_end(bytes: &[u8], from: usize) -> Option<(usize, bool)> {
+pub(crate) fn start_tag_end(bytes: &[u8], from: usize) -> Option<(usize, bool)> {
     let mut i = from;
     let mut quote: Option<u8> = None;
     while i < bytes.len() {

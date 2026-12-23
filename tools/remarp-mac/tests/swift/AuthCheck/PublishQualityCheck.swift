@@ -325,6 +325,13 @@ func checkPublishQuality() async throws {
     check(failedAlert.informativeText.contains("자동 점검을 실행하지 못했습니다") && failedAlert.messageText == plain.messageText
           && (failedAlert.accessoryView as? PublishActions)?.publish.isEnabled == true,
           "a failed check is reported and the publish button stays available")
+    // A hidden slide's content is published with the page: the card says so, without a warning.
+    PublishCheck.runner = { _ in ["score": 100, "grade": "good", "label": "양호", "warnings": 0, "findings": [
+        ["rule": "hidden_slides", "severity": "info", "category": "sensitive", "message": "숨긴 슬라이드", "slides": [2]] as [String: Any],
+    ]] as [String: Any] }
+    let concealed = PublishQualityCard(await PublishCheck.run(folder: cleanRoot, draft: clean), width: 340)
+    check(concealed.lines == ["자동 점검에서 찾은 문제가 없습니다.", "숨긴 슬라이드 · 슬라이드 2"],
+          "the card names hidden slides that are still published (\(concealed.lines))")
     PublishCheck.runner = { _ in ["unexpected": true] as [String: Any] }
     let malformed = await PublishCheck.run(folder: cleanRoot, draft: clean)
     check(malformed == .failed("점검 결과를 읽지 못했습니다."), "a malformed reply is refused")

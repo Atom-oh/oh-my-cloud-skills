@@ -41,6 +41,9 @@ def slide(title, body=BODY, tag="section", extra=""):
     return f'<{tag} class="slide"{extra}>{heading}<div class="slide-body">{body}</div></{tag}>'
 
 
+HIDDEN = ' data-hidden="true"'
+
+
 def page(*slides, head=""):
     return (f'<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>덱</title>{head}</head>'
             f'<body><div class="slide-deck">{"".join(slides)}</div>'
@@ -92,6 +95,14 @@ class Check(unittest.TestCase):
         self.assertEqual(result["findings"], [])
         self.assertEqual(result["slides"], 6)
         self.assertEqual(result["caps"], [])
+
+    def test_hidden_slides_are_named_as_published_and_cost_nothing(self):
+        html = page(*(slide(f"요점 {i + 1}", extra=HIDDEN if i in (1, 4) else "") for i in range(6)))
+        result = self.run_check(html, count=6)
+        self.assertEqual((result["score"], result["grade"], result["warnings"]), (100, "good", 0))
+        notice, = result["findings"]
+        self.assertEqual((notice["rule"], notice["severity"], notice["slides"]), ("hidden_slides", "info", [2, 5]))
+        self.assertIn("비공개가 아님", notice["message"])
 
     def test_one_empty_slide_is_reported_and_blocks_good(self):
         html = page(*(slide(f"요점 {i}") for i in range(5)), '<section class="slide"></section>')

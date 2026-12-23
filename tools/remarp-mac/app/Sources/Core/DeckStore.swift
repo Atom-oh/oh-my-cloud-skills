@@ -122,6 +122,16 @@ extension DeckStore {
         }
     }
 
+    /// Hide slide `index` from the presentation or show it again, in the working copy's own source.
+    func setHidden(_ deck: Deck, index: Int, hidden: Bool) async throws -> Deck {
+        do {
+            return try Deck(await CoreBridge.call("set_hidden", ["id": deck.id, "generation": deck.generation,
+                                                                 "index": index, "hidden": hidden]))
+        } catch CoreError.failed(let message) where message == DeckStoreError.conflict.errorDescription {
+            throw DeckStoreError.conflict
+        }
+    }
+
     /// Commit a page fetched from a web address (the core's `import_url` reply, see
     /// URLImport.fetch) the way a local HTML import is committed: probe its slides, then commit.
     func importFetched(_ staged: Any) async throws -> Deck {

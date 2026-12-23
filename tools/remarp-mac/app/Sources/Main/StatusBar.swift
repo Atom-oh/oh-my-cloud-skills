@@ -67,5 +67,6 @@ final class StatusBar: NSView {
         info.stringValue = deck.remote != nil ? "\(deck.remote?.host ?? "") · 인터넷 연결 필요"
             : "v\(deck.version) · " + (edited ? "편집됨" : "저장됨")
         position.stringValue = deck.slides.isEmpty ? "" : "\(min(index, deck.slides.count - 1) + 1) / \(deck.slides.count)"
+            + (deck.slides.indices.contains(index) && deck.slides[index].hidden ? " · 숨김" : "")
     }
 }

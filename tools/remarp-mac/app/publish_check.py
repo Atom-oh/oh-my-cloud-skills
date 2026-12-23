@@ -199,10 +199,12 @@ def _chars(parts):
 
 
 class Slide:
-    __slots__ = ("text", "title", "bullets", "images", "media", "notes", "file", "prose", "code", "panels")
+    __slots__ = ("text", "title", "bullets", "images", "media", "notes", "file", "prose", "code", "panels",
+                 "hidden")
 
-    def __init__(self, file):
+    def __init__(self, file, hidden=False):
         self.file = file
+        self.hidden = hidden  # skipped by the viewer, though its content is in the page
         self.text = []
         self.title = ""
         self.bullets = 0
@@ -294,7 +296,7 @@ class Page(HTMLParser):
         if tag == "link" and "stylesheet" in (attrs.get("rel") or "").lower().split() and attrs.get("href"):
             self.styles.append(attrs["href"])
         if opens_slide:
-            self.current = Slide(self.file)
+            self.current = Slide(self.file, attrs.get("data-hidden") == "true")
             self.slides.append(self.current)
             self.slide_depth = len(self.stack)
         target = self.current
@@ -947,6 +949,13 @@ def check(request):
         measured.discard("sensitive")
         findings.add("unscanned", "sensitive", "warning",
                      f"크기 제한으로 검사하지 못한 파일 {len(skipped)}개 (민감 정보 점수 없음)", count=len(skipped))
+
+    # A hidden slide is skipped, not removed: say so without scoring it.
+    concealed = [i for i, s in enumerate(slides) if s.hidden]
+    if concealed:
+        findings.add("hidden_slides", "sensitive", "info",
+                     f"숨긴 슬라이드 {len(concealed)}장은 발표에서 건너뛰지만 내용은 게시한 HTML 소스에 그대로 남습니다 (비공개가 아님)",
+                     slide_numbers(concealed), None, len(concealed))
 
     # --- polish ---
     marked = [i for i, s in enumerate(slides) if any(p.search(s.prose_text) or p.search(s.title) for p in PLACEHOLDERS)]
