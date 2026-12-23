@@ -1138,7 +1138,8 @@ impl Library {
         if deck["sizes"].is_null() {
             deck["sizes"] = json!({});
         }
-        deck["hideable"] = json!(!private.is_null() && hide_refusal(private, &folder.join(generation).join("public")).is_none());
+        // Why slides cannot be hidden, for the app to say; null when they can.
+        deck["hide_refusal"] = json!(hide_refusal(private, &folder.join(generation).join("public")));
         Ok(deck)
     }
 
@@ -1425,9 +1426,12 @@ impl Library {
     }
 }
 
-/// Why no slide of this editable copy can be hidden, if so. Markdown and v1 decks are built with a
+/// Why no slide of this copy can be hidden, if so. Markdown and v1 decks are built with a
 /// runtime that skips hidden slides; a built page (`public`) brings whichever one it was made with.
 fn hide_refusal(private: &Value, public: &Path) -> Option<&'static str> {
+    if private.is_null() {
+        return Some(READ_ONLY);
+    }
     if private["layout"].is_object() {
         return Some(NOT_HIDEABLE);
     }

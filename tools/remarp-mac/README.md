@@ -792,7 +792,8 @@ The mark is kept in the working copy's own source: `@hidden: true` in Markdown, 
 `data-hidden="true"` on the slide's element in an HTML v1, PPTX, PDF or built HTML copy (원본 HTML에
 쓰기 then writes it to the file with the changed text). A built HTML deck whose own slide runtime is
 older than this feature (a build from before November 2026) and an HTML page not made with Remarp
-cannot hide slides: nothing in those pages would skip them.
+cannot hide slides, because nothing in those pages would skip them; the command says so. Neither
+can a deck opened for presenting only.
 
 ### Picking text on the slide
 

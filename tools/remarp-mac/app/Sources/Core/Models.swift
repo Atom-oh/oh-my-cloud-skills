@@ -103,8 +103,9 @@ struct Deck: Equatable {
     /// stay in the working copy, and it has no original to read again or write back.
     var isDocumentHTML: Bool { kind == "document-html" }
     /// Slides of this copy can be hidden (DeckStore.setHidden): it is editable and its slide runtime
-    /// skips a hidden slide. The core decides, by what the copy is made of.
-    var canHideSlides = false
+    /// skips a hidden slide. The core decides, by what the copy is made of, and says why not.
+    var canHideSlides: Bool { remote == nil && hideRefusal == nil }
+    var hideRefusal: String?
     /// The slide a presentation asked to start at `index` starts with: that one, or when it is
     /// hidden the next shown one, else the one before.
     func shownSlide(from index: Int) -> Int {
@@ -150,7 +151,7 @@ struct Deck: Equatable {
         }
         self.sizes = d["sizes"] as? [String: Int] ?? [:]
         self.editable = d["editable"] as? Bool == true
-        self.canHideSlides = d["hideable"] as? Bool == true
+        self.hideRefusal = d["hide_refusal"] as? String
         self.version = d["version"] as? Int ?? 0
         self.notice = (d["notice"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         self.origin = d["origin"] as? String ?? ""

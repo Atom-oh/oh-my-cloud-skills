@@ -168,7 +168,7 @@ fn a_built_page_changes_only_the_slides_start_tag_and_writes_it_back() {
     let lib = library("hide-page");
     let deck = lib.import_path(&html).unwrap();
     assert_eq!((deck["kind"].as_str(), flags(&deck)), (Some("page"), vec![false, false]));
-    assert_eq!(deck["hideable"], true);
+    assert!(deck["hide_refusal"].is_null());
     let before = read(&html);
     let hidden = hide(&lib, &deck, 1, true).unwrap();
     assert_eq!(flags(&hidden), [false, true]);
@@ -205,11 +205,11 @@ fn decks_that_cannot_hide_a_slide_say_so() {
     let deck = lib.import_path(&dir.join("deck.html")).unwrap();
     assert_eq!((deck["editable"].as_bool(), flags(&deck)), (Some(false), vec![false, true]), "still listed as hidden");
     assert_eq!(hide(&lib, &deck, 0, true).unwrap_err(), READ_ONLY);
-    assert_eq!(deck["hideable"], false);
+    assert_eq!(deck["hide_refusal"], READ_ONLY);
 
     // A page built before the runtime skipped hidden slides would still show the slide.
     let old = lib.import_path(&built("hide-old-runtime", false)).unwrap();
-    assert_eq!((old["editable"].as_bool(), old["hideable"].as_bool()), (Some(true), Some(false)));
+    assert_eq!((old["editable"].as_bool(), old["hide_refusal"].as_str()), (Some(true), Some(OLD_RUNTIME)));
     assert_eq!(hide(&lib, &old, 0, true).unwrap_err(), OLD_RUNTIME);
     assert_eq!(lib.open(old["id"].as_str().unwrap()).unwrap()["generation"], old["generation"]);
 }

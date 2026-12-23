@@ -206,7 +206,7 @@ import WebKit
         status.assist.target = self
         status.assist.action = #selector(assistPresentation(_:))
         sidebar.onSelect = { [weak self] index in self?.selectSlide(index) }
-        sidebar.canHide = { [weak self] index in self?.canToggleHidden(index) == true }
+        sidebar.canHide = { [weak self] index in self?.offersHiding(index) == true }
         sidebar.onToggleHidden = { [weak self] index in self?.toggleHidden(index) }
         inspector.onChange = { [weak self] in self?.refreshStatus() }
         inspector.onSave = { [weak self] in Task { _ = await self?.saveIfNeeded() } }
@@ -888,8 +888,17 @@ import WebKit
             !writingOrigin && platformBusy?() != true
     }
 
+    /// The command is offered: it works now, or it can say why this deck's slides cannot be hidden.
+    private func offersHiding(_ index: Int) -> Bool {
+        canToggleHidden(index) || (deck?.hideRefusal != nil && session == nil && !startingPresentation)
+    }
+
     @discardableResult
     func toggleHidden(_ index: Int) -> Task<Bool, Never>? {
+        if let reason = deck?.hideRefusal, session == nil {
+            Dialogs.alert("이 덱에서는 슬라이드를 숨길 수 없습니다", reason, style: .warning)
+            return nil
+        }
         guard canToggleHidden(index), let deck else { NSSound.beep(); return nil }
         let hidden = !deck.slides[index].hidden
         return Task { await setHidden(hidden, at: index, of: deck.id) }
@@ -1589,7 +1598,7 @@ import WebKit
         case #selector(toggleSlideHidden(_:)):
             let slides = deck?.slides ?? []
             item.title = SidebarViewController.hideTitle(slides.indices.contains(position) && slides[position].hidden)
-            return canToggleHidden(position)
+            return offersHiding(position)
         case #selector(reloadDeck(_:)): return deck != nil && session == nil
         case #selector(toggleEditor(_:)): return deck?.editable == true
         case #selector(saveSlide(_:)): return hasUnsavedEdits
