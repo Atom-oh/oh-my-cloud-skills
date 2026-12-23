@@ -190,6 +190,7 @@ func checkJoin() {
         check(await wait { heard.last?.text == "bye x" } && whisper.closed && whisper.texts.last == #"{"type":"stop"}"#, "at English it stops, and Transcribe goes on")
         check(await wait { asked("DELETE") == 1 }, "and the place is free for somebody else")
         let posts = asked("POST"), connections = platform.whispers.count
+        await pause(0.3) // it looks twice a second, here every 0.05, and then starts to count anew
         speak(session, 12, 15); stream.answer(result("넷", 12, 14)); await pause(2)
         check(asked("POST") == posts && platform.whispers.count == connections, "one Korean sentence does not bring it back")
         stream.answer(result("다섯", 14, 15))
