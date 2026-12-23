@@ -118,6 +118,24 @@ func checkParts() {
 
 let fastTiming = LiveTranslation.Timing(retries: [0.02, 0.02, 0.02], busy: 1.5, tick: 0.03, silence: 60, stall: 60)
 
+/// Turned off right after it was turned on, the capture's stop can come before its start.
+@MainActor func checkCapture() async {
+    var calls: [String] = []
+    let late = CaptureGate("late")
+    late.close { calls.append("close") }
+    try? await late.open { calls.append("open") }
+    check(calls == ["close"], "a capture that was stopped before it started never opens (\(calls))")
+    calls = []
+    let gate = CaptureGate("gate")
+    try? await gate.open { calls.append("open") }
+    gate.close { calls.append("close") }
+    gate.queue.sync {}
+    check(calls == ["open", "close"], "else it opens, and closes at the stop (\(calls))")
+    var refused: TranslationProblem?
+    do { try await CaptureGate("failing").open { throw TranslationProblem.noAudio } } catch { refused = error as? TranslationProblem }
+    check(refused == .noAudio, "a capture that cannot open says why")
+}
+
 @MainActor func checkModel() async {
     let source = FakeSource(), service = FakeService()
     var made = 0, told: [TranslationProblem] = []
@@ -271,6 +289,10 @@ let fastTiming = LiveTranslation.Timing(retries: [0.02, 0.02, 0.02], busy: 1.5, 
     check(t.state == .failed(.noAudio) && service.live == 0, "without sound it stops")
     await on(); t.sleep()
     check(t.state == .failed(.sleep) && !source.listening, "sleep turns it off")
+    await on(); t.accountEnded()
+    check(t.state == .failed(.signInRequired) && !source.listening && service.live == 0, "without its account nothing listens and nothing is connected")
+    t.toggle(); t.toggle(); t.accountEnded()
+    check(t.state == .off, "turned off, it has no account to lose")
     t.timing.silence = 0.2
     await on()
     service.last?.say("s", "말", "ko-KR", final: false); await pause(0.12); service.last?.say("s", "말하는 중", "ko-KR", final: false)

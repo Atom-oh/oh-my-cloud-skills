@@ -135,7 +135,8 @@ import Foundation
         guard status == 200, state == "ready" else { return (nil, status == 200 && state == "starting", retryAfter) }
         // The sign-in token goes to this address, so it has to be the platform's own.
         guard let url = (object?["url"] as? String).flatMap(URL.init(string:)), url.scheme == "wss",
-              let host = url.host, host == account()?.base.host else { return (nil, false, nil) }
+              let base = account()?.base, let host = url.host, host == base.host,
+              (url.port ?? 443) == (base.port ?? 443) else { return (nil, false, nil) }
         return (url, false, nil)
     }
 
@@ -511,5 +512,10 @@ import Foundation
     }
     nonisolated func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocol: String?) {
         MainActor.assumeIsolated { opened = true }
+    }
+    // The sound and the sign-in token go only to the address that was checked.
+    nonisolated func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                                newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
     }
 }

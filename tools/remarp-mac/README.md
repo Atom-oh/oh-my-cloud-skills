@@ -1025,9 +1025,9 @@ the other side of a video call. It needs macOS 14.2 or later and the platform si
   last two lines show, each for 4 to 12 seconds depending on its length. The captions are part of
   the slide window, so a video call that shares only 슬라이드 shows them, and 화면 가리기 covers
   them. The phone and the presenter's snapshot of the slide do not show them.
-- The end of the presentation, quitting Remarp, sleep, and ten minutes without speech turn it off.
-  A lost connection is made again up to three times, after 1, 2 and 5 seconds. A sentence that
-  cannot be translated shows as it was said; ten in a row turn it off.
+- The end of the presentation, quitting Remarp, sleep, signing out or changing the account, and ten
+  minutes without speech turn it off. A lost connection is made again up to three times, after 1, 2
+  and 5 seconds. A sentence that cannot be translated shows as it was said; ten in a row turn it off.
 - Quitting Remarp stops everything at once, but the platform hears of it only at the next launch, so
   the rest of that session counts toward the day's limit until then.
 - Recognition uses port 8443. Some company and guest networks block it; Remarp then says so, and
@@ -1277,10 +1277,11 @@ scripts/check.sh                                    # WebKit and core checks, sc
   the next session before one ends, giving back every session, which of two recognizers gives each
   caption, a platform without Whisper, how Whisper is asked for, refused and lost, every problem
   before and during a presentation, turning it off while it starts, a language change, a lost
-  connection, and the ways it ends by itself. Then the box in the toolbar and on the home, the
-  captions inside the slide window, ⌥⌘T, and the end of the presentation. It never opens the
-  microphone or the Mac's sound and asks no permission, so `SpeechCapture.swift` and the real socket
-  are compiled but not run.
+  connection, an address of Whisper that is not the platform's, a redirect, and the ways it ends by
+  itself. Then the box in the toolbar and on the home, the captions inside the slide window, ⌥⌘T,
+  signing out, and the end of the presentation. It never opens the microphone or the Mac's sound and
+  asks no permission, so `SpeechCapture.swift` is compiled but not run, and the real socket is only
+  asked about a redirect.
 - CoreCheck: the core bridge and the deck store.
 - PresenterCheck: presenter mode in WebKit (stage mode, notes, step cue, pen). Set
   `REMARP_EXTRA_DECK` to a real deck to run it on that deck too (PresenterDeck).

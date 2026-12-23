@@ -21,6 +21,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is damaged, too large or uses a record the reader does not draw keeps its place as a dashed box, and
   the import notice names it. Existing working copies do not change.
 
+### Fixed
+
+- remarp-mac: 실시간 번역 turned off at the moment it opens the microphone no longer leaves the
+  microphone on until Remarp quits.
+- remarp-mac: signing out, or changing the account, during a presentation turns 실시간 번역 off at
+  once. Before, it listened until the next finished sentence or ten minutes without speech.
+- remarp-mac: the connection to Whisper accepts only the platform's own port besides its host, and
+  no speech connection follows a redirect.
+
 ## [Remarp for Mac 0.3.20] - 2026-12-22
 
 ### Added

@@ -1,6 +1,6 @@
 // Live translation: the languages, the sound's conversion, the switch with a fake sound source and
 // a fake platform, and the captions and controls in the app's windows. The microphone, the Mac's
-// sound, permission questions and the network are never used.
+// sound, permission questions and servers are never used.
 // Run by scripts/check.sh: translation-check <deck.remarp.md> <evidence folder>
 import AppKit
 import WebKit
@@ -157,6 +157,24 @@ import WebKit
     translation.timing.silence = 60
     _ = show.handlesKey(key)
     check(await wait { translation.state == .on }, "and it can be turned on again")
+
+    // The account it runs with.
+    @MainActor func account(_ sub: String, _ groups: [String] = []) -> AccountSession.State {
+        .signedIn(IdClaims(sub: sub, name: sub, email: sub + "@example.com", groups: groups, exp: Date().addingTimeInterval(3600)))
+    }
+    for (next, what) in [(account("translation-2"), "another account"), (.signedOut, "signing out")] {
+        main.setAccount(account("translation-1"))
+        if !translation.isOn { _ = show.handlesKey(key) }
+        _ = await wait { translation.state == .on }
+        main.setAccount(account("translation-1"))
+        main.setAccount(account("translation-1", ["speakers"]))
+        check(translation.state == .on && source.listening && service.live == 1, "a refreshed sign-in of the same user changes nothing")
+        main.setAccount(next)
+        check(translation.state == .failed(.signInRequired) && !source.listening && service.live == 0 && !show.ended,
+              "\(what) stops listening at once, and the presentation goes on")
+    }
+    _ = show.handlesKey(key)
+    _ = await wait { translation.state == .on }
     show.stop()
     check(await wait { main.session == nil && translation.state == .off } && !source.listening && service.live == 0 && bar.check.state == .off && bar.languages.isHidden,
           "the end of the presentation stops listening and clears the box for the next one")
@@ -186,6 +204,7 @@ MainActor.assumeIsolated {
     checkJoin()
     checkPlacement()
     Task { @MainActor in
+        await checkCapture()
         await checkModel()
         await checkPlatform()
         await checkWhisper()
