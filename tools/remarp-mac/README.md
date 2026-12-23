@@ -11,6 +11,19 @@ The end-user guide, organized by task, is
 [Remarp for Mac user guide](../../doc-sites/docs/remarp-guide/mac-app.md). This file also records
 behavior details, build, packaging and release procedures.
 
+## 0.3.21 (23) release notes
+
+Three gaps of 실시간 번역 are closed. Turned off at the moment it opens the microphone, it could leave
+the microphone on until Remarp quit; this was rare. After signing out during a presentation it went
+on listening until the next finished sentence, or for up to ten minutes of silence; now signing out
+or changing the account turns it off at once and the presentation goes on. The connection to Whisper
+accepts only the platform's own host and port, and no speech connection follows a redirect.
+
+Opening a PPTX now draws its EMF and WMF pictures, such as tables pasted from Excel and the icons of
+embedded files. Their letters stay sharp but cannot be edited. A picture that cannot be drawn
+completely, SmartArt and radar charts still show an empty place that the import notice names. Decks
+that were already imported do not change: open the PPTX again.
+
 ## 0.3.20 (22) release notes
 
 실시간 번역 shows translated captions at the bottom of the slide while people speak. It is off by

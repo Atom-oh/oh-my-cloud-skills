@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [Remarp for Mac 0.3.21] - 2026-12-23
+
 ### Added
 
 - remarp-mac: importing a PPTX draws its EMF and WMF pictures, including tables pasted from Excel and
