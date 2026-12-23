@@ -5,7 +5,7 @@ title: "Remarp for Mac user guide"
 
 # Remarp for Mac user guide
 
-Remarp for Mac opens a deck, lets you edit it lightly, publishes it to the Remarp platform (`presentation.atomai.click`) and presents it. This guide covers release **0.3.19 (build 21)** of the personal channel. The app's labels are Korean; they appear here as you see them on screen. Items marked **0.3.19 or later** need that version; if one is missing on your Mac, [update the app](#install-and-update).
+Remarp for Mac opens a deck, lets you edit it lightly, publishes it to the Remarp platform (`presentation.atomai.click`) and presents it, with translated captions if you want them. This guide covers release **0.3.20 (build 22)** of the personal channel. The app's labels are Korean; they appear here as you see them on screen. Items marked **0.3.19 or later** or **0.3.20 or later** need at least that version; if one is missing on your Mac, [update the app](#install-and-update).
 
 | I want to | Go to |
 | --- | --- |
@@ -14,13 +14,14 @@ Remarp for Mac opens a deck, lets you edit it lightly, publishes it to the Remar
 | Publish a deck | [Publish](#publish) |
 | Send a deck to someone, or protect it for a customer | [Share and customer passwords](#share) |
 | Present | [Present](#present) |
+| Show translated captions while presenting | [Translation captions](#translation-captions) |
 | Use a phone as the remote | [Phone remote](#phone-remote) |
 | Work with PDF files | [PDF](#pdf) |
 | Sign in | [Sign in and accounts](#sign-in) |
 
 ## Install and update {#install-and-update}
 
-You need an Apple Silicon Mac with macOS 13 or later. In Terminal, run:
+You need an Apple Silicon Mac with macOS 13 or later; [translation captions](#translation-captions) need macOS 14.2 or later. In Terminal, run:
 
 ```bash
 curl -fsSL https://presentation.atomai.click/mac/install.sh | sh
@@ -133,6 +134,7 @@ Before a talk, check with the actual projector or meeting: press P and confirm w
 | A slide number, then Enter | Jump to that slide from the presenter window (0.3.19 or later); Esc drops the number |
 | B | Black out the audience slide; press again to show it |
 | F / ⌘F | Show or hide the deck's own menu on the audience slide |
+| ⌥⌘T | [Translation captions](#translation-captions) on or off (0.3.20 or later) |
 | O / I / U / Y | Pen / highlighter / eraser / magnifier |
 | C | Clear the ink on the slide |
 | ⌘+ / ⌘− | Larger or smaller notes |
@@ -141,6 +143,56 @@ Before a talk, check with the actual projector or meeting: press P and confirm w
 In 0.3.19 or later, you can also pick a slide in the next-slide preview of the presenter view: use its slide list (point at its top right corner), or click the preview and press Home or End. The audience screen and the phone move to that slide.
 
 The pointer (laser) is on the presenter view's pen bar. These keys differ from the keys in a web browser, which depend on the framework version inside the deck. For decks built with this plugin's current framework, see [Keyboard shortcuts](./keyboard-shortcuts.md) and [Presenting a deck someone else created](../aws-content-plugin/presenter-guide.md). For other decks on `presentation.atomai.click`, see the [platform user guide (Korean)](https://github.com/Atom-oh/reactive_presentation/blob/main/platform/USER_GUIDE.md). Test your clicker before the talk.
+
+## Translation captions (0.3.20 or later) {#translation-captions}
+
+While people speak, remarp can show a translation as captions at the bottom centre of the slide. It listens to the microphone and to the sound of this Mac, such as the other side of a video call. It is **off by default**, and while it is off nothing listens and nothing is sent. Read [what is sent to AWS](#caption-data) before you use it.
+
+### What you need {#caption-requirements}
+
+- **macOS 14.2 or later.** The rest of the app runs on macOS 13.
+- **A platform sign-in with your own account.** The shared demo account cannot use translation. See [Sign in and accounts](#sign-in).
+- **A network that lets port 8443 through** to the speech recognition server. Some company and guest networks block it. remarp then says so; use another network, such as a phone's hotspot.
+- **Permission for the microphone and for system audio.** macOS asks when you first turn translation on.
+
+### Turn it on before a talk {#captions-before}
+
+1. Check **실시간 번역** next to **발표 시작** in the toolbar, or under **앱에서 발표** on the home screen. remarp checks your sign-in, account and limit and asks for the permissions right away. If something is missing, it tells you and clears the box.
+2. Choose the [languages](#caption-languages) in the menu that appears beside the box.
+3. Start the presentation and speak.
+
+The box is cleared when the presentation ends and when the app restarts, so check it before each talk that needs captions.
+
+Checking the box does **not** test port 8443. Before a talk, start a presentation on the network at the venue and confirm that captions appear.
+
+### Spoken and caption languages {#caption-languages}
+
+- **자동 (한국어 ↔ 영어)** is the default. Korean speech is captioned in English, and English speech in Korean.
+- Otherwise choose the spoken language under **말하는 언어** (한국어, 영어, 일본어 or 중국어), then a different caption language under **번역 언어**.
+
+remarp remembers the languages. Changing them during a talk starts speech recognition again.
+
+### During a talk {#captions-during}
+
+Turn captions on or off with **실시간 번역** in the presenter window, or press **⌥⌘T** (**재생 → 실시간 번역**). On one display, where the presenter view would put your notes on screen, use ⌥⌘T: a short message appears on the slide, and so does any problem. The presentation goes on in every case.
+
+- A caption appears after a sentence has been recognized and translated, not word by word. The last two lines are shown, each for 4 to 12 seconds depending on its length. On a real Mac, Korean and English captions were seen to appear after about 3 seconds.
+- The captions are part of the slide window, so sharing only the **슬라이드** window in a video meeting is meant to include them. This has not been checked in a meeting app.
+- **B** (화면 가리기) covers the captions with the slide. The phone remote does not show them.
+- Translation turns off when the presentation ends, when you quit the app, when the Mac sleeps and after 10 minutes without speech.
+- After a lost connection remarp tries again up to three times. A sentence that cannot be translated is shown as it was said; if ten in a row fail, translation turns off.
+
+### Daily limit {#caption-limits}
+
+Each account has a daily limit, and there is also a limit across all users. Turning translation off and on again, or changing the language, starts a new session that counts toward it. When a limit is reached, the message tells you; wait until the time it shows. If it says that your account is already using translation, turn it off on the other Mac. End the presentation before you quit the app so that unused time is given back.
+
+### What is sent to AWS {#caption-data}
+
+- While translation is on, the sound from the microphone and from this Mac goes to **Amazon Transcribe** in Seoul, which writes it down.
+- Each finished sentence, sometimes with up to two earlier sentences for context, goes to the platform, which translates it with a Claude model on **Amazon Bedrock** or with **Amazon Translate**. The text can be processed outside Korea.
+- remarp does not write the sound or the text to disk or to a log, and the platform does not store them. The AWS services may keep content to improve their quality.
+
+**Tell the people in the room, or in the meeting, before you turn it on.**
 
 ## Phone remote {#phone-remote}
 
@@ -160,7 +212,7 @@ On the phone, **이전** and **다음** move; swipe up to step back and down to 
 
 ## PDF {#pdf}
 
-- **Use a PDF or PowerPoint file as slides:** import it. Each PDF page becomes one picture (up to 500 pages). PPTX text, shapes, tables and pictures keep their positions, but fonts and some effects can differ. In 0.3.20 or later, shapes, connectors, shadows, gradients, table styles and bar, line, area, pie and doughnut charts look like the original; charts become pictures that you cannot edit. EMF pictures, SmartArt and other charts, such as radar charts, leave an empty place that the import notice names. A deck you imported with an earlier version does not change; open the PPTX again. Check the preview before presenting.
+- **Use a PDF or PowerPoint file as slides:** import it. Each PDF page becomes one picture (up to 500 pages). PPTX text, shapes, tables and pictures keep their positions, but fonts and some effects can differ. In 0.3.20 or later, shapes, connectors, arrowheads, shadows, gradients, SVG pictures, table styles and bar, line, area, pie and doughnut charts are drawn much closer to the original. Text and tables stay editable; charts become pictures that you cannot edit. EMF pictures, SmartArt and other charts, such as radar charts, leave an empty place that the import notice names. A deck you imported with an earlier version does not change; open the PPTX again. Check the preview before presenting.
 - **Save a deck as a PDF:** the Mac app does not export PDF; the platform makes one for you. Each time you publish or restore a deck, it generates a PDF of that version within a few minutes, and decks that were already published have one too. In a browser, click **PDF로 저장** on the deck or on its card in the list to download the file. Before the PDF is ready, or if generating it failed, the button opens the browser's print dialog. The generated PDF leaves out speaker notes and hidden slides, and shows tabs, quizzes and steppers in their opening state. A customer deck's PDF needs the same password as the deck. See the [platform user guide (Korean)](https://github.com/Atom-oh/reactive_presentation/blob/main/platform/USER_GUIDE.md) for details.
 
 ## Sign in and accounts {#sign-in}
@@ -169,15 +221,17 @@ Choose **remarp → 플랫폼에 로그인…** or **로그인…** on the home 
 
 - **Accounts are created by an administrator. There is no self sign-up.** If you have no account, ask your administrator. At your first sign-in you are asked to set a new password.
 - The session lasts up to 30 days from sign-in and is stored encrypted on this Mac. **로그아웃** removes it.
-- You need to sign in to publish, to open your own published decks and drafts, to manage customers and to use the internet phone relay.
+- You need to sign in to publish, to open your own published decks and drafts, to manage customers, to use the internet phone relay and to use [translation captions](#translation-captions) (not with the shared demo account).
 - On the web, signing in returns you to the page you started from, and the signed-in header links to customer materials and the publishing dashboard.
 
-## Known limitations in 0.3.19 {#known-limitations}
+## Known limitations in 0.3.20 {#known-limitations}
 
 - The public copy of a Markdown deck contains no speaker notes, so **앱에서 발표** shows none. Present from your working copy.
 - Publishing again does not stop on a newer version made earlier on the web or with the CLI; see [Publish again](#publish-again).
 - Full-screen start, mirroring, two windows and the phone remote were not all verified on real projectors, meeting apps and phones. Rehearse with your own equipment.
+- On a real Mac, [translation captions](#translation-captions) were checked only to the extent that Korean and English captions appeared after about 3 seconds. The permission prompts, headphones, sound from a meeting app, projectors, screen sharing, other languages and translation quality have not been checked there. If macOS has system audio turned off for remarp, it may deliver silence without an error: only your microphone is then captioned, and the app cannot say why. Check the permission in System Settings if the other side of a call gets no captions.
+- The closer PPTX import was compared with LibreOffice output on Linux. It has not been checked on a real Mac or against PowerPoint; look through the imported deck before a talk.
 
-If you are still on 0.3.18, **앱에서 발표** shows no notes and picking a slide inside a presenter preview does not move the audience screen; [update the app](#install-and-update).
+Versions before 0.3.20 have no translation captions. If you are still on 0.3.18, **앱에서 발표** also shows no notes and picking a slide inside a presenter preview does not move the audience screen; [update the app](#install-and-update).
 
 For the web pages and command line of [presentation.atomai.click](https://presentation.atomai.click/), see the [platform user guide (Korean)](https://github.com/Atom-oh/reactive_presentation/blob/main/platform/USER_GUIDE.md). For build, packaging and internal behavior, see the [Mac app README](https://github.com/Atom-oh/oh-my-cloud-skills/blob/main/tools/remarp-mac/README.md).
