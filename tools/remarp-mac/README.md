@@ -1823,7 +1823,7 @@ on the next launch. Opening creates or resumes a
 working copy independently of workspace editing and publishing permissions.
 
 The publish sheet reads canPublish and decks from GET /api/v1/workspace. Each row supplies
-slug, title, headRev, optional customer, editable, optional takenDown and unreleased and, for public decks,
+slug, title, headRev, optional customer, editable, optional takenDown, optional unreleased and, for public decks,
 optional folderId and folderRevision. Only editable,
 active decks can be updated by publishers. GET /api/v1/customers supplies folder names.
 If that lookup fails, the sheet retains the selection and blocks customer

@@ -23,6 +23,7 @@ func checkPrivatePublish() async throws {
     ]
     // The statuses of the next releases, in order; `applies` changes the deck before a failing one.
     var releases: [(status: Int, code: String, applies: Bool)] = []
+    var detailStatus = 200
     network.handler = platform { request in
         func json(_ status: Int, _ body: Any) throws -> (Int, Data) { (status, try JSONSerialization.data(withJSONObject: body)) }
         let path = request.url!.path, method = request.httpMethod ?? "GET"
@@ -48,7 +49,7 @@ func checkPrivatePublish() async throws {
         guard parts.count >= 4, parts[0...2] == ["api", "v1", "decks"], var deck = decks[parts[3]] else { return (404, Data()) }
         defer { decks[parts[3]] = deck }
         switch (method, parts.dropFirst(4).first ?? "") {
-        case ("GET", ""): return try json(200, deck)
+        case ("GET", ""): return try json(detailStatus, deck)
         case ("PATCH", ""):
             deck["title"] = body["title"]
             return try json(200, deck)
@@ -60,7 +61,8 @@ func checkPrivatePublish() async throws {
             return try json(201, ["rev": rev, "vid": "v\(rev)"])
         case ("POST", "release"):
             let next: (status: Int, code: String, applies: Bool) = releases.isEmpty ? (200, "", true) : releases.removeFirst()
-            if next.applies { deck["unreleased"] = false }
+            // Without the field, as for a deck that was never private.
+            if next.applies { deck["unreleased"] = nil }
             return next.status == 200 ? try json(200, deck) : try json(next.status, ["code": next.code])
         default: throw Unreachable()
         }
@@ -187,10 +189,11 @@ func checkPrivatePublish() async throws {
     check(explanation.contains("https://platform.example.com/secret/") && explanation.contains("누구나 열람")
           && explanation.contains("버전 · 2") && explanation.contains("다시 비공개로 바꿀 수 없습니다"),
           "the confirmation names the audience, the address and the version, and that it is final")
+    let savedAnswer = Dialogs.answer
     Dialogs.answer = { _ in false }
     check(!ServerDeckReleasePrompt.confirm(shown, baseURL: sessionBase) && Dialogs.lastDeletion?.title == ServerDeckReleasePrompt.title(shown),
           "making a deck public uses the confirmation whose default is 취소")
-    Dialogs.answer = nil
+    Dialogs.answer = savedAnswer
 
     func sends() -> Int { bodies("decks/secret/release").count }
     for (status, code, says) in [(409, "stale_base", "새 버전"), (403, "forbidden", "권한"), (403, "taken_down", "중단"), (404, "not_found", "찾을 수 없습니다")] {
@@ -218,6 +221,15 @@ func checkPrivatePublish() async throws {
     let raced = await message { try await list.release(row()!) }
     await waitUntil { !list.refreshing }
     check(raced == Publisher.releaseUnsettled, "a refused repeat never claims that the deck is still private")
+
+    decks["secret"]?["unreleased"] = true
+    await list.load()?.value
+    releases = [(500, "x", true), (500, "x", false)]
+    detailStatus = 500
+    let unread = await message { try await list.release(row()!) }
+    detailStatus = 200
+    await waitUntil { !list.refreshing }
+    check(unread == Publisher.releaseUnconfirmed, "a release that cannot be read back is reported as unconfirmed")
 
     decks["secret"]?["unreleased"] = true
     await list.load()?.value

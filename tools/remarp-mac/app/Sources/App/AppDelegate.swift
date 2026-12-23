@@ -355,7 +355,8 @@ import os
     /// title change, and is dropped if the account changes while the confirmation is open.
     private func releaseServer(_ deck: PublishDirectory.Deck, _ session: AccountSession) {
         guard let main, publishing == nil, main.session == nil, main.deck == nil, !main.home.busy,
-              case .signedIn = session.state, let owner = main.serverList.account else { NSSound.beep(); return }
+              case .signedIn = session.state, let owner = main.serverList.account,
+              (try? PublishTarget(slug: deck.slug, customer: deck.customer)) != nil else { NSSound.beep(); return }
         guard ServerDeckReleasePrompt.confirm(deck, baseURL: session.baseURL) else { return }
         guard main.serverList.isCurrent(owner) else {
             Dialogs.alert("공개하지 못했습니다", HomeServerList.releaseStale, style: .warning)

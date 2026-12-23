@@ -262,8 +262,8 @@ enum HomeAudience: Int, CaseIterable {
     /// not sent. Whatever the outcome, the list and the catalog are read again.
     func release(_ deck: PublishDirectory.Deck) async throws {
         guard let owner = account, let releaseDeck else { throw AccountError.notSignedIn }
-        guard decks.contains(deck) else { throw CoreError.failed(Self.releaseStale) }
         defer { if account == owner { load() } }
+        guard decks.contains(deck) else { throw CoreError.failed(Self.releaseStale) }
         let released = try await releaseDeck(deck, owner)
         guard account == owner else { throw CoreError.failed(Self.releaseStale) }
         if let index = decks.firstIndex(of: deck) {

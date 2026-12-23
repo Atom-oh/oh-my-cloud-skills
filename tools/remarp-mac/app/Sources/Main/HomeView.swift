@@ -654,7 +654,7 @@ import AppKit
         return commands
     }
 
-    private static func canRelease(_ deck: PublishDirectory.Deck) -> Bool { deck.owned == true && deck.unreleased == true }
+    private nonisolated static func canRelease(_ deck: PublishDirectory.Deck) -> Bool { deck.owned == true && deck.unreleased == true }
 
     /// The deck a server row shows, by its place in the list.
     private func serverDeck(_ row: HomeRow) -> PublishDirectory.Deck? {

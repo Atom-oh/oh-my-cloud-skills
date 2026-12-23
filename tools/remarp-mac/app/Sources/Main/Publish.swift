@@ -502,7 +502,8 @@ struct Publication: Codable {
                                             editable: deck.editable, takenDown: reply["takenDown"] as? Bool ?? deck.takenDown)
         updated.folderId = deck.folderId
         updated.folderRevision = deck.folderRevision
-        updated.unreleased = reply["unreleased"] as? Bool ?? deck.unreleased
+        // The server sends it for every private deck, so a reply without it is about a public one.
+        updated.unreleased = reply["unreleased"] as? Bool
         return updated
     }
 
