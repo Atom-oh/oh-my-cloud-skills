@@ -191,7 +191,7 @@ Each account has a daily limit, and there is also a limit across all users. Turn
 - While translation is on, the sound from the microphone and from this Mac goes to **Amazon Transcribe** in Seoul, which writes it down.
 - The platform does not offer a recognition server of its own today. If it starts to offer one for Korean (Whisper), the app also sends the sound to that server while Korean is spoken, without an app update.
 - Each finished sentence, sometimes with up to two earlier sentences for context, goes to the platform, which translates it with an OpenAI model (GPT-6 Luna) on **Amazon Bedrock** or with **Amazon Translate**. The text can be processed outside Korea. Amazon Bedrock may keep text that its automated abuse detection flags for up to 30 days, in the Region that processed it; it does not share it with OpenAI.
-- remarp does not write the sound or the text to disk or to a log, and the platform's translation service stores neither. The AWS services may keep content to improve their quality, so do not tell people that nothing is stored.
+- remarp does not write the sound or the text to disk or to a log, and the platform's translation service stores neither. Amazon Transcribe and Amazon Translate may keep content to improve their quality, so do not tell people that nothing is stored.
 
 **Tell the people in the room, or in the meeting, before you turn it on.**
 
