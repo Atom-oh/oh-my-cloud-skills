@@ -35,6 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   slide or stops on one at a block's edge, the phone's 처음으로 goes to the first shown slide, and
   the home's cover of a published deck is its first shown slide.
 - remarp-mac: a Markdown draft made from a PPTX keeps its hidden slides hidden.
+- remarp-mac: when a deck is loaded again before its previous page finished, that page's late report
+  no longer counts as the new page being ready, which could move the editor to another slide.
 
 ## [Remarp for Mac 0.3.21] - 2026-12-23
 

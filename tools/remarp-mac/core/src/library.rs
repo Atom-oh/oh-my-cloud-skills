@@ -1439,7 +1439,7 @@ fn hide_refusal(private: &Value, public: &Path) -> Option<&'static str> {
     fn skips(dir: &Path) -> bool {
         fs::read_dir(dir).into_iter().flatten().flatten().any(|item| {
             let path = item.path();
-            if path.is_dir() {
+            if item.file_type().is_ok_and(|kind| kind.is_dir()) {
                 return skips(&path);
             }
             path.extension().is_some_and(|e| e == "js") && fs::read(&path).is_ok_and(|js| String::from_utf8_lossy(&js).contains(SKIPS_HIDDEN))

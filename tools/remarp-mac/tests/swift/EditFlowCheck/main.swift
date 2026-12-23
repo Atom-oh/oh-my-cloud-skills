@@ -211,6 +211,21 @@ MainActor.assumeIsolated {
         for _ in 0..<100 where !main.stageConfirmed { try? await Task.sleep(nanoseconds: 50_000_000) }
         let staged = try? await main.stage.deckView.evaluateJavaScript("deck.currentSlide") as? Int
         check(staged == 0, "the editor still shows the hidden slide (\(staged ?? -1))")
+        // Saving and then hiding loads the stage twice. The first page finishing late must not count
+        // as the second one: that page opens on its first shown slide until the app moves it.
+        if let deck = main.deck, let address = try? await main.store.address(for: deck) {
+            let view = main.stage.deckView
+            main.loadStage(address: address, slide: 0)
+            var readied = 0
+            let ready = view.onReady
+            view.onReady = { readied += 1; ready?() }
+            view.webView(view, didFinish: nil)
+            for _ in 0..<100 where !main.stageConfirmed { try? await Task.sleep(nanoseconds: 50_000_000) }
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            let shown = try? await view.evaluateJavaScript("deck.currentSlide") as? Int
+            check(readied == 1 && shown == 0 && main.position == 0,
+                  "a page replaced while it loads is not taken for the new one (\(readied), \(shown ?? -1), \(main.position))")
+        } else { check(false, "the hidden deck has a page to load again") }
         if let id = main.deck?.id {
             let kept = try? await main.store.open(id: id)
             check(kept?.slides.map(\.hidden) == [true, false], "a reopened copy keeps it hidden")
