@@ -5,7 +5,7 @@ title: "Remarp for Mac user guide"
 
 # Remarp for Mac user guide
 
-Remarp for Mac opens a deck, lets you edit it lightly, publishes it to the Remarp platform (`presentation.atomai.click`) and presents it, with translated captions if you want them. This guide covers release **0.3.20 (build 22)** of the personal channel. The app's labels are Korean; they appear here as you see them on screen. Items marked **0.3.19 or later** or **0.3.20 or later** need at least that version; if one is missing on your Mac, [update the app](#install-and-update).
+Remarp for Mac opens a deck, lets you edit it lightly, publishes it to the Remarp platform (`presentation.atomai.click`) and presents it, with translated captions if you want them. This guide covers release **0.3.21 (build 23)** of the personal channel. The app's labels are Korean; they appear here as you see them on screen. Items marked with a version, such as **0.3.20 or later**, need at least that version; if one is missing on your Mac, [update the app](#install-and-update).
 
 | I want to | Go to |
 | --- | --- |
@@ -179,7 +179,7 @@ Turn captions on or off with **실시간 번역** in the presenter window, or pr
 - A caption appears after a sentence has been recognized and translated, not word by word. The last two lines are shown, each for 4 to 12 seconds depending on its length. On a real Mac, Korean and English captions were seen to appear after about 3 seconds.
 - The captions are part of the slide window, so sharing only the **슬라이드** window in a video meeting is meant to include them. This has not been checked in a meeting app.
 - **B** (화면 가리기) covers the captions with the slide. The phone remote does not show them.
-- Translation turns off when the presentation ends, when you quit the app, when the Mac sleeps and after 10 minutes without speech.
+- Translation turns off when the presentation ends, when you quit the app, when the Mac sleeps and after 10 minutes without speech. In 0.3.21 or later, it also turns off at once when you sign out or change the account; the presentation goes on.
 - After a lost connection remarp tries again up to three times. A sentence that cannot be translated is shown as it was said; if ten in a row fail, translation turns off.
 
 ### Daily limit {#caption-limits}
@@ -213,7 +213,7 @@ On the phone, **이전** and **다음** move; swipe up to step back and down to 
 
 ## PDF {#pdf}
 
-- **Use a PDF or PowerPoint file as slides:** import it. Each PDF page becomes one picture (up to 500 pages). PPTX text, shapes, tables and pictures keep their positions, but fonts and some effects can differ. In 0.3.20 or later, shapes, connectors, arrowheads, shadows, gradients, SVG pictures, table styles and bar, line, area, pie and doughnut charts are drawn much closer to the original. Text and tables stay editable; charts become pictures that you cannot edit. EMF pictures, SmartArt and other charts, such as radar charts, leave an empty place that the import notice names. A deck you imported with an earlier version does not change; open the PPTX again. Check the preview before presenting.
+- **Use a PDF or PowerPoint file as slides:** import it. Each PDF page becomes one picture (up to 500 pages). PPTX text, shapes, tables and pictures keep their positions, but fonts and some effects can differ. In 0.3.20 or later, shapes, connectors, arrowheads, shadows, gradients, SVG pictures, table styles and bar, line, area, pie and doughnut charts are drawn much closer to the original. Text and tables stay editable; charts become pictures that you cannot edit. In 0.3.21 or later, EMF and WMF pictures, such as tables pasted from Excel, are drawn too; you cannot edit their letters. An EMF or WMF picture that remarp cannot draw completely, SmartArt and other charts, such as radar charts, leave an empty place that the import notice names. A deck you imported with an earlier version does not change; open the PPTX again. Check the preview before presenting.
 - **Save a deck as a PDF:** the Mac app does not export PDF; the platform makes one for you. Each time you publish or restore a deck, it generates a PDF of that version within a few minutes, and decks that were already published have one too. In a browser, click **PDF로 저장** on the deck or on its card in the list to download the file. Before the PDF is ready, or if generating it failed, the button opens the browser's print dialog. The generated PDF leaves out speaker notes and hidden slides, and shows tabs, quizzes and steppers in their opening state. A customer deck's PDF needs the same password as the deck. See the [platform user guide (Korean)](https://github.com/Atom-oh/reactive_presentation/blob/main/platform/USER_GUIDE.md) for details.
 
 ## Sign in and accounts {#sign-in}
@@ -225,7 +225,7 @@ Choose **remarp → 플랫폼에 로그인…** or **로그인…** on the home 
 - You need to sign in to publish, to open your own published decks and drafts, to manage customers, to use the internet phone relay and to use [translation captions](#translation-captions) (not with the shared demo account).
 - On the web, signing in returns you to the page you started from, and the signed-in header links to customer materials and the publishing dashboard.
 
-## Known limitations in 0.3.20 {#known-limitations}
+## Known limitations in 0.3.21 {#known-limitations}
 
 - The public copy of a Markdown deck contains no speaker notes, so **앱에서 발표** shows none. Present from your working copy.
 - Publishing again does not stop on a newer version made earlier on the web or with the CLI; see [Publish again](#publish-again).

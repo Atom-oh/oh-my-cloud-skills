@@ -99,6 +99,18 @@ func checkJoin() {
     }
 }
 
+/// The real socket, which finds nobody at this address: a redirect is refused, wherever it leads.
+@MainActor func checkRedirect() {
+    let here = URL(string: "wss://127.0.0.1:1/live-stt/ws")!, elsewhere = URLRequest(url: URL(string: "wss://elsewhere.test/live-stt/ws")!)
+    let socket = WebSpeechSocket(here)
+    var answered = false, followed: URLRequest?
+    let answer = HTTPURLResponse(url: here, statusCode: 302, httpVersion: nil, headerFields: ["Location": "wss://elsewhere.test/live-stt/ws"])!
+    (socket as URLSessionTaskDelegate).urlSession?(.shared, task: URLSession.shared.dataTask(with: here), willPerformHTTPRedirection: answer,
+                                                   newRequest: elsewhere) { answered = true; followed = $0 }
+    check(answered && followed == nil, "the sound and the sign-in follow no redirect")
+    socket.close()
+}
+
 @MainActor func checkWhisper() async {
     Settings.translationSessions = [:]
     let platform = FakePlatform(), speech = platform.made()
@@ -178,6 +190,7 @@ func checkJoin() {
         check(await wait { heard.last?.text == "bye x" } && whisper.closed && whisper.texts.last == #"{"type":"stop"}"#, "at English it stops, and Transcribe goes on")
         check(await wait { asked("DELETE") == 1 }, "and the place is free for somebody else")
         let posts = asked("POST"), connections = platform.whispers.count
+        await pause(0.3) // it looks twice a second, here every 0.05, and then starts to count anew
         speak(session, 12, 15); stream.answer(result("넷", 12, 14)); await pause(2)
         check(asked("POST") == posts && platform.whispers.count == connections, "one Korean sentence does not bring it back")
         stream.answer(result("다섯", 14, 15))
@@ -290,14 +303,19 @@ func checkJoin() {
     }
     check(names.count == 4 && Set(names).count == 4, "no two sentences share an ID, also after connecting again")
 
-    platform.place = #"{"state":"ready","url":"wss://elsewhere.test/live-stt/ws"}"#
-    let known = platform.sockets.count
-    if let (session, stream) = await open(korean) {
-        stream.answer(#"{"Transcript":{"Results":[]}}"#); await pause(0.4)
-        check(platform.sockets.count == known + 1, "the sign-in goes to no other server")
-        session.close()
+    for other in ["wss://elsewhere.test/live-stt/ws", "wss://platform.test:8443/live-stt/ws"] {
+        platform.place = #"{"state":"ready","url":"\#(other)"}"#
+        let known = platform.sockets.count
+        if let (session, stream) = await open(korean) {
+            stream.answer(#"{"Transcript":{"Results":[]}}"#); await pause(0.4)
+            check(platform.sockets.count == known + 1, "the sign-in goes to no other server (\(other))")
+            session.close()
+        }
+        _ = await wait { Settings.translationSessions.isEmpty }
     }
-    _ = await wait { Settings.translationSessions.isEmpty }
+    platform.place = #"{"state":"ready","url":"wss://platform.test:443/live-stt/ws"}"#
+    check(await speech.whisper("s", start: true).url?.port == 443, "the platform's own port may be written out")
+    checkRedirect()
 
     // A server that offered it and has it no longer.
     platform.place = FakePlatform.ready

@@ -36,11 +36,12 @@ import CoreAudio
 }
 
 /// A Core Audio tap of every process and the default microphone in one private aggregate device.
-/// The microphone is its clock; without one, the output device is. `control` runs every call that
-/// opens or closes it, in order; `io` runs the callback.
+/// The microphone is its clock; without one, the output device is. The queue of `gate` runs every
+/// call that opens or closes it, in order; `io` runs the callback. It is used once.
 @available(macOS 14.2, *)
 private final class AudioTap: @unchecked Sendable {
-    private let control = DispatchQueue(label: "studio.reactive.presenter.speech.control")
+    private let gate = CaptureGate("studio.reactive.presenter.speech.control")
+    private var control: DispatchQueue { gate.queue }
     private let io = DispatchQueue(label: "studio.reactive.presenter.speech.io", qos: .userInteractive)
     private var tap = AudioObjectID(kAudioObjectUnknown), device = AudioObjectID(kAudioObjectUnknown)
     private var callback: AudioDeviceIOProcID?
@@ -50,17 +51,15 @@ private final class AudioTap: @unchecked Sendable {
     private var opened = ""
 
     func start(onAudio: @escaping (Data) -> Void, onFailure: @escaping () -> Void) async throws {
-        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
-            control.async {
-                self.onAudio = onAudio
-                self.onFailure = onFailure
-                done.resume(with: Result { try self.open() })
-            }
+        try await gate.open {
+            self.onAudio = onAudio
+            self.onFailure = onFailure
+            try self.open()
         }
     }
 
     func stop() {
-        control.async {
+        gate.close {
             self.onAudio = nil
             self.onFailure = nil
             self.close()

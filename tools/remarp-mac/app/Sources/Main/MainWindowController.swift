@@ -1443,6 +1443,7 @@ import WebKit
                 let sameOwner: Bool
                 if case .signedIn(let next) = state { sameOwner = old.sub == next.sub }
                 else { sameOwner = false }
+                if !sameOwner { translation.accountEnded() }
                 NotificationCenter.default.post(name: CustomerSettings.signedOut, object: nil,
                                                 userInfo: ["reload": sameOwner])
             }

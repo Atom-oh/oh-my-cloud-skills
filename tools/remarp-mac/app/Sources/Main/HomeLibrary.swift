@@ -262,7 +262,8 @@ enum HomeAudience: Int, CaseIterable {
     /// not sent. Whatever the outcome, the list and the catalog are read again.
     func release(_ deck: PublishDirectory.Deck) async throws {
         guard let owner = account, let releaseDeck else { throw AccountError.notSignedIn }
-        defer { if account == owner { load() } }
+        // Cancelled means signing out: this account's lists are not asked for again.
+        defer { if account == owner, !Task.isCancelled { load() } }
         guard decks.contains(deck) else { throw CoreError.failed(Self.releaseStale) }
         let released = try await releaseDeck(deck, owner)
         guard account == owner else { throw CoreError.failed(Self.releaseStale) }

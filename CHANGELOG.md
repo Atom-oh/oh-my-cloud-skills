@@ -13,8 +13,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-After Remarp for Mac 0.3.21, and only once the platform supports private decks:
-
 ### Added
 
 - remarp-mac: 비공개로 게시 in 게시 대상 uploads a new deck that only its owner, its editors and admins can
@@ -24,6 +22,8 @@ After Remarp for Mac 0.3.21, and only once the platform supports private decks:
   version and cannot take a private one; a new deck path holds the private copy. The choice appears
   only with a platform that supports it.
 
+## [Remarp for Mac 0.3.21] - 2026-12-23
+
 ### Added
 
 - remarp-mac: importing a PPTX draws its EMF and WMF pictures, including tables pasted from Excel and
@@ -31,6 +31,15 @@ After Remarp for Mac 0.3.21, and only once the platform supports private decks:
   records as SVG and PNG within fixed limits. Letters stay sharp but cannot be edited. A picture that
   is damaged, too large or uses a record the reader does not draw keeps its place as a dashed box, and
   the import notice names it. Existing working copies do not change.
+
+### Fixed
+
+- remarp-mac: 실시간 번역 turned off at the moment it opens the microphone no longer leaves the
+  microphone on until Remarp quits.
+- remarp-mac: signing out, or changing the account, during a presentation turns 실시간 번역 off at
+  once. Before, it listened until the next finished sentence or ten minutes without speech.
+- remarp-mac: the connection to Whisper accepts only the platform's own port besides its host, and
+  no speech connection follows a redirect.
 
 ## [Remarp for Mac 0.3.20] - 2026-12-22
 

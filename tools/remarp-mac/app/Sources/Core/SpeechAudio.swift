@@ -101,3 +101,24 @@ struct SpeechPauses {
         return quiet >= Self.length
     }
 }
+
+/// Opens and closes one capture, one after the other on its own queue. `open` reaches the queue
+/// from another thread, so a `close` right after it can come first: then the capture stays closed.
+final class CaptureGate: @unchecked Sendable {
+    let queue: DispatchQueue
+    private var closed = false
+
+    init(_ label: String) { queue = DispatchQueue(label: label) }
+
+    func open(_ work: @escaping () throws -> Void) async throws {
+        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
+            queue.async { done.resume(with: Result { if !self.closed { try work() } }) }
+        }
+    }
+    func close(_ work: @escaping () -> Void) {
+        queue.async {
+            self.closed = true
+            work()
+        }
+    }
+}
