@@ -213,3 +213,12 @@ fn decks_that_cannot_hide_a_slide_say_so() {
     assert_eq!(hide(&lib, &old, 0, true).unwrap_err(), OLD_RUNTIME);
     assert_eq!(lib.open(old["id"].as_str().unwrap()).unwrap()["generation"], old["generation"]);
 }
+
+#[test]
+fn slide_markup_written_in_a_script_is_not_counted_as_a_slide() {
+    let lib = library("hide-script");
+    let text = "---\nremarp: true\n---\n\n## One\n\n:::script\nconst t = '<div class=\"slide\" data-remarp-id=\"z\"></div>';\n:::\n\n---\n\n@hidden: true\n\n## Two\n\n---\n\n## Three\n";
+    let deck = markdown(&lib, "hide-script", text);
+    assert_eq!(flags(&deck), [false, true, false]);
+    assert_eq!(flags(&hide(&lib, &deck, 2, true).unwrap()), [false, true, true]);
+}

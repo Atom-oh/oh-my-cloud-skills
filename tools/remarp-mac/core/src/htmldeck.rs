@@ -71,10 +71,12 @@ pub fn html_slides(text: &str) -> Result<Value, String> {
 }
 
 /// Whether each slide of a page is hidden, in page order, with its v1 ID if it has one. Hidden is
-/// what the slide runtime reads: `data-hidden="true"` on the slide's own element.
+/// what the slide runtime reads: `data-hidden="true"` on the slide's own element. Markup written
+/// in a script, a style or a comment is no slide.
 fn hidden_slides(page: &str) -> Vec<(Option<String>, bool)> {
+    let page = regex!(r"(?is)<script\b.*?</script\s*>|<style\b.*?</style\s*>|<!--.*?-->").replace_all(page, "");
     regex!(r#"<[a-zA-Z][a-zA-Z0-9]*\s(?:[^>"']|"[^"]*"|'[^']*')*>"#)
-        .find_iter(page)
+        .find_iter(&page)
         .filter(|tag| tag.as_str().contains("data-rp-id") || tag.as_str().contains("data-remarp-id"))
         .filter_map(|tag| {
             let text = tag.as_str();
