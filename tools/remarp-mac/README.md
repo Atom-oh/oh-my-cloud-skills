@@ -1060,7 +1060,9 @@ the other side of a video call. It needs macOS 14.2 or later and the platform si
 
 What is said is sent to AWS to be recognized and translated, with Whisper also to the platform's own
 server there; tell the people in the room first. The sound is processed in Seoul, but the text can
-be translated outside Korea. Remarp never writes the sound or the text to disk or to a log, but the
+be translated outside Korea, by an OpenAI model on Amazon Bedrock or by Amazon Translate. Bedrock may
+keep text that its abuse detection flags for up to 30 days, in the Region that processed it; it does
+not share it with OpenAI. Remarp never writes the sound or the text to disk or to a log, but the
 AWS services may keep content to improve themselves unless the AWS account opts out, so do not
 promise that nothing is stored.
 
