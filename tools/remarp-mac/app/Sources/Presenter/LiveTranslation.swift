@@ -126,6 +126,9 @@ import Foundation
 
     func sleep() { if worker != nil { end(.sleep) } }
 
+    /// The account it runs with signed out or changed.
+    func accountEnded() { if worker != nil { end(.signInRequired) } }
+
     /// After sleep and at launch.
     func cleanUp() { Task { await service?.cleanUp() } }
 
