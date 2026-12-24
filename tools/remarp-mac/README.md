@@ -11,6 +11,19 @@ The end-user guide, organized by task, is
 [Remarp for Mac user guide](../../doc-sites/docs/remarp-guide/mac-app.md). This file also records
 behavior details, build, packaging and release procedures.
 
+## 0.3.22 (24) release notes
+
+비공개로 게시 uploads a new deck that only its owner, the editors the owner added and admins can open.
+Check it with 가져와서 열기 under 홈 ▸ 내 게시본 관리, then choose 공개… to open its address for the
+audience picked at the upload. This cannot be undone. A deck that is already public cannot take a
+private version: publish the private copy at a new deck path. The box appears only when the
+platform supports private decks (Atom-oh/reactive_presentation#99).
+
+슬라이드 숨기기 (재생 menu, a right click in the sidebar, or H) hides a slide or shows it again. The
+mark is saved in the deck, and presentations, the phone remote, a published copy and the platform's
+PDF skip the slide. A hidden slide's content stays in the published HTML, so delete what must not be
+read. HTML not made with Remarp, or built before November 2026, cannot hide slides; the app says why.
+
 ## 0.3.21 (23) release notes
 
 Three gaps of 실시간 번역 are closed. Turned off at the moment it opens the microphone, it could leave
