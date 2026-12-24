@@ -15,6 +15,10 @@
     compile.py split-notes         (stdin: {"source": str})
         Split one slide's source into {"body": str, "notes": str, "stray": bool} by the compiler's
         notes rules. "stray" is true when notes markup is left outside one final, closed block.
+    compile.py hide-source         (stdin: {"source": str, "hidden": bool})
+        Set or remove the `@hidden` directive of one slide's source and print {"source": str}.
+    compile.py hide-tag            (stdin: {"tag": str, "hidden": bool})
+        Set or remove `data-hidden` on one slide's HTML start tag and print {"tag": str}.
     compile.py document            (stdin: {"title": str, "pptx": path} or {"title": str, "pages": [...]})
         Render a PPTX or PDF straight into a Remarp v1 page (app/document_html.py, no Markdown)
         and print the v1 reply ({"html", "slides", "title"}, notes moved out of the page) with
@@ -174,6 +178,39 @@ def splice_notes(source, notes):
     return source.rstrip() + "\n\n" + block if notes else source
 
 
+def hide_source(source, hidden):
+    """One slide's source with `@hidden: true` set or every `@hidden` directive removed.
+
+    The compiler reads a directive on any line outside a code fence and the last one wins, so all
+    of them go before one is written. The new line replaces the first one there was, else follows
+    the slide's leading directives, else starts the slide.
+    """
+    import remarp_to_slides as compiler
+    masked, literals = compiler._mask_code_fences(source.replace("\r\n", "\n"))
+    directive = compiler.RemarpParser.DIRECTIVE_PATTERN
+    lines, first = [], None
+    for line in masked.split("\n"):
+        match = directive.match(line)
+        if match and match[1].lower() == "hidden":
+            first = len(lines) if first is None else first
+        else:
+            lines.append(line)
+    if hidden:
+        at, own = first, []
+        if at is None:
+            at = next((i for i, line in enumerate(lines) if line.strip()), len(lines))
+            if at < len(lines) and lines[at].rstrip() == "---":  # left by a per-slide front matter block
+                at += 1
+            start = at
+            while at < len(lines) and directive.match(lines[at]):
+                at += 1
+            own = [""] if at == start and at < len(lines) and lines[at].strip() else []
+        lines[at:at] = ["@hidden: true"] + own
+    text = compiler._restore_literals("\n".join(lines), literals)
+    # Masking ends a fence on the last line with a line break the source did not have.
+    return text if source.endswith("\n") else text.removesuffix("\n")
+
+
 DOCUMENT_ASSET = re.compile(r"images/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.(?:png|jpe?g|gif|svg)")
 DOCUMENT_TEXT_LIMIT = 8 << 20
 
@@ -263,6 +300,13 @@ def main(argv):
         elif argv == ["splice-notes"]:
             request = json.loads(sys.stdin.read())
             reply = {"source": splice_notes(request["source"], request["notes"])}
+        elif argv == ["hide-source"]:
+            request = json.load(sys.stdin)
+            reply = {"source": hide_source(request["source"], request["hidden"] is True)}
+        elif argv == ["hide-tag"]:
+            from rebuild import hide_tag
+            request = json.load(sys.stdin)
+            reply = {"tag": hide_tag(request["tag"], request["hidden"] is True)}
         elif argv == ["split-notes"]:
             import remarp_to_slides as compiler
             source = json.loads(sys.stdin.read())["source"]
@@ -270,7 +314,7 @@ def main(argv):
             reply = {"body": body, "notes": notes, "stray": stray_notes(compiler, source)}
         else:
             raise ValueError("사용법: compile.py build <source> <output> [<entry.md>] | discover <folder> | "
-                             "references <folder> <name.md>... | splice-notes | split-notes | v1 | rebuild | document | publish-check")
+                             "references <folder> <name.md>... | splice-notes | split-notes | hide-source | hide-tag | v1 | rebuild | document | publish-check")
     print(json.dumps(reply, ensure_ascii=False))
 
 

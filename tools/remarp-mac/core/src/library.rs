@@ -21,6 +21,13 @@ use crate::python;
 
 pub const STALE: &str = "작업본이 변경되었습니다. 다시 열어 확인하세요.";
 pub const READ_ONLY: &str = "발표 전용 덱입니다. 원본을 가져오면 편집할 수 있습니다.";
+/// A page Remarp did not build has no slide runtime that would skip a hidden slide.
+pub const NOT_HIDEABLE: &str = "Remarp로 만들지 않은 HTML은 슬라이드를 숨길 수 없습니다.";
+/// A page built before the slide runtime could skip a hidden slide (or without a runtime) carries
+/// its own, so a mark on the slide would leave it in the presentation and the published copy.
+pub const OLD_RUNTIME: &str = "이 HTML에 들어 있는 재생기는 숨긴 슬라이드를 건너뛰지 못합니다. Markdown 원본을 가져오거나 최신 Remarp로 다시 빌드한 HTML에서 숨기세요.";
+/// Hiding the only slide still shown would leave nothing to present.
+pub const LAST_SHOWN: &str = "모든 슬라이드를 숨길 수는 없습니다. 적어도 한 장은 보여야 합니다.";
 /// The original HTML changed since it was imported or last written; the app asks before replacing it.
 pub const ORIGIN_CHANGED: &str = "원본 HTML이 가져온 뒤 다른 곳에서 바뀌었습니다.";
 /// The original's ACL or extended attributes could not be kept on a replacement, so it was not
@@ -1055,7 +1062,7 @@ impl Library {
         self.commit_generation(folder, meta, &files, Some(private.clone()), slides)
     }
 
-    pub fn commit_generation(&self, folder: &Path, mut meta: Value, files: &Files, private: Option<Value>, slides: Value) -> Result<Value, String> {
+    pub fn commit_generation(&self, folder: &Path, mut meta: Value, files: &Files, private: Option<Value>, mut slides: Value) -> Result<Value, String> {
         if !files.contains_key("index.html") {
             return Err("공개 묶음에 index.html이 없습니다.".into());
         }
@@ -1070,6 +1077,9 @@ impl Library {
         } else {
             json!(std::str::from_utf8(&files["index.html"]).ok().and_then(build::html_author))
         };
+        if let Ok(page) = std::str::from_utf8(&files["index.html"]) {
+            htmldeck::flag_hidden(&mut slides, page);
+        }
         write_json(&stage.0.join("data.json"), &json!({"private": private, "slides": slides}))?;
         let generation = uuid::Uuid::new_v4().simple().to_string();
         fs::rename(&stage.0, folder.join(&generation)).map_err(io)?;
@@ -1104,7 +1114,12 @@ impl Library {
     /// The deck as `meta` (a head.json, written or about to be) describes it.
     fn view_of(&self, folder: &Path, meta: &Value) -> Result<Value, String> {
         let generation = meta["gen"].as_str().ok_or("작업본을 찾을 수 없습니다.")?;
-        let data = read_json(&folder.join(generation).join("data.json"))?;
+        let mut data = read_json(&folder.join(generation).join("data.json"))?;
+        // A generation written before rows carried the flag: read it from the page it built.
+        if data["slides"].as_array().is_some_and(|rows| rows.iter().any(|r| !r["hidden"].is_boolean())) {
+            let page = fs::read_to_string(folder.join(generation).join("public/index.html")).unwrap_or_default();
+            htmldeck::flag_hidden(&mut data["slides"], &page);
+        }
         let private = &data["private"];
         let mut deck = json!({
             "id": folder.file_name().unwrap_or_default().to_string_lossy(),
@@ -1123,6 +1138,8 @@ impl Library {
         if deck["sizes"].is_null() {
             deck["sizes"] = json!({});
         }
+        // Why slides cannot be hidden, for the app to say; null when they can.
+        deck["hide_refusal"] = json!(hide_refusal(private, &folder.join(generation).join("public")));
         Ok(deck)
     }
 
@@ -1322,7 +1339,117 @@ impl Library {
         update_sizes(&mut private, request, index)?;
         self.compile_generation(&folder, meta, &mut private, None)
     }
+
+    /// Hide slide `index` from the presentation, or show it again. The mark goes where the deck's
+    /// own source keeps it (`@hidden` in Markdown, `data-hidden` on the slide's element in HTML),
+    /// so the slide runtime, a published copy and exports all read the same one. It is not a
+    /// secret: the slide's content stays in the built page.
+    pub fn set_hidden(&self, request: &Value) -> Result<Value, String> {
+        let folder = self.folder(request["id"].as_str().unwrap_or(""))?;
+        if !folder.join("head.json").is_file() {
+            return Err("작업본을 찾을 수 없습니다.".into());
+        }
+        let _lock = Lock::exclusive(&folder.join("lock"))?;
+        let mut meta = read_json(&folder.join("head.json"))?;
+        let generation = meta["gen"].as_str().unwrap_or("").to_string();
+        if request["generation"].as_str() != Some(generation.as_str()) {
+            return Err(STALE.into());
+        }
+        let data = read_json(&folder.join(&generation).join("data.json"))?;
+        let mut private = data["private"].clone();
+        if private.is_null() {
+            return Err(READ_ONLY.into());
+        }
+        let public = folder.join(&generation).join("public");
+        if let Some(reason) = hide_refusal(&private, &public) {
+            return Err(reason.into());
+        }
+        let index = request["index"].as_u64().ok_or("슬라이드를 선택하세요.")? as usize;
+        let hidden = request["hidden"].as_bool().ok_or("슬라이드를 선택하세요.")?;
+        let deck = self.view_of(&folder, &meta)?;
+        let before = deck["slides"].as_array().ok_or("슬라이드를 확인하세요.")?;
+        let slide = before.get(index).ok_or("슬라이드를 찾을 수 없습니다.")?;
+        if slide["hidden"] == json!(hidden) {
+            return Ok(deck);
+        }
+        if hidden && before.iter().enumerate().all(|(i, s)| i == index || s["hidden"] == json!(true)) {
+            return Err(LAST_SHOWN.into());
+        }
+        meta["edited"] = json!(true);
+        // Every path compares the new slides with the old before anything is committed.
+        let check = |rows: &Value, page: &str| -> Result<(), String> {
+            let mut rows = rows.clone();
+            htmldeck::flag_hidden(&mut rows, page);
+            let rows = rows.as_array().ok_or("슬라이드를 확인하세요.")?;
+            let expected = |i: usize| if i == index { json!(hidden) } else { before[i]["hidden"].clone() };
+            let same = rows.len() == before.len()
+                && rows.iter().enumerate().all(|(i, r)| r["hidden"] == expected(i) && r["title"] == before[i]["title"]);
+            if same { Ok(()) } else { Err("이 슬라이드의 원본 형식에서는 숨김 상태를 바꾸지 못했습니다. 원본은 바뀌지 않았습니다.".into()) }
+        };
+        if let Some(page) = private["page"].as_str() {
+            let start = htmledit::analyze(page)?.get(index).ok_or("슬라이드를 찾을 수 없습니다.")?.start;
+            let end = htmledit::start_tag_end(page.as_bytes(), start + 1).ok_or("슬라이드를 찾을 수 없습니다.")?.0;
+            let reply = self.python(&["hide-tag"], Some(&json!({"tag": &page[start..end], "hidden": hidden}).to_string()))?;
+            let tag = reply["tag"].as_str().ok_or("슬라이드 태그를 읽지 못했습니다.")?;
+            let edited = format!("{}{tag}{}", &page[..start], &page[end..]);
+            check(&htmldeck::html_slides(&edited)?, &edited)?;
+            return self.commit_page(&folder, meta, &public, &edited);
+        }
+        if private["html"].is_string() {
+            let notes: Vec<Value> = before.iter().map(|s| s["notes"].clone()).collect();
+            let input = json!({"html": private["html"], "index": index, "hidden": hidden, "notes": notes});
+            let mut parsed = self.python(&["v1"], Some(&input.to_string()))?;
+            check(&parsed["slides"], parsed["html"].as_str().unwrap_or(""))?;
+            if private["document_text"].is_object() {
+                parsed["document_text"] = private["document_text"].clone();
+            }
+            return self.commit_v1(&folder, meta, &public, parsed, private["sizes"].clone());
+        }
+        let file = slide["file"].as_str().ok_or("원본 위치를 찾을 수 없습니다.")?.to_string();
+        let source = private["sources"][&file].as_str().ok_or("원본 위치를 찾을 수 없습니다.")?;
+        let units: Vec<u16> = source.encode_utf16().collect();
+        let (start, end) = (slide["span"]["start"].as_u64().unwrap_or(0) as usize, slide["span"]["end"].as_u64().unwrap_or(0) as usize);
+        if start > end || end > units.len() {
+            return Err("원본 위치가 맞지 않습니다.".into());
+        }
+        let old = String::from_utf16_lossy(&units[start..end]);
+        let reply = self.python(&["hide-source"], Some(&json!({"source": old, "hidden": hidden}).to_string()))?;
+        let replacement = reply["source"].as_str().ok_or("원본을 저장하지 못했습니다.")?;
+        let mut out: Vec<u16> = units[..start].to_vec();
+        out.extend(replacement.replace('\n', slide["eol"].as_str().unwrap_or("\n")).encode_utf16());
+        out.extend_from_slice(&units[end..]);
+        private["sources"][&file] = json!(String::from_utf16(&out).map_err(|_| "원본을 저장하지 못했습니다.".to_string())?);
+        let staging = Scratch(folder.join(format!(".build-{}", uuid::Uuid::new_v4().simple())));
+        let (files, slides) = build::build(&mut private, &staging.0, None, &self.compile_py)?;
+        check(&slides, std::str::from_utf8(files.get("index.html").ok_or("공개 묶음에 index.html이 없습니다.")?).unwrap_or(""))?;
+        self.commit_generation(&folder, meta, &files, Some(private), slides)
+    }
 }
+
+/// Why no slide of this copy can be hidden, if so. Markdown and v1 decks are built with a
+/// runtime that skips hidden slides; a built page (`public`) brings whichever one it was made with.
+fn hide_refusal(private: &Value, public: &Path) -> Option<&'static str> {
+    if private.is_null() {
+        return Some(READ_ONLY);
+    }
+    if private["layout"].is_object() {
+        return Some(NOT_HIDEABLE);
+    }
+    let page = private["page"].as_str()?;
+    fn skips(dir: &Path) -> bool {
+        fs::read_dir(dir).into_iter().flatten().flatten().any(|item| {
+            let path = item.path();
+            if item.file_type().is_ok_and(|kind| kind.is_dir()) {
+                return skips(&path);
+            }
+            path.extension().is_some_and(|e| e == "js") && fs::read(&path).is_ok_and(|js| String::from_utf8_lossy(&js).contains(SKIPS_HIDDEN))
+        })
+    }
+    (!page.contains(SKIPS_HIDDEN) && !skips(public)).then_some(OLD_RUNTIME)
+}
+
+/// How the slide runtime reads `data-hidden`; no version without the feature contains it.
+const SKIPS_HIDDEN: &str = "dataset.hidden";
 
 /// The kind of a working copy rendered from a PPTX or PDF into a v1 page.
 pub const DOCUMENT_HTML: &str = "document-html";

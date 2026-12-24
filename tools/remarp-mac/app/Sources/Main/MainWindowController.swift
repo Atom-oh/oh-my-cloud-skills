@@ -206,6 +206,8 @@ import WebKit
         status.assist.target = self
         status.assist.action = #selector(assistPresentation(_:))
         sidebar.onSelect = { [weak self] index in self?.selectSlide(index) }
+        sidebar.canHide = { [weak self] index in self?.offersHiding(index) == true }
+        sidebar.onToggleHidden = { [weak self] index in self?.toggleHidden(index) }
         inspector.onChange = { [weak self] in self?.refreshStatus() }
         inspector.onSave = { [weak self] in Task { _ = await self?.saveIfNeeded() } }
         inspector.onRevert = { [weak self] in self?.revertEdits() }
@@ -519,6 +521,12 @@ import WebKit
         guard deck != nil, session == nil, stage.isReady else { return false }
         if window?.firstResponder is NSText { return false }
         if !event.modifierFlags.intersection([.command, .control, .option]).isEmpty { return false }
+        // H hides or shows the slide in the deck itself, before the web player's own H, which
+        // would only skip it in this view until the page loads again.
+        if event.keyCode == 4, deck?.canHideSlides == true {
+            if !event.isARepeat { toggleHidden(position) }
+            return true
+        }
         let action: String
         switch event.keyCode {
         case 124, 49, 121: action = "next"   // → Space PgDn
@@ -850,7 +858,12 @@ import WebKit
             if goOn { assistEpoch += 1; revertEdits() }
             return goOn
         }
-        guard self.deck?.id == deck.id, canReadCopy(saved.origin) else { return false }
+        return await adopt(saved)
+    }
+
+    /// Show the generation a save just made, on the slide shown before.
+    private func adopt(_ saved: Deck) async -> Bool {
+        guard self.deck?.id == saved.id, canReadCopy(saved.origin) else { return false }
         let index = position
         show(saved)
         onSaved?(saved)
@@ -865,6 +878,57 @@ import WebKit
         return true
     }
 
+    // MARK: Hidden slides
+
+    /// Slide `index` can be hidden or shown again now: the deck keeps the mark and nothing that
+    /// replaces or reads the deck is running.
+    func canToggleHidden(_ index: Int) -> Bool {
+        guard let deck, deck.canHideSlides, deck.slides.indices.contains(index) else { return false }
+        return session == nil && !startingPresentation && !inspector.busy && !suggesting && reloading == nil &&
+            !writingOrigin && platformBusy?() != true
+    }
+
+    /// The command is offered: it works now, or it can say why this deck's slides cannot be hidden.
+    private func offersHiding(_ index: Int) -> Bool {
+        canToggleHidden(index) || (deck?.hideRefusal != nil && session == nil && !startingPresentation)
+    }
+
+    @discardableResult
+    func toggleHidden(_ index: Int) -> Task<Bool, Never>? {
+        if let reason = deck?.hideRefusal, session == nil {
+            Dialogs.alert("이 덱에서는 슬라이드를 숨길 수 없습니다", reason, style: .warning)
+            return nil
+        }
+        guard canToggleHidden(index), let deck else { NSSound.beep(); return nil }
+        let hidden = !deck.slides[index].hidden
+        return Task { await setHidden(hidden, at: index, of: deck.id) }
+    }
+
+    /// Unsaved edits are saved first: the hidden mark goes into the same source.
+    private func setHidden(_ hidden: Bool, at index: Int, of id: String) async -> Bool {
+        notesPane.box.save()
+        guard await saveIfNeeded(), let deck, deck.id == id, canToggleHidden(index) else { return false }
+        let task = Task { @MainActor () async -> Bool in
+            do {
+                let saved = try await self.store.setHidden(deck, index: index, hidden: hidden)
+                return await self.adopt(saved)
+            } catch {
+                Dialogs.alert(hidden ? "슬라이드를 숨기지 못했습니다" : "슬라이드를 다시 보이지 못했습니다", error.localizedDescription, style: .warning)
+                return false
+            }
+        }
+        saving = task
+        inspector.busy = true
+        activity = "저장 중…"
+        refreshStatus()
+        let ok = await task.value
+        saving = nil
+        inspector.busy = false
+        activity = nil
+        refreshStatus()
+        return ok
+    }
+
     /// Write a page deck's saved text back to the HTML file it came from. Unsaved edits are saved
     /// first; the user confirms; a file changed elsewhere since the import is replaced only when
     /// the user chooses to. The core backs the file up and replaces it atomically.
@@ -876,7 +940,7 @@ import WebKit
         guard let first = deck, first.writesOrigin, session == nil, await saveIfNeeded(),
               let deck = deck, deck.id == first.id, !inspector.busy else { return }
         let name = (deck.origin as NSString).lastPathComponent
-        guard Dialogs.alert("원본 HTML에 쓰기", "저장한 텍스트를 \(name)에 씁니다. 바뀐 텍스트만 고치고 나머지 마크업, 스타일, 스크립트, 노트는 그대로 둡니다. 쓰기 전에 지금 파일을 작업본에 백업합니다.",
+        guard Dialogs.alert("원본 HTML에 쓰기", "저장한 텍스트와 슬라이드 숨김을 \(name)에 씁니다. 바뀐 텍스트와 숨김 표시만 고치고 나머지 마크업, 스타일, 스크립트, 노트는 그대로 둡니다. 쓰기 전에 지금 파일을 작업본에 백업합니다.",
                             ok: "쓰기", cancel: "취소") else { return }
         inspector.busy = true
         setActivity("원본 HTML에 쓰는 중…")
@@ -1344,7 +1408,10 @@ import WebKit
         show.start()
     }
 
-    /// Present from the slide on the stage (▶, ⌥⌘P), as PowerPoint's "from current slide".
+    /// Hide the slide on the stage from the presentation, or show it again.
+    func toggleSlideHidden(_ sender: Any?) { toggleHidden(position) }
+    /// Present from the slide on the stage (▶, ⌥⌘P), as PowerPoint's "from current slide"; when that
+    /// one is hidden, from the next shown slide.
     func present(_ sender: Any?) { startPresenting(from: position) }
     /// Present from the first slide (⇧⌥⌘P).
     func presentFromStart(_ sender: Any?) { startPresenting(from: 0) }
@@ -1381,7 +1448,7 @@ import WebKit
                     session.assistance[index] = NoteOverrides.assistance(for: deck, at: index)
                 }
                 session.onEditNote = { [weak self] index, text in self?.editNote(index, text ?? "") }
-                beginPresentation(session, from: deck.slides.indices.contains(slide) ? slide : 0)
+                beginPresentation(session, from: deck.shownSlide(from: slide))
             } catch {
                 Dialogs.alert("발표를 시작할 수 없습니다", error.localizedDescription, style: .warning)
             }
@@ -1528,6 +1595,10 @@ import WebKit
         case #selector(importDeck(_:)), #selector(openURL(_:)): return !presentingPublication
         case #selector(presentPublication(_:)): return canPresentPublication
         case #selector(present(_:)), #selector(presentFromStart(_:)): return canPlay
+        case #selector(toggleSlideHidden(_:)):
+            let slides = deck?.slides ?? []
+            item.title = SidebarViewController.hideTitle(slides.indices.contains(position) && slides[position].hidden)
+            return offersHiding(position)
         case #selector(reloadDeck(_:)): return deck != nil && session == nil
         case #selector(toggleEditor(_:)): return deck?.editable == true
         case #selector(saveSlide(_:)): return hasUnsavedEdits

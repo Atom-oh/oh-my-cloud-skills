@@ -58,6 +58,7 @@ fn dispatch(request: &Value) -> Result<Value, String> {
         "open" => library::Library::from_env().open(&text("id")),
         "reload" => library::Library::from_env().reload(&text("id")),
         "save" => library::Library::from_env().save(request),
+        "set_hidden" => library::Library::from_env().set_hidden(request),
         "write_origin" => library::Library::from_env().write_origin(request),
         "write_copy" => library::Library::from_env().write_copy(request),
         "delete" => library::Library::from_env().delete(&text("id")),

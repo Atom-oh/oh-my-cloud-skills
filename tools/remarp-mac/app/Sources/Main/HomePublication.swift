@@ -188,11 +188,14 @@ struct HomeCover {
             (() => {
               if (document.querySelector('#gate-form, input[type=password]')) return {gated: true};
               const author = document.head.querySelector('meta[name="author" i]')?.content || '';
-              const first = document.querySelector('body .slide-deck .slide, html[data-rp-web-slides="1"] body > section');
+              let first = document.querySelector('body .slide-deck .slide, html[data-rp-web-slides="1"] body > section');
               if (!first) return {author, next: document.querySelector('a.block-card[href], .block-card a.block-link[href]')?.href || ''};
               if (typeof deck !== 'undefined' && typeof deck.showSlide === 'function') {
                 deck.hideSidebar?.();
-                deck.showSlide(0, false);
+                // The cover is the first slide an audience sees, never a hidden one.
+                const at = Math.max(0, deck.nextVisibleIndex?.(-1, 1) ?? 0);
+                deck.showSlide(at, false);
+                first = deck.slides?.[at] ?? first;
               }
               document.querySelectorAll('aside.notes, .presenter-notes, .speaker-notes').forEach(node => node.remove());
               first.scrollIntoView({block: 'start', behavior: 'instant'});

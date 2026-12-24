@@ -852,14 +852,16 @@ class AudienceWindow: NSWindow {
         case .pause: toggle()
         }
     }
-    /// Back to the first slide at its first step. Showing the slide already on screen keeps its
-    /// revealed steps, so from the first slide the deck passes through the second one, whose
-    /// leaving resets the first slide's steps.
+    /// Back to the first slide that is not hidden, at its first step. Showing the slide already on screen keeps its
+    /// revealed steps, so from that slide the deck passes through the one beside it, whose
+    /// leaving resets its steps.
     /// A deck ignores moves while a slide transition runs, so this tries again for a moment.
     func first(attempt: Int = 0) {
         presses = 0
         let script = "window.__remarpPresenter?.resetCue(); \(DeckJS.ready) && (function (d) { if (d.transitioning) return 'busy'; " +
-            "if (d.currentSlide === 0 && d.totalSlides > 1) d.showSlide(1, false); d.showSlide(0, false); return 'done'; })(\(DeckJS.api))"
+            "const to = Math.max(0, d.nextVisibleIndex?.(-1, 1) ?? 0); " + // a runtime from before hidden slides has none
+            "if (d.currentSlide === to && d.totalSlides > 1) d.showSlide(to ? to - 1 : 1, false); " +
+            "d.showSlide(to, false); return 'done'; })(\(DeckJS.api))"
         player.evaluateJavaScript(script) { [weak self] value, _ in
             guard let self = self, !self.ended else { return }
             if value as? String == "busy" && attempt < 15 {

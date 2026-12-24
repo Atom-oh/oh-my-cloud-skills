@@ -177,6 +177,80 @@ MainActor.assumeIsolated {
         let saved = try? await main.store.open(id: open.id)
         check(saved?.slides.contains { $0.notes == "내 발표자료 전 편집" } == true, "the edit typed before 내 발표자료 was saved")
 
+        // (11) Hiding a slide: from the menu, the sidebar and H; the row fades, the mark is saved in
+        // the deck, and the last shown slide cannot be hidden. Check (10) below needs the home again.
+        await opener.open(URL(fileURLWithPath: CommandLine.arguments[1]))
+        for _ in 0..<100 where !main.stage.isReady { try? await Task.sleep(nanoseconds: 50_000_000) }
+        @MainActor func row(_ index: Int) -> ThumbCell? {
+            main.sidebar.table.view(atColumn: 0, row: index, makeIfNecessary: true) as? ThumbCell
+        }
+        @MainActor func idle() async {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            for _ in 0..<200 where main.hasPendingSave || main.inspector.busy { try? await Task.sleep(nanoseconds: 50_000_000) }
+        }
+        let hideItem = MainMenu.build().items.first { $0.title == "재생" }?.submenu?.items
+            .first { $0.action == #selector(DeckActions.toggleSlideHidden(_:)) }
+        if let hideItem {
+            check(main.validateMenuItem(hideItem) && hideItem.title == "슬라이드 숨기기" && hideItem.keyEquivalent.isEmpty,
+                  "재생 ▸ 슬라이드 숨기기 is enabled for the slide on the stage")
+        } else { check(false, "the 재생 menu can hide a slide") }
+        check(row(0)?.isShownHidden == false, "a shown slide's row is not faded")
+        // An edit not saved yet goes into the same generation as the mark.
+        main.inspector.notes.string = "숨기기 전 편집"
+        main.inspector.textDidChange(Notification(name: NSText.didChangeNotification, object: main.inspector.notes))
+        main.toggleSlideHidden(nil)
+        await idle()
+        check(main.deck?.slides.map(\.hidden) == [true, false] && main.deck?.slides[0].notes == "숨기기 전 편집" && main.position == 0,
+              "the slide is hidden with the edit typed before it, and stays on the stage")
+        check(row(0)?.isShownHidden == true && row(1)?.isShownHidden == false, "only its row is faded")
+        check(main.status.position.stringValue == "1 / 2 · 숨김", "the status bar says so (\(main.status.position.stringValue))")
+        check(main.deck?.shownSlide(from: 0) == 1 && main.deck?.shownSlide(from: 1) == 1, "▶ starts from the next shown slide")
+        if let hideItem {
+            check(main.validateMenuItem(hideItem) && hideItem.title == "슬라이드 숨기기 취소", "the menu offers to show it again")
+        }
+        for _ in 0..<100 where !main.stageConfirmed { try? await Task.sleep(nanoseconds: 50_000_000) }
+        let staged = try? await main.stage.deckView.evaluateJavaScript("deck.currentSlide") as? Int
+        check(staged == 0, "the editor still shows the hidden slide (\(staged ?? -1))")
+        // Saving and then hiding loads the stage twice. The first page finishing late must not count
+        // as the second one: that page opens on its first shown slide until the app moves it.
+        if let deck = main.deck, let address = try? await main.store.address(for: deck) {
+            let view = main.stage.deckView
+            main.loadStage(address: address, slide: 0)
+            var readied = 0
+            let ready = view.onReady
+            view.onReady = { readied += 1; ready?() }
+            view.webView(view, didFinish: nil)
+            for _ in 0..<100 where !main.stageConfirmed { try? await Task.sleep(nanoseconds: 50_000_000) }
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            let shown = try? await view.evaluateJavaScript("deck.currentSlide") as? Int
+            check(readied == 1 && shown == 0 && main.position == 0,
+                  "a page replaced while it loads is not taken for the new one (\(readied), \(shown ?? -1), \(main.position))")
+        } else { check(false, "the hidden deck has a page to load again") }
+        if let id = main.deck?.id {
+            let kept = try? await main.store.open(id: id)
+            check(kept?.slides.map(\.hidden) == [true, false], "a reopened copy keeps it hidden")
+        }
+        let menu = NSMenu()
+        main.sidebar.fill(menu, for: 1)
+        check(menu.items.map(\.title) == ["슬라이드 숨기기"] && menu.items[0].isEnabled, "a row's context menu acts on that row")
+        asked = []
+        menu.performActionForItem(at: 0)
+        await idle()
+        check(asked == ["슬라이드를 숨기지 못했습니다"] && main.deck?.slides.map(\.hidden) == [true, false],
+              "the last shown slide cannot be hidden (\(asked))")
+        main.window?.makeFirstResponder(main.sidebar.table)
+        for _ in 0..<100 where !main.stage.isReady { try? await Task.sleep(nanoseconds: 50_000_000) }
+        let h = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                 windowNumber: main.window?.windowNumber ?? 0, context: nil, characters: "h",
+                                 charactersIgnoringModifiers: "h", isARepeat: false, keyCode: 4)!
+        check(main.handleStageKey(h), "H is the app's while a deck is open")
+        await idle()
+        check(main.deck?.slides.map(\.hidden) == [false, false] && row(0)?.isShownHidden == false, "H shows the slide again")
+        if main.window?.makeFirstResponder(main.inspector.notes) == true, main.window?.firstResponder is NSText {
+            check(!main.handleStageKey(h), "H typed in an editor is text")
+        }
+        await opener.goHome()
+
         // (10) Renaming a recent working copy from the home.
         main.home.showSection(.recent)
         await opener.refreshRecent()

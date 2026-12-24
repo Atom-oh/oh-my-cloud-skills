@@ -126,6 +126,44 @@ class SpliceNotes(unittest.TestCase):
         self.assertIn("body", out)
 
 
+class Hide(unittest.TestCase):
+    def reply(self, command, request):
+        proc = run(command, stdin=json.dumps(request))
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr[-800:])
+        return json.loads(proc.stdout)
+
+    def source(self, text, hidden):
+        return self.reply("hide-source", {"source": text, "hidden": hidden})["source"]
+
+    def tag(self, text, hidden=True):
+        return self.reply("hide-tag", {"tag": text, "hidden": hidden})["tag"]
+
+    def test_the_directive_goes_with_the_slides_own_directives(self):
+        for before, after in (
+            ("## T\n\nbody", "@hidden: true\n\n## T\n\nbody"),
+            ("@type: content\n@fit: off\n\n## T", "@type: content\n@fit: off\n@hidden: true\n\n## T"),
+            ("@type: content\n@hidden: false\n## T", "@type: content\n@hidden: true\n## T"),
+            ("---\n@type: content\n## T", "---\n@type: content\n@hidden: true\n## T"),
+        ):
+            self.assertEqual(self.source(before, True), after)
+        self.assertEqual(self.source(after, False), "---\n@type: content\n## T")
+
+    def test_a_directive_in_a_code_fence_is_content(self):
+        text = "## T\n\n~~~md\n@hidden: true\n~~~"
+        self.assertEqual(self.source(text, False), text)
+        self.assertEqual(self.source(text, True), "@hidden: true\n\n" + text)
+
+    def test_the_tag_keeps_its_other_bytes(self):
+        tag = "<section  class='slide'\n data-x=\"a > data-hidden='1'\" data-rp-id=s1>"
+        hidden = tag[:-1] + ' data-hidden="true">'
+        self.assertEqual(self.tag(tag), hidden)
+        self.assertEqual(self.tag(hidden), hidden)
+        self.assertEqual(self.tag(hidden, False), tag)
+        for form in ("data-hidden", "data-hidden=no", "DATA-HIDDEN = 'false'", 'data-hidden="true" data-hidden="false"'):
+            self.assertEqual(self.tag(f'<div class="slide" {form} id="a">'), '<div class="slide" id="a" data-hidden="true">')
+            self.assertEqual(self.tag(f'<div class="slide" {form}>', False), '<div class="slide">')
+
+
 class SplitNotes(unittest.TestCase):
     def split(self, source):
         proc = run("split-notes", stdin=json.dumps({"source": source}))

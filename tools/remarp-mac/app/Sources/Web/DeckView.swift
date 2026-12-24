@@ -79,13 +79,20 @@ final class DeckView: WKWebView, WKNavigationDelegate {
     // A catalog viewer is validated in both presentation views before either window is shown.
     var preparedViewer: URL?
 
+    /// The page `open` asked for last, until it has finished or failed. A page opened before it can
+    /// still report in the meantime; that report is not about this one.
+    private var opening: WKNavigation?
+    private var opened = 0
+    private func isOutdated(_ navigation: WKNavigation?) -> Bool { opening != nil && navigation !== opening }
+
     func open(_ url: URL) {
         if preparedViewer == url {
             onReady?()
             return
         }
         root = Self.folder(of: url)
-        load(URLRequest(url: url))
+        opened += 1
+        opening = load(URLRequest(url: url))
     }
 
     /// Show a slide without animation and without the deck's own sidebar.
@@ -96,6 +103,9 @@ final class DeckView: WKWebView, WKNavigationDelegate {
     /// WebKit reports some failures (a refused connection, a blocked port) as a finished load of an
     /// empty page, so a load only counts as ready when the deck's framework is there.
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard !isOutdated(navigation) else { return }
+        opening = nil
+        let page = opened
         let ready = """
         const manifest = location.hostname === '127.0.0.1' && document.getElementById('remarp-local-blocks');
         if (!manifest) return \(DeckJS.ready);
@@ -107,7 +117,7 @@ final class DeckView: WKWebView, WKNavigationDelegate {
         return counts.length === rows.length && counts.every((count, i) => count === rows[i].count);
         """
         webView.callAsyncJavaScript(ready, arguments: [:], in: nil, in: .page) { [weak self] result in
-            guard let self = self else { return }
+            guard let self = self, self.opened == page else { return }
             if case .success(let value) = result, value as? Bool == true {
                 self.onReady?()
             } else {
@@ -116,9 +126,13 @@ final class DeckView: WKWebView, WKNavigationDelegate {
         }
     }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        guard !isOutdated(navigation) else { return }
+        opening = nil
         onFail?(error.localizedDescription)
     }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        guard !isOutdated(navigation) else { return }
+        opening = nil
         onFail?(error.localizedDescription)
     }
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,

@@ -25,6 +25,9 @@ struct Slide: Codable, Equatable {
     /// written to the page, the notes or a published bundle, and the core drops it for good once
     /// the slide no longer shows the page image. Empty for a PPTX slide and for every other deck.
     var documentText: String = ""
+    /// Skipped while presenting, in a published copy and in a PDF; its content stays in the page.
+    /// Kept in the deck's own source (`@hidden` or `data-hidden`), so it is not encoded here.
+    var hidden = false
 
     // documentText is left out on purpose: a Slide encoded anywhere never carries the page text.
     private enum CodingKeys: String, CodingKey { case title, body, notes, file, texts }
@@ -99,6 +102,17 @@ struct Deck: Equatable {
     /// A PPTX or PDF imported as a v1 page: its slides are edited as HTML (the v1 path), its notes
     /// stay in the working copy, and it has no original to read again or write back.
     var isDocumentHTML: Bool { kind == "document-html" }
+    /// Slides of this copy can be hidden (DeckStore.setHidden): it is editable and its slide runtime
+    /// skips a hidden slide. The core decides, by what the copy is made of, and says why not.
+    var canHideSlides: Bool { remote == nil && hideRefusal == nil }
+    var hideRefusal: String?
+    /// The slide a presentation asked to start at `index` starts with: that one, or when it is
+    /// hidden the next shown one, else the one before.
+    func shownSlide(from index: Int) -> Int {
+        guard slides.indices.contains(index) else { return 0 }
+        return slides.indices[index...].first { !slides[$0].hidden } ?? slides.indices[..<index].last { !slides[$0].hidden } ?? index
+    }
+
     /// Built by Remarp: a draft conversion would replace its markup with plain text.
     var isRemarpHTML: Bool { ["page", "remarp-html", "remarp-url"].contains(kind) }
     /// Note edits go into the deck's source. A page deck keeps its notes in the deck's script,
@@ -133,10 +147,11 @@ struct Deck: Equatable {
                       PageText(text: $0["text"] as? String ?? "", editable: $0["editable"] as? Bool == true, label: $0["label"] as? String ?? "",
                                reason: $0["reason"] as? String ?? "")
                   },
-                  documentText: $0["document_text"] as? String ?? "")
+                  documentText: $0["document_text"] as? String ?? "", hidden: $0["hidden"] as? Bool == true)
         }
         self.sizes = d["sizes"] as? [String: Int] ?? [:]
         self.editable = d["editable"] as? Bool == true
+        self.hideRefusal = d["hide_refusal"] as? String
         self.version = d["version"] as? Int ?? 0
         self.notice = (d["notice"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         self.origin = d["origin"] as? String ?? ""

@@ -39,6 +39,22 @@ class Rebuild(unittest.TestCase):
             self.assertNotIn("<script>", text)
             self.assertEqual(list(result["assets"].values()), [base64.b64encode(logo).decode()])
 
+    def test_a_hidden_slide_of_a_presentation_stays_hidden_in_the_draft(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "hidden.pptx"
+            rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+            with ZipFile(file, "w") as z:
+                z.writestr("ppt/presentation.xml", f'<presentation xmlns:r="{rel}"><sldIdLst>'
+                           + "".join(f'<sldId r:id="r{i}"/>' for i in range(3)) + '</sldIdLst></presentation>')
+                z.writestr("ppt/_rels/presentation.xml.rels",
+                           "<rels>" + "".join(f'<r Id="r{i}" Target="slides/s{i}.xml"/>' for i in range(3)) + "</rels>")
+                for i, show in enumerate(("", ' show="0"', ' show="1"')):
+                    z.writestr(f"ppt/slides/s{i}.xml", f"<slide{show}><p><t>Page {i}</t></p><p><t>@hidden: true</t></p></slide>")
+            proc = run("rebuild", stdin=json.dumps({"pptx": str(file)}))
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        slides = json.loads(proc.stdout)["sources"]["draft.remarp.md"].split("\n---\n")[1:]
+        self.assertEqual(["\n@hidden: true\n" in "\n" + slide.lstrip() for slide in slides], [False, True, False])
+
     def test_punctuation_and_note_delimiters(self):
         title = "AWS re:Invent 2024-12 (Seoul)!"
         proc = run("rebuild", stdin=json.dumps({"pages": [{"lines": [title, "---", ":::notes"],

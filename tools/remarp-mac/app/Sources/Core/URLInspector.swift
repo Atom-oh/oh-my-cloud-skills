@@ -79,7 +79,7 @@ enum URLInspector {
             return result
         }
         var slides = (page["slides"] as? [[String: Any]] ?? []).map {
-            Slide(title: $0["title"] as? String ?? "", body: "", notes: $0["notes"] as? String ?? "")
+            Slide(title: $0["title"] as? String ?? "", body: "", notes: $0["notes"] as? String ?? "", hidden: $0["hidden"] as? Bool == true)
         }
         // A deck Remarp did not build: the adapter finds its slides at the address itself.
         if page["remarp"] as? Bool != true {

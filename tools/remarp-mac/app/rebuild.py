@@ -71,7 +71,8 @@ class Presentation:
                     for shape in self.xml(target).findall(".//{*}sp"):
                         if shape.find(".//{*}ph[@type='body']") is not None:
                             notes.extend(paragraphs(shape))
-            yield {"lines": lines, "images": images, "notes": "\n".join(notes)}
+            yield {"lines": lines, "images": images, "notes": "\n".join(notes),
+                   "hidden": slide.get("show", "1").strip().lower() in ("0", "false", "off")}
 
 
 def paragraphs(element):
@@ -108,6 +109,8 @@ def source(pages):
             raise ValueError("최대 500장까지 변환할 수 있습니다.")
         lines = [literal(line) for item in page["lines"] for line in item.splitlines() if line.strip()]
         parts = ["## " + (lines[0] if lines else f"Slide {number}")] + lines[1:]
+        if page.get("hidden") is True:
+            parts.insert(0, "@hidden: true")
         for encoded in page.get("images", []):
             image = base64.b64decode(encoded, validate=True)
             remaining -= len(image)
@@ -132,8 +135,35 @@ def source(pages):
     return {"entry": "draft.remarp.md", "sources": {"draft.remarp.md": text}, "assets": assets, "sizes": {}}
 
 
+ATTRIBUTE = re.compile(r"""[ \t\n\r\f/]*([^ \t\n\r\f/>][^ \t\n\r\f/>=]*)"""
+                       r"""(?:[ \t\n\r\f]*=[ \t\n\r\f]*(?:"[^"]*"|'[^']*'|[^ \t\n\r\f>]*))?""")
+
+
+def hide_tag(tag, hidden):
+    """A slide's start tag with `data-hidden="true"` set, or without any `data-hidden`.
+
+    The first of two attributes with one name wins, so every existing one (`"false"`, no value,
+    other quotes or case) goes first. The rest of the tag keeps its bytes.
+    """
+    name = re.match(r"<[A-Za-z][^ \t\n\r\f/>]*", tag)
+    if not name:
+        raise ValueError("슬라이드 태그를 읽지 못했습니다.")
+    out, at = [name[0]], name.end()
+    while match := ATTRIBUTE.match(tag, at):
+        if match[1].lower() != "data-hidden":
+            out.append(match[0])
+        at = match.end()
+    if not re.fullmatch(r"[ \t\n\r\f/]*>", tag[at:]):
+        raise ValueError("슬라이드 태그를 읽지 못했습니다.")
+    return "".join(out) + (' data-hidden="true"' if hidden else "") + tag[at:]
+
+
 def v1(request):
-    """Keep slide HTML editable while holding speaker notes outside the audience bundle."""
+    """Keep slide HTML editable while holding speaker notes outside the audience bundle.
+
+    With "index", replace that slide's content by "body", or set its hidden state by "hidden";
+    "notes" holds every slide's notes either way.
+    """
     import rp_html
     text = request["html"]
     elements = rp_html.scan(text)
@@ -142,8 +172,13 @@ def v1(request):
     if rp_html.deck_format(elements) != "1" or version != "4.0" or not nodes:
         raise ValueError("지원하지 않는 Remarp HTML 형식입니다.")
     if "index" in request:
-        start, end = rp_html.content_span(text, nodes[request["index"]])
-        text = text[:start] + request["body"] + text[end:]
+        slide = nodes[request["index"]]
+        if "hidden" in request:
+            start, end = slide.start, slide.start_tag_end
+            text = text[:start] + hide_tag(text[start:end], request["hidden"] is True) + text[end:]
+        else:
+            start, end = rp_html.content_span(text, slide)
+            text = text[:start] + request["body"] + text[end:]
         elements = rp_html.scan(text)
         edited = rp_html.slides(elements)
         if [n.id for n in nodes] != [n.id for n in edited]:

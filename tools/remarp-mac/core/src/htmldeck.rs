@@ -5,8 +5,9 @@ use std::sync::OnceLock;
 use regex::Regex;
 use serde_json::{json, Value};
 
-use crate::build::{fetched_files, page_references, resource_files, strip_remote_font_links, strip_remote_imports, unescape_html, with_policy,
+use crate::build::{fetched_files, html_attributes, page_references, resource_files, strip_remote_font_links, strip_remote_imports, unescape_html, with_policy,
                    Files, Skipped};
+use crate::htmledit::start_tag_end;
 
 macro_rules! regex {
     ($pattern:expr) => {{
@@ -61,10 +62,46 @@ pub fn html_slides(text: &str) -> Result<Value, String> {
             .map(|c| unescape_html(&regex!(r"<[^>]+>").replace_all(&c[1], "")).trim().to_string())
             .filter(|t| !t.is_empty())
             .unwrap_or_else(|| format!("슬라이드 {}", i + 1));
+        let tag = &text[start.start()..start_tag_end(text.as_bytes(), start.start() + 1).map_or(start.end(), |(end, _)| end)];
+        let hidden = html_attributes(&tag["<div".len()..]).get("data-hidden").is_some_and(|v| v == "true");
         let note = notes.get(&i).map(|n: &String| n.trim().to_string()).unwrap_or_default();
-        slides.push(json!({"title": title, "body": "", "notes": note, "file": "", "span": null, "eol": "\n"}));
+        slides.push(json!({"title": title, "body": "", "notes": note, "file": "", "span": null, "eol": "\n", "hidden": hidden}));
     }
     Ok(Value::Array(slides))
+}
+
+/// Whether each slide of a page is hidden, in page order, with its v1 ID if it has one. Hidden is
+/// what the slide runtime reads: `data-hidden="true"` on the slide's own element. Markup written
+/// in a script, a style or a comment is no slide.
+fn hidden_slides(page: &str) -> Vec<(Option<String>, bool)> {
+    let page = regex!(r"(?is)<script\b.*?</script\s*>|<style\b.*?</style\s*>|<!--.*?-->").replace_all(page, "");
+    regex!(r#"<[a-zA-Z][a-zA-Z0-9]*\s(?:[^>"']|"[^"]*"|'[^']*')*>"#)
+        .find_iter(&page)
+        .filter(|tag| tag.as_str().contains("data-rp-id") || tag.as_str().contains("data-remarp-id"))
+        .filter_map(|tag| {
+            let text = tag.as_str();
+            let name = text.find(|c: char| c.is_ascii_whitespace())?;
+            let attrs = html_attributes(&text[name..]);
+            let slide = attrs.get("class").is_some_and(|c| c.split_ascii_whitespace().any(|c| c == "slide"));
+            (slide && (attrs.contains_key("data-rp-id") || attrs.contains_key("data-remarp-id")))
+                .then(|| (attrs.get("data-rp-id").cloned(), attrs.get("data-hidden").is_some_and(|v| v == "true")))
+        })
+        .collect()
+}
+
+/// Give every slide row without one a `hidden` flag, read from the built `page`: a v1 row by its
+/// slide ID, any other by its place. Rows the page cannot be matched to count as shown.
+pub fn flag_hidden(slides: &mut Value, page: &str) {
+    let Some(rows) = slides.as_array_mut().filter(|rows| rows.iter().any(|r| !r["hidden"].is_boolean())) else { return };
+    let found = hidden_slides(page);
+    let placed = found.len() == rows.len();
+    for (index, row) in rows.iter_mut().enumerate().filter(|(_, r)| r.is_object() && !r["hidden"].is_boolean()) {
+        let hidden = match row["id"].as_str() {
+            Some(id) => found.iter().find(|(own, _)| own.as_deref() == Some(id)).is_some_and(|(_, hidden)| *hidden),
+            None => placed && found[index].1,
+        };
+        row["hidden"] = Value::Bool(hidden);
+    }
 }
 
 /// Compiler indexes contain links, not slides. Keep each block's runtime in its own
@@ -195,7 +232,9 @@ pub fn read_html(text: &str) -> Result<Value, String> {
     let remarp = v1 || is_remarp_html(text);
     let slides = if v1 {
         let request = json!({"html": text}).to_string();
-        crate::library::Library::from_env().python(&["v1"], Some(&request))?["slides"].take()
+        let mut parsed = crate::library::Library::from_env().python(&["v1"], Some(&request))?;
+        flag_hidden(&mut parsed["slides"], text);
+        parsed["slides"].take()
     } else if remarp {
         html_slides(text).unwrap_or_else(|_| json!([]))
     } else {

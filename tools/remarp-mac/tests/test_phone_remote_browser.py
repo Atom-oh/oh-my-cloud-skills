@@ -340,6 +340,62 @@ class DeckCardTest(unittest.TestCase):
         self.page.evaluate("__remarpApi().handleNavigationAction('prev')")
         self.assertEqual(self.app.tick()["index"], 4)
 
+    def hide_in_blocks(self, **hidden):
+        """The two catalog blocks with the named slides of each hidden, as the app's save writes them."""
+        html = self.deck.read_text(encoding="utf-8")
+
+        def serve(route):
+            name = route.request.url.split("/")[-1].partition(".")[0]
+            if name not in hidden:
+                return self.serve_blocks(route)
+            text = html
+            for index in hidden[name]:
+                mark = f'data-remarp-id="s{index}"'
+                self.assertEqual(text.count(mark), 1)
+                text = text.replace(mark, mark + ' data-hidden="true"')
+            return route.fulfill(content_type="text/html; charset=utf-8", body=text)
+
+        self.page.route("https://viewer.example/catalog/**", serve)
+        self.page.goto("https://viewer.example/catalog/index.html")
+        links = ["https://viewer.example/catalog/" + name + ".html" for name in hidden]
+        self.page.evaluate("links => __remarpPresenter.prepareViewer(links)", links)
+        return self.page.evaluate(probe(-1, 0))[:3]
+
+    def test_a_presentation_starts_after_a_hidden_first_slide_and_first_returns_there(self):
+        self.page.evaluate("deck.slides[0].dataset.hidden = 'true'")
+        self.page.evaluate("__remarpPresenter.prepareViewer([])")
+        self.assertEqual(self.page.evaluate(probe(-1, 0))[:3], [1, 2, 5])
+        # The phone's 처음으로, with the script the app runs (PresentationController.first).
+        source = (APP / "Sources/Presenter/PresentationController.swift").read_text(encoding="utf-8")
+        block = source[source.index("func first(attempt"):]
+        block = block[:block.index("player.evaluateJavaScript(script)")]
+        script = "".join(re.findall(r'"((?:[^"\\]|\\.)*)"', block))
+        script = script.replace(r"\(DeckJS.ready)", deck_ready()).replace(r"\(DeckJS.api)", deck_api())
+        for start in (4, 1):
+            self.go(start)
+            self.assertEqual(self.page.evaluate(script), "done")
+            self.assertEqual(self.app.tick()["index"], 1)
+        self.page.evaluate("deck.slides[0].dataset.hidden = 'false'")
+        self.app.settle()
+        self.assertEqual(self.page.evaluate(script), "done")
+        self.assertEqual(self.app.tick()["index"], 0)
+
+    def test_blocks_pass_over_hidden_slides_and_a_wholly_hidden_block(self):
+        everything = range(5)
+        self.assertEqual(self.hide_in_blocks(first=[0, 4], second=everything, third=[0, 1]), [1, 2, 15])
+        step = "a => __remarpApi().handleNavigationAction(a)"
+        self.page.evaluate("__remarpApi().showSlide(3)")
+        self.assertEqual(self.page.evaluate(probe(-1, 0))[:2], [3, 12], "the next preview, too")
+        self.page.evaluate(step, "next")
+        self.assertEqual(self.app.tick()["index"], 12)
+        self.page.evaluate(step, "prev")
+        self.assertEqual(self.app.tick()["index"], 3)
+        self.assertEqual(self.page.evaluate("[__remarpApi().nextVisibleIndex(-1, 1), __remarpApi().nextVisibleIndex(15, -1),"
+                                            " __remarpApi().nextVisibleIndex(14, 1)]"), [1, 14, -1])
+
+    def test_blocks_start_in_the_first_block_that_shows_a_slide(self):
+        self.assertEqual(self.hide_in_blocks(first=range(5), second=[0]), [6, 7, 10])
+
     def speaker(self, links=()):
         """What HomePresentation reads once the viewer is prepared: one title and note per slide."""
         self.page.evaluate("links => __remarpPresenter.prepareViewer(links)", list(links))
