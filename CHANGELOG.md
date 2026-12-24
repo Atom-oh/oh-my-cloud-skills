@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [Remarp for Mac 0.3.22] - 2026-12-24
+
 ### Added
 
 - remarp-mac: 비공개로 게시 in 게시 대상 uploads a new deck that only its owner, its editors and admins can
