@@ -409,6 +409,40 @@ MainActor.assumeIsolated {
     home.serverList.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
     check(!home.deleteServerButton.isEnabled && !home.serverList.menuTitles(for: home.serverList.rows[0]).map(\.title).contains("삭제…"),
           "a deck the user does not own offers no 삭제…")
+    // 공개…: only for the user's own private deck, by a button that other decks do not show.
+    let hidden = PublishDirectory.Deck(slug: "secret", customer: "acme", title: "검토 중인 자료", headRev: 3, owned: true, editable: true,
+                                       takenDown: nil, unreleased: true)
+    let shared = PublishDirectory.Deck(slug: "shared", customer: nil, title: "공동 편집 자료", headRev: 1, owned: false, editable: true,
+                                       takenDown: nil, unreleased: true)
+    check(home.releaseServerButton.isHidden, "a public deck shows no 공개…")
+    controller.serverList.fetch = { return PublishDirectory(canPublish: true, decks: [hidden, shared]) }
+    controller.serverList.load()
+    waitFor { home.serverList.rows.count == 2 }
+    let sharedRow = home.serverList.rows.firstIndex { $0.deck?.slug == "shared" } ?? 0
+    home.serverList.table.selectRowIndexes(IndexSet(integer: sharedRow), byExtendingSelection: false)
+    check(home.releaseServerButton.isHidden && !home.serverList.menuTitles(for: home.serverList.rows[sharedRow]).map(\.title).contains("공개…"),
+          "a private deck the user does not own offers no 공개…")
+    home.serverList.table.selectRowIndexes(IndexSet(integer: 1 - sharedRow), byExtendingSelection: false)
+    settle()
+    var releasedServer: [PublishDirectory.Deck] = []
+    controller.onReleaseServerDeck = { releasedServer.append($0) }
+    let hiddenRow = home.serverList.rows[1 - sharedRow]
+    check(hiddenRow.badge == "비공개" && !home.releaseServerButton.isHidden && home.releaseServerButton.isEnabled
+          && home.serverList.menuTitles(for: hiddenRow).map(\.title) == ["가져와서 열기", "이름 변경…", "공개…", "삭제…"],
+          "the user's own private deck is marked and offers 공개…")
+    home.releaseServerButton.scrollToVisible(home.releaseServerButton.bounds)
+    settle()
+    check([home.deleteServerButton, home.renameServerButton, home.releaseServerButton, home.openServerButton].allSatisfy {
+        $0.frame.width + 1 >= $0.intrinsicContentSize.width && $0.visibleRect.insetBy(dx: -0.5, dy: -0.5).contains($0.bounds)
+    }, "all four buttons of a private deck are whole")
+    capture("home-private-deck")
+    home.releaseServerButton.performClick(nil)
+    home.serverList.menuNeedsUpdate(home.serverList.rowMenu)
+    if let item = home.serverList.rowMenu.items.firstIndex(where: { $0.title == "공개…" }) {
+        home.serverList.rowMenu.performActionForItem(at: item)
+    }
+    check(releasedServer == [hidden, hidden], "공개… from the button and from the context menu asks about the selected deck")
+    controller.onReleaseServerDeck = nil
     controller.serverList.fetch = ownedFetch
     controller.serverList.load()
     waitFor { home.serverList.rows.count == 4 }

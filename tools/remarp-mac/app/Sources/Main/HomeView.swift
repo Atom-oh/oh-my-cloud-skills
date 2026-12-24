@@ -22,6 +22,7 @@ import AppKit
     var onRenameServer: ((PublishDirectory.Deck) -> Void)?
     /// Delete one of the signed-in user's own published decks (after its confirmation).
     var onDeleteServer: ((PublishDirectory.Deck) -> Void)?
+    var onReleaseServer: ((PublishDirectory.Deck) -> Void)?
 
     let titleLabel = HomeTheme.label("remarp", font: HomeTheme.titleFont)
     let accountLabel = HomeTheme.label("로그인하지 않음", font: HomeTheme.captionFont, color: HomeTheme.textSecondary)
@@ -53,6 +54,7 @@ import AppKit
     let serverList = HomeList(label: "내 서버 발표자료 목록")
     let openServerButton = NSButton(title: "가져와서 열기", target: nil, action: nil)
     let renameServerButton = NSButton(title: "이름 변경…", target: nil, action: nil)
+    let releaseServerButton = NSButton(title: "공개…", target: nil, action: nil)
     let deleteServerButton = HomeActionButton(title: "삭제…", destructive: true)
 
     private let scroll = NSScrollView()
@@ -216,6 +218,10 @@ import AppKit
                tip: "선택한 게시 자료가 목록에 보이는 제목만 바꿉니다. 주소, 공개 범위, 폴더, 버전은 그대로입니다. 항목을 보조 클릭해도 됩니다.")
         renameRecentButton.setAccessibilityLabel("선택한 작업본 이름 변경")
         renameServerButton.setAccessibilityLabel("선택한 게시 자료 제목 변경")
+        button(releaseServerButton, symbol: "eye", #selector(releaseServer),
+               tip: "비공개로 게시한 자료를 공개합니다. 공개하기 전에 주소와 공개 범위를 다시 확인합니다. 항목을 보조 클릭해도 됩니다.")
+        releaseServerButton.setAccessibilityLabel("선택한 비공개 자료 공개")
+        releaseServerButton.isHidden = true
         button(deleteServerButton, symbol: "trash", #selector(deleteServer),
                tip: "선택한 내 게시본을 서버에서 삭제합니다. 삭제하기 전에 제목, 주소, 공개 범위를 다시 확인합니다. 이 Mac의 원본과 작업본은 그대로입니다. 항목을 보조 클릭해도 됩니다.")
         deleteServerButton.setAccessibilityLabel("선택한 게시 자료 삭제")
@@ -298,7 +304,7 @@ import AppKit
         serverCard.add(row([audienceFilter, scopeLabel, spacer(), clearScopeButton, newTopicButton]))
         serverCard.add(serverStatus)
         serverCard.add(serverList)
-        serverCard.add(row([spacer(), deleteServerButton, renameServerButton, openServerButton]))
+        serverCard.add(row([spacer(), deleteServerButton, renameServerButton, releaseServerButton, openServerButton]))
         serverList.onSelect = { [weak self] _ in self?.updateButtons() }
         serverList.onActivate = { [weak self] row in
             if row.group != nil { self?.toggle(row) } else { self?.open(server: row) }
@@ -597,6 +603,9 @@ import AppKit
         renameServerButton.isEnabled = !busy && signedIn && selectedServerDeck != nil
         // Only the owner's own deck is offered for deletion.
         deleteServerButton.isEnabled = !busy && signedIn && selectedServerDeck?.owned == true
+        // Shown only for a private deck, so the row keeps its width for every other one.
+        releaseServerButton.isHidden = !(signedIn && selectedServerDeck.map(Self.canRelease) == true)
+        releaseServerButton.isEnabled = !busy
         newTopicButton.isEnabled = !busy && signedIn && server?.canOrganize == true
         refreshButton.isEnabled = !busy && signedIn && server?.refreshing != true
         recentList.refreshCommands()
@@ -616,6 +625,7 @@ import AppKit
     }
 
     /// A server row's context menu: 가져와서 열기, 이름 변경… and, for the user's own deck, 삭제….
+    /// A private one also offers 공개….
     func serverCommands(_ row: HomeRow) -> [HomeCommand] {
         if row.group != nil {
             var actions = [HomeCommand(title: row.expanded ? "접기" : "펼치기") { [weak self] in self?.toggle(row) }]
@@ -635,11 +645,16 @@ import AppKit
         if !destinations(row).isEmpty {
             commands.append(HomeCommand(title: "폴더로 이동…") { [weak self] in _ = self?.chooseDestination(row) })
         }
+        if serverDeck(row).map(Self.canRelease) == true {
+            commands.append(HomeCommand(title: "공개…", enabled: !busy) { [weak self] in self?.release(server: row) })
+        }
         if serverDeck(row)?.owned == true {
             commands.append(HomeCommand(title: "삭제…", enabled: !busy) { [weak self] in self?.delete(server: row) })
         }
         return commands
     }
+
+    private nonisolated static func canRelease(_ deck: PublishDirectory.Deck) -> Bool { deck.owned == true && deck.unreleased == true }
 
     /// The deck a server row shows, by its place in the list.
     private func serverDeck(_ row: HomeRow) -> PublishDirectory.Deck? {
@@ -812,6 +827,17 @@ import AppKit
             NSSound.beep(); return
         }
         onRenameServer?(deck)
+    }
+
+    @objc private func releaseServer() {
+        if let row = serverList.selected { release(server: row) }
+    }
+
+    private func release(server row: HomeRow) {
+        var signedIn = false
+        if case .signedIn = account { signedIn = true }
+        guard !busy, signedIn, let deck = serverDeck(row), Self.canRelease(deck) else { NSSound.beep(); return }
+        onReleaseServer?(deck)
     }
 
     @objc private func deleteServer() {

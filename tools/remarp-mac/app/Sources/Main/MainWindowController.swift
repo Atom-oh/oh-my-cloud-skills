@@ -110,6 +110,8 @@ import WebKit
     var onRenameServerDeck: ((PublishDirectory.Deck) -> Void)?
     /// Delete one of the user's own published decks after its confirmation (AppDelegate).
     var onDeleteServerDeck: ((PublishDirectory.Deck) -> Void)?
+    /// Make one of the user's private decks public after its confirmation (AppDelegate).
+    var onReleaseServerDeck: ((PublishDirectory.Deck) -> Void)?
     /// A platform request (library, download, publish) is running in the app delegate.
     var platformBusy: (() -> Bool)?
     /// Bumped by every open, publish or rename the user starts from the home, and by 내 발표자료,
@@ -309,6 +311,7 @@ import WebKit
         home.onRenameRecent = { [weak self] id in self?.homeActions += 1; self?.onRenameCopy?(id) }
         home.onRenameServer = { [weak self] deck in self?.homeActions += 1; self?.onRenameServerDeck?(deck) }
         home.onDeleteServer = { [weak self] deck in self?.homeActions += 1; self?.onDeleteServerDeck?(deck) }
+        home.onReleaseServer = { [weak self] deck in self?.homeActions += 1; self?.onReleaseServerDeck?(deck) }
     }
 
     /// The open working copy can be renamed now: kept on this Mac (not a URL deck), and nothing

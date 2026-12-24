@@ -144,6 +144,7 @@ import os
         }
         controller.onRenameServerDeck = { [weak self] deck in self?.renameServer(deck, session) }
         controller.onDeleteServerDeck = { [weak self] deck in self?.deleteServer(deck, session) }
+        controller.onReleaseServerDeck = { [weak self] deck in self?.releaseServer(deck, session) }
         controller.onCustomers = { [weak self] in self?.usePlatform(session, network, .customers) }
         controller.onPublish = { [weak self] in self?.usePlatform(session, network, .publish) }
         controller.onOpenServerDeck = { [weak self] deck in self?.usePlatform(session, network, .openServer(deck)) }
@@ -199,6 +200,7 @@ import os
         }
         controller.serverList.renameThrough(session, transport: network)
         controller.serverList.deleteThrough(session, transport: network)
+        controller.serverList.releaseThrough(session, transport: network)
         controller.onSignOut = { [weak self] in
             self?.publishing?.cancel()
             Task {
@@ -345,6 +347,37 @@ import os
                 guard !Task.isCancelled else { return }
                 let reason = (error as? CoreError)?.localizedDescription ?? AccountMenu.failureMessage(error)
                 Dialogs.alert("제목을 바꾸지 못했습니다", reason, style: .warning)
+            }
+        }
+    }
+
+    /// 공개… of one of the user's private decks on the home. It runs as a platform request, like a
+    /// title change, and is dropped if the account changes while the confirmation is open.
+    private func releaseServer(_ deck: PublishDirectory.Deck, _ session: AccountSession) {
+        guard let main, publishing == nil, main.session == nil, main.deck == nil, !main.home.busy,
+              case .signedIn = session.state, let owner = main.serverList.account,
+              (try? PublishTarget(slug: deck.slug, customer: deck.customer)) != nil else { NSSound.beep(); return }
+        guard ServerDeckReleasePrompt.confirm(deck, baseURL: session.baseURL) else { return }
+        guard main.serverList.isCurrent(owner) else {
+            Dialogs.alert("공개하지 못했습니다", HomeServerList.releaseStale, style: .warning)
+            return
+        }
+        guard publishing == nil, main.session == nil, main.deck == nil else { NSSound.beep(); return }
+        publishing = Task {
+            defer { self.publishing = nil }
+            main.setActivity("자료를 공개하는 중…")
+            defer { main.setActivity(nil) }
+            do {
+                try await main.serverList.release(deck)
+                guard let address = try? PublishTarget(slug: deck.slug, customer: deck.customer).address(session.baseURL) else { return }
+                if Dialogs.alert("공개했습니다", "‘\(deck.title)’\n\(address.absoluteString)", ok: "브라우저에서 열기", cancel: "닫기") {
+                    NSWorkspace.shared.open(address)
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                let reason = (error as? CoreError)?.localizedDescription ?? AccountMenu.failureMessage(error)
+                Dialogs.alert(reason == Publisher.releaseUnconfirmed || reason == Publisher.releaseUnsettled
+                    ? "공개 결과를 확인하지 못했습니다" : "공개하지 못했습니다", reason, style: .warning)
             }
         }
     }

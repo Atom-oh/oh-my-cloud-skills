@@ -86,7 +86,8 @@ enum HomeAudience: Int, CaseIterable {
     }
 
     static func label(_ deck: PublishDirectory.Deck) -> String {
-        deck.customer.map { "고객 전용 · " + $0 } ?? "전체 공개"
+        let audience = deck.customer.map { "고객 전용 · " + $0 } ?? "전체 공개"
+        return deck.unreleased == true ? "비공개 (공개한 뒤 \(audience))" : audience
     }
 }
 
@@ -99,6 +100,23 @@ enum HomeAudience: Int, CaseIterable {
                                                      audience: HomeAudience.label(deck), revision: deck.headRev)
         if let changed { message = changed + "\n\n" + message }
         return Dialogs.confirmDeletion(ServerDeckDeletion.title(deck.title), message)
+    }
+}
+
+/// The confirmation before a private deck becomes public: true only when the user chose 공개.
+@MainActor enum ServerDeckReleasePrompt {
+    static func title(_ deck: PublishDirectory.Deck) -> String { "‘\(deck.title)’ 자료를 공개할까요?" }
+
+    static func explanation(_ deck: PublishDirectory.Deck, address: URL) -> String {
+        let readers = deck.customer.map { "고객 전용 · \($0) (고객 비밀번호 보유자 열람)" } ?? PublishFolder.everyone.name
+        return "공개 범위 · \(readers)\n주소 · \(address.absoluteString)\n버전 · \(deck.headRev)\n\n" +
+            "바로 주소가 열리고 목록과 검색에 나타납니다. 공개한 자료는 다시 비공개로 바꿀 수 없습니다."
+    }
+
+    static func confirm(_ deck: PublishDirectory.Deck, baseURL: URL) -> Bool {
+        guard let target = try? PublishTarget(slug: deck.slug, customer: deck.customer) else { return false }
+        // As for a deletion, 취소 is the default: this cannot be undone either.
+        return Dialogs.confirmDeletion(title(deck), explanation(deck, address: target.address(baseURL)), ok: "공개")
     }
 }
 
@@ -163,6 +181,8 @@ enum HomeAudience: Int, CaseIterable {
     /// Delete one deck of the account named (Publisher.delete); set by the app delegate. Its
     /// requests stop once `isCurrent(owner)` turns false.
     var removeDeck: (@MainActor (_ deck: PublishDirectory.Deck, _ owner: String) async throws -> Void)?
+    /// Make one private deck of the account named public (Publisher.release); set by the app delegate.
+    var releaseDeck: (@MainActor (_ deck: PublishDirectory.Deck, _ owner: String) async throws -> PublishDirectory.Deck)?
     var onChange: (() -> Void)?
     var onReloadCatalog: (() -> Void)?
     var onRenamePublication: ((PublishDirectory.Deck, String) -> Void)?
@@ -225,7 +245,8 @@ enum HomeAudience: Int, CaseIterable {
             let row = decks[index]
             decks[index] = PublishDirectory.Deck(slug: row.slug, customer: row.customer, title: result.deck.title, headRev: row.headRev,
                                                  owned: row.owned, editable: row.editable, takenDown: row.takenDown,
-                                                 folderId: row.folderId, folderRevision: row.folderRevision)
+                                                 folderId: row.folderId, folderRevision: row.folderRevision,
+                                                 unreleased: row.unreleased)
             decks.sort { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
             storeLibrary()
             onChange?()
@@ -233,6 +254,24 @@ enum HomeAudience: Int, CaseIterable {
         onRenamePublication?(deck, result.deck.title)
         load(refreshCatalog: false)
         return result
+    }
+
+    static let releaseStale = "로그인한 계정이나 목록이 바뀌어 공개를 멈췄습니다. 홈의 내 게시본 관리에서 상태를 확인하고 다시 선택하세요."
+
+    /// Make `deck` public, exactly as the list shows it: a row that changed since the confirmation is
+    /// not sent. Whatever the outcome, the list and the catalog are read again.
+    func release(_ deck: PublishDirectory.Deck) async throws {
+        guard let owner = account, let releaseDeck else { throw AccountError.notSignedIn }
+        // Cancelled means signing out: this account's lists are not asked for again.
+        defer { if account == owner, !Task.isCancelled { load() } }
+        guard decks.contains(deck) else { throw CoreError.failed(Self.releaseStale) }
+        let released = try await releaseDeck(deck, owner)
+        guard account == owner else { throw CoreError.failed(Self.releaseStale) }
+        if let index = decks.firstIndex(of: deck) {
+            decks[index] = released
+            storeLibrary()
+            onChange?()
+        }
     }
 
     /// Delete `deck`, one of this account's own rows, exactly as the list shows it (the same
@@ -292,6 +331,17 @@ enum HomeAudience: Int, CaseIterable {
                 self?.isCurrent(owner) == true
             }
             try await publisher.delete(deck)
+        }
+    }
+
+    /// Send releases through `session`, as `renameThrough` sends title changes.
+    func releaseThrough(_ session: AccountSession, transport: HTTPTransport) {
+        releaseDeck = { [weak self] deck, owner in
+            guard case .signedIn(let claims) = session.state, claims.sub == owner else { throw AccountError.notSignedIn }
+            let publisher = try Publisher(session, transport: transport, stale: HomeServerList.releaseStale) {
+                self?.isCurrent(owner) == true
+            }
+            return try await publisher.release(deck)
         }
     }
 

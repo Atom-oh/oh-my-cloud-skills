@@ -1420,6 +1420,7 @@ Task { @MainActor in
     do { try await checkCustomers() } catch { check(false, "customer API contract failed (\(type(of: error)))") }
     do { try await checkPublishing() } catch { check(false, "publication failed \(error)") }
     do { try await checkPublishFolders() } catch { check(false, "topic folders failed \(error)") }
+    do { try await checkPrivatePublish() } catch { check(false, "private publication failed \(error)") }
     do { try await checkWebDrafts() } catch { check(false, "web drafts failed \(error)") }
     do { try await checkCatalogEditor() } catch { check(false, "catalog editor failed \(error)") }
     do { try await checkCatalogTransfers() } catch { check(false, "catalog transfers failed \(error)") }
