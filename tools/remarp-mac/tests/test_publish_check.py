@@ -102,7 +102,7 @@ class Check(unittest.TestCase):
         self.assertEqual((result["score"], result["grade"], result["warnings"]), (100, "good", 0))
         notice, = result["findings"]
         self.assertEqual((notice["rule"], notice["severity"], notice["slides"]), ("hidden_slides", "info", [2, 5]))
-        self.assertIn("비공개가 아님", notice["message"])
+        self.assertIn("자료를 열 수 있는 사람은 볼 수 있습니다", notice["message"])
 
     def test_one_empty_slide_is_reported_and_blocks_good(self):
         html = page(*(slide(f"요점 {i}") for i in range(5)), '<section class="slide"></section>')

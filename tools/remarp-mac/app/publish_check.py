@@ -954,7 +954,7 @@ def check(request):
     concealed = [i for i, s in enumerate(slides) if s.hidden]
     if concealed:
         findings.add("hidden_slides", "sensitive", "info",
-                     f"숨긴 슬라이드 {len(concealed)}장은 발표에서 건너뛰지만 내용은 게시한 HTML 소스에 그대로 남습니다 (비공개가 아님)",
+                     f"숨긴 슬라이드 {len(concealed)}장은 발표에서 건너뛰지만 내용은 게시한 HTML 소스에 그대로 남아, 자료를 열 수 있는 사람은 볼 수 있습니다",
                      slide_numbers(concealed), None, len(concealed))
 
     # --- polish ---

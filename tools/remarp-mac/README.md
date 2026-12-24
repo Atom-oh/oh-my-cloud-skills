@@ -787,6 +787,7 @@ show it on purpose. A published copy, its web player and the platform's PDF skip
 **Hidden is not private.** The slide's text and pictures stay in the published HTML, where anyone
 who can open the deck can read them in the page source or open the slide by its address. Delete
 the content before publishing if it must not be seen. The pre-publish check lists hidden slides.
+This is about one slide; 비공개로 게시 (see Private publishing) keeps a whole deck closed until 공개….
 
 The mark is kept in the working copy's own source: `@hidden: true` in Markdown, or
 `data-hidden="true"` on the slide's element in an HTML v1, PPTX, PDF or built HTML copy (원본 HTML에
