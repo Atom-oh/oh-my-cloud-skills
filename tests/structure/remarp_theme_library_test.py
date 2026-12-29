@@ -250,11 +250,13 @@ class ThemeSwitchTests(Case):
         code, out, err = self.build(deck)
         self.assertEqual(code, 0, err)
         dest = out / "common" / "pptx-theme"
+        (dest / "source.pptx").write_bytes(b"PK")
         self.write_deck("theme:\n  name: second\n")
         code, out, err = self.build(deck)
         self.assertEqual(code, 0, err)
         self.assertFalse((dest / "images" / "only-first.svg").exists())
         self.assertFalse((dest / "fonts").exists())
+        self.assertFalse((dest / "source.pptx").exists())
         self.assertTrue((dest / "images" / "mark.svg").is_file())
 
     def test_malformed_manifest_is_reported_as_an_input_error(self):
@@ -370,8 +372,9 @@ class CompilerClassCollisionTests(unittest.TestCase):
         local = set(re.findall(r"^\s*\.((?:cover|ending)[a-z-]*)\s*\{", deck, re.M))
         self.assertIn("cover-title", local)
         shared = (skill / "assets" / "theme.css").read_text(encoding="utf-8")
-        shared = set(re.findall(r"\.((?:cover|ending)-[a-z-]+)", shared))
+        shared = set(re.findall(r"\.((?:cover|ending)[a-z-]*)", shared))
         self.assertEqual(shared & local, set())
+        self.assertNotIn("ending", shared)
 
 
 class StaticHtmlRuleTests(Case):

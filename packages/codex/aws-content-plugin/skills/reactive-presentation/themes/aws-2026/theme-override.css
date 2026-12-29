@@ -27,7 +27,7 @@
 .slide-deck:has(.slide.active[style*="cover-2026"]) .slide-logo,
 .slide-deck:has(.slide.active>.center-content) .slide-logo{display:none}
 .slide-deck:has(.slide.title-slide.active) .slide-footer{left:51px}
-.slide-deck:has(.slide.active[style*="cover-2026"]) .slide-footer{left:240px}
+.slide-deck:has(.slide.active[style*="cover-2026"]) .slide-footer{left:240px;color:var(--ink)}
 .slide-deck:has(.slide.active>.center-content) .slide-footer{left:268px}
 
 /* Cover */

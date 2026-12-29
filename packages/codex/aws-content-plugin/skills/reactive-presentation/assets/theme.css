@@ -2253,7 +2253,7 @@ body.sidebar-visible .slide-deck {
 :is(.slide, .sidebar-thumb-content) .rp-cover-badge { position:absolute; right:5%; bottom:10%; width:8%; pointer-events:none; }
 :is(.slide, .sidebar-thumb-content) .rp-cover-glow { position:absolute; top:-20%; right:-10%; width:60%; height:80%; background:radial-gradient(ellipse, rgba(255,153,0,0.10) 0%, transparent 70%); pointer-events:none; }
 :is(.slide, .sidebar-thumb-content) .rp-cover-rule { position:absolute; left:5%; top:42%; width:80px; height:3px; background:linear-gradient(90deg, var(--accent, #ff9900), rgba(255,153,0,0.25)); border-radius:2px; }
-:is(.slide, .sidebar-thumb-content) .ending { height:100%; gap:1.5rem; }
+:is(.slide, .sidebar-thumb-content) .rp-ending { height:100%; gap:1.5rem; }
 :is(.slide, .sidebar-thumb-content) .rp-ending-title { font-family:var(--font-display); letter-spacing:var(--tracking-tight, -0.02em); font-size:3rem; color:var(--text-primary); }
 :is(.slide, .sidebar-thumb-content) .rp-ending-message { font-size:1.1rem; color:var(--text-secondary); }
 :is(.slide, .sidebar-thumb-content) .rp-ending-note { margin-top:0.5rem; font-size:1rem; color:var(--text-muted); }

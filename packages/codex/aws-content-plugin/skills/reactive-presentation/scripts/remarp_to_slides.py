@@ -4530,7 +4530,7 @@ class RemarpHTMLGenerator:
         congrats = '<p class="rp-ending-note">수고하셨습니다!</p>' if is_final else ''
 
         return f'''<div class="slide">
-  <div class="center-content ending">
+  <div class="center-content rp-ending">
     <h1 class="rp-ending-title">Thank You</h1>
     <p class="rp-ending-message">{message}</p>
     {congrats}
@@ -4910,14 +4910,15 @@ class RemarpProjectBuilder:
                 f'theme.name resolves to the output folder {dest}: builds append to that copy. '
                 'Keep the theme library outside the output.')
 
-        dest.mkdir(parents=True, exist_ok=True)
+        # The copy is build output. Nothing left by a previous theme or PPTX
+        # extraction (such as its source file) may apply or be published.
+        if dest.is_symlink():
+            dest.unlink()
+        elif dest.exists():
+            shutil.rmtree(dest)
+        dest.mkdir(parents=True)
         for entry in _THEME_ENTRIES:
             src, dst = found / entry, dest / entry
-            # Nothing of a previously built theme may apply or be published.
-            if dst.is_dir() and not dst.is_symlink():
-                shutil.rmtree(dst)
-            elif dst.is_symlink() or dst.exists():
-                dst.unlink()
             if src.is_dir():
                 shutil.copytree(src, dst, symlinks=True)
             elif src.is_file():
