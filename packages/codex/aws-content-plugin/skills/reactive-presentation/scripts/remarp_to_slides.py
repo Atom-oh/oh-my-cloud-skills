@@ -313,7 +313,7 @@ def _theme_library_roots() -> List[Path]:
     the same name cannot silently replace the one this compiler was built for.
     """
     entries = os.environ.get('REMARP_THEME_PATH', '').split(os.pathsep)
-    roots = [Path(e).expanduser() for e in entries if e.strip()]
+    roots = [Path(e.strip()).expanduser() for e in entries if e.strip()]
     roots += [_BUNDLED_THEMES, Path.home() / 'remarp-themes']
     return roots
 
@@ -3474,23 +3474,23 @@ class RemarpHTMLGenerator:
 
         # Layout and type live in theme.css (.cover-*); only the background stays
         # inline, so decks can keep selecting a cover by its image URL.
-        plain = '' if pptx_bg else ' cover-plain'
+        plain = '' if pptx_bg else ' rp-cover-plain'
         speaker_html = ''
         if speaker_name:
-            speaker_html = f'''<div class="cover-speaker{plain}">
-    <p class="cover-speaker-name">{speaker_name}</p>
-    <p class="cover-speaker-title">{speaker_title}</p>
-    <p class="cover-speaker-company">{speaker_company}</p>
+            speaker_html = f'''<div class="rp-cover-speaker{plain}">
+    <p class="rp-cover-speaker-name">{speaker_name}</p>
+    <p class="rp-cover-speaker-title">{speaker_title}</p>
+    <p class="rp-cover-speaker-company">{speaker_company}</p>
   </div>'''
 
-        subtitle_html = f'<p class="cover-subtitle{plain}">{subtitle}</p>' if subtitle else ''
+        subtitle_html = f'<p class="rp-cover-subtitle{plain}">{subtitle}</p>' if subtitle else ''
 
         if pptx_bg:
             # §0a — PPTX-style cover with absolute positioning
-            badge_html = f'<img class="cover-badge" src="{badge_src}" alt="" />' if badge_src else ''
+            badge_html = f'<img class="rp-cover-badge" src="{badge_src}" alt="" />' if badge_src else ''
 
             return f'''<div class="slide" style="{bg_style}; padding:0; overflow:hidden;">
-  <h1 class="cover-title">{title}</h1>
+  <h1 class="rp-cover-title">{title}</h1>
   {subtitle_html}
   {speaker_html}
   {badge_html}
@@ -3498,9 +3498,9 @@ class RemarpHTMLGenerator:
 
         # §0b — CSS-only cover with absolute positioning
         return f'''<div class="slide" style="{bg_style}; padding:0; overflow:hidden;">
-  <div class="cover-glow"></div>
-  <div class="cover-rule"></div>
-  <h1 class="cover-title cover-plain">{title}</h1>
+  <div class="rp-cover-glow"></div>
+  <div class="rp-cover-rule"></div>
+  <h1 class="rp-cover-title rp-cover-plain">{title}</h1>
   {subtitle_html}
   {speaker_html}
 </div>'''
@@ -4527,14 +4527,14 @@ class RemarpHTMLGenerator:
         if more_href:
             buttons.append(f'<a href="{more_href}" target="_blank" rel="noopener" class="btn btn-sm">{more_label}</a>')
 
-        congrats = '<p class="ending-note">수고하셨습니다!</p>' if is_final else ''
+        congrats = '<p class="rp-ending-note">수고하셨습니다!</p>' if is_final else ''
 
         return f'''<div class="slide">
   <div class="center-content ending">
-    <h1 class="ending-title">Thank You</h1>
-    <p class="ending-message">{message}</p>
+    <h1 class="rp-ending-title">Thank You</h1>
+    <p class="rp-ending-message">{message}</p>
     {congrats}
-    <div class="ending-actions">
+    <div class="rp-ending-actions">
       {chr(10).join("      " + b for b in buttons)}
     </div>
   </div>
@@ -4905,19 +4905,23 @@ class RemarpProjectBuilder:
         logo_dark = self.theme_manifest.get('logo_dark')
         logo_dark_url = None if logo_dark is None else _theme_image(found, 'logo_dark', logo_dark)
 
-        if found.resolve() != dest.resolve():
-            dest.mkdir(parents=True, exist_ok=True)
-            for entry in _THEME_ENTRIES:
-                src, dst = found / entry, dest / entry
-                # Nothing of a previously built theme may apply or be published.
-                if dst.is_dir() and not dst.is_symlink():
-                    shutil.rmtree(dst)
-                elif dst.is_symlink() or dst.exists():
-                    dst.unlink()
-                if src.is_dir():
-                    shutil.copytree(src, dst, symlinks=True)
-                elif src.is_file():
-                    shutil.copyfile(src, dst)
+        if found.resolve() == dest.resolve():
+            raise RemarpInputError(
+                f'theme.name resolves to the output folder {dest}: builds append to that copy. '
+                'Keep the theme library outside the output.')
+
+        dest.mkdir(parents=True, exist_ok=True)
+        for entry in _THEME_ENTRIES:
+            src, dst = found / entry, dest / entry
+            # Nothing of a previously built theme may apply or be published.
+            if dst.is_dir() and not dst.is_symlink():
+                shutil.rmtree(dst)
+            elif dst.is_symlink() or dst.exists():
+                dst.unlink()
+            if src.is_dir():
+                shutil.copytree(src, dst, symlinks=True)
+            elif src.is_file():
+                shutil.copyfile(src, dst)
         self.theme_dir = dest
 
         # Canvas settings the theme's CSS is drawn for; the deck's own values win.

@@ -91,6 +91,6 @@ Bar length is a value on the bar; `hl` marks the one to emphasise:
 </div>
 ```
 
-Cover and ending slides carry `.cover-title`, `.cover-subtitle`,
-`.cover-speaker`, `.ending-title`, `.ending-message` and `.ending-actions`, so a
+Cover and ending slides carry `.rp-cover-title`, `.rp-cover-subtitle`,
+`.rp-cover-speaker`, `.rp-ending-title`, `.rp-ending-message` and `.rp-ending-actions`, so a
 theme can style them without `!important`.

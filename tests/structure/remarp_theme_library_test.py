@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 from pathlib import Path
 import sys
 import tempfile
@@ -273,7 +274,6 @@ class ManifestShapeTests(Case):
     def test_footer_logo_name_is_checked_like_other_images(self):
         for logos in ([{"filename": "../x.png"}], [{"filename": 'a" onerror="x'}], ["mark.svg"], {"a": 1}):
             with self.subTest(logos=logos):
-                import shutil
                 shutil.rmtree(self.library / "fake-brand", ignore_errors=True)
                 code, _, err = self.build_with({"logos": logos})
                 self.assertNotEqual(code, 0)
@@ -288,6 +288,23 @@ class ManifestShapeTests(Case):
         code, _, err = self.build_with({"deck_defaults": ["size"]})
         self.assertNotEqual(code, 0)
         self.assertIn("deck_defaults", err)
+
+
+class ThemeLocationTests(Case):
+    def test_env_path_entries_are_stripped(self):
+        self.make_theme()
+        with patch.dict(os.environ, {"REMARP_THEME_PATH": f"  {self.library} "}):
+            code, _, err = self.build(self.write_deck("theme:\n  name: fake-brand\n"))
+        self.assertEqual(code, 0, err)
+
+    def test_a_theme_that_is_the_output_copy_is_refused_and_left_alone(self):
+        out = self.root / "out"
+        theme = self.make_theme("pptx-theme", library=out / "common")
+        with patch.dict(os.environ, {"REMARP_THEME_PATH": str(out / "common")}):
+            code, _, err = self.build(self.write_deck("theme:\n  name: pptx-theme\n"), out)
+        self.assertNotEqual(code, 0)
+        self.assertIn("output folder", err)
+        self.assertEqual((theme / "theme-override.css").read_text(), FAKE_CSS)
 
 
 class TocTests(Case):
@@ -323,8 +340,8 @@ class CoverEndingClassTests(Case):
         for body in (self.BODY, self.BODY.replace("@background: ../common/pptx-theme/images/mark.svg\n", "")):
             html = self.html(body)
             deck = html[html.index('class="slide-deck'):html.index("<script")]
-            for cls in ("cover-title", "cover-subtitle", "cover-speaker",
-                        "ending-title", "ending-actions"):
+            for cls in ("rp-cover-title", "rp-cover-subtitle", "rp-cover-speaker",
+                        "rp-ending-title", "rp-ending-actions"):
                 self.assertIn(cls, deck)
             self.assertNotIn("font-size", deck)
             self.assertNotIn("color:#fff", deck)
@@ -344,6 +361,17 @@ class CoverEndingClassTests(Case):
         for rule in rules:
             for selector in rule.replace(":is(.slide, .sidebar-thumb-content)", "@").split(","):
                 self.assertTrue(selector.strip().startswith("@ "), rule)
+
+
+class CompilerClassCollisionTests(unittest.TestCase):
+    def test_shared_rules_do_not_take_over_the_example_deck_classes(self):
+        skill = SCRIPT.parent.parent
+        deck = (skill / "assets" / "example-deck" / "index.html").read_text(encoding="utf-8")
+        local = set(re.findall(r"^\s*\.((?:cover|ending)[a-z-]*)\s*\{", deck, re.M))
+        self.assertIn("cover-title", local)
+        shared = (skill / "assets" / "theme.css").read_text(encoding="utf-8")
+        shared = set(re.findall(r"\.((?:cover|ending)-[a-z-]+)", shared))
+        self.assertEqual(shared & local, set())
 
 
 class StaticHtmlRuleTests(Case):
@@ -391,7 +419,7 @@ class ThemeCoverTests(Case):
     def test_theme_cover_background_applies_when_the_cover_has_none(self):
         html = self.html(self.BODY, {"cover_background": "mark.svg"})
         self.assertIn("url('./common/pptx-theme/images/mark.svg')", html)
-        self.assertNotIn("cover-title cover-plain", html)
+        self.assertNotIn("rp-cover-title rp-cover-plain", html)
 
     def test_slide_background_wins_over_theme_cover(self):
         body = self.BODY.replace("cover\n", "cover\n@background: ./own.png\n")

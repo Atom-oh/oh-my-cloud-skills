@@ -572,7 +572,7 @@
       "executable": false
     },
     "skills/reactive-presentation/assets/theme.css": {
-      "sha256": "21b2a0749ea5b5e76f6c3a59e8e172841737f5a61a5d6196fe396b4024c5d2d3",
+      "sha256": "1bea9b922e8dc252d29ae9ff90e0a713bf7f6081d17be5d1da2d46d4a91420eb",
       "executable": false
     },
     "skills/reactive-presentation/framework/4.0/contract.json": {
@@ -17496,7 +17496,7 @@
       "executable": false
     },
     "skills/reactive-presentation/references/named-themes.md": {
-      "sha256": "6c97b3501f40b9d43aafd930f71d78f47e088fd7b680068098a1fbc673507809",
+      "sha256": "f7942c9a37763f170f7da381ef83cb043e329f4ecf8147d5b4b9186fbf1bf136",
       "executable": false
     },
     "skills/reactive-presentation/references/pptx-theme-guide.md": {
@@ -17564,7 +17564,7 @@
       "executable": false
     },
     "skills/reactive-presentation/scripts/remarp_to_slides.py": {
-      "sha256": "ed64fcdb5a03e8856c41209b8cee3ee864245fef17aca51c38de5c35846d3aa1",
+      "sha256": "718f4241f8e05ee647bbec5223f71be96ea4d8509340add2fd333ac5a6b434bd",
       "executable": false
     },
     "skills/reactive-presentation/scripts/rp_html.py": {
