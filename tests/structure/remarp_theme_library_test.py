@@ -279,6 +279,11 @@ class ManifestShapeTests(Case):
                 self.assertNotEqual(code, 0)
                 self.assertIn("ERROR:", err)
 
+    def test_a_rejected_theme_leaves_no_copy_in_the_output(self):
+        code, out, _ = self.build_with({"cover_background": "missing.svg"})
+        self.assertNotEqual(code, 0)
+        self.assertFalse((out / "common" / "pptx-theme" / "theme-override.css").exists())
+
     def test_deck_defaults_must_be_an_object(self):
         code, _, err = self.build_with({"deck_defaults": ["size"]})
         self.assertNotEqual(code, 0)

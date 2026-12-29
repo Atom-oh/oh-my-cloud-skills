@@ -4881,6 +4881,30 @@ class RemarpProjectBuilder:
         found = _find_named_theme(name)
         dest = self.output_dir / 'common' / 'pptx-theme'
         _refuse_theme_links(found)
+
+        # Check the whole manifest first: a rejected theme must not reach the output.
+        manifest_path = found / 'theme-manifest.json'
+        if manifest_path.is_file():
+            try:
+                manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+            except ValueError as exc:
+                raise RemarpInputError(f'{manifest_path} is not valid JSON: {exc}')
+            if not isinstance(manifest, dict):
+                raise RemarpInputError(f'{manifest_path} must hold a JSON object')
+            self.theme_manifest = manifest
+        defaults = self.theme_manifest.get('deck_defaults') or {}
+        if not isinstance(defaults, dict):
+            raise RemarpInputError('theme-manifest.json deck_defaults must be an object')
+        logos = self.theme_manifest.get('logos') or []
+        if not isinstance(logos, list) or (logos and not isinstance(logos[0], dict)):
+            raise RemarpInputError('theme-manifest.json logos must be a list of objects')
+        if logos:
+            _theme_image(found, 'logos[0].filename', logos[0].get('filename'))
+        cover = self.theme_manifest.get('cover_background')
+        cover_url = None if cover is None else _theme_image(found, 'cover_background', cover)
+        logo_dark = self.theme_manifest.get('logo_dark')
+        logo_dark_url = None if logo_dark is None else _theme_image(found, 'logo_dark', logo_dark)
+
         if found.resolve() != dest.resolve():
             dest.mkdir(parents=True, exist_ok=True)
             for entry in _THEME_ENTRIES:
@@ -4895,39 +4919,17 @@ class RemarpProjectBuilder:
                 elif src.is_file():
                     shutil.copyfile(src, dst)
         self.theme_dir = dest
-        manifest_path = dest / 'theme-manifest.json'
-        if manifest_path.is_file():
-            try:
-                manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
-            except ValueError as exc:
-                raise RemarpInputError(f'{found / manifest_path.name} is not valid JSON: {exc}')
-            if not isinstance(manifest, dict):
-                raise RemarpInputError(f'{found / manifest_path.name} must hold a JSON object')
-            self.theme_manifest = manifest
 
         # Canvas settings the theme's CSS is drawn for; the deck's own values win.
-        defaults = self.theme_manifest.get('deck_defaults') or {}
-        if not isinstance(defaults, dict):
-            raise RemarpInputError('theme-manifest.json deck_defaults must be an object')
-        logos = self.theme_manifest.get('logos') or []
-        if not isinstance(logos, list) or (logos and not isinstance(logos[0], dict)):
-            raise RemarpInputError('theme-manifest.json logos must be a list of objects')
-        if logos:
-            _theme_image(dest, 'logos[0].filename', logos[0].get('filename'))
         for key in _THEME_DECK_DEFAULTS:
             if key in defaults and key not in self.main_config:
                 self.main_config[key] = defaults[key]
 
-        cover = self.theme_manifest.get('cover_background')
-        if cover is not None:
-            self.main_config['_cover_background'] = _theme_image(dest, 'cover_background', cover)
-
-        logo_dark = self.theme_manifest.get('logo_dark')
-        if logo_dark is not None:
-            url = _theme_image(dest, 'logo_dark', logo_dark)
-            if (theme_config.get('logo', 'auto') == 'auto' and not theme_config.get('logoDark')
-                    and not self.main_config.get('logoDark')):
-                self.main_config['logoDark'] = url
+        if cover_url:
+            self.main_config['_cover_background'] = cover_url
+        if (logo_dark_url and theme_config.get('logo', 'auto') == 'auto'
+                and not theme_config.get('logoDark') and not self.main_config.get('logoDark')):
+            self.main_config['logoDark'] = logo_dark_url
 
     def _extract_theme_from_file(self, source_path: Path, ext: str) -> None:
         """Extract theme from PPTX or PDF file.

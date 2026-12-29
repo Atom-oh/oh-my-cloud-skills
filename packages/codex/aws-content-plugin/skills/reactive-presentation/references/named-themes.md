@@ -50,7 +50,7 @@ lists the paths that were searched.
 Only these four entries are copied to `common/pptx-theme/` in the output; notes
 and source templates in the folder stay behind. The library folder is never
 written. The theme folder may be a symbolic link, but nothing inside it may be.
-Image names in the manifest use letters, digits, `.`, `_` and `-`. The output does contain the theme's images and fonts, so check that you
+Image names in the manifest use letters, digits, `.`, `_` and `-`, and do not start with `.` or `-`. The output does contain the theme's images and fonts, so check that you
 may share them before publishing or committing a built deck.
 
 Manifest keys, all optional. The deck's frontmatter wins over `deck_defaults`.

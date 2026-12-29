@@ -452,7 +452,7 @@ Understanding the environment a `:::html` block renders into helps you avoid lay
 
 > See `interactive-patterns-guide.md` §0 for detailed layout rules and patterns.
 
-#### :::html Reactive Patterns (mandatory)
+#### :::html Reactive Patterns (ordered content)
 
 Reveal fragments only for ordered content (steps, flows, sequences). Peer cards, comparison grids and reference tables stay visible without fragments. When a `:::html` block shows ordered content, use one of these patterns:
 

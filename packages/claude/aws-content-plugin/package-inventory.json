@@ -17496,7 +17496,7 @@
       "executable": false
     },
     "skills/reactive-presentation/references/named-themes.md": {
-      "sha256": "1841db0b2648c2498d9c59bce8f00d69ba6820f7b57d7eb38c5f634ff0c7ff6b",
+      "sha256": "6c97b3501f40b9d43aafd930f71d78f47e088fd7b680068098a1fbc673507809",
       "executable": false
     },
     "skills/reactive-presentation/references/pptx-theme-guide.md": {
@@ -17504,7 +17504,7 @@
       "executable": false
     },
     "skills/reactive-presentation/references/remarp-format-guide.md": {
-      "sha256": "09afacf0e34de6ccae6df82442a6119f8fc38270e0463212bff1fe4e872321f0",
+      "sha256": "5710a3f16f560dd9356f7a741a586c053651b87f7b2944e12c2e560ceedb8af0",
       "executable": false
     },
     "skills/reactive-presentation/references/slide-patterns.md": {
@@ -17564,7 +17564,7 @@
       "executable": false
     },
     "skills/reactive-presentation/scripts/remarp_to_slides.py": {
-      "sha256": "d5906f029403fbead8ef3d22f00ee0d9b155d5c528d31165548bd6d2e234c6ed",
+      "sha256": "ed64fcdb5a03e8856c41209b8cee3ee864245fef17aca51c38de5c35846d3aa1",
       "executable": false
     },
     "skills/reactive-presentation/scripts/rp_html.py": {
