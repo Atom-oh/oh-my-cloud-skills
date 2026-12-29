@@ -175,6 +175,52 @@ class NamedThemeTests(Case):
         self.assertNotIn('data-fit="off"', html)
 
 
+class ThemeSafetyTests(Case):
+    FRONT = "theme:\n  name: fake-brand\n"
+
+    def test_symlinks_inside_a_theme_are_refused(self):
+        # A folder that does not contain the outputs: following a link into one would copy forever.
+        private = self.root / "private"
+        private.mkdir()
+        secret = private / "secret.txt"
+        secret.write_text("outside", encoding="utf-8")
+        cases = {"nested file": "images/leak.svg", "entry file": "theme-manifest.json", "entry dir": "extra"}
+        for label, rel in cases.items():
+            with self.subTest(label):
+                theme = self.make_theme(library=self.root / label.replace(" ", "-"))
+                if rel == "extra":
+                    (theme / "fonts" / "Fake.woff2").unlink()
+                    (theme / "fonts").rmdir()
+                    (theme / "fonts").symlink_to(private)
+                else:
+                    (theme / rel).symlink_to(secret)
+                os.environ["REMARP_THEME_PATH"] = str(theme.parent)
+                out = self.root / ("out-" + label.replace(" ", "-"))
+                code, _, err = self.build(self.write_deck(self.FRONT), out)
+                self.assertNotEqual(code, 0)
+                self.assertIn("symbolic link", err)
+                self.assertEqual([p for p in out.rglob("*") if p.is_file() and "pptx-theme" in p.parts], [])
+
+    def test_a_symlinked_theme_folder_is_allowed(self):
+        real = self.make_theme(library=self.root / "elsewhere")
+        (self.library / "fake-brand").symlink_to(real)
+        code, _, err = self.build(self.write_deck(self.FRONT))
+        self.assertEqual(code, 0, err)
+
+    def test_manifest_image_names_cannot_leave_the_images_folder_or_the_attribute(self):
+        for key in ("cover_background", "logo_dark"):
+            for value in ("""x.svg');" onmouseover="alert(1)""", "a b.svg", "../mark.svg",
+                          "missing.svg", 5):
+                with self.subTest(key=key, value=value):
+                    theme = self.library / "fake-brand"
+                    if not theme.exists():
+                        self.make_theme(manifest={})
+                    (theme / "theme-manifest.json").write_text(json.dumps({key: value}), encoding="utf-8")
+                    code, _, err = self.build(self.write_deck(self.FRONT))
+                    self.assertNotEqual(code, 0)
+                    self.assertIn(key, err)
+
+
 class TocTests(Case):
     def project(self, front):
         (self.deck / "_presentation.md").write_text(

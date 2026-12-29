@@ -310,6 +310,29 @@ def _theme_library_roots() -> List[Path]:
     return roots
 
 
+def _refuse_theme_links(theme: Path) -> None:
+    """A link inside a theme could copy any readable file into a published deck.
+
+    The theme folder itself may be a link; nothing it contains may be.
+    """
+    for entry in _THEME_ENTRIES:
+        top = theme / entry
+        inside = top.rglob('*') if top.is_dir() and not top.is_symlink() else ()
+        for path in (top, *inside):
+            if path.is_symlink():
+                raise RemarpInputError(f'Theme contains a symbolic link: {path}. Copy the file instead.')
+
+
+def _theme_image(theme: Path, key: str, value: Any) -> str:
+    """Deck-relative URL of a manifest image; the name ends up in HTML and CSS."""
+    if (not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9._-]*', value)
+            or not (theme / 'images' / value).is_file()):
+        raise RemarpInputError(
+            f'theme-manifest.json {key} {value!r} must name a file in images/ '
+            'using letters, digits, ".", "_" or "-"')
+    return f'./common/pptx-theme/images/{value}'
+
+
 def _find_named_theme(name: Any) -> Path:
     if not isinstance(name, str) or not _THEME_NAME_RE.fullmatch(name):
         raise RemarpInputError(
@@ -4849,6 +4872,7 @@ class RemarpProjectBuilder:
         """
         found = _find_named_theme(name)
         dest = self.output_dir / 'common' / 'pptx-theme'
+        _refuse_theme_links(found)
         if found.resolve() != dest.resolve():
             dest.mkdir(parents=True, exist_ok=True)
             for entry in _THEME_ENTRIES:
@@ -4872,13 +4896,15 @@ class RemarpProjectBuilder:
                 self.main_config[key] = defaults[key]
 
         cover = self.theme_manifest.get('cover_background')
-        if cover:
-            self.main_config['_cover_background'] = f'./common/pptx-theme/images/{Path(cover).name}'
+        if cover is not None:
+            self.main_config['_cover_background'] = _theme_image(dest, 'cover_background', cover)
 
         logo_dark = self.theme_manifest.get('logo_dark')
-        if (logo_dark and theme_config.get('logo', 'auto') == 'auto'
-                and not theme_config.get('logoDark') and not self.main_config.get('logoDark')):
-            self.main_config['logoDark'] = f'./common/pptx-theme/images/{Path(logo_dark).name}'
+        if logo_dark is not None:
+            url = _theme_image(dest, 'logo_dark', logo_dark)
+            if (theme_config.get('logo', 'auto') == 'auto' and not theme_config.get('logoDark')
+                    and not self.main_config.get('logoDark')):
+                self.main_config['logoDark'] = url
 
     def _extract_theme_from_file(self, source_path: Path, ext: str) -> None:
         """Extract theme from PPTX or PDF file.
