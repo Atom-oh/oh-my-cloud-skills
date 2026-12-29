@@ -124,28 +124,28 @@
     </template>
   </div>
 
-  <!-- 3. Card grid + fragments -->
+  <!-- 3. Static card grid: no order, so no fragments -->
   <div class="slide">
     <div class="slide-header"><h2>노드 운영, 네 가지가 사라졌다</h2><p class="subtitle">관리 주체의 이동</p></div>
     <div class="slide-body">
       <div class="col-2">
-        <div class="metric-card card-text fragment fade-up" data-fragment-index="1">
+        <div class="metric-card card-text">
           <strong class="text-blue">노드 프로비저닝</strong>
           <div class="card-desc"><span class="rp-detail" tabindex="0" data-detail="nodeclass-scope" data-tip="Auto Mode 노드 프로비저닝 리소스">NodePool/NodeClass</span> 내장, Karpenter 설치와 업그레이드 불필요</div>
           <div class="card-desc card-note"><span class="card-note-label">더 이상 안 하는 일</span>컨트롤러 helm 차트 관리, CRD 버전 맞추기</div>
         </div>
-        <div class="metric-card card-text fragment fade-up" data-fragment-index="2">
+        <div class="metric-card card-text">
           <strong class="text-green">OS 패치</strong>
           <div class="card-desc">Bottlerocket 기반: 최대 수명 21일(기본 336시간=14일) + 최대 주 1회 AMI drift 교체</div>
           <div class="card-desc card-note"><span class="card-note-label">더 이상 안 하는 일</span>AMI 릴리스 추적, 패치 윈도우 조율, 노드 그룹 롤링</div>
         </div>
-        <div class="metric-card card-text fragment fade-up" data-fragment-index="3">
+        <div class="metric-card card-text">
           <strong class="text-orange">핵심 애드온</strong>
           <div class="card-desc">노드 내장: 네트워킹, DNS, kube-proxy, <span class="nowrap">EBS CSI</span> 노드 기능</div>
           <div class="card-desc">클러스터 밖(AWS 운영): Karpenter, LB Controller, <span class="nowrap">EBS CSI</span> 컨트롤러</div>
           <div class="card-desc card-note"><span class="card-note-label">더 이상 안 하는 일</span>핵심 애드온 호환성 매트릭스 검사, 애드온별 IRSA(IAM Roles for Service Accounts), Pod Identity 설정 → 클러스터 IAM 역할로 대체</div>
         </div>
-        <div class="metric-card card-text fragment fade-up" data-fragment-index="4">
+        <div class="metric-card card-text">
           <strong class="text-purple">보안 경화</strong>
           <div class="card-desc">SSH/SSM 접근 차단: 노드는 불변(immutable) 인프라</div>
           <div class="card-desc card-note"><span class="card-note-label">대체 수단</span>NodeDiagnostic(로그→S3), <code>kubectl debug node --profile=sysadmin</code>, <code>aws ec2 get-console-output</code></div>
@@ -157,14 +157,14 @@
 - 프로비저닝, 패치, 애드온, 경화 네 축이 AWS 관리로 이동 (2x2 카드)
 - 각 카드 구분선 아래: 운영자가 더 이상 안 하는 일 / 대체 수단
 - 노드 SSH가 안 되는 건 버그가 아니라 설계
-카드 네 장을 하나씩 열면서 설명합니다.↓ 첫 줄은 Auto Mode가 가져간 기능, 구분선 아래는 그 결과
-운영자가 더 이상 하지 않는 일입니다.↓ OS 패치는 최대 수명 21일(기본 336시간=14일)에 더해 새 AMI가
-나오면 최대 주 1회 drift 교체가 일어난다는 점을 강조하세요.↓ 애드온은 노드에 내장된 기능과
+카드 네 장을 차례로 짚어 가며 설명합니다. 첫 줄은 Auto Mode가 가져간 기능, 구분선 아래는 그 결과
+운영자가 더 이상 하지 않는 일입니다. OS 패치는 최대 수명 21일(기본 336시간=14일)에 더해 새 AMI가
+나오면 최대 주 1회 drift 교체가 일어난다는 점을 강조하세요. 애드온은 노드에 내장된 기능과
 클러스터 밖에서 AWS가 운영하는 컨트롤러로 나뉩니다. 용어: CRD는 CustomResourceDefinition,
-CSI는 Container Storage Interface, SSM은 AWS Systems Manager입니다.↓ SSH가 막혀 있는 것에 당황하는 분들이 많은데,
+CSI는 Container Storage Interface, SSM은 AWS Systems Manager입니다. SSH가 막혀 있는 것에 당황하는 분들이 많은데,
 진단은 NodeDiagnostic, kubectl debug node, get-console-output으로 하고 문제 노드는 교체하는 게
 설계 의도입니다.
-{cue: pause} 카드 전부 공개 후 잠깐 멈추고 질문 받기.
+{cue: pause} 네 장을 다 설명한 뒤 잠깐 멈추고 질문 받기.
     </template>
     <div class="rp-detail-store" hidden>
       <section data-detail-id="nodeclass-scope"

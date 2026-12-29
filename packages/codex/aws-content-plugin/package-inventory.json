@@ -28,7 +28,7 @@
       "executable": false
     },
     "agents/reactive-presentation-agent.md": {
-      "sha256": "d8978c78d0ab086afb8b06a15623b154e9c3953d8cef5ffab532753dd81be02c",
+      "sha256": "f08d96786d70b0780207e8a690e0a2d01772976eaed7361791bd183f2aa60136",
       "executable": false
     },
     "references/team-workflows.md": {
@@ -492,7 +492,7 @@
       "executable": false
     },
     "skills/reactive-presentation/SKILL.md": {
-      "sha256": "68dc81495c83b135c674227a0e427569f42de252c55f55ceeba352cf16f83ceb",
+      "sha256": "3926b4bf7960111a83b5419e34d3ca61c7aeabb6e271502c647fa22259392679",
       "executable": false
     },
     "skills/reactive-presentation/assets/animation-utils.js": {
@@ -540,7 +540,7 @@
       "executable": false
     },
     "skills/reactive-presentation/assets/example-deck/index.html": {
-      "sha256": "db5400737e8e0dad490d95bdfc410f4259ac8780dca97ae04e65d2f8f33079ed",
+      "sha256": "cd2af00a42bdaa2112832a731ddbcd22a3ef08236a19a7868dadea6324401f67",
       "executable": false
     },
     "skills/reactive-presentation/assets/example-deck/toc.html": {
@@ -572,7 +572,7 @@
       "executable": false
     },
     "skills/reactive-presentation/assets/theme.css": {
-      "sha256": "1063d9287e032f918d2e234d8349f25fd7ae5403830f0b1fcb3ed5b9b9661602",
+      "sha256": "21b2a0749ea5b5e76f6c3a59e8e172841737f5a61a5d6196fe396b4024c5d2d3",
       "executable": false
     },
     "skills/reactive-presentation/framework/4.0/contract.json": {
@@ -17444,7 +17444,7 @@
       "executable": false
     },
     "skills/reactive-presentation/references/authoring-rules.md": {
-      "sha256": "1c7a08b166a06230de11d1c0f121af99bbdccc339e6f47578b7155ae9aa1a8bf",
+      "sha256": "f5ac2ebc27fa13ec6537d1cfb51521e079c39dbfc529a02fe9311957ae127087",
       "executable": false
     },
     "skills/reactive-presentation/references/aws-icons-guide.md": {
@@ -17495,6 +17495,10 @@
       "sha256": "f7d63c6d7a7854b697d5302fd41a3ad3df52aa3e0ff0c0960a62ef8d1f682f99",
       "executable": false
     },
+    "skills/reactive-presentation/references/named-themes.md": {
+      "sha256": "db7563bea8805ddcad0de181603e233cbc8a673f5434b9f42d4ce4d010bf8f35",
+      "executable": false
+    },
     "skills/reactive-presentation/references/pptx-theme-guide.md": {
       "sha256": "8f633189d878eb726397f6dafc56a8837608ff671f485b512cbb038eaaa796d0",
       "executable": false
@@ -17504,7 +17508,7 @@
       "executable": false
     },
     "skills/reactive-presentation/references/slide-patterns.md": {
-      "sha256": "e0395cfc05bcdaa8f2f3e989a3be9f9998fb6fe0f9db1bcf7205caf41f05817a",
+      "sha256": "5e64012c79bb159296abe79bb0839ef54351fe6a8c95d4e7654dd99917822bcb",
       "executable": false
     },
     "skills/reactive-presentation/references/step-guidance.md": {
@@ -17560,7 +17564,7 @@
       "executable": false
     },
     "skills/reactive-presentation/scripts/remarp_to_slides.py": {
-      "sha256": "633d4cf459209847781fb3e8fb52ab3eaf96c49ad9db47a2dcf8493a2978ddec",
+      "sha256": "a1d531e88ce0ed68330cc2a3e9cdfaf1ef7aee862213816b999902b317c87b23",
       "executable": false
     },
     "skills/reactive-presentation/scripts/rp_html.py": {

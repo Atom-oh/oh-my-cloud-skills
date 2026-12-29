@@ -2235,3 +2235,27 @@ body.sidebar-visible .slide-deck {
   border-radius: var(--radius-md);
   padding: var(--space-3);
 }
+
+/* --- Cover and ending slides (compiler output) ---
+   Specificity is kept at (0,2,x) so a deck theme can override with
+   `.slide[...] h1` or `.slide>.center-content h1` without !important.
+   Sidebar thumbnails clone slide children outside `.slide`, hence :is(). */
+:is(.slide, .sidebar-thumb-content) .cover-title { position:absolute; left:5%; top:48%; width:53%; margin:0; font-size:2.8rem; font-weight:300; line-height:1.2; color:#fff; }
+:is(.slide, .sidebar-thumb-content) .cover-title.cover-plain { top:45%; width:60%; font-family:var(--font-display); letter-spacing:var(--tracking-tight, -0.02em); }
+:is(.slide, .sidebar-thumb-content) .cover-subtitle { position:absolute; left:5%; top:62%; width:53%; margin:0; font-size:1.3rem; color:rgba(255,255,255,0.8); }
+:is(.slide, .sidebar-thumb-content) .cover-subtitle.cover-plain { top:60%; width:60%; color:rgba(255,255,255,0.7); }
+:is(.slide, .sidebar-thumb-content) .cover-speaker { position:absolute; left:5%; top:76%; }
+:is(.slide, .sidebar-thumb-content) .cover-speaker.cover-plain { top:75%; }
+:is(.slide, .sidebar-thumb-content) .cover-speaker-name { margin:0; font-size:1.05rem; font-weight:600; color:#fff; }
+:is(.slide, .sidebar-thumb-content) .cover-speaker-title, :is(.slide, .sidebar-thumb-content) .cover-speaker-company { margin:6px 0 0 0; font-size:0.9rem; color:rgba(255,255,255,0.65); }
+:is(.slide, .sidebar-thumb-content) .cover-speaker-company { margin-top:2px; }
+:is(.slide, .sidebar-thumb-content) .cover-speaker.cover-plain .cover-speaker-title, :is(.slide, .sidebar-thumb-content) .cover-speaker.cover-plain .cover-speaker-company { color:rgba(255,255,255,0.6); }
+:is(.slide, .sidebar-thumb-content) .cover-badge { position:absolute; right:5%; bottom:10%; width:8%; pointer-events:none; }
+:is(.slide, .sidebar-thumb-content) .cover-glow { position:absolute; top:-20%; right:-10%; width:60%; height:80%; background:radial-gradient(ellipse, rgba(255,153,0,0.10) 0%, transparent 70%); pointer-events:none; }
+:is(.slide, .sidebar-thumb-content) .cover-rule { position:absolute; left:5%; top:42%; width:80px; height:3px; background:linear-gradient(90deg, var(--accent, #ff9900), rgba(255,153,0,0.25)); border-radius:2px; }
+:is(.slide, .sidebar-thumb-content) .ending { height:100%; gap:1.5rem; }
+:is(.slide, .sidebar-thumb-content) .ending-title { font-family:var(--font-display); letter-spacing:var(--tracking-tight, -0.02em); font-size:3rem; color:var(--text-primary); }
+:is(.slide, .sidebar-thumb-content) .ending-message { font-size:1.1rem; color:var(--text-secondary); }
+:is(.slide, .sidebar-thumb-content) .ending-note { margin-top:0.5rem; font-size:1rem; color:var(--text-muted); }
+:is(.slide, .sidebar-thumb-content) .ending-actions { display:flex; gap:1rem; margin-top:1.5rem; }
+:is(.slide, .sidebar-thumb-content) .ending-actions a { text-decoration:none; }

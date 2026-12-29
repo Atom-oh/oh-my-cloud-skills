@@ -13,8 +13,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- aws-content-plugin: `theme.name` applies a private theme folder kept outside the deck, searched in
+  `REMARP_THEME_PATH` and then `~/remarp-themes`
+  (`skills/reactive-presentation/references/named-themes.md`).
+
+### Changed
+
+- aws-content-plugin: `STATIC_HTML` now reports only `:::html` blocks that show a flow or steps.
+  Fragment guidance and the example deck keep unordered cards static.
+- aws-content-plugin: cover and ending slides are styled by classes in `theme.css` instead of inline
+  styles, so deck themes can override them without `!important`.
+
 ### Fixed
 
+- aws-content-plugin: a project build's `toc.html` follows the deck theme. With a light theme its title
+  was drawn on a black page.
 - remarp-mac: a published deck that contains dot files or dot folders, such as the `.gitignore` the publish
   CLI uploads, can now be opened, played and previewed. The app leaves those files out of the download.
 

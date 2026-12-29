@@ -294,6 +294,73 @@ def _discover_sources(directory: Path) -> Dict[str, Path]:
     return sources
 
 
+# Named themes (`theme.name:`) live outside the deck and outside this repository.
+# Only these entries are copied: a theme folder may also hold private sources
+# (templates, notes) that must never reach a published deck.
+_THEME_NAME_RE = re.compile(r'[a-z][a-z0-9-]*')
+_THEME_ENTRIES = ('theme-override.css', 'theme-manifest.json', 'images', 'fonts')
+_THEME_DECK_DEFAULTS = ('size', 'ratio', 'fit')
+
+
+def _theme_library_roots() -> List[Path]:
+    """Search order: REMARP_THEME_PATH entries, then ~/remarp-themes."""
+    entries = os.environ.get('REMARP_THEME_PATH', '').split(os.pathsep)
+    roots = [Path(e).expanduser() for e in entries if e.strip()]
+    roots.append(Path.home() / 'remarp-themes')
+    return roots
+
+
+def _find_named_theme(name: Any) -> Path:
+    if not isinstance(name, str) or not _THEME_NAME_RE.fullmatch(name):
+        raise RemarpInputError(
+            f'theme.name {name!r} is not a theme name: use lowercase letters, digits and '
+            'hyphens, starting with a letter. For a folder path use theme.source.')
+    searched = [root / name for root in _theme_library_roots()]
+    for candidate in searched:
+        if (candidate / 'theme-override.css').is_file():
+            return candidate
+    raise RemarpInputError(
+        f'theme.name "{name}" not found. A theme is a folder with theme-override.css. '
+        'Searched: ' + ', '.join(str(c) for c in searched)
+        + '. Set REMARP_THEME_PATH to the folder that holds your themes.')
+
+
+def _deck_theme_class(config: Dict[str, Any]) -> str:
+    """Classes for the deck root from theme.mode/theme.dark and theme.preset."""
+    theme_cfg = config.get('theme', {})
+    if not isinstance(theme_cfg, dict):
+        theme_cfg = {}
+    # Theme mode: token theme is light by default; opt into dark via
+    # `theme.mode: dark` (or `theme.dark: true`).
+    mode = str(theme_cfg.get('mode', '') or config.get('mode', '')).strip().lower()
+    dark_raw = theme_cfg.get('dark', config.get('dark', False))
+    if isinstance(dark_raw, bool):
+        dark = dark_raw
+    else:  # tolerate YAML strings like "false"/"0"/"no"
+        dark = str(dark_raw).strip().lower() in ('true', '1', 'yes', 'dark')
+    classes = ' theme-dark' if (mode == 'dark' or dark) else ''
+    # Theme preset: `theme.preset: paper` adds `preset-paper` (opt-in looks in
+    # theme.css; unknown names pass through for a deck-local stylesheet).
+    preset = str(theme_cfg.get('preset', '') or config.get('preset', '')).strip().lower()
+    if preset and re.match(r'^[a-z][a-z0-9-]*$', preset):
+        classes += f' preset-{preset}'
+    return classes
+
+
+# Signals that a :::html block shows an order (flow diagram or steps), which is
+# what progressive reveal is for. A plain card grid has none of them.
+_ORDERED_HTML_RE = re.compile(
+    r"""class\s*=\s*["'][^"']*\b(?:flow|steps?|timeline|pipeline|sequence|process|arrow)\b"""
+    r'|<ol\b|<marker\b|marker-end'
+    r'|>\s*(?:→|➜|➔|⇒|⟶|▶|↓|&rarr;|&darr;|&#8594;|&#x2192;)\s*<',
+    re.IGNORECASE)
+_STEP_LABEL_RE = re.compile(r'>\s*(?:step\s*\d+|\d+\s*단계)', re.IGNORECASE)
+
+
+def _is_ordered_html(block: str) -> bool:
+    return bool(_ORDERED_HTML_RE.search(block)) or len(_STEP_LABEL_RE.findall(block)) >= 2
+
+
 # Lazy-loaded handle to the sibling archify_icons.py module (ADR-020). Loaded
 # by file path via importlib, never via `sys.path.insert` + bare `import` —
 # this module is imported from other places and run from arbitrary cwds, so a
@@ -1850,6 +1917,8 @@ class RemarpHTMLGenerator:
         # Deck-wide fit default from frontmatter `fit:`; '' means unset.
         # Per-slide `@fit:` overrides it in slide_to_html.
         self.default_fit = ''
+        # Cover image a named theme supplies when the slide sets no @background.
+        self.cover_background = ''
         self.block_key = ''
         self.block_title = ''
         self._detail_tips: Dict[str, str] = {}
@@ -1885,6 +1954,7 @@ class RemarpHTMLGenerator:
         # validate_presentation reports them as INVALID_FIT).
         fm_fit = _normalize_fit(config.get('fit'))
         self.default_fit = fm_fit if fm_fit in FIT_MODES else ''
+        self.cover_background = config.get('_cover_background', '')
 
         # Track mermaid usage and generate slides
         slides_html_list = []
@@ -3357,7 +3427,8 @@ class RemarpHTMLGenerator:
         speaker_company = slide.directives.get('company', '') or speaker_company
 
         # Check for PPTX background and badge in directives
-        pptx_bg = slide.directives.get('background', '').replace('../common/', './common/')
+        pptx_bg = (slide.directives.get('background', '') or self.cover_background
+                   ).replace('../common/', './common/')
         badge_src = slide.directives.get('badge', '').replace('../common/', './common/')
 
         # Determine background style: gradient vs image URL
@@ -3370,42 +3441,35 @@ class RemarpHTMLGenerator:
         else:
             bg_style = "background:linear-gradient(135deg, #16212f 0%, #0f1b2a 55%, #14243a 100%)"
 
-        if pptx_bg:
-            # §0a — PPTX-style cover with absolute positioning
-            speaker_html = ''
-            if speaker_name:
-                speaker_html = f'''<div style="position:absolute; left:5%; top:76%;">
-    <p style="font-size:1.05rem; color:#fff; font-weight:600; margin:0;">{speaker_name}</p>
-    <p style="font-size:0.9rem; color:rgba(255,255,255,0.65); margin:6px 0 0 0;">{speaker_title}</p>
-    <p style="font-size:0.9rem; color:rgba(255,255,255,0.65); margin:2px 0 0 0;">{speaker_company}</p>
+        # Layout and type live in theme.css (.cover-*); only the background stays
+        # inline, so decks can keep selecting a cover by its image URL.
+        plain = '' if pptx_bg else ' cover-plain'
+        speaker_html = ''
+        if speaker_name:
+            speaker_html = f'''<div class="cover-speaker{plain}">
+    <p class="cover-speaker-name">{speaker_name}</p>
+    <p class="cover-speaker-title">{speaker_title}</p>
+    <p class="cover-speaker-company">{speaker_company}</p>
   </div>'''
 
-            subtitle_html = f'<p style="position:absolute; left:5%; top:62%; font-size:1.3rem; color:rgba(255,255,255,0.8); width:53%; margin:0;">{subtitle}</p>' if subtitle else ''
+        subtitle_html = f'<p class="cover-subtitle{plain}">{subtitle}</p>' if subtitle else ''
 
-            badge_html = f'<img src="{badge_src}" alt="" style="position:absolute; right:5%; bottom:10%; width:8%; pointer-events:none;" />' if badge_src else ''
+        if pptx_bg:
+            # §0a — PPTX-style cover with absolute positioning
+            badge_html = f'<img class="cover-badge" src="{badge_src}" alt="" />' if badge_src else ''
 
             return f'''<div class="slide" style="{bg_style}; padding:0; overflow:hidden;">
-  <h1 style="position:absolute; left:5%; top:48%; font-size:2.8rem; color:#fff; font-weight:300; line-height:1.2; width:53%; margin:0;">{title}</h1>
+  <h1 class="cover-title">{title}</h1>
   {subtitle_html}
   {speaker_html}
   {badge_html}
 </div>'''
-        else:
-            # §0b — CSS-only cover with absolute positioning
-            speaker_html = ''
-            if speaker_name:
-                speaker_html = f'''<div style="position:absolute; left:5%; top:75%;">
-    <p style="font-size:1.05rem; color:#fff; font-weight:600; margin:0;">{speaker_name}</p>
-    <p style="font-size:0.9rem; color:rgba(255,255,255,0.6); margin:6px 0 0 0;">{speaker_title}</p>
-    <p style="font-size:0.9rem; color:rgba(255,255,255,0.6); margin:2px 0 0 0;">{speaker_company}</p>
-  </div>'''
 
-            subtitle_html = f'<p style="position:absolute; left:5%; top:60%; font-size:1.3rem; color:rgba(255,255,255,0.7); width:60%; margin:0;">{subtitle}</p>' if subtitle else ''
-
-            return f'''<div class="slide" style="{bg_style}; padding:0; overflow:hidden;">
-  <div style="position:absolute; top:-20%; right:-10%; width:60%; height:80%; background:radial-gradient(ellipse, rgba(255,153,0,0.10) 0%, transparent 70%); pointer-events:none;"></div>
-  <div style="position:absolute; left:5%; top:42%; width:80px; height:3px; background:linear-gradient(90deg, var(--accent, #ff9900), rgba(255,153,0,0.25)); border-radius:2px;"></div>
-  <h1 style="position:absolute; left:5%; top:45%; font-family:var(--font-display); letter-spacing:var(--tracking-tight, -0.02em); font-size:2.8rem; color:#fff; font-weight:300; line-height:1.2; width:60%; margin:0;">{title}</h1>
+        # §0b — CSS-only cover with absolute positioning
+        return f'''<div class="slide" style="{bg_style}; padding:0; overflow:hidden;">
+  <div class="cover-glow"></div>
+  <div class="cover-rule"></div>
+  <h1 class="cover-title cover-plain">{title}</h1>
   {subtitle_html}
   {speaker_html}
 </div>'''
@@ -4425,21 +4489,21 @@ class RemarpHTMLGenerator:
 
         buttons = []
         if is_final:
-            buttons.append(f'<a href="{toc_href}" class="btn btn-primary btn-sm" style="text-decoration:none;">← 목차로 돌아가기</a>')
+            buttons.append(f'<a href="{toc_href}" class="btn btn-primary btn-sm">← 목차로 돌아가기</a>')
         else:
-            buttons.append(f'<a href="{toc_href}" class="btn btn-sm" style="text-decoration:none;">← 목차로 돌아가기</a>')
-            buttons.append(f'<a href="{next_href}" class="btn btn-primary btn-sm" style="text-decoration:none;">{next_label} →</a>')
+            buttons.append(f'<a href="{toc_href}" class="btn btn-sm">← 목차로 돌아가기</a>')
+            buttons.append(f'<a href="{next_href}" class="btn btn-primary btn-sm">{next_label} →</a>')
         if more_href:
-            buttons.append(f'<a href="{more_href}" target="_blank" rel="noopener" class="btn btn-sm" style="text-decoration:none;">{more_label}</a>')
+            buttons.append(f'<a href="{more_href}" target="_blank" rel="noopener" class="btn btn-sm">{more_label}</a>')
 
-        congrats = '<p style="color:var(--text-muted); font-size:1rem; margin-top:0.5rem;">수고하셨습니다!</p>' if is_final else ''
+        congrats = '<p class="ending-note">수고하셨습니다!</p>' if is_final else ''
 
         return f'''<div class="slide">
-  <div class="center-content" style="height:100%; gap:1.5rem;">
-    <h1 style="font-family:var(--font-display); letter-spacing:var(--tracking-tight, -0.02em); font-size:3rem; color:var(--text-primary);">Thank You</h1>
-    <p style="color:var(--text-secondary); font-size:1.1rem;">{message}</p>
+  <div class="center-content ending">
+    <h1 class="ending-title">Thank You</h1>
+    <p class="ending-message">{message}</p>
     {congrats}
-    <div style="display:flex; gap:1rem; margin-top:1.5rem;">
+    <div class="ending-actions">
       {chr(10).join("      " + b for b in buttons)}
     </div>
   </div>
@@ -4526,22 +4590,7 @@ class RemarpHTMLGenerator:
         footer = config.get('footer', '') or theme_cfg.get('footer', '')
         pagination = config.get('pagination', theme_cfg.get('pagination', True))
 
-        # Theme mode: token theme is light by default; opt into dark via
-        # `theme.mode: dark` (or `theme.dark: true`) → deck root gets `theme-dark`.
-        _mode = str(theme_cfg.get('mode', '') or config.get('mode', '')).strip().lower()
-        _dark_raw = theme_cfg.get('dark', config.get('dark', False))
-        if isinstance(_dark_raw, bool):
-            _dark_flag = _dark_raw
-        else:  # tolerate YAML strings like "false"/"0"/"no"
-            _dark_flag = str(_dark_raw).strip().lower() in ('true', '1', 'yes', 'dark')
-        deck_theme_class = ' theme-dark' if (_mode == 'dark' or _dark_flag) else ''
-
-        # Theme preset: `theme.preset: paper` → deck root gets `preset-paper`
-        # (opt-in looks defined in theme.css; unknown names pass through as a
-        # class so a deck-local stylesheet can define its own preset scope).
-        _preset = str(theme_cfg.get('preset', '') or config.get('preset', '')).strip().lower()
-        if _preset and re.match(r'^[a-z][a-z0-9-]*$', _preset):
-            deck_theme_class += f' preset-{_preset}'
+        deck_theme_class = _deck_theme_class(config)
 
         # Optional dark-slide logo (white/light logo shown on theme-dark slides).
         logo_dark = config.get('logoDark', '') or theme_cfg.get('logoDark', '')
@@ -4740,6 +4789,13 @@ class RemarpProjectBuilder:
 
         source = theme_config.get('source', '') if theme_config else ''
 
+        name = theme_config.get('name') if theme_config else None
+        if name is not None:
+            if source or self.main_config.get('pptx_theme'):
+                raise RemarpInputError(
+                    'Use either theme.name or theme.source (pptx_theme), not both')
+            self._load_named_theme(name, theme_config)
+
         if source:
             source_path = self.project_dir / source if not os.path.isabs(source) else Path(source)
 
@@ -4784,6 +4840,45 @@ class RemarpProjectBuilder:
         # Apply theme overrides to main_config (always, even without source)
         if theme_config:
             self._apply_theme_to_config(theme_config)
+
+    def _load_named_theme(self, name: Any, theme_config: Dict[str, Any]) -> None:
+        """Copy a library theme into the output and use that copy.
+
+        Later steps append to theme-override.css, so they must never see the
+        library folder itself: it is shared by every deck.
+        """
+        found = _find_named_theme(name)
+        dest = self.output_dir / 'common' / 'pptx-theme'
+        if found.resolve() != dest.resolve():
+            dest.mkdir(parents=True, exist_ok=True)
+            for entry in _THEME_ENTRIES:
+                src, dst = found / entry, dest / entry
+                if src.is_dir():
+                    shutil.copytree(src, dst, dirs_exist_ok=True)
+                elif src.is_file():
+                    shutil.copyfile(src, dst)
+                elif dst.is_file():
+                    dst.unlink()  # a previous theme's manifest must not apply
+        self.theme_dir = dest
+        manifest_path = dest / 'theme-manifest.json'
+        if manifest_path.is_file():
+            with open(manifest_path, 'r', encoding='utf-8') as f:
+                self.theme_manifest = json.load(f)
+
+        # Canvas settings the theme's CSS is drawn for; the deck's own values win.
+        defaults = self.theme_manifest.get('deck_defaults') or {}
+        for key in _THEME_DECK_DEFAULTS:
+            if key in defaults and key not in self.main_config:
+                self.main_config[key] = defaults[key]
+
+        cover = self.theme_manifest.get('cover_background')
+        if cover:
+            self.main_config['_cover_background'] = f'./common/pptx-theme/images/{Path(cover).name}'
+
+        logo_dark = self.theme_manifest.get('logo_dark')
+        if (logo_dark and theme_config.get('logo', 'auto') == 'auto'
+                and not theme_config.get('logoDark') and not self.main_config.get('logoDark')):
+            self.main_config['logoDark'] = f'./common/pptx-theme/images/{Path(logo_dark).name}'
 
     def _extract_theme_from_file(self, source_path: Path, ext: str) -> None:
         """Extract theme from PPTX or PDF file.
@@ -5222,6 +5317,7 @@ class RemarpProjectBuilder:
             # Deck-wide fit default (block frontmatter overrides _presentation.md).
             fm_fit = _normalize_fit(merged_config.get('fit'))
             html_gen.default_fit = fm_fit if fm_fit in FIT_MODES else ''
+            html_gen.cover_background = merged_config.get('_cover_background', '')
 
             for internal_name, slides in blocks.items():
                 for slide in slides:
@@ -5352,6 +5448,11 @@ class RemarpProjectBuilder:
         """Generate TOC page linking individual block files (toc.html)."""
         title = self.main_config.get('title', 'Presentation')
         lang = self.main_config.get('lang', 'ko')
+        theme_override = ''
+        if (self.output_dir / 'common' / 'pptx-theme' / 'theme-override.css').exists():
+            theme_override = '\n  <link rel="stylesheet" href="./common/pptx-theme/theme-override.css">'
+        body_class = _deck_theme_class(self.main_config).strip()
+        body_attr = f' class="{body_class}"' if body_class else ''
         escaped_title = title.replace("'", "\\'")
 
         block_links = []
@@ -5372,9 +5473,9 @@ class RemarpProjectBuilder:
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>{title} - Table of Contents</title>
-  <link rel="stylesheet" href="./common/theme.css">
+  <link rel="stylesheet" href="./common/theme.css">{theme_override}
   <style>
-    body {{ display: flex; flex-direction: column; min-height: 100vh; }}
+    body {{ display: flex; flex-direction: column; min-height: 100vh; background: var(--bg-primary); }}
     .toc-container {{
       flex: 1; display: flex; flex-direction: column;
       align-items: center; justify-content: center;
@@ -5413,7 +5514,7 @@ class RemarpProjectBuilder:
     }}
   </style>
 </head>
-<body>
+<body{body_attr}>
 <div class="toc-container">
   <h1 class="toc-title">{title}</h1>
   <div class="block-grid">
@@ -5965,10 +6066,10 @@ def _validate_slide(slide: Slide, md_file: Path, block_name: str) -> List[Dict[s
             # Count direct child elements (rough estimate)
             child_elements = len(re.findall(r'<div[^>]*>', html_block))
             has_fragments = 'fragment' in html_block
-            if child_elements >= 3 and not has_fragments:
+            if child_elements >= 3 and not has_fragments and _is_ordered_html(html_block):
                 add('WARNING', 'STATIC_HTML',
-                    f':::html block {idx + 1} has {child_elements}+ elements but no fragment animations — '
-                    'Interactive-First principle requires sequential reveal',
+                    f':::html block {idx + 1} shows a flow or steps but has no fragment animations — '
+                    'reveal ordered content in speaking order',
                     'Add class="fragment fade-up" data-fragment-index="N" to child elements')
 
     # --- Rule 8: Design-Token Lint (scan :::html / :::css block content) ---

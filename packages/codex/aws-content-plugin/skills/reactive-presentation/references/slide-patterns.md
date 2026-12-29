@@ -440,7 +440,7 @@ For multi-layer architectures, service ecosystems, multi-node maps, and similar 
 
 > **Rule**: If there are 5 or more boxes, do not use `:::canvas` — use `:::html` + `:::css` instead.
 >
-> **Rule**: If a `:::html` block has 3 or more sibling elements, applying sequential reveal via `class="fragment fade-up" data-fragment-index="N"` is required. Static HTML is not allowed.
+> **Rule**: Reveal sequentially (`class="fragment fade-up" data-fragment-index="N"`) only when the elements have an order: a flow, a pipeline, numbered steps. Peer boxes with no flow stay static.
 
 #### Remarp Source Format (used directly by the agent)
 
