@@ -41,6 +41,19 @@ theme:
 
 The source can be a PPTX or a previously extracted theme directory. The builder recognizes PDF paths but its PDF extraction path currently reports that extraction is unimplemented.
 
+## Named themes {#named-themes}
+
+Use `name` instead of `source` to apply a theme without keeping a file path in the deck:
+
+```yaml
+theme:
+  name: aws-2026
+```
+
+`aws-2026` ships with the plugin. A name is searched in `REMARP_THEME_PATH` entries, then the bundled themes, then `~/remarp-themes`, and the first match wins. A local folder therefore cannot replace a bundled theme of the same name unless it is listed in `REMARP_THEME_PATH`. `source` is used as written and is not searched.
+
+The AWS name, logo and template artwork in `aws-2026` belong to Amazon. The repository license does not grant rights to them.
+
 ## CSS customization {#css-customization}
 
 Use `--pptx-*` for brand colors, then style titles, cards, buttons, code, logo placement, and responsive layout with semantic tokens. Keep selectors scoped to the deck or intentional preset so one theme does not leak into another.
