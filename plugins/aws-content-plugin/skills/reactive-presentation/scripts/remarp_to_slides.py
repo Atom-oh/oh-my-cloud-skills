@@ -302,11 +302,19 @@ _THEME_ENTRIES = ('theme-override.css', 'theme-manifest.json', 'images', 'fonts'
 _THEME_DECK_DEFAULTS = ('size', 'ratio', 'fit')
 
 
+# Themes shipped with this skill (and with every package of it).
+_BUNDLED_THEMES = Path(__file__).resolve().parent.parent / 'themes'
+
+
 def _theme_library_roots() -> List[Path]:
-    """Search order: REMARP_THEME_PATH entries, then ~/remarp-themes."""
+    """Search order: REMARP_THEME_PATH entries, bundled themes, ~/remarp-themes.
+
+    Bundled themes come before the home folder so that an older local folder of
+    the same name cannot silently replace the one this compiler was built for.
+    """
     entries = os.environ.get('REMARP_THEME_PATH', '').split(os.pathsep)
     roots = [Path(e).expanduser() for e in entries if e.strip()]
-    roots.append(Path.home() / 'remarp-themes')
+    roots += [_BUNDLED_THEMES, Path.home() / 'remarp-themes']
     return roots
 
 

@@ -5,6 +5,7 @@ Every theme here is an invented fixture; no real brand assets belong in this rep
 import importlib.util
 import json
 import os
+import re
 from pathlib import Path
 import sys
 import tempfile
@@ -36,6 +37,11 @@ class Case(unittest.TestCase):
         env = patch.dict(os.environ, {"REMARP_THEME_PATH": str(self.library), "HOME": str(self.home)})
         env.start()
         self.addCleanup(env.stop)
+        self.bundled = self.root / "bundled"
+        self.bundled.mkdir()
+        bundled = patch.object(remarp, "_BUNDLED_THEMES", self.bundled, create=True)
+        bundled.start()
+        self.addCleanup(bundled.stop)
 
     def make_theme(self, name="fake-brand", library=None, manifest=None, css=FAKE_CSS):
         base = (library or self.library) / name
@@ -114,6 +120,16 @@ class NamedThemeTests(Case):
         code, out, _ = self.build(self.write_deck(self.FRONT), self.root / "out2")
         self.assertIn(".from-env", (out / "common/pptx-theme/theme-override.css").read_text())
 
+    def test_bundled_theme_wins_over_home_folder_and_env_wins_over_bundled(self):
+        self.make_theme(library=self.home / "remarp-themes", css=".from-home{}")
+        self.make_theme(library=self.bundled, css=".from-bundle{}")
+        code, out, err = self.build(self.write_deck(self.FRONT))
+        self.assertEqual(code, 0, err)
+        self.assertIn(".from-bundle", (out / "common/pptx-theme/theme-override.css").read_text())
+        self.make_theme(css=".from-env{}")
+        code, out, err = self.build(self.write_deck(self.FRONT), self.root / "out2")
+        self.assertIn(".from-env", (out / "common/pptx-theme/theme-override.css").read_text())
+
     def test_missing_theme_lists_searched_paths_despite_stale_copy(self):
         stale = self.deck / "common" / "pptx-theme"
         stale.mkdir(parents=True)
@@ -123,6 +139,7 @@ class NamedThemeTests(Case):
         self.assertNotEqual(code, 0)
         self.assertIn(str(self.library / "nope"), err)
         self.assertIn(str(self.home / "remarp-themes" / "nope"), err)
+        self.assertIn(str(self.bundled / "nope"), err)
 
     def test_folder_without_override_css_is_not_a_theme(self):
         (self.library / "empty").mkdir()
@@ -339,6 +356,48 @@ class ThemeCoverTests(Case):
         self.assertEqual(code, 0, err)
         for page in ("index.html", "01-intro.html"):
             self.assertIn("images/mark.svg')", (out / page).read_text(), page)
+
+
+class BundledThemeTests(unittest.TestCase):
+    """The themes shipped with the skill, built the way a fresh install sees them."""
+
+    THEMES = SCRIPT.parents[1] / "themes"
+
+    def test_aws_2026_builds_by_name_with_an_empty_home(self):
+        with tempfile.TemporaryDirectory(prefix="remarp-bundled-") as temp:
+            root = Path(temp)
+            deck = root / "deck.md"
+            deck.write_text("---\nremarp: true\ntheme:\n  name: aws-2026\n---\n\n"
+                            "@type: cover\n\n# Title\n\nSub\n", encoding="utf-8")
+            with patch.dict(os.environ, {"REMARP_THEME_PATH": "", "HOME": temp}), patch("sys.stdout"):
+                self.assertIn(remarp.main(["build", str(deck), "-o", str(root / "out")]), (0, None))
+            out = root / "out"
+            html = (out / "default.html").read_text(encoding="utf-8")
+            self.assertIn("images/cover-2026.svg')", html)
+            self.assertIn("--slide-width: 1920px", html)
+            theme = out / "common" / "pptx-theme"
+            css = (theme / "theme-override.css").read_text(encoding="utf-8")
+            refs = re.findall(r"url\(([^)'\"]+)\)", css)
+            self.assertTrue(refs)
+            for ref in refs:
+                self.assertTrue((theme / ref).is_file(), ref)
+
+    def test_bundled_theme_holds_only_build_material(self):
+        theme = self.THEMES / "aws-2026"
+        files = sorted(p.relative_to(theme).as_posix() for p in theme.rglob("*") if p.is_file())
+        self.assertEqual(files, [
+            "fonts/OFL.txt", "fonts/Pretendard-Medium.woff2", "fonts/Pretendard-Regular.woff2",
+            "fonts/Pretendard-SemiBold.woff2", "images/cover-2026.svg", "images/logo-dark.svg",
+            "images/logo-light.png", "images/quote-2026.svg", "images/section-2026.svg",
+            "images/thanks-2026.svg", "theme-manifest.json", "theme-override.css"])
+        manifest = json.loads((theme / "theme-manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(sorted(manifest), ["colors", "cover_background", "deck_defaults",
+                                            "footer_text", "logo_dark", "logos"])
+        for name in files:
+            if not name.endswith((".woff2", ".png")):
+                text = (theme / name).read_text(encoding="utf-8").lower()
+                self.assertNotIn("confidential", text, name)
+                self.assertNotIn("/home/", text, name)
 
 
 class SingleFileTests(Case):

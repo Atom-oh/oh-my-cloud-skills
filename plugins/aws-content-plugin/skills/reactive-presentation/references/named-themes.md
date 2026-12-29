@@ -1,19 +1,38 @@
 # Named themes
 
-A named theme is a folder kept outside the deck and outside this repository, so
+A named theme is a folder applied by name instead of by path. Some ship with
+this skill; your own can live outside the deck and outside this repository, so
 that brand material which must not be published can still be applied by name.
 
 ```yaml
 theme:
-  name: my-brand
+  name: aws-2026
 ```
+
+## Bundled themes
+
+| Name | Look | Canvas |
+|---|---|---|
+| `aws-2026` | AWS 2026 presentation design: warm light canvas, orange accent, template artwork for cover, divider, message and ending slides, Pretendard (SIL OFL, `fonts/OFL.txt`) | 1920x1080, `fit: off` |
+
+Installing the plugin is enough; nothing else needs to be on the machine. The
+AWS name, logo and template artwork belong to Amazon; the repository license
+does not grant rights to them.
+
+A deck-wide `theme.mode: dark` does not change the `aws-2026` canvas; mark single
+slides with `@theme: dark`.
 
 ## Where themes are found
 
 The first folder `<root>/<name>/` that contains `theme-override.css` wins:
 
 1. each directory in `REMARP_THEME_PATH` (separated like `PATH`), in order
-2. `~/remarp-themes`
+2. the themes bundled with this skill (`themes/`)
+3. `~/remarp-themes`
+
+Bundled themes come before the home folder, so an older local folder with the
+same name cannot silently replace them. To override one on purpose, put your
+folder in `REMARP_THEME_PATH`. `theme.source` does not search at all.
 
 The name is lowercase letters, digits and hyphens, starting with a letter. Paths
 are rejected; use `theme.source` for a folder next to the deck. `theme.name` and
@@ -47,8 +66,7 @@ Manifest keys, all optional. The deck's frontmatter wins over `deck_defaults`.
 
 A theme may define its own layout classes. Keep colours and sizes in the theme
 and write only classes in the slides. The classes exist only if the selected
-theme defines them; the `aws-2026` family uses this vocabulary on a 1920x1080
-canvas with `fit: off`:
+theme defines them; `aws-2026` uses this vocabulary:
 
 | Write | For |
 |---|---|

@@ -88,7 +88,7 @@ Multi-file project structure:
 └── common/                       # generated framework/assets
 ```
 
-Remarp features: `remarp: true` frontmatter, `@type`/`@layout`/`@transition` directives, `{.click}` fragments + `:::click` blocks, `:::canvas` DSL, `:::notes` speaker notes (`{timing:}`, `{cue:}` markers), `::: left`/`::: right` columns, `[text]{tip="..."}` tooltips and `[text]{detail=ID}` references backed by a top-level `:::detail ID "Title"` block. Use fragments only for ordered content (flows, steps), not for peer cards. A private theme is applied with `theme: { name: ... }` (`references/named-themes.md`). Full syntax: `references/remarp-format-guide.md`.
+Remarp features: `remarp: true` frontmatter, `@type`/`@layout`/`@transition` directives, `{.click}` fragments + `:::click` blocks, `:::canvas` DSL, `:::notes` speaker notes (`{timing:}`, `{cue:}` markers), `::: left`/`::: right` columns, `[text]{tip="..."}` tooltips and `[text]{detail=ID}` references backed by a top-level `:::detail ID "Title"` block. Use fragments only for ordered content (flows, steps), not for peer cards. The bundled AWS 2026 design is `theme: { name: aws-2026 }`; named themes are applied with `theme: { name: ... }` (`references/named-themes.md`). Full syntax: `references/remarp-format-guide.md`.
 
 **Detail-first copy**: keep a card description to one claim line plus an optional
 one reason line. Put extra reasoning, caveats, code and operational guidance in

@@ -1,0 +1,28 @@
+{
+  "deck_defaults": {
+    "size": "1920x1080",
+    "fit": "off"
+  },
+  "cover_background": "cover-2026.svg",
+  "logos": [
+    {
+      "filename": "logo-light.png"
+    }
+  ],
+  "logo_dark": "logo-dark.svg",
+  "footer_text": "© 2026, Amazon Web Services, Inc. or its affiliates. All rights reserved.",
+  "colors": {
+    "dk1": "#000000",
+    "lt1": "#FFFFFF",
+    "dk2": "#7E7A72",
+    "lt2": "#F5F3EF",
+    "accent1": "#FF6200",
+    "accent2": "#F3C300",
+    "accent3": "#FF4D8B",
+    "accent4": "#B052FF",
+    "accent5": "#0578FF",
+    "accent6": "#6EE750",
+    "hlink": "#0578FF",
+    "folHlink": "#0578FF"
+  }
+}

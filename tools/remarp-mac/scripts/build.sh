@@ -96,6 +96,8 @@ tar -xOf "$archive" pyyaml-6.0.3/LICENSE > "$vendor/yaml/LICENSE"
 mkdir -p "$vendor/remarp/scripts" "$vendor/remarp/assets"
 cp "$compiler"/scripts/{remarp_to_slides,remarp_studio,archify_icons,rp_html}.py "$vendor/remarp/scripts/"
 cp "$compiler"/assets/*.js "$compiler"/assets/*.css "$vendor/remarp/assets/"
+# Named themes shipped with the skill; the compiler looks for them in ../themes.
+cp -R "$compiler/themes" "$vendor/remarp/themes"
 # The compiler finds these by paths relative to its own file: scene modules three levels up
 # (../../line-art-scene/assets) and the icon library beside its skill folder (icons/).
 mkdir -p "$vendor/line-art-scene/assets"
@@ -117,6 +119,12 @@ for need in common/line-art-scene/ink.js common/line-art-scene/flowscene.js \
             common/aws-icons/services/Arch_AWS-Lambda_48.svg common/aws-icons/groups/AWS-Cloud_32.svg; do
     [[ -f "$smoke/out/$need" ]] || { echo "bundle check: $need missing from a bundled build" >&2; exit 1; }
 done
+# A bundled theme applies by name from the bundle, without anything in the home folder.
+mkdir -p "$smoke/themed"
+printf '%s\n' --- 'remarp: true' 'theme:' '  name: aws-2026' --- '' '## Theme smoke' > "$smoke/themed/deck.md"
+env HOME="$smoke" REMARP_THEME_PATH= python3 -B "$dest/Contents/Resources/app/compile.py" build "$smoke/themed" "$smoke/themed-out" deck.md > /dev/null
+[[ -f "$smoke/themed-out/common/pptx-theme/theme-override.css" ]] ||
+    { echo "bundle check: the bundled theme is missing from a bundled build" >&2; exit 1; }
 python3 -B -c 'import sys; sys.path[:0] = sys.argv[1:]; import archify_icons; assert archify_icons._load_arch_stems()' \
     "$vendor/remarp/scripts" "$vendor" || { echo "bundle check: archify icon stems do not load" >&2; exit 1; }
 python3 -B "$dest/Contents/Resources/app/techniques.py" check > /dev/null ||

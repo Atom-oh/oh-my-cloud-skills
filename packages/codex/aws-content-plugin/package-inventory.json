@@ -28,7 +28,7 @@
       "executable": false
     },
     "agents/reactive-presentation-agent.md": {
-      "sha256": "f08d96786d70b0780207e8a690e0a2d01772976eaed7361791bd183f2aa60136",
+      "sha256": "ca85b998fd6bf8aae17ca182b7e8672b7a0503ce2cc51fc4d1ce97dd88ee6751",
       "executable": false
     },
     "references/team-workflows.md": {
@@ -492,7 +492,7 @@
       "executable": false
     },
     "skills/reactive-presentation/SKILL.md": {
-      "sha256": "3926b4bf7960111a83b5419e34d3ca61c7aeabb6e271502c647fa22259392679",
+      "sha256": "e9835f48c89b6c8c5125a94776ae45edc56e86c42070608f2fccbb55aa51c189",
       "executable": false
     },
     "skills/reactive-presentation/assets/animation-utils.js": {
@@ -17496,7 +17496,7 @@
       "executable": false
     },
     "skills/reactive-presentation/references/named-themes.md": {
-      "sha256": "b1ea4bac085023649ebdcd0e1d02c422713ad91524e88543160d290126b3ff52",
+      "sha256": "1841db0b2648c2498d9c59bce8f00d69ba6820f7b57d7eb38c5f634ff0c7ff6b",
       "executable": false
     },
     "skills/reactive-presentation/references/pptx-theme-guide.md": {
@@ -17564,7 +17564,7 @@
       "executable": false
     },
     "skills/reactive-presentation/scripts/remarp_to_slides.py": {
-      "sha256": "97e7107f1f204179dd1574c379a11cbfe42ed44913e121e02cbea1363f5d576f",
+      "sha256": "82d19c8c6f670fe2175c36f299c1f021f116a3dae2ca11da69bd79d6bdd6e756",
       "executable": false
     },
     "skills/reactive-presentation/scripts/rp_html.py": {
@@ -17577,6 +17577,54 @@
     },
     "skills/reactive-presentation/scripts/rp_serve.py": {
       "sha256": "aa3c1c0ed1cc25241b44e491c04a787a59abcd73bc8a7a09a5dde243959ec093",
+      "executable": false
+    },
+    "skills/reactive-presentation/themes/aws-2026/fonts/OFL.txt": {
+      "sha256": "b04538c9abec39a3db75108cf0af0fd9c77032fe8aa2cf38345b4d250e98e38e",
+      "executable": false
+    },
+    "skills/reactive-presentation/themes/aws-2026/fonts/Pretendard-Medium.woff2": {
+      "sha256": "d03481330eeba0659ab5b87f25ceb504a35de377dd90a0d0aba2982eb2d05e2c",
+      "executable": false
+    },
+    "skills/reactive-presentation/themes/aws-2026/fonts/Pretendard-Regular.woff2": {
+      "sha256": "fad853f7f47c6c8b103171e7193fa095708cdcd70850a71d93aa5379e8a61d63",
+      "executable": false
+    },
+    "skills/reactive-presentation/themes/aws-2026/fonts/Pretendard-SemiBold.woff2": {
+      "sha256": "c863f76a7de5c1ddc1ed8b2fa794964530774592c4f31407a84e2a2ae93f17f0",
+      "executable": false
+    },
+    "skills/reactive-presentation/themes/aws-2026/images/cover-2026.svg": {
+      "sha256": "527b0222dd36e21097933db198176559bdcc3ac4a8fb203598554ee1a3a44fed",
+      "executable": false
+    },
+    "skills/reactive-presentation/themes/aws-2026/images/logo-dark.svg": {
+      "sha256": "d379ac31f4214cd7d07758dfed76aa311c46cbc4c3e44d0fe6b1c6cbc2e07043",
+      "executable": false
+    },
+    "skills/reactive-presentation/themes/aws-2026/images/logo-light.png": {
+      "sha256": "701e2253c3b13e69afcbd0d7540706d1894446fc698133b97ba92d933c09cf36",
+      "executable": false
+    },
+    "skills/reactive-presentation/themes/aws-2026/images/quote-2026.svg": {
+      "sha256": "7d3c4f1ca4e0f5b70f96f3935ebde5077142ad26e9365aba0d91b2e2c52c5888",
+      "executable": false
+    },
+    "skills/reactive-presentation/themes/aws-2026/images/section-2026.svg": {
+      "sha256": "ef5ca001eb13e720d0454cefcfa6a95860fdf0fe3c63557ee678205c0f307eaf",
+      "executable": false
+    },
+    "skills/reactive-presentation/themes/aws-2026/images/thanks-2026.svg": {
+      "sha256": "545b3fd28b19a419546f135289fa482e9976b3e57033f4ccb93053c77906c6c4",
+      "executable": false
+    },
+    "skills/reactive-presentation/themes/aws-2026/theme-manifest.json": {
+      "sha256": "24a5fc056015764a5384674980829861068c64251802b09fe52dfa62f12f7ef5",
+      "executable": false
+    },
+    "skills/reactive-presentation/themes/aws-2026/theme-override.css": {
+      "sha256": "cf8276a5f332aed72616677636ae552a34a1914e7acf66866368dc09fec1f0d0",
       "executable": false
     },
     "skills/remarp-publish/SKILL.md": {

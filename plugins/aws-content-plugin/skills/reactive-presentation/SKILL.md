@@ -37,7 +37,7 @@ Output: `theme-manifest.json` (colors/fonts/logos/footer/layout) · `theme-overr
 
 **Design plan (2-pass before writing)**: read [references/design-direction.md](references/design-direction.md), set a Subject/Palette/Type/Signature plan, then go through the anti-default self-critique (§3 Pass 2) before starting to write.
 Theme choice: default (AWS console light) · `theme: { mode: dark }` (squid-ink night) ·
-`theme: { preset: paper }` (older warm look, only when deliberately chosen) · `theme: { name: <theme> }` (a private theme kept outside the repository, such as a corporate template; see [references/named-themes.md](references/named-themes.md)) · PPTX extraction (always preferred).
+`theme: { preset: paper }` (older warm look, only when deliberately chosen) · `theme: { name: aws-2026 }` (bundled AWS 2026 design; your own named themes can live outside the repository, see [references/named-themes.md](references/named-themes.md)) · PPTX extraction (always preferred).
 
 **One HTML file**: for a single-file deck, put `<!-- block: index -->` in one `deck.md` and run `remarp_to_slides.py build deck.md -o .`. That writes only `index.html` (plus `common/`). A project-directory build always writes per-block pages, `index.html` and `toc.html`.
 

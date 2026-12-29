@@ -15,9 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- aws-content-plugin: `theme.name` applies a private theme folder kept outside the deck, searched in
-  `REMARP_THEME_PATH` and then `~/remarp-themes`
+- aws-content-plugin: `theme.name` applies a theme by name, searched in `REMARP_THEME_PATH`, the
+  themes bundled with the skill, then `~/remarp-themes`
   (`skills/reactive-presentation/references/named-themes.md`).
+- aws-content-plugin: bundled `aws-2026` theme (AWS 2026 presentation design with Pretendard fonts),
+  also included in the Remarp for Mac tools.
 
 ### Changed
 
