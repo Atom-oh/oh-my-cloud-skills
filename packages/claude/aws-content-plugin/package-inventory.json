@@ -1,10 +1,10 @@
 {
   "host": "claude",
   "plugin": "aws-content-plugin",
-  "version": "3.0.11",
+  "version": "3.0.12",
   "files": {
     ".claude-plugin/plugin.json": {
-      "sha256": "07babf5aeb35e3fbf016f6b2dbe18142f609d295afcbfedce853f7244b69276a",
+      "sha256": "8d645f4158b40ca1daa0e14094cae7ec6c784da15d373afa5bfdd9acc323affa",
       "executable": false
     },
     "CLAUDE.md": {

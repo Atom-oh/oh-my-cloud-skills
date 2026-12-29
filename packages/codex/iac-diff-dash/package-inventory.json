@@ -1,10 +1,10 @@
 {
   "host": "codex",
   "plugin": "iac-diff-dash",
-  "version": "3.0.11",
+  "version": "3.0.12",
   "files": {
     ".codex-plugin/plugin.json": {
-      "sha256": "e4e18253cde200236dd0f69f3700f94309402370537145c92e4a8f280125fe78",
+      "sha256": "e6ec518b7984ddaf35ebc712a8ddf53b7a88907a916a506658d36838cd230470",
       "executable": false
     },
     ".gitignore": {

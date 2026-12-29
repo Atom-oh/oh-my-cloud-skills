@@ -1,10 +1,10 @@
 {
   "host": "codex",
   "plugin": "aws-content-plugin",
-  "version": "3.0.11",
+  "version": "3.0.12",
   "files": {
     ".codex-plugin/plugin.json": {
-      "sha256": "855c06122a8744f1cd4f4b70d005411128458255dce3e7280ba0d3bf05ea7cc0",
+      "sha256": "225129de026d26ff9ae89c6c65f867b0d5a2c1db4c6852bf20e2047a2f924e8b",
       "executable": false
     },
     "CLAUDE.md": {

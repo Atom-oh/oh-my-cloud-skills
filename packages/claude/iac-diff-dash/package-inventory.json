@@ -1,10 +1,10 @@
 {
   "host": "claude",
   "plugin": "iac-diff-dash",
-  "version": "3.0.11",
+  "version": "3.0.12",
   "files": {
     ".claude-plugin/plugin.json": {
-      "sha256": "618c1ad04b11cec8325c7c502f953ca5fe6d7c6e9f2b921e0c9d49cf5c5a76a3",
+      "sha256": "9e26307f11dd42b5cd23e07eff4356166eed005be6f7eb6f2d1a10a882399058",
       "executable": false
     },
     ".gitignore": {
