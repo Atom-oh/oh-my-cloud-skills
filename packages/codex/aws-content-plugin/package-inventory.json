@@ -17496,7 +17496,7 @@
       "executable": false
     },
     "skills/reactive-presentation/references/named-themes.md": {
-      "sha256": "f7942c9a37763f170f7da381ef83cb043e329f4ecf8147d5b4b9186fbf1bf136",
+      "sha256": "047e2a414b96852788e98e4a0dce49fe40c62345324b8e17f6a97c67166eb169",
       "executable": false
     },
     "skills/reactive-presentation/references/pptx-theme-guide.md": {
@@ -17564,7 +17564,7 @@
       "executable": false
     },
     "skills/reactive-presentation/scripts/remarp_to_slides.py": {
-      "sha256": "12db43d683bcc1996be8832092c14ff3cbe416bdc24a4489e550b563f62e5f70",
+      "sha256": "a50a26eccc0ace5b7f13dc2c8c8fd84afd2bd9f2e271cfce58c0ff6e9c78f5fc",
       "executable": false
     },
     "skills/reactive-presentation/scripts/rp_html.py": {

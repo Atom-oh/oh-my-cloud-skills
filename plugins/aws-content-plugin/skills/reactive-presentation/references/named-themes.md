@@ -47,6 +47,9 @@ lists the paths that were searched.
 | `images/`, `fonts/` | Referenced from the CSS with relative URLs |
 | `theme-manifest.json` | Optional settings, below |
 
+The build owns `common/pptx-theme/`: with a separate output folder it is emptied first, and an
+in-place build replaces these four entries there.
+
 Only these four entries are copied to `common/pptx-theme/` in the output; notes
 and source templates in the folder stay behind. The library folder is never
 written. The theme folder may be a symbolic link, but nothing inside it may be.
@@ -91,6 +94,6 @@ Bar length is a value on the bar; `hl` marks the one to emphasise:
 </div>
 ```
 
-Cover and ending slides carry `.rp-cover-title`, `.rp-cover-subtitle`,
+Cover and ending slides compiled from Remarp carry `.rp-cover-title`, `.rp-cover-subtitle`,
 `.rp-cover-speaker`, `.rp-ending-title`, `.rp-ending-message` and `.rp-ending-actions`, so a
 theme can style them without `!important`.

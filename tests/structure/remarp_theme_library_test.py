@@ -259,6 +259,16 @@ class ThemeSwitchTests(Case):
         self.assertFalse((dest / "source.pptx").exists())
         self.assertTrue((dest / "images" / "mark.svg").is_file())
 
+    def test_an_in_place_build_keeps_other_files_in_the_theme_folder(self):
+        self.make_theme()
+        mine = self.deck / "common" / "pptx-theme" / "my-notes.txt"
+        mine.parent.mkdir(parents=True)
+        mine.write_text("hand placed", encoding="utf-8")
+        deck = self.write_deck("theme:\n  name: fake-brand\n")
+        code, _, err = self.build(deck, self.deck)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(mine.read_text(encoding="utf-8"), "hand placed")
+
     def test_malformed_manifest_is_reported_as_an_input_error(self):
         theme = self.make_theme()
         (theme / "theme-manifest.json").write_text("{not json", encoding="utf-8")

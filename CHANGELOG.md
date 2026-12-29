@@ -25,8 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - aws-content-plugin: `STATIC_HTML` now reports only `:::html` blocks that show a flow or steps.
   Fragment guidance and the example deck keep unordered cards static.
-- aws-content-plugin: cover and ending slides are styled by classes in `theme.css` instead of inline
-  styles, so deck themes can override them without `!important`.
+- aws-content-plugin: cover and ending slides compiled from Remarp are styled by classes in `theme.css`
+  instead of inline styles, so deck themes can override them without `!important`.
 
 ### Fixed
 

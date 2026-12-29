@@ -3472,7 +3472,7 @@ class RemarpHTMLGenerator:
         else:
             bg_style = "background:linear-gradient(135deg, #16212f 0%, #0f1b2a 55%, #14243a 100%)"
 
-        # Layout and type live in theme.css (.cover-*); only the background stays
+        # Layout and type live in theme.css (.rp-cover-*); only the background stays
         # inline, so decks can keep selecting a cover by its image URL.
         plain = '' if pptx_bg else ' rp-cover-plain'
         speaker_html = ''
@@ -4910,15 +4910,21 @@ class RemarpProjectBuilder:
                 f'theme.name resolves to the output folder {dest}: builds append to that copy. '
                 'Keep the theme library outside the output.')
 
-        # The copy is build output. Nothing left by a previous theme or PPTX
-        # extraction (such as its source file) may apply or be published.
+        # In a separate output folder the copy is pure build output: drop all of it, so
+        # nothing from a previous theme or PPTX extraction (such as its source file)
+        # applies or is published. In an in-place build the folder may also hold the
+        # author's files, so only the theme's own entries are replaced.
         if dest.is_symlink():
             dest.unlink()
-        elif dest.exists():
+        elif dest.exists() and self.output_dir.resolve() != self.project_dir.resolve():
             shutil.rmtree(dest)
-        dest.mkdir(parents=True)
+        dest.mkdir(parents=True, exist_ok=True)
         for entry in _THEME_ENTRIES:
             src, dst = found / entry, dest / entry
+            if dst.is_dir() and not dst.is_symlink():
+                shutil.rmtree(dst)
+            elif dst.is_symlink() or dst.exists():
+                dst.unlink()
             if src.is_dir():
                 shutil.copytree(src, dst, symlinks=True)
             elif src.is_file():
