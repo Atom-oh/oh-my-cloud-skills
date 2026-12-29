@@ -1,10 +1,10 @@
 {
   "host": "codex",
   "plugin": "project-init",
-  "version": "3.0.11",
+  "version": "3.0.12",
   "files": {
     ".codex-plugin/plugin.json": {
-      "sha256": "1c720927bb1902dcf46c96a6fff70b0b797551daab6f5b10cd8051d0b4f1dc82",
+      "sha256": "2e0229f55223c1aebc06b4dbfcfdb721ecb6313db51f7eb5bb1165f1069111aa",
       "executable": false
     },
     "CLAUDE.md": {

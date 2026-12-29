@@ -1,10 +1,10 @@
 {
   "host": "codex",
   "plugin": "pr-dash",
-  "version": "3.0.11",
+  "version": "3.0.12",
   "files": {
     ".codex-plugin/plugin.json": {
-      "sha256": "2c0b5c2fd46a618b968470ca8afc2ebc686da39d056204027581a1a9bdecc823",
+      "sha256": "2b93ae75eb852fbd08716633ab00068de49da2b138c6a6e32c316ff60bb6a4f2",
       "executable": false
     },
     ".gitignore": {

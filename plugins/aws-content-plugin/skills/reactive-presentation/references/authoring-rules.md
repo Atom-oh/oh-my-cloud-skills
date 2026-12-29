@@ -28,7 +28,7 @@ python3 {skill-dir}/scripts/remarp_to_slides.py validate {repo}/{slug}/
 | `MISSING_NOTES` | WARNING | Missing `:::notes` block | Write 150+ character speaker notes |
 | `NOTE_STRUCTURE` | WARNING | A content slide's notes lack the `[요약]` ("Summary") hierarchy | Add `[요약]` ("Summary") (3-5 bullets) at the top of `:::notes` |
 | `TITLE_LENGTH` | WARNING | Slide title exceeds 28 characters | Shorten to a headline of 28 characters or fewer (§3 Slide Title Voice) |
-| `STATIC_HTML` | WARNING | 3+ `:::html` elements but no fragments | Add `fragment fade-up` + `data-fragment-index` |
+| `STATIC_HTML` | WARNING | A `:::html` block that shows a flow or steps (arrow separators, `flow`/`step`/`timeline`/`pipeline` classes, `<ol>`, "Step N"/"N단계" labels) but has no fragments | Add `fragment fade-up` + `data-fragment-index` in speaking order. A card grid with no order is not reported |
 | `INVALID_FIT` | WARNING | `@fit:` directive or frontmatter `fit:` is not `auto`, `shrink` or `off` | Use `@fit: auto\|shrink\|off` (or drop it — `auto` is the default) |
 | `EM_DASH` | WARNING | Authored prose contains an em dash, middle dot or matching HTML entity | Rewrite with a sentence, comma, colon, parentheses or line break |
 | `AI_TONE` | WARNING | A slide overuses arrows, repeated formulaic labels or note cliches | Rewrite the copy with specific claims and natural transitions |
@@ -130,13 +130,13 @@ Exceeding 28 characters triggers `validate`'s `TITLE_LENGTH` warning. Full examp
 ## 4. Interactive Design (★ highest priority)
 
 > **Core rule: the more information a slide holds, the more interactive it must be.** 10 bullet lines < 3 tabs × 3 cards each.
-> The default pattern is "lay data out as visual cards + reveal progressively via tabs/toggles."
+> The default pattern is "lay data out as visual cards, with tabs/toggles for depth." Reveal fragments only for ordered content.
 
 1. **Split into tabs**: 3+ sub-items of the same topic → separate into tabs
 2. **Card grid**: 4+ listed items → use the `.card-grid` token class (bullet lists forbidden)
 3. **Self-contained**: use the framework's built-in interactions (including tooltips/details); custom interactions use inline onclick inside `:::html` without an external JS dependency
 4. **Visual hierarchy**: color must use only semantic role tokens (`var(--accent/--info/--success/--warning/--danger)`). Hardcoded hex/rgba and solid-color backgrounds are forbidden
-5. **`:::html` reactive**: 3+ peer elements must appear sequentially via `class="fragment fade-up" data-fragment-index="N"` (static HTML forbidden)
+5. **Fragments are for order**: use `class="fragment fade-up" data-fragment-index="N"` on flow diagrams and steps. Peer cards, tables and lists with no sequence appear all at once
 
 > **Theme**: light by default. Dark mode is set via `class="… theme-dark"` on the deck root. Per-slide dark mode uses `@theme: dark`. All colors auto-adapt to both via theme.css tokens.
 

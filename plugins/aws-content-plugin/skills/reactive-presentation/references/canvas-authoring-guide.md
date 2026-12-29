@@ -78,6 +78,8 @@ x[i] = 40 + i * max(icon_size + min_gap, 880 / N)
 
 > **Principle**: follow the reader's eye flow — **top to bottom, left to right**.
 
+This rule sets the order when content is ordered (steps, flows, sequences). Do not add fragments to peer items that have no order.
+
 **Single column**: auto-increment in DOM order (default behavior)
 ```markdown
 - Item A {.click}          ← order=1 (자동)

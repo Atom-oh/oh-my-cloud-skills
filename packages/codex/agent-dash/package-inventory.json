@@ -1,10 +1,10 @@
 {
   "host": "codex",
   "plugin": "agent-dash",
-  "version": "3.0.11",
+  "version": "3.0.12",
   "files": {
     ".codex-plugin/plugin.json": {
-      "sha256": "4385044db9496387f6ae29510e17e9689ed0617f867ac7d8e441d6a4f2f4392a",
+      "sha256": "5f20c8235413f2aa8cdcc8f91d941a4f6aee10a3f52d40d0f8010def6677f1e1",
       "executable": false
     },
     ".gitignore": {

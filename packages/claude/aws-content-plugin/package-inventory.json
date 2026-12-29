@@ -1,10 +1,10 @@
 {
   "host": "claude",
   "plugin": "aws-content-plugin",
-  "version": "3.0.11",
+  "version": "3.0.12",
   "files": {
     ".claude-plugin/plugin.json": {
-      "sha256": "07babf5aeb35e3fbf016f6b2dbe18142f609d295afcbfedce853f7244b69276a",
+      "sha256": "8d645f4158b40ca1daa0e14094cae7ec6c784da15d373afa5bfdd9acc323affa",
       "executable": false
     },
     "CLAUDE.md": {
@@ -28,7 +28,7 @@
       "executable": false
     },
     "agents/reactive-presentation-agent.md": {
-      "sha256": "39911c6caf40521baf7a204fcd91913b6e9e4959031a42bd2bc45f151bbf824f",
+      "sha256": "fd4300575d2e1fb13f2de276810c189ace64b75015b5f5015e57f225860388ed",
       "executable": false
     },
     "references/team-workflows.md": {
@@ -492,7 +492,7 @@
       "executable": false
     },
     "skills/reactive-presentation/SKILL.md": {
-      "sha256": "68dc81495c83b135c674227a0e427569f42de252c55f55ceeba352cf16f83ceb",
+      "sha256": "e9835f48c89b6c8c5125a94776ae45edc56e86c42070608f2fccbb55aa51c189",
       "executable": false
     },
     "skills/reactive-presentation/assets/animation-utils.js": {
@@ -540,7 +540,7 @@
       "executable": false
     },
     "skills/reactive-presentation/assets/example-deck/index.html": {
-      "sha256": "db5400737e8e0dad490d95bdfc410f4259ac8780dca97ae04e65d2f8f33079ed",
+      "sha256": "cd2af00a42bdaa2112832a731ddbcd22a3ef08236a19a7868dadea6324401f67",
       "executable": false
     },
     "skills/reactive-presentation/assets/example-deck/toc.html": {
@@ -572,7 +572,7 @@
       "executable": false
     },
     "skills/reactive-presentation/assets/theme.css": {
-      "sha256": "1063d9287e032f918d2e234d8349f25fd7ae5403830f0b1fcb3ed5b9b9661602",
+      "sha256": "f1926cb76a1a9e6e0ed602c32e7112c52a56d515305c8c352716dffc8d18e39c",
       "executable": false
     },
     "skills/reactive-presentation/framework/4.0/contract.json": {
@@ -17444,7 +17444,7 @@
       "executable": false
     },
     "skills/reactive-presentation/references/authoring-rules.md": {
-      "sha256": "1c7a08b166a06230de11d1c0f121af99bbdccc339e6f47578b7155ae9aa1a8bf",
+      "sha256": "f5ac2ebc27fa13ec6537d1cfb51521e079c39dbfc529a02fe9311957ae127087",
       "executable": false
     },
     "skills/reactive-presentation/references/aws-icons-guide.md": {
@@ -17456,7 +17456,7 @@
       "executable": false
     },
     "skills/reactive-presentation/references/canvas-authoring-guide.md": {
-      "sha256": "36a4e7754872eb970f2f0342a3ca873152ee4edb1c42d39213c11086c1c4ba6e",
+      "sha256": "12088f3eea7739ab54a6f2bd0a9c44a9bbc5fddbdc33a4c1d906fa30b9429c37",
       "executable": false
     },
     "skills/reactive-presentation/references/colors-reference.md": {
@@ -17495,16 +17495,20 @@
       "sha256": "f7d63c6d7a7854b697d5302fd41a3ad3df52aa3e0ff0c0960a62ef8d1f682f99",
       "executable": false
     },
+    "skills/reactive-presentation/references/named-themes.md": {
+      "sha256": "047e2a414b96852788e98e4a0dce49fe40c62345324b8e17f6a97c67166eb169",
+      "executable": false
+    },
     "skills/reactive-presentation/references/pptx-theme-guide.md": {
       "sha256": "8f633189d878eb726397f6dafc56a8837608ff671f485b512cbb038eaaa796d0",
       "executable": false
     },
     "skills/reactive-presentation/references/remarp-format-guide.md": {
-      "sha256": "764e7ba248e4255dd11b81dad555cca958b89f31bd06d4491df654446720b1a4",
+      "sha256": "5710a3f16f560dd9356f7a741a586c053651b87f7b2944e12c2e560ceedb8af0",
       "executable": false
     },
     "skills/reactive-presentation/references/slide-patterns.md": {
-      "sha256": "e0395cfc05bcdaa8f2f3e989a3be9f9998fb6fe0f9db1bcf7205caf41f05817a",
+      "sha256": "5e64012c79bb159296abe79bb0839ef54351fe6a8c95d4e7654dd99917822bcb",
       "executable": false
     },
     "skills/reactive-presentation/references/step-guidance.md": {
@@ -17560,7 +17564,7 @@
       "executable": false
     },
     "skills/reactive-presentation/scripts/remarp_to_slides.py": {
-      "sha256": "633d4cf459209847781fb3e8fb52ab3eaf96c49ad9db47a2dcf8493a2978ddec",
+      "sha256": "a50a26eccc0ace5b7f13dc2c8c8fd84afd2bd9f2e271cfce58c0ff6e9c78f5fc",
       "executable": false
     },
     "skills/reactive-presentation/scripts/rp_html.py": {
@@ -17573,6 +17577,54 @@
     },
     "skills/reactive-presentation/scripts/rp_serve.py": {
       "sha256": "aa3c1c0ed1cc25241b44e491c04a787a59abcd73bc8a7a09a5dde243959ec093",
+      "executable": false
+    },
+    "skills/reactive-presentation/themes/aws-2026/fonts/OFL.txt": {
+      "sha256": "b04538c9abec39a3db75108cf0af0fd9c77032fe8aa2cf38345b4d250e98e38e",
+      "executable": false
+    },
+    "skills/reactive-presentation/themes/aws-2026/fonts/Pretendard-Medium.woff2": {
+      "sha256": "d03481330eeba0659ab5b87f25ceb504a35de377dd90a0d0aba2982eb2d05e2c",
+      "executable": false
+    },
+    "skills/reactive-presentation/themes/aws-2026/fonts/Pretendard-Regular.woff2": {
+      "sha256": "fad853f7f47c6c8b103171e7193fa095708cdcd70850a71d93aa5379e8a61d63",
+      "executable": false
+    },
+    "skills/reactive-presentation/themes/aws-2026/fonts/Pretendard-SemiBold.woff2": {
+      "sha256": "c863f76a7de5c1ddc1ed8b2fa794964530774592c4f31407a84e2a2ae93f17f0",
+      "executable": false
+    },
+    "skills/reactive-presentation/themes/aws-2026/images/cover-2026.svg": {
+      "sha256": "527b0222dd36e21097933db198176559bdcc3ac4a8fb203598554ee1a3a44fed",
+      "executable": false
+    },
+    "skills/reactive-presentation/themes/aws-2026/images/logo-dark.svg": {
+      "sha256": "d379ac31f4214cd7d07758dfed76aa311c46cbc4c3e44d0fe6b1c6cbc2e07043",
+      "executable": false
+    },
+    "skills/reactive-presentation/themes/aws-2026/images/logo-light.png": {
+      "sha256": "701e2253c3b13e69afcbd0d7540706d1894446fc698133b97ba92d933c09cf36",
+      "executable": false
+    },
+    "skills/reactive-presentation/themes/aws-2026/images/quote-2026.svg": {
+      "sha256": "7d3c4f1ca4e0f5b70f96f3935ebde5077142ad26e9365aba0d91b2e2c52c5888",
+      "executable": false
+    },
+    "skills/reactive-presentation/themes/aws-2026/images/section-2026.svg": {
+      "sha256": "ef5ca001eb13e720d0454cefcfa6a95860fdf0fe3c63557ee678205c0f307eaf",
+      "executable": false
+    },
+    "skills/reactive-presentation/themes/aws-2026/images/thanks-2026.svg": {
+      "sha256": "545b3fd28b19a419546f135289fa482e9976b3e57033f4ccb93053c77906c6c4",
+      "executable": false
+    },
+    "skills/reactive-presentation/themes/aws-2026/theme-manifest.json": {
+      "sha256": "24a5fc056015764a5384674980829861068c64251802b09fe52dfa62f12f7ef5",
+      "executable": false
+    },
+    "skills/reactive-presentation/themes/aws-2026/theme-override.css": {
+      "sha256": "99e7636b9136bc128e1599cbc9eb96c1790d8a41ae58e2123b6553048373fde6",
       "executable": false
     },
     "skills/remarp-publish/SKILL.md": {

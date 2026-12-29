@@ -13,6 +13,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.0.12] - 2026-12-29
+
+### Added
+
+- aws-content-plugin: `theme.name` applies a theme by name, searched in `REMARP_THEME_PATH`, the
+  themes bundled with the skill, then `~/remarp-themes`
+  (`skills/reactive-presentation/references/named-themes.md`).
+- aws-content-plugin: bundled `aws-2026` theme (AWS 2026 presentation design with Pretendard fonts),
+  also included in the Remarp for Mac tools.
+
+### Changed
+
+- aws-content-plugin: `STATIC_HTML` now reports only `:::html` blocks that show a flow or steps.
+  Fragment guidance and the example deck keep unordered cards static.
+- aws-content-plugin: cover and ending slides compiled from Remarp are styled by classes in `theme.css`
+  instead of inline styles, so deck themes can override them without `!important`.
+
+### Fixed
+
+- aws-content-plugin: a project build's `toc.html` follows the deck theme. With a light theme its title
+  was drawn on a black page.
+
 ## [Remarp for Mac 0.3.23] - 2026-12-29
 
 ### Fixed

@@ -1,10 +1,10 @@
 {
   "host": "claude",
   "plugin": "co-agent",
-  "version": "3.0.11",
+  "version": "3.0.12",
   "files": {
     ".claude-plugin/plugin.json": {
-      "sha256": "bb6245b2f7ca2196a0cd175445555265e9f1a151f5dd735c9bbd2ef772f2359a",
+      "sha256": "5f51d85a176d436e2ab8f0143ed3ea511c174c592e9524314e90f8bc33cc6306",
       "executable": false
     },
     "CLAUDE.md": {
