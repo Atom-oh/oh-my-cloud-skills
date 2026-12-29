@@ -4891,7 +4891,7 @@ class RemarpProjectBuilder:
                 elif dst.is_symlink() or dst.exists():
                     dst.unlink()
                 if src.is_dir():
-                    shutil.copytree(src, dst)
+                    shutil.copytree(src, dst, symlinks=True)
                 elif src.is_file():
                     shutil.copyfile(src, dst)
         self.theme_dir = dest
@@ -4907,6 +4907,13 @@ class RemarpProjectBuilder:
 
         # Canvas settings the theme's CSS is drawn for; the deck's own values win.
         defaults = self.theme_manifest.get('deck_defaults') or {}
+        if not isinstance(defaults, dict):
+            raise RemarpInputError('theme-manifest.json deck_defaults must be an object')
+        logos = self.theme_manifest.get('logos') or []
+        if not isinstance(logos, list) or (logos and not isinstance(logos[0], dict)):
+            raise RemarpInputError('theme-manifest.json logos must be a list of objects')
+        if logos:
+            _theme_image(dest, 'logos[0].filename', logos[0].get('filename'))
         for key in _THEME_DECK_DEFAULTS:
             if key in defaults and key not in self.main_config:
                 self.main_config[key] = defaults[key]

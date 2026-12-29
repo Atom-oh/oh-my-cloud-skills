@@ -265,6 +265,26 @@ class ThemeSwitchTests(Case):
         self.assertIn("theme-manifest.json", err)
 
 
+class ManifestShapeTests(Case):
+    def build_with(self, manifest):
+        self.make_theme(manifest=manifest)
+        return self.build(self.write_deck("theme:\n  name: fake-brand\n"))
+
+    def test_footer_logo_name_is_checked_like_other_images(self):
+        for logos in ([{"filename": "../x.png"}], [{"filename": 'a" onerror="x'}], ["mark.svg"], {"a": 1}):
+            with self.subTest(logos=logos):
+                import shutil
+                shutil.rmtree(self.library / "fake-brand", ignore_errors=True)
+                code, _, err = self.build_with({"logos": logos})
+                self.assertNotEqual(code, 0)
+                self.assertIn("ERROR:", err)
+
+    def test_deck_defaults_must_be_an_object(self):
+        code, _, err = self.build_with({"deck_defaults": ["size"]})
+        self.assertNotEqual(code, 0)
+        self.assertIn("deck_defaults", err)
+
+
 class TocTests(Case):
     def project(self, front):
         (self.deck / "_presentation.md").write_text(
