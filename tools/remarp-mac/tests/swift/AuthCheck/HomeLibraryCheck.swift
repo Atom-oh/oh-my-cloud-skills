@@ -1087,7 +1087,9 @@ func checkCatalogEditor() async throws {
     for path in ["deck.html", "css/look.css", "img/dot.svg"] {
         objects[path] = try Data(contentsOf: URL(fileURLWithPath: "tests/fixtures/page/" + path))
     }
-    let files: [[String: Any]] = objects.map { path, data in
+    // The publish CLI uploads dot files; they are listed but their objects must never be requested.
+    let hidden = [".gitignore", ".research/note.md", "img/.cache/x"]
+    let files: [[String: Any]] = (objects.map { ($0.key, $0.value) } + hidden.map { ($0, Data("hidden".utf8)) }).map { path, data in
         ["path": path, "size": data.count, "sha256": sha256Hex(data), "url": "https://test.s3.amazonaws.com/" + path]
     }
     network.handler = platform { request in
@@ -1169,6 +1171,9 @@ func checkCatalogEditor() async throws {
           && main.session == nil && deck.remote == nil, "Open loads the page and authored notes without starting playback")
     check(try Data(contentsOf: deck.entry.deletingLastPathComponent().appendingPathComponent("img/dot.svg")) == objects["img/dot.svg"],
           "nested assets survive the editor import")
+    check(hidden.allSatisfy { network.requests(to: "/" + $0).isEmpty &&
+          !FileManager.default.fileExists(atPath: deck.entry.deletingLastPathComponent().appendingPathComponent($0).path) },
+          "dot files are left out of the editor import")
     main.editNote(0, "My private script")
     guard await opener.goHome() else { check(false, "the editor saves before leaving"); return }
     await selectRow()
@@ -1219,7 +1224,9 @@ func checkCatalogTransfers() async throws {
         "first.html": Data(#"<div class="slide"><img src="hero.png"><video src="movie.mp4"></video></div><div class="slide"><img src="later.png"></div>"#.utf8),
         "second.html": Data("Another block".utf8), "hero.png": Data("Hero".utf8),
         "later.png": Data("Later".utf8), "movie.mp4": Data("Movie".utf8),
+        ".gitignore": Data("*.log".utf8), ".assets/a.png": Data("Hidden".utf8),
     ]
+    var extraPath: String?
     var manifests = 0, details = 0
     var objectRequests = [String]()
     var objectStatus = 200
@@ -1244,9 +1251,13 @@ func checkCatalogTransfers() async throws {
         }
         guard url.path == "/api/v1/decks/cover/files" else { throw Unreachable() }
         manifests += 1
-        let files: [[String: Any]] = objects.map { path, data in
+        var files: [[String: Any]] = objects.map { path, data in
             ["path": path, "sha256": sha256Hex(data), "size": data.count,
              "url": "https://test.s3.amazonaws.com/\(path)?link=\(manifests)"]
+        }
+        if let extraPath {
+            files.append(["path": extraPath, "sha256": sha256Hex(Data()), "size": 0,
+                          "url": "https://test.s3.amazonaws.com/extra"])
         }
         return (200, try JSONSerialization.data(withJSONObject: ["rev": url.query == "rev=2" ? 2 : 1, "files": files]))
     }
@@ -1273,9 +1284,22 @@ func checkCatalogTransfers() async throws {
     objectRequests = []
     do {
         let full = try await publisher.viewer(item, cover: false)
-        check(Set(objectRequests) == Set(objects.keys) && FileManager.default.fileExists(atPath: full.directory.appendingPathComponent("movie.mp4").path),
-              "direct playback keeps the complete publication outside the cover budget")
+        check(Set(objectRequests) == Set(objects.keys.filter { !$0.hasPrefix(".") }) &&
+              FileManager.default.fileExists(atPath: full.directory.appendingPathComponent("movie.mp4").path) &&
+              !FileManager.default.fileExists(atPath: full.directory.appendingPathComponent(".gitignore").path),
+              "direct playback keeps the complete publication outside the cover budget, without dot files")
     }
+    for path in ["../escape", "img/../../escape", "./x", "img//x", "/x", ".hidden/../x", "img\\x", "c:x"] {
+        extraPath = path
+        objectRequests = []
+        do {
+            _ = try await publisher.viewer(item, cover: false)
+            check(false, "an unsafe path stays refused: \(path)")
+        } catch CoreError.failed {
+            check(objectRequests.isEmpty, "an unsafe path is refused before any object is fetched: \(path)")
+        }
+    }
+    extraPath = nil
     objectRequests = []
     objectStatus = 404
     let attempts = manifests
