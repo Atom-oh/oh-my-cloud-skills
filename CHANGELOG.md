@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- remarp-mac: a published deck that contains dot files or dot folders, such as the `.gitignore` the publish
+  CLI uploads, can now be opened, played and previewed. The app leaves those files out of the download.
+
 ## [Remarp for Mac 0.3.22] - 2026-12-24
 
 ### Added

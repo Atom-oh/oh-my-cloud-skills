@@ -836,8 +836,13 @@ struct Publication: Codable {
             return try visit(root, prefix: "") && pending.isEmpty && folders.isEmpty
         }
 
-        func validate(entry: String, revision: Int) throws {
-            guard rev == revision, files.count <= 2000, files.contains(where: { $0.path == entry }),
+        /// The files this app downloads. The publish CLI also uploads dot files such as `.gitignore`;
+        /// they pass the same checks as every other file and are then left out.
+        func readable(entry: String, revision: Int) throws -> Manifest {
+            let visible = files.filter { file in
+                !file.path.components(separatedBy: "/").contains { $0.hasPrefix(".") }
+            }
+            guard rev == revision, files.count <= 2000, visible.contains(where: { $0.path == entry }),
                   ["html", "htm"].contains((entry as NSString).pathExtension.lowercased()) else {
                 throw CoreError.failed("게시 버전 또는 시작 HTML을 확인할 수 없습니다.")
             }
@@ -846,7 +851,7 @@ struct Publication: Codable {
             for file in files {
                 let parts = file.path.components(separatedBy: "/")
                 let url = file.url
-                guard parts.allSatisfy({ !$0.isEmpty && !$0.hasPrefix(".") }),
+                guard parts.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
                       !file.path.contains("\\"), !file.path.contains(":"),
                       file.path.rangeOfCharacter(from: .controlCharacters) == nil,
                       names.insert(file.path.uppercased().lowercased()).inserted,
@@ -859,6 +864,7 @@ struct Publication: Codable {
                 }
                 remaining -= file.size
             }
+            return Manifest(rev: rev, files: visible)
         }
     }
 
@@ -897,8 +903,7 @@ struct Publication: Codable {
         }
         let listing = try await apiData(path + "/files", revision: revision)
         let manifest = try JSONDecoder().decode(Manifest.self, from: listing)
-        try manifest.validate(entry: entry, revision: revision)
-        return (entry, manifest)
+        return (entry, try manifest.readable(entry: entry, revision: revision))
     }
 
     enum TransferError: LocalizedError {
