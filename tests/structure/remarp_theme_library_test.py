@@ -238,6 +238,33 @@ class ThemeSafetyTests(Case):
                     self.assertIn(key, err)
 
 
+class ThemeSwitchTests(Case):
+    def test_switching_themes_drops_the_previous_theme_assets(self):
+        first = self.make_theme("first")
+        (first / "images" / "only-first.svg").write_text("<svg/>", encoding="utf-8")
+        second = self.make_theme("second")
+        (second / "fonts" / "Fake.woff2").unlink()
+        (second / "fonts").rmdir()
+        deck = self.write_deck("theme:\n  name: first\n")
+        code, out, err = self.build(deck)
+        self.assertEqual(code, 0, err)
+        dest = out / "common" / "pptx-theme"
+        self.write_deck("theme:\n  name: second\n")
+        code, out, err = self.build(deck)
+        self.assertEqual(code, 0, err)
+        self.assertFalse((dest / "images" / "only-first.svg").exists())
+        self.assertFalse((dest / "fonts").exists())
+        self.assertTrue((dest / "images" / "mark.svg").is_file())
+
+    def test_malformed_manifest_is_reported_as_an_input_error(self):
+        theme = self.make_theme()
+        (theme / "theme-manifest.json").write_text("{not json", encoding="utf-8")
+        code, _, err = self.build(self.write_deck("theme:\n  name: fake-brand\n"))
+        self.assertNotEqual(code, 0)
+        self.assertIn("ERROR:", err)
+        self.assertIn("theme-manifest.json", err)
+
+
 class TocTests(Case):
     def project(self, front):
         (self.deck / "_presentation.md").write_text(

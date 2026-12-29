@@ -4885,17 +4885,25 @@ class RemarpProjectBuilder:
             dest.mkdir(parents=True, exist_ok=True)
             for entry in _THEME_ENTRIES:
                 src, dst = found / entry, dest / entry
+                # Nothing of a previously built theme may apply or be published.
+                if dst.is_dir() and not dst.is_symlink():
+                    shutil.rmtree(dst)
+                elif dst.is_symlink() or dst.exists():
+                    dst.unlink()
                 if src.is_dir():
-                    shutil.copytree(src, dst, dirs_exist_ok=True)
+                    shutil.copytree(src, dst)
                 elif src.is_file():
                     shutil.copyfile(src, dst)
-                elif dst.is_file():
-                    dst.unlink()  # a previous theme's manifest must not apply
         self.theme_dir = dest
         manifest_path = dest / 'theme-manifest.json'
         if manifest_path.is_file():
-            with open(manifest_path, 'r', encoding='utf-8') as f:
-                self.theme_manifest = json.load(f)
+            try:
+                manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+            except ValueError as exc:
+                raise RemarpInputError(f'{found / manifest_path.name} is not valid JSON: {exc}')
+            if not isinstance(manifest, dict):
+                raise RemarpInputError(f'{found / manifest_path.name} must hold a JSON object')
+            self.theme_manifest = manifest
 
         # Canvas settings the theme's CSS is drawn for; the deck's own values win.
         defaults = self.theme_manifest.get('deck_defaults') or {}

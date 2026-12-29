@@ -454,11 +454,11 @@ Understanding the environment a `:::html` block renders into helps you avoid lay
 
 #### :::html Reactive Patterns (mandatory)
 
-`:::html` blocks **must not be static.** Apply at least one reactive pattern to every `:::html` block:
+Reveal fragments only for ordered content (steps, flows, sequences). Peer cards, comparison grids and reference tables stay visible without fragments. When a `:::html` block shows ordered content, use one of these patterns:
 
 **1. Sequential fragment reveal (the most basic pattern)**
 
-When there are two or more items, reveal them sequentially with `class="fragment fade-up"` + `data-fragment-index="N"`:
+For ordered items, reveal them in sequence with `class="fragment fade-up"` + `data-fragment-index="N"`:
 
 ```html
 :::html
