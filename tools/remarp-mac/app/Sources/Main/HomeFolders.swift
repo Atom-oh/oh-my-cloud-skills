@@ -4,12 +4,16 @@ import AppKit
 /// and a public topic have the same server id or display name.
 enum HomeGroup: Hashable {
     case everyone, customers
+    /// The gallery's shortcut groups (HomeShortcuts).
+    case favorites, recentShows
     case folder(PublishFolder)
 
     var id: String {
         switch self {
         case .everyone: return ":public"
         case .customers: return ":customers"
+        case .favorites: return ":favorites"
+        case .recentShows: return ":recent-shows"
         case .folder(.customer(let name)): return ":customer:" + name
         case .folder(.topic(let id)): return ":topic:" + id
         case .folder(.everyone): return ":unfiled"
@@ -54,7 +58,10 @@ extension HomeServerList {
         guard let topics else {
             return rows(search: query, audience: audience).map { item($0, level: 0) }
         }
-        let grouped = Dictionary(grouping: decks, by: { PublishFolder($0) })
+        // 비공개 gathers the private decks only, so folders without one are left out.
+        let privateOnly = audience == .unreleased
+        let listed = privateOnly ? decks.filter(audience.includes) : decks
+        let grouped = Dictionary(grouping: listed, by: { PublishFolder($0) })
         var visible: [HomeRow] = []
         func append(_ parent: HomeGroup, title: String, children: [PublishFolder]) {
             var rows: [HomeRow] = []
@@ -63,14 +70,14 @@ extension HomeServerList {
                 let label = name(of: folder)
                 let match = query.isEmpty || label.localizedCaseInsensitiveContains(query)
                 let results = (grouped[folder] ?? []).filter { match || $0.matchesLibrarySearch(query) }
-                guard match || !results.isEmpty else { continue }
+                guard (match && !privateOnly) || !results.isEmpty else { continue }
                 count += results.count
                 let group = HomeGroup.folder(folder)
                 let open = !collapsed.contains(group)
                 rows.append(HomeRow.heading(group, label, count: results.count, level: 1, open: open, epoch: epoch))
                 if open { rows += results.map { item($0, level: 2) } }
             }
-            guard !rows.isEmpty || query.isEmpty else { return }
+            guard !rows.isEmpty || (query.isEmpty && !privateOnly) else { return }
             let open = !collapsed.contains(parent)
             visible.append(HomeRow.heading(parent, title, count: count, level: 0, open: open, epoch: epoch))
             if open { visible += rows }
@@ -81,11 +88,12 @@ extension HomeServerList {
             // rows under their real id without offering that id as a move destination.
             let unknown = Set(grouped.keys.filter(\.isPublic)).subtracting(folders)
             folders += unknown.sorted { $0.name < $1.name }
-            append(.everyone, title: HomeAudience.everyone.title, children: folders)
+            append(.everyone, title: (privateOnly ? "공개 후 " : "") + HomeAudience.everyone.title, children: folders)
         }
         if audience != .everyone {
             let names = Set(decks.compactMap(\.customer)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-            append(.customers, title: HomeAudience.customer.title, children: names.map(PublishFolder.customer))
+            append(.customers, title: (privateOnly ? "공개 후 " : "") + HomeAudience.customer.title,
+                   children: names.map(PublishFolder.customer))
         }
         return visible
     }

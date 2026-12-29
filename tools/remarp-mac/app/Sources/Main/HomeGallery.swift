@@ -51,10 +51,19 @@ import WebKit
         case heading(HomeRow)
         case draft(PublishDirectory.Draft)
         case publication(HomePublication)
+        /// The same publication again, under 즐겨찾기 or 최근 발표 at the top.
+        case shortcut(HomePublication)
 
         var item: HomePublication? {
-            if case .publication(let item) = self { return item }
-            return nil
+            switch self {
+            case .publication(let item), .shortcut(let item): return item
+            case .heading, .draft: return nil
+            }
+        }
+
+        var isShortcut: Bool {
+            if case .shortcut = self { return true }
+            return false
         }
 
         var heading: HomeRow? {
@@ -104,6 +113,8 @@ import WebKit
     private var epoch = 0
     private(set) var selectionID = UUID()
     private var selectedIdentity: HomePublication.Identity?
+    /// Which of a publication's two rows is selected, so a rebuild keeps that one.
+    private var selectedShortcut = false
     private var rebuilding = false
     private(set) var refreshingSelection = false
     /// Deliver rows as they arrive, and report what the customer side learned
@@ -148,8 +159,40 @@ import WebKit
     }
     var selected: HomePublication? { entry(at: table.selectedRow)?.item }
 
+    /// The publication's row in its folder, else (that folder folded) its shortcut row.
     func tableRow(for identity: HomePublication.Identity) -> Int? {
-        entries.firstIndex { $0.item?.identity == identity }
+        entries.firstIndex { !$0.isShortcut && $0.item?.identity == identity }
+            ?? entries.firstIndex { $0.item?.identity == identity }
+    }
+
+    private var shortcutScope: String {
+        sha256Hex(platformBase.absoluteString + "\n" + (serverList?.account ?? ""))
+    }
+    var shortcuts: HomeShortcuts { .load(disclosureDefaults, scope: shortcutScope) }
+
+    private func updateShortcuts(_ change: (inout HomeShortcuts) -> Void) {
+        var next = shortcuts
+        change(&next)
+        next.save(disclosureDefaults, scope: shortcutScope)
+        rebuild()
+    }
+
+    func toggleFavorite(_ item: HomePublication) {
+        updateShortcuts { $0.toggleFavorite(HomeShortcuts.id(item)) }
+        refreshCell(item.identity)
+    }
+
+    /// A presentation of this publication started.
+    func recordPresented(_ item: HomePublication) {
+        updateShortcuts { $0.presented(HomeShortcuts.id(item)) }
+    }
+
+    /// One click on a row's 발표: select that row, then present as 앱에서 발표 does.
+    private func play(row: Int) {
+        guard !busy, !refreshingSelection, let item = entry(at: row)?.item else { return }
+        table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        guard selected?.identity == item.identity else { return }
+        onPresent?()
     }
 
     override init(frame: NSRect) {
@@ -554,7 +597,7 @@ import WebKit
     }
 
     private func updateCount() {
-        let count = entries.compactMap(\.item).count
+        let count = entries.filter { !$0.isShortcut }.compactMap(\.item).count
         let drafts = entries.filter { if case .draft = $0 { return true }; return false }.count
         status.stringValue = entries.isEmpty ? "조건에 맞는 자료가 없습니다." :
             (drafts > 0 ? "게시본 \(count)개 · 내 비공개 초안 \(drafts)개" : "게시본 \(count)개")
@@ -615,6 +658,8 @@ import WebKit
             }
         }
         var result: [Entry] = []
+        let pinned = filter == .all && query.isEmpty && kinds.selectedSegment != 2
+            ? shortcuts.rows(in: rows) : (favorites: [], recent: [])
         func heading(_ group: HomeGroup, _ title: String, _ count: Int, level: Int) -> Bool {
             let open = query.isEmpty ? !collapsed.contains(sha256Hex(group.id)) : !searchCollapsed.contains(group)
             let row = HomeRow.heading(group, title, count: count, level: level, open: open, epoch: epoch)
@@ -624,6 +669,12 @@ import WebKit
         func append(_ folder: PublishFolder, level: Int) {
             guard let items = matches[folder], !items.isEmpty, heading(.folder(folder), label(folder), items.count, level: level) else { return }
             result.append(contentsOf: items.map(Entry.publication))
+        }
+        for (group, label, items) in [(HomeGroup.favorites, "즐겨찾기", pinned.favorites),
+                                      (HomeGroup.recentShows, "최근 발표", pinned.recent)] {
+            if !items.isEmpty, heading(group, label, items.count, level: 0) {
+                result.append(contentsOf: items.map(Entry.shortcut))
+            }
         }
         if kinds.selectedSegment != 2 {
             if filter == .all {
@@ -661,7 +712,9 @@ import WebKit
         }
         table.reloadData()
         let draftRow = currentDraft.flatMap { entries.firstIndex(of: .draft($0)) }
-        let previousRow = draftRow ?? selectedIdentity.flatMap { tableRow(for: $0) } ?? group.flatMap { group in
+        let shortcutRow = selectedShortcut
+            ? entries.firstIndex { $0.isShortcut && $0.item?.identity == selectedIdentity } : nil
+        let previousRow = draftRow ?? shortcutRow ?? selectedIdentity.flatMap { tableRow(for: $0) } ?? group.flatMap { group in
             entries.firstIndex { $0.heading?.group == group }
         }
         if let row = previousRow {
@@ -694,9 +747,21 @@ import WebKit
     }
 
     private func refreshCell(_ identity: HomePublication.Identity) {
-        guard let row = tableRow(for: identity), let item = entries[row].item else { return }
-        let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false) as? HomeCoverCell
-        cell?.configure(item, cover: covers[identity])
+        for (row, entry) in entries.enumerated() {
+            guard let item = entry.item, item.identity == identity,
+                  let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false) as? HomeCoverCell else { continue }
+            configure(cell, item)
+        }
+    }
+
+    private func configure(_ cell: HomeCoverCell, _ item: HomePublication) {
+        cell.configure(item, cover: covers[item.identity],
+                       favorite: shortcuts.favorites.contains(HomeShortcuts.id(item)))
+        cell.onPlay = { [weak self, weak cell] in
+            guard let self, let cell else { return }
+            self.play(row: self.table.row(for: cell))
+        }
+        cell.onFavorite = { [weak self] in self?.toggleFavorite(item) }
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { entries.count }
@@ -728,9 +793,9 @@ import WebKit
                 return self.disclose(index)
             }])
             return cell
-        case .publication(let item):
+        case .publication(let item), .shortcut(let item):
             let cell = tableView.makeView(withIdentifier: HomeCoverCell.id, owner: self) as? HomeCoverCell ?? HomeCoverCell()
-            cell.configure(item, cover: covers[item.identity])
+            configure(cell, item)
             scheduleSoon()
             return cell
         }
@@ -953,7 +1018,9 @@ import WebKit
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
-        if !rebuilding { selectionChanged() }
+        if rebuilding { return }
+        selectedShortcut = entry(at: table.selectedRow)?.isShortcut == true
+        selectionChanged()
     }
 
     private func selectionChanged() {
@@ -1099,17 +1166,39 @@ final class HomeCoverCell: NSTableCellView {
     let artwork = HomeArtwork()
     let title = HomeTheme.label("", font: .systemFont(ofSize: 13, weight: .medium))
     let audience = HomeTheme.label("", font: HomeTheme.captionFont, color: HomeTheme.textSecondary)
+    let playButton = NSButton(title: "발표", target: nil, action: nil)
+    let favoriteButton = NSButton(title: "", target: nil, action: nil)
+    var onPlay: (() -> Void)?
+    var onFavorite: (() -> Void)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         identifier = Self.id
+        playButton.image = NSImage(systemSymbolName: "play.fill", accessibilityDescription: nil)
+        playButton.imagePosition = .imageLeading
+        playButton.bezelStyle = .rounded
+        playButton.target = self
+        playButton.action = #selector(play)
+        favoriteButton.isBordered = false
+        favoriteButton.imagePosition = .imageOnly
+        favoriteButton.target = self
+        favoriteButton.action = #selector(favorite)
+        let buttons = NSStackView(views: [favoriteButton, playButton])
+        buttons.spacing = 10
+        buttons.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(buttons)
+        NSLayoutConstraint.activate([
+            buttons.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
+            buttons.centerYAnchor.constraint(equalTo: centerYAnchor),
+            favoriteButton.widthAnchor.constraint(equalToConstant: 24),
+        ])
         for child in [artwork, title, audience] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             child.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             addSubview(child)
             if child !== artwork {
                 child.leadingAnchor.constraint(equalTo: artwork.trailingAnchor, constant: 18).isActive = true
-                child.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14).isActive = true
+                child.trailingAnchor.constraint(equalTo: buttons.leadingAnchor, constant: -12).isActive = true
             }
         }
         NSLayoutConstraint.activate([
@@ -1124,7 +1213,20 @@ final class HomeCoverCell: NSTableCellView {
     }
     required init?(coder: NSCoder) { fatalError("HomeCoverCell is built in code") }
 
-    func configure(_ item: HomePublication, cover: HomeCover?) {
+    @objc private func play() { onPlay?() }
+    @objc private func favorite() { onFavorite?() }
+
+    func configure(_ item: HomePublication, cover: HomeCover?, favorite: Bool) {
+        let star = favorite ? "즐겨찾기 해제" : "즐겨찾기에 추가"
+        favoriteButton.image = NSImage(systemSymbolName: favorite ? "star.fill" : "star", accessibilityDescription: star)
+        favoriteButton.toolTip = star
+        favoriteButton.setAccessibilityLabel(item.title + " " + star)
+        playButton.toolTip = item.title + " 처음부터 발표"
+        playButton.setAccessibilityLabel(item.title + " 발표")
+        setAccessibilityCustomActions([
+            NSAccessibilityCustomAction(name: "앱에서 발표") { [weak self] in self?.onPlay?(); return true },
+            NSAccessibilityCustomAction(name: star) { [weak self] in self?.onFavorite?(); return true },
+        ])
         title.stringValue = item.title
         audience.stringValue = "게시본 · " + item.audience + " · /" + item.target.slug
         audience.textColor = item.target.customer == nil ? HomeTheme.textSecondary : HomeTheme.selectionText

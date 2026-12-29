@@ -41,6 +41,8 @@ An import makes a working copy on this Mac. Saving changes the working copy, not
 
 The home screen's **발표자료** tab lists the public decks. You can browse and play them without signing in. **앱에서 발표** plays the published slides directly, and **열기** makes a local working copy, which needs sign-in. In 0.3.19 or later, a deck played with **앱에서 발표** shows the speaker notes that its published pages carry, in the presenter window and on a paired phone. A deck published from Markdown carries none.
 
+In the next release after 0.3.23, each row in that tab has a **발표** button that starts the talk from the first slide in one click. The star button adds a publication to **즐겨찾기**, and the last five you presented in the app appear under **최근 발표**. Both groups are at the top of the **전체** tab, are kept on this Mac for each account, and show only publications you can still list.
+
 ## Publish {#publish}
 
 Publishing needs a [platform sign-in](#sign-in) and a saved working copy. A deck opened from a URL cannot be published as it is. In 0.3.19 or later, for a deck that was not made with Remarp, choose **파일 → 편집 가능한 사본 만들기…** and **원본 디자인 그대로 편집 (권장)**, then publish that copy. The publish window shows the source address; check the copyright and your permission to share first.
@@ -67,6 +69,8 @@ A version can hold up to 2,000 files, 100 MiB per file and 1 GiB in total.
 ### Rename or delete a published deck {#rename-and-delete}
 
 In **내 게시본 관리**, **이름 변경…** changes only the listed title; the address stays. **삭제…** is offered for decks you own. It cannot be undone, and the deleted address cannot be used again. Your files on this Mac are not removed.
+
+In the next release after 0.3.23, choose **비공개** next to 모두, 전체 공개 and 고객 전용 to see only your private publications, grouped by where they will be released.
 
 ## Share and customer passwords {#share}
 

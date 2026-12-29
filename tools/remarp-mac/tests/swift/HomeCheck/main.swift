@@ -578,6 +578,28 @@ MainActor.assumeIsolated {
     }
     controller.serverList.load()
     waitFor { !controller.serverList.refreshing }
+    // 비공개 gathers the private decks, without the folders that hold none.
+    let treeFetch = controller.serverList.fetch
+    controller.serverList.fetch = {
+        var rows = try await listing().decks
+        rows[1].unreleased = true
+        return PublishDirectory(canPublish: true, decks: rows)
+    }
+    controller.serverList.load()
+    waitFor { !controller.serverList.refreshing }
+    home.audienceFilter.selectedSegment = HomeAudience.unreleased.rawValue
+    home.audienceFilter.sendAction(home.audienceFilter.action, to: home.audienceFilter.target)
+    check(home.serverList.rows.compactMap(\.deck).map(\.slug) == ["h2-briefing"]
+          && home.serverList.rows.filter { $0.group != nil }.map(\.title) == ["공개 후 고객 전용", "acme"],
+          "비공개 lists only private decks under where they will be released (\(home.serverList.rows.map(\.title)))")
+    capture("home-unreleased")
+    controller.serverList.fetch = treeFetch
+    controller.serverList.load()
+    waitFor { !controller.serverList.refreshing }
+    check(home.serverList.rows.compactMap(\.deck).isEmpty && home.serverList.shownMessage == "비공개로 게시한 발표자료가 없습니다.",
+          "비공개 says when there is no private deck")
+    home.audienceFilter.selectedSegment = HomeAudience.all.rawValue
+    home.audienceFilter.sendAction(home.audienceFilter.action, to: home.audienceFilter.target)
     let table = home.serverList
     let topic = table.rows.first { $0.group == .folder(.topic("cloud")) }!
     let unfiled = table.rows.first { $0.group == .folder(.everyone) }!
@@ -842,6 +864,34 @@ MainActor.assumeIsolated {
         gallery.table.scrollRowToVisible(0)
         captureWindow("home-unified-\(width)", width: CGFloat(width))
     }
+    // Shortcuts: a favorite and the last presentation lead the list, one click from 발표.
+    gallery.toggleFavorite(clients[0])
+    gallery.recordPresented(publicRows[1])
+    check(gallery.entries.prefix(4).map { $0.heading?.title ?? $0.item?.title ?? "" }
+          == ["즐겨찾기", clients[0].title, "최근 발표", publicRows[1].title],
+          "the favorite and the last presented publication lead the gallery")
+    let presentHandler = gallery.onPresent
+    var played: [HomePublication.Identity] = []
+    gallery.onPresent = { if let selected = gallery.selected { played.append(selected.identity) } }
+    gallery.table.scrollRowToVisible(0)
+    settle()
+    let shortcutCell = gallery.table.view(atColumn: 0, row: 1, makeIfNecessary: true) as? HomeCoverCell
+    shortcutCell?.playButton.performClick(nil)
+    check(played == [clients[0].identity] && gallery.table.selectedRow == 1,
+          "a row's 발표 button selects that row and presents it in one click")
+    for width in [900, 1280] {
+        size(CGFloat(width), width == 900 ? 600 : 760)
+        gallery.table.scrollRowToVisible(0)
+        captureWindow("home-shortcuts-\(width)", width: CGFloat(width))
+    }
+    gallery.onPresent = presentHandler
+    gallery.table.deselectAll(nil)
+    gallery.toggleFavorite(clients[0])
+    for key in gallery.disclosureDefaults.dictionaryRepresentation().keys where key.hasPrefix("galleryPresented.") {
+        gallery.disclosureDefaults.removeObject(forKey: key)
+    }
+    gallery.rebuild()
+    check(!gallery.entries.contains { $0.isShortcut }, "without shortcuts the gallery lists each publication once")
     gallery.kinds.selectedSegment = 2
     gallery.filterChanged()
     check(gallery.entries == [.draft(latest), .draft(earlier)], "only the current account's drafts appear, newest first")

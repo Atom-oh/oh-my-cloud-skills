@@ -559,7 +559,9 @@ import AppKit
                     status = hasRows ? "이 공개 범위에 게시한 발표자료가 없습니다."
                                      : "아직 게시한 발표자료가 없습니다. 최근 항목에서 작업본을 고른 다음 게시…를 누르세요."
                 }
-                if rows.isEmpty {
+                if rows.isEmpty && audience == .unreleased && !searching && hasRows {
+                    serverList.showMessage("비공개로 게시한 발표자료가 없습니다.")
+                } else if rows.isEmpty {
                     serverList.showMessage(hasRows ? "검색 결과가 없습니다."
                                                    : "아직 게시한 발표자료가 없습니다. 최근 항목에서 작업본을 고른 다음 게시…를 누르세요.")
                 } else {
