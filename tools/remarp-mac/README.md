@@ -11,6 +11,14 @@ The end-user guide, organized by task, is
 [Remarp for Mac user guide](../../doc-sites/docs/remarp-guide/mac-app.md). This file also records
 behavior details, build, packaging and release procedures.
 
+## 0.3.23 (25) release notes
+
+A published deck that contains dot files or dot folders, such as the `.gitignore` the publish CLI
+uploads, opens again with 가져와서 열기 under 홈 ▸ 내 게시본 관리. Before, the app refused the whole deck
+with "게시 파일의 경로, 주소 또는 크기를 확인할 수 없습니다." Private, public and customer decks were
+affected, and so were playback from Home and customer deck covers. The app leaves those files out of
+the download, so a version published from that working copy does not contain them.
+
 ## 0.3.22 (24) release notes
 
 비공개로 게시 uploads a new deck that only its owner, the editors the owner added and admins can open.

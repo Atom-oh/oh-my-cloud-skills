@@ -32,6 +32,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - aws-content-plugin: a project build's `toc.html` follows the deck theme. With a light theme its title
   was drawn on a black page.
+
+## [Remarp for Mac 0.3.23] - 2026-12-29
+
+### Fixed
+
 - remarp-mac: a published deck that contains dot files or dot folders, such as the `.gitignore` the publish
   CLI uploads, can now be opened, played and previewed. The app leaves those files out of the download.
 
