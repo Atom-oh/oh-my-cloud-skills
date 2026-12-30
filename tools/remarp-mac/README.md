@@ -11,7 +11,7 @@ The end-user guide, organized by task, is
 [Remarp for Mac user guide](../../doc-sites/docs/remarp-guide/mac-app.md). This file also records
 behavior details, build, packaging and release procedures.
 
-## Unreleased
+## 0.3.24 (26) release notes
 
 On the home 발표자료 tab every publication row has its own 발표 button, so starting a talk takes one
 click. The star button keeps a publication under 즐겨찾기 and the last five presented in the app are
