@@ -13,6 +13,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [Remarp for Mac 0.3.24] - 2026-12-30
+
+### Added
+
+- remarp-mac: each publication on the home 발표자료 tab has its own 발표 button, with 즐겨찾기 and 최근 발표
+  at the top of the 전체 tab.
+- remarp-mac: 내 게시본 관리 has a 비공개 filter for your own private publications.
+
 ## [3.0.12] - 2026-12-29
 
 ### Added
