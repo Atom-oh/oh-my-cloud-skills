@@ -19,6 +19,12 @@ The end-user guide, organized by task, is
 [Remarp for Mac user guide](../../doc-sites/docs/remarp-guide/mac-app.md). This file also records
 behavior details, build, packaging and release procedures.
 
+## 0.3.25 (27) release notes
+
+The app is now shown as **Slidory**, with a new presentation-screen-and-pointer icon. The `remarp.app`
+file name, bundle identifier, update feeds, stored data, server API and CLI names are unchanged, so an
+installed copy updates in place.
+
 ## 0.3.24 (26) release notes
 
 On the home 발표자료 tab every publication row has its own 발표 button, so starting a talk takes one

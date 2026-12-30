@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [Remarp for Mac 0.3.25] - 2026-12-30
+
 ### Changed
 
 - Remarp for Mac is shown as **Slidory**, with a new presentation-screen-and-pointer icon (Finder,
