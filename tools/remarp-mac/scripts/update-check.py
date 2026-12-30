@@ -131,7 +131,10 @@ print(key.publicKey.rawRepresentation.base64EncodedString())
         elif case == "missing feed":
             feed.unlink()
         elif case == "bad feed":
-            feed.write_bytes(original.replace(b"Remarp for", b"Remarp For"))
+            tampered = original.replace(b"Slidory for", b"Slidory For")
+            # An unmatched replacement would leave a validly signed feed and install the update.
+            assert tampered != original, "the feed title to tamper with is missing"
+            feed.write_bytes(tampered)
         else:
             feed.write_bytes(original)
         if case == "bad archive":

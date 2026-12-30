@@ -40,6 +40,13 @@ class UpdateChannelTest(unittest.TestCase):
         self.assertIn(f"personal_feed={personal} ", (ROOT / "scripts/build.sh").read_text())
         self.assertIn("remarp-personal-v", (ROOT / "scripts/install-personal.sh").read_text())
 
+    def test_update_check_tampers_with_text_the_feed_contains(self):
+        # The macOS update check rejects a feed by editing this text; unmatched, the feed stays
+        # validly signed. That check runs only on macOS, so compare the two files here.
+        check = (ROOT / "scripts/update-check.py").read_text()
+        target = re.search(r'tampered = original\.replace\(b"([^"]+)"', check).group(1)
+        self.assertIn(target, (ROOT / "scripts/appcast.py").read_text())
+
     def test_version_updates_the_ad_hoc_0_3_0(self):
         info = plistlib.loads((ROOT / "app/Info.plist").read_bytes())
         self.assertTrue(appcast.newer(info["CFBundleShortVersionString"], info["CFBundleVersion"], appcast.BASELINE))

@@ -107,7 +107,7 @@ import Network
     static func explain(_ error: NWError) -> String {
         switch error {
         case .posix(let code) where code == .EPERM || code == .EACCES:
-            return "macOS가 로컬 네트워크 연결을 막았습니다. 시스템 설정 ▸ 개인정보 보호 및 보안 ▸ 로컬 네트워크에서 remarp를 허용하세요."
+            return "macOS가 로컬 네트워크 연결을 막았습니다. 시스템 설정 ▸ 개인정보 보호 및 보안 ▸ 로컬 네트워크에서 Slidory를 허용하세요."
         case .posix(let code) where code == .EADDRINUSE:
             return "포트를 열지 못했습니다. 다시 시도하세요."
         default:

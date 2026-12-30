@@ -225,7 +225,7 @@ import WebKit
 final class DisplayAwake {
     private(set) var id: IOPMAssertionID = 0
     private(set) var held = false
-    static let reason = "Remarp 발표 중"
+    static let reason = "Slidory 발표 중"
 
     init() {
         held = IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,

@@ -1,11 +1,13 @@
 ---
 sidebar_position: 2
-title: "Remarp for Mac user guide"
+title: "Slidory user guide (Remarp for Mac)"
 ---
 
-# Remarp for Mac user guide
+# Slidory user guide (Remarp for Mac)
 
-Remarp for Mac opens a deck, lets you edit it lightly, publishes it to the Remarp platform (`presentation.atomai.click`) and presents it, with translated captions if you want them. This guide covers release **0.3.21 (build 23)** of the personal channel. The app's labels are Korean; they appear here as you see them on screen. Items marked with a version, such as **0.3.20 or later**, need at least that version; if one is missing on your Mac, [update the app](#install-and-update).
+Slidory, the Remarp app for Mac, opens a deck, lets you edit it lightly, publishes it to the Remarp platform (`presentation.atomai.click`) and presents it, with translated captions if you want them. This guide covers release **0.3.21 (build 23)** of the personal channel. The app's labels are Korean; they appear here as you see them on screen. Items marked with a version, such as **0.3.20 or later**, need at least that version; if one is missing on your Mac, [update the app](#install-and-update).
+
+The app is shown as **Slidory** from the release after 0.3.24; releases up to 0.3.24 are named remarp, so use the remarp menu there. The file is still `remarp.app`, and the install and publish commands keep the name `remarp`.
 
 | I want to | Go to |
 | --- | --- |
@@ -27,11 +29,11 @@ You need an Apple Silicon Mac with macOS 13 or later; [translation captions](#tr
 curl -fsSL https://presentation.atomai.click/mac/install.sh | sh
 ```
 
-No GitHub account is needed. The installer downloads the latest personal release, checks its digest and signature, and installs `remarp.app` in `~/Applications`. If your only copy is in `/Applications` and you can write there, it updates that copy instead. Quit remarp before running it again. Keep only one copy.
+No GitHub account is needed. The installer downloads the latest personal release, checks its digest and signature, and installs `remarp.app` in `~/Applications`. If your only copy is in `/Applications` and you can write there, it updates that copy instead. Quit Slidory before running it again. Keep only one copy.
 
 This build is signed with the "Remarp Personal" certificate and is **not notarized by Apple**. Opening Markdown decks also needs `python3` (Xcode Command Line Tools or Homebrew).
 
-To update, choose **remarp → 업데이트 확인…** (check for updates). The app also checks once every 24 hours while it runs. Turn on **업데이트 자동 설치** to download updates in the background and install them when you quit. Save your work, finish publishing and end the presentation first.
+To update, choose **Slidory → 업데이트 확인…** (check for updates). The app also checks once every 24 hours while it runs. Turn on **업데이트 자동 설치** to download updates in the background and install them when you quit. Save your work, finish publishing and end the presentation first.
 
 ## Open a deck {#open-a-deck}
 
@@ -83,7 +85,7 @@ A topic folder only changes where a public deck is listed, not its address. A cu
 
 ### Manage customer passwords {#customer-passwords}
 
-Open **고객 관리…** on the home screen (shown to administrators), **remarp → 고객 설정…**, or **고객 설정…** in the publish window.
+Open **고객 관리…** on the home screen (shown to administrators), **Slidory → 고객 설정…**, or **고객 설정…** in the publish window.
 
 - **Administrators** add a customer with **고객 추가**: a path of 2 to 63 lowercase letters, digits or hyphens, and a password. You type the password by default (at least 8 and at most 128 characters). Choose **자동 생성** to have the server generate one.
 - **재설정** (reset) replaces the password. The old password stops working.
@@ -150,18 +152,18 @@ The pointer (laser) is on the presenter view's pen bar. These keys differ from t
 
 ## Translation captions (0.3.20 or later) {#translation-captions}
 
-While people speak, remarp can show a translation as captions at the bottom centre of the slide. It listens to the microphone and to the sound of this Mac, such as the other side of a video call. It is **off by default**, and while it is off nothing listens and nothing is sent. Read [what is sent to AWS](#caption-data) before you use it.
+While people speak, Slidory can show a translation as captions at the bottom centre of the slide. It listens to the microphone and to the sound of this Mac, such as the other side of a video call. It is **off by default**, and while it is off nothing listens and nothing is sent. Read [what is sent to AWS](#caption-data) before you use it.
 
 ### What you need {#caption-requirements}
 
 - **macOS 14.2 or later.** The rest of the app runs on macOS 13.
 - **A platform sign-in with your own account.** The shared demo account cannot use translation. See [Sign in and accounts](#sign-in).
-- **A network that lets port 8443 through** to the speech recognition server. Some company and guest networks block it. remarp then says so; use another network, such as a phone's hotspot.
+- **A network that lets port 8443 through** to the speech recognition server. Some company and guest networks block it. Slidory then says so; use another network, such as a phone's hotspot.
 - **Permission for the microphone and for system audio.** macOS asks when you first turn translation on.
 
 ### Turn it on before a talk {#captions-before}
 
-1. Check **실시간 번역** next to **발표 시작** in the toolbar, or under **앱에서 발표** on the home screen. remarp checks your sign-in, account and limit and asks for the permissions right away. If something is missing, it tells you and clears the box.
+1. Check **실시간 번역** next to **발표 시작** in the toolbar, or under **앱에서 발표** on the home screen. Slidory checks your sign-in, account and limit and asks for the permissions right away. If something is missing, it tells you and clears the box.
 2. Choose the [languages](#caption-languages) in the menu that appears beside the box.
 3. Start the presentation and speak.
 
@@ -174,7 +176,7 @@ Checking the box does **not** test port 8443. Before a talk, start a presentatio
 - **자동 (한국어 ↔ 영어)** is the default. Korean speech is captioned in English, and English speech in Korean.
 - Otherwise choose the spoken language under **말하는 언어** (한국어, 영어, 일본어 or 중국어), then a different caption language under **번역 언어**.
 
-remarp remembers the languages. Changing them during a talk starts speech recognition again.
+Slidory remembers the languages. Changing them during a talk starts speech recognition again.
 
 ### During a talk {#captions-during}
 
@@ -184,7 +186,7 @@ Turn captions on or off with **실시간 번역** in the presenter window, or pr
 - The captions are part of the slide window, so sharing only the **슬라이드** window in a video meeting is meant to include them. This has not been checked in a meeting app.
 - **B** (화면 가리기) covers the captions with the slide. The phone remote does not show them.
 - Translation turns off when the presentation ends, when you quit the app, when the Mac sleeps and after 10 minutes without speech. In 0.3.21 or later, it also turns off at once when you sign out or change the account; the presentation goes on.
-- After a lost connection remarp tries again up to three times. A sentence that cannot be translated is shown as it was said; if ten in a row fail, translation turns off.
+- After a lost connection Slidory tries again up to three times. A sentence that cannot be translated is shown as it was said; if ten in a row fail, translation turns off.
 
 ### Daily limit {#caption-limits}
 
@@ -195,7 +197,7 @@ Each account has a daily limit, and there is also a limit across all users. Turn
 - While translation is on, the sound from the microphone and from this Mac goes to **Amazon Transcribe** in Seoul, which writes it down.
 - The platform does not offer a recognition server of its own today. If it starts to offer one for Korean (Whisper), the app also sends the sound to that server while Korean is spoken, without an app update.
 - Each finished sentence, sometimes with up to two earlier sentences for context, goes to the platform, which translates it with an OpenAI model (GPT-6 Luna) on **Amazon Bedrock** or with **Amazon Translate**. The text can be processed outside Korea. Amazon Bedrock may keep the text for up to 30 days for automated abuse detection, in the Region that processed it; it does not share it with OpenAI.
-- remarp does not write the sound or the text to disk or to a log, and the platform's translation service stores neither. Amazon Transcribe and Amazon Translate may keep content to improve their quality, so do not tell people that nothing is stored.
+- Slidory does not write the sound or the text to disk or to a log, and the platform's translation service stores neither. Amazon Transcribe and Amazon Translate may keep content to improve their quality, so do not tell people that nothing is stored.
 
 **Tell the people in the room, or in the meeting, before you turn it on.**
 
@@ -217,12 +219,12 @@ On the phone, **이전** and **다음** move; swipe up to step back and down to 
 
 ## PDF {#pdf}
 
-- **Use a PDF or PowerPoint file as slides:** import it. Each PDF page becomes one picture (up to 500 pages). PPTX text, shapes, tables and pictures keep their positions, but fonts and some effects can differ. In 0.3.20 or later, shapes, connectors, arrowheads, shadows, gradients, SVG pictures, table styles and bar, line, area, pie and doughnut charts are drawn much closer to the original. Text and tables stay editable; charts become pictures that you cannot edit. In 0.3.21 or later, EMF and WMF pictures, such as tables pasted from Excel, are drawn too; you cannot edit their letters. An EMF or WMF picture that remarp cannot draw completely, SmartArt and other charts, such as radar charts, leave an empty place that the import notice names. A deck you imported with an earlier version does not change; open the PPTX again. Check the preview before presenting.
+- **Use a PDF or PowerPoint file as slides:** import it. Each PDF page becomes one picture (up to 500 pages). PPTX text, shapes, tables and pictures keep their positions, but fonts and some effects can differ. In 0.3.20 or later, shapes, connectors, arrowheads, shadows, gradients, SVG pictures, table styles and bar, line, area, pie and doughnut charts are drawn much closer to the original. Text and tables stay editable; charts become pictures that you cannot edit. In 0.3.21 or later, EMF and WMF pictures, such as tables pasted from Excel, are drawn too; you cannot edit their letters. An EMF or WMF picture that Slidory cannot draw completely, SmartArt and other charts, such as radar charts, leave an empty place that the import notice names. A deck you imported with an earlier version does not change; open the PPTX again. Check the preview before presenting.
 - **Save a deck as a PDF:** the Mac app does not export PDF; the platform makes one for you. Each time you publish or restore a deck, it generates a PDF of that version within a few minutes, and decks that were already published have one too. In a browser, click **PDF로 저장** on the deck or on its card in the list to download the file. Before the PDF is ready, or if generating it failed, the button opens the browser's print dialog. The generated PDF leaves out speaker notes and hidden slides, and shows tabs, quizzes and steppers in their opening state. A customer deck's PDF needs the same password as the deck. See the [platform user guide (Korean)](https://github.com/Atom-oh/reactive_presentation/blob/main/platform/USER_GUIDE.md) for details.
 
 ## Sign in and accounts {#sign-in}
 
-Choose **remarp → 플랫폼에 로그인…** or **로그인…** on the home screen. A browser window opens the platform's sign-in page; remarp itself never asks for your password.
+Choose **Slidory → 플랫폼에 로그인…** or **로그인…** on the home screen. A browser window opens the platform's sign-in page; Slidory itself never asks for your password.
 
 - **Accounts are created by an administrator. There is no self sign-up.** If you have no account, ask your administrator. At your first sign-in you are asked to set a new password.
 - The session lasts up to 30 days from sign-in and is stored encrypted on this Mac. **로그아웃** removes it.
@@ -234,7 +236,7 @@ Choose **remarp → 플랫폼에 로그인…** or **로그인…** on the home 
 - The public copy of a Markdown deck contains no speaker notes, so **앱에서 발표** shows none. Present from your working copy.
 - Publishing again does not stop on a newer version made earlier on the web or with the CLI; see [Publish again](#publish-again).
 - Full-screen start, mirroring, two windows and the phone remote were not all verified on real projectors, meeting apps and phones. Rehearse with your own equipment.
-- On a real Mac, [translation captions](#translation-captions) were checked only to the extent that Korean and English captions appeared after about 3 seconds. The permission prompts, headphones, sound from a meeting app, projectors, screen sharing, other languages and translation quality have not been checked there. If macOS has system audio turned off for remarp, it may deliver silence without an error: only your microphone is then captioned, and the app cannot say why. Check the permission in System Settings if the other side of a call gets no captions.
+- On a real Mac, [translation captions](#translation-captions) were checked only to the extent that Korean and English captions appeared after about 3 seconds. The permission prompts, headphones, sound from a meeting app, projectors, screen sharing, other languages and translation quality have not been checked there. If macOS has system audio turned off for Slidory, it may deliver silence without an error: only your microphone is then captioned, and the app cannot say why. Check the permission in System Settings if the other side of a call gets no captions.
 - The closer PPTX import was compared with LibreOffice output on Linux. It has not been checked on a real Mac or against PowerPoint; look through the imported deck before a talk.
 
 Versions before 0.3.20 have no translation captions. If you are still on 0.3.18, **앱에서 발표** also shows no notes and picking a slide inside a presenter preview does not move the audience screen; [update the app](#install-and-update).

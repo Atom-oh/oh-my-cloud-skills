@@ -91,7 +91,7 @@ import AppKit
         if rows.contains(where: { $0.usesPDFText }) { count.stringValue += " · PDF 추출 텍스트 포함" }
         model.isEnabled = api
         details.stringValue = api
-            ? "모델 ID를 입력하세요. Remarp 실행 Python에 anthropic SDK가 필요합니다. 실행 환경에 ANTHROPIC_API_KEY를 설정하세요. API 사용료는 별도입니다."
+            ? "모델 ID를 입력하세요. Slidory가 실행하는 Python에 anthropic SDK가 필요합니다. 실행 환경에 ANTHROPIC_API_KEY를 설정하세요. API 사용료는 별도입니다."
             : "AI 설정의 Claude Code 실행 파일과 모델을 사용합니다. CLI가 없으면 Claude API를 선택할 수 있습니다."
         let id = model.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         let valid = PresentationAssist.validAPIModel(id)
