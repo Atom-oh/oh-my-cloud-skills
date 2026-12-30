@@ -58,6 +58,10 @@ xcrun swiftc -swift-version 5 -target "${arch}-apple-macosx13.0" -framework AppK
     "${checked[@]}" tests/swift/LayoutCheck/main.swift -o build/layout-check
 build/layout-check
 cp app/Info.plist "$dest/Contents/"
+# The displayed name. Update-test builds rename the bundle and keep their own name.
+if [[ "${1:-}" != --update-test ]]; then
+    cp -R app/Resources/en.lproj app/Resources/ko.lproj "$dest/Contents/Resources/"
+fi
 if [[ -n "${REMARP_PUBLIC_KEY:-}" ]]; then
     plutil -insert SUPublicEDKey -string "$REMARP_PUBLIC_KEY" "$dest/Contents/Info.plist"
 fi
@@ -153,6 +157,11 @@ echo "bundle check: scene modules, AWS icons, archify icon stems, technique cont
 rm -rf "$smoke"
 codesign --force --sign - "$dest"
 codesign --verify --strict "$dest"
+# The bundle keeps the file name remarp.app; macOS must still show it as Slidory.
+if [[ "${1:-}" != --update-test ]]; then
+    xcrun swiftc -swift-version 5 -target "${arch}-apple-macosx13.0" tests/swift/NameCheck.swift -o build/name-check
+    build/name-check "$dest"
+fi
 echo "Mac executable (bytes)"
 wc -c < "$dest/Contents/MacOS/remarp"
 echo "Application bundle (KiB on disk)"

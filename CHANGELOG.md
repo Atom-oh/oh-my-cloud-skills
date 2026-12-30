@@ -13,6 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Remarp for Mac is shown as **Slidory** (Finder, Dock, menu bar, windows and the local phone remote
+  page). The bundle identifier, `remarp.app` file name, update feeds, stored data, server API and CLI
+  names are unchanged.
+
 ## [Remarp for Mac 0.3.24] - 2026-12-30
 
 ### Added

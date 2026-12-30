@@ -35,8 +35,8 @@ import AppKit
 
     static func build() -> NSMenu {
         let bar = NSMenu()
-        bar.addItem(submenu(NSMenu(title: "remarp"), [
-            item("remarp에 관하여", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+        bar.addItem(submenu(NSMenu(title: "Slidory"), [
+            item("Slidory에 관하여", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
             .separator(),
             item("AI 설정…", #selector(DeckActions.showAgentSettings(_:)), ","),
             item("플랫폼에 로그인…", #selector(DeckActions.signIn(_:))),
@@ -44,8 +44,8 @@ import AppKit
             item("로그아웃", #selector(DeckActions.signOut(_:))),
             signedInItem(),
             .separator(),
-            item("remarp 가리기", #selector(NSApplication.hide(_:)), "h"),
-            item("remarp 종료", #selector(NSApplication.terminate(_:)), "q"),
+            item("Slidory 가리기", #selector(NSApplication.hide(_:)), "h"),
+            item("Slidory 종료", #selector(NSApplication.terminate(_:)), "q"),
         ]))
         let recentItem = NSMenuItem(title: "최근 작업본", action: nil, keyEquivalent: "")
         recentItem.submenu = recent

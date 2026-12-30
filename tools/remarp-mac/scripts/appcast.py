@@ -132,9 +132,9 @@ def sign(directory, tag, *, channel="stable", test_url=None, test_key=None, test
     feed = directory / "appcast.xml"
     feed.write_text(f'''<?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
-<channel><title>Remarp for Apple Silicon</title>
+<channel><title>Slidory for Apple Silicon</title>
 <sparkle:bundleIdentifier>{bundle}</sparkle:bundleIdentifier>
-<item><title>Remarp {version}</title>
+<item><title>Slidory {version}</title>
 <sparkle:version>{build}</sparkle:version>
 <sparkle:shortVersionString>{version}</sparkle:shortVersionString>
 <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>

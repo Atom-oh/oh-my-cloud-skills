@@ -320,7 +320,7 @@ MainActor.assumeIsolated {
     leaving.setAccount(.signedOut)
     leaving.serverList.fetch = nil
     check(leaving.isShowingEmptyState && leaving.deck == nil && leaving.sidebar.table.numberOfRows == 0
-          && leaving.inspector.buffer == nil && !leaving.hasUnsavedEdits && leaving.window?.title == "remarp",
+          && leaving.inspector.buffer == nil && !leaving.hasUnsavedEdits && leaving.window?.title == "Slidory",
           "going home closes the deck and empties the sidebar and inspector")
     check(!leaving.canGoHome, "the home itself has no home action")
     let homeItem = MainMenu.build().items.first { $0.title == "파일" }?.submenu?.items.first

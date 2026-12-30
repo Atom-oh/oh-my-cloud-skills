@@ -5,6 +5,11 @@
 <key>CFBundleIdentifier</key><string>studio.reactive.presenter</string>
 <key>CFBundleDisplayName</key><string>remarp</string>
 <key>CFBundleName</key><string>remarp</string>
+<!-- The app is shown as Slidory through Resources/*.lproj/InfoPlist.strings. macOS uses those
+     only while the file name (remarp.app) equals the unlocalized CFBundleDisplayName above, so the
+     file name, executable and update path stay "remarp". -->
+<key>LSHasLocalizedDisplayName</key><true/>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>0.3.24</string>

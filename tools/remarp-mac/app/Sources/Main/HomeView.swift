@@ -24,7 +24,7 @@ import AppKit
     var onDeleteServer: ((PublishDirectory.Deck) -> Void)?
     var onReleaseServer: ((PublishDirectory.Deck) -> Void)?
 
-    let titleLabel = HomeTheme.label("remarp", font: HomeTheme.titleFont)
+    let titleLabel = HomeTheme.label("Slidory", font: HomeTheme.titleFont)
     let accountLabel = HomeTheme.label("로그인하지 않음", font: HomeTheme.captionFont, color: HomeTheme.textSecondary)
     let signInButton = NSButton(title: "로그인…", target: nil, action: nil)
     let signOutButton = NSButton(title: "로그아웃", target: nil, action: nil)
@@ -388,7 +388,7 @@ import AppKit
         ])
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
-        setAccessibilityLabel("remarp 홈")
+        setAccessibilityLabel("Slidory 홈")
     }
 
     func applyWidth(_ width: CGFloat) {

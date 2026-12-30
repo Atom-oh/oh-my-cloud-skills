@@ -138,7 +138,7 @@ import WebKit
         let window = MainWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
-        window.title = "remarp"
+        window.title = "Slidory"
         window.minSize = NSSize(width: 900, height: 600)
         window.toolbarStyle = .unified
         super.init(window: window)
@@ -401,7 +401,7 @@ import WebKit
             contentHost.view.layoutSubtreeIfNeeded()
             placeNotesDividerOnce()
         }
-        window?.title = deck?.title ?? "remarp"
+        window?.title = deck?.title ?? "Slidory"
         window?.subtitle = deck.map { "\($0.slides.count)장 · " + ($0.isPage ? "HTML 편집" : $0.editable ? "편집 가능" : $0.remote != nil ? "온라인" : "발표 전용") } ?? ""
         updateDeckActions()
         toolbar.editorItem?.toolTip = deck?.editable == false

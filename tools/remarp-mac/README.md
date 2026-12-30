@@ -1,4 +1,12 @@
-# remarp for Mac
+# Slidory (remarp for Mac)
+
+The app is shown as **Slidory**. Everything that identifies it keeps the name `remarp`: the
+`remarp.app` file and executable, the bundle identifier `studio.reactive.presenter`, the `remarp://`
+sign-in callback, release tags and update feeds, storage folders, settings, the server API and the CLI.
+`app/Info.plist` keeps `remarp` as the unlocalized name and `app/Resources/{en,ko}.lproj/InfoPlist.strings`
+supplies Slidory: macOS applies a localized name only while the file name matches the unlocalized one.
+Do not rename the bundle or change `CFBundleName`/`CFBundleDisplayName` in `Info.plist`; a user who
+renames `remarp.app` sees their own file name. The sections below use `remarp` for both.
 
 A native macOS app for checking, lightly editing and presenting Remarp decks. Presenting is the
 main job, like PowerPoint's normal view and presenter view working together.

@@ -11,7 +11,7 @@ enum TranslationProblem: Error, Equatable {
     var message: String {
         switch self {
         case .systemTooOld: return "실시간 번역은 macOS 14.2 이상에서 사용할 수 있습니다."
-        case .microphoneDenied: return "마이크 권한이 꺼져 있습니다. 시스템 설정 ▸ 개인정보 보호 및 보안 ▸ 마이크에서 remarp를 켠 뒤 다시 켜세요."
+        case .microphoneDenied: return "마이크 권한이 꺼져 있습니다. 시스템 설정 ▸ 개인정보 보호 및 보안 ▸ 마이크에서 Slidory를 켠 뒤 다시 켜세요."
         case .noAudio: return "마이크나 시스템 소리를 들을 수 없습니다. 소리 입력 장치를 확인한 뒤 다시 켜세요."
         case .signInRequired: return "실시간 번역은 플랫폼에 로그인해야 쓸 수 있습니다. 로그인한 뒤 다시 켜세요."
         case .notAllowed: return "이 계정은 실시간 번역을 사용할 수 없습니다. 관리자에게 문의하세요."
