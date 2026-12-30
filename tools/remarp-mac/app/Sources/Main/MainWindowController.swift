@@ -1356,6 +1356,7 @@ import WebKit
             self.startingPresentation = false
             self.setActivity(nil)
             self.beginPresentation(show, from: 0)
+            gallery.recordPresented(request.selection)
         }
         request.prepare(loadViewer: gallery.loadViewer, translation: translation) { [weak self, weak request] in
             guard let self, let request, self.publication === request else { return }

@@ -48,8 +48,29 @@ func checkHomeRecents() {
     check(today.hasPrefix("오늘 ") && yesterday.hasPrefix("어제 ") && earlier.contains("월") && earlier.contains("일"),
           "recent times read 오늘, 어제 or a date (\(today), \(yesterday), \(earlier))")
     check(HomeRecents.Filter.allCases.map(\.title) == ["모두", "작업본", "URL"]
-          && HomeAudience.allCases.map(\.title) == ["모두", "전체 공개", "고객 전용"],
+          && HomeAudience.allCases.map(\.title) == ["모두", "전체 공개", "고객 전용", "비공개"],
           "the home's filters are in Korean")
+
+    // Shortcuts keep hashes only and resolve against the catalog in hand.
+    let catalog = try! HomePublication.decode(Data(#"[{"slug":"one","title":"One","entry":"index.html"},{"slug":"two","title":"Two","entry":"index.html"}]"#.utf8),
+                                              customer: "acme", base: URL(string: "https://fixture.example.test/")!)
+    let ids = catalog.map(HomeShortcuts.id)
+    var shortcuts = HomeShortcuts()
+    for id in ["a", "b", "c", "d", "e", ids[1], ids[0], ids[1]] { shortcuts.presented(id) }
+    check(shortcuts.recent == [ids[1], ids[0], "e", "d", "c"], "recent presentations are newest first, without repeats, five at most")
+    shortcuts.toggleFavorite(ids[1])
+    check(shortcuts.rows(in: catalog).favorites == [catalog[1]] && shortcuts.rows(in: catalog).recent == [catalog[0]],
+          "a favorite is not repeated under the recent ones")
+    check(shortcuts.rows(in: []).favorites.isEmpty && shortcuts.rows(in: []).recent.isEmpty,
+          "a shortcut shows nothing the catalog does not list")
+    let defaults = freshDefaults()
+    shortcuts.save(defaults, scope: "me")
+    check(HomeShortcuts.load(defaults, scope: "me") == shortcuts && HomeShortcuts.load(defaults, scope: "other") == HomeShortcuts(),
+          "shortcuts are kept for each account")
+    check(!(defaults.stringArray(forKey: "galleryFavorites.me") ?? []).contains { $0.contains("acme") },
+          "stored shortcuts hold no address or customer name")
+    shortcuts.toggleFavorite(ids[1])
+    check(shortcuts.favorites.isEmpty, "a second toggle removes the favorite")
 }
 
 @MainActor

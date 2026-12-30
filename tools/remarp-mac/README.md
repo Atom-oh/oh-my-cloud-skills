@@ -11,6 +11,15 @@ The end-user guide, organized by task, is
 [Remarp for Mac user guide](../../doc-sites/docs/remarp-guide/mac-app.md). This file also records
 behavior details, build, packaging and release procedures.
 
+## Unreleased
+
+On the home 발표자료 tab every publication row has its own 발표 button, so starting a talk takes one
+click. The star button keeps a publication under 즐겨찾기 and the last five presented in the app are
+listed under 최근 발표, both at the top of the 전체 tab. These are kept on this Mac for each account
+as hashes of catalog addresses, and a row appears only while the current catalog lists it.
+
+내 게시본 관리 has a 비공개 filter that lists only your own private publications.
+
 ## 0.3.23 (25) release notes
 
 A published deck that contains dot files or dot folders, such as the `.gitignore` the publish CLI

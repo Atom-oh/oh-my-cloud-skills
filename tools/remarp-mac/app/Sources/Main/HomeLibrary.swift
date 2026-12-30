@@ -74,14 +74,15 @@ struct HomeRecents: Equatable {
 
 /// Which audience of the signed-in user's server decks the home shows.
 enum HomeAudience: Int, CaseIterable {
-    case all, everyone, customer
-    var title: String { ["모두", "전체 공개", "고객 전용"][rawValue] }
+    case all, everyone, customer, unreleased
+    var title: String { ["모두", "전체 공개", "고객 전용", "비공개"][rawValue] }
 
     func includes(_ deck: PublishDirectory.Deck) -> Bool {
         switch self {
         case .all: return true
         case .everyone: return deck.customer == nil
         case .customer: return deck.customer != nil
+        case .unreleased: return deck.unreleased == true
         }
     }
 
