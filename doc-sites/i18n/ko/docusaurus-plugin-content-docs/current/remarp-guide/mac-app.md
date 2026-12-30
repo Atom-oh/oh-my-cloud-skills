@@ -7,7 +7,7 @@ title: "Slidory 사용 가이드 (Remarp for Mac)"
 
 Slidory(Remarp용 Mac 앱)는 발표자료(덱)를 열어 가볍게 고치고, Remarp 플랫폼(`presentation.atomai.click`)에 게시하고, 발표하는 Mac 앱입니다. 원하면 발표 중에 번역 자막도 보여 줍니다. 이 가이드는 personal 채널 **0.3.21(빌드 23)** 기준입니다. 버튼과 메뉴 이름은 화면에 보이는 그대로 적었습니다. **0.3.20 이상**처럼 버전을 표시한 항목은 그 버전부터 사용할 수 있습니다. Mac에 해당 기능이 없으면 [앱을 업데이트](#install-and-update)하세요.
 
-0.3.24 다음 릴리스부터 앱이 **Slidory**로 표시됩니다. 0.3.24까지는 이름이 remarp이므로 remarp 메뉴를 사용하세요. 파일 이름은 그대로 `remarp.app`이고, 설치 명령과 게시 CLI의 이름도 `remarp`입니다.
+0.3.25 이상에서는 앱이 **Slidory**로 표시됩니다. 0.3.24까지는 이름이 remarp이므로 remarp 메뉴를 사용하세요. 파일 이름은 그대로 `remarp.app`이고, 설치 명령과 게시 CLI의 이름도 `remarp`입니다.
 
 | 하려는 일 | 바로 가기 |
 | --- | --- |

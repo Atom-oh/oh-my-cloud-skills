@@ -7,7 +7,7 @@ title: "Slidory user guide (Remarp for Mac)"
 
 Slidory, the Remarp app for Mac, opens a deck, lets you edit it lightly, publishes it to the Remarp platform (`presentation.atomai.click`) and presents it, with translated captions if you want them. This guide covers release **0.3.21 (build 23)** of the personal channel. The app's labels are Korean; they appear here as you see them on screen. Items marked with a version, such as **0.3.20 or later**, need at least that version; if one is missing on your Mac, [update the app](#install-and-update).
 
-The app is shown as **Slidory** from the release after 0.3.24; releases up to 0.3.24 are named remarp, so use the remarp menu there. The file is still `remarp.app`, and the install and publish commands keep the name `remarp`.
+The app is shown as **Slidory** in 0.3.25 or later; releases up to 0.3.24 are named remarp, so use the remarp menu there. The file is still `remarp.app`, and the install and publish commands keep the name `remarp`.
 
 | I want to | Go to |
 | --- | --- |
