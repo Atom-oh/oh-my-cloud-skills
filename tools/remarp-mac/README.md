@@ -1084,7 +1084,7 @@ display by default.
   window.
 - While a presentation runs, the Mac does not sleep its display, start the screen saver or
   lock automatically. The app holds a `PreventUserIdleDisplaySleep` power assertion named
-  "Remarp 발표 중" from the start of the presentation to its end. Ending the presentation,
+  "Slidory 발표 중" from the start of the presentation to its end. Ending the presentation,
   closing the presenter window or quitting releases it. macOS also drops it if the app crashes.
   `pmset -g assertions` lists the assertion under the app's PID; pmset prints its non-ASCII
   name as `""`.
