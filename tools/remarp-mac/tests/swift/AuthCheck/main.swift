@@ -1028,7 +1028,7 @@ func runSessionChecks() async {
         let session = makeSession(transport, web, store)
         try? await session.signIn(interactive: true)
         check(web.calls.count == 1 && store.calls == ["save"] && store.items[sessionHost] == "new",
-              "explicit login opens the browser without loading the previous account")
+              "an interactive signIn opens the browser without loading the previous account")
     }
     do {
         let transport = FakeTransport(), web = FakeWeb(), store = FakeStore()
@@ -1053,6 +1053,37 @@ func runSessionChecks() async {
         await restoring.value
         check(!session.hasStoredSession && store.items.isEmpty && AccountMenu.signedInName(session.state) == nil,
               "a refresh finishing after logout cannot restore the previous account")
+    }
+
+    // 로그인… after a launch that could not reach the server
+    for reachable in [true, false] {
+        let transport = FakeTransport(), web = FakeWeb(), store = FakeStore()
+        store.items[sessionHost] = "refresh-1"
+        let session = makeSession(transport, web, store)
+        await session.restore()
+        approve(web)
+        transport.handler = platform { request in
+            if formFields(request)["grant_type"] == "refresh_token" {
+                return reachable ? (200, tokenResponse(exp: later)) : (400, Data(#"{"error":"invalid_grant"}"#.utf8))
+            }
+            return (200, tokenResponse(exp: later, refresh: "refresh-2"))
+        }
+        try? await session.resumeOrSignIn()
+        var signedIn = false
+        if case .signedIn = session.state { signedIn = true }
+        check(signedIn && web.calls.count == (reachable ? 0 : 1)
+              && store.items[sessionHost] == (reachable ? "refresh-1" : "refresh-2"),
+              reachable ? "로그인… restores a session kept through an offline launch without a password"
+                        : "로그인… opens the sign-in page once the stored session is rejected")
+    }
+    do {
+        let transport = FakeTransport(), web = FakeWeb(), store = FakeStore()
+        approve(web)
+        transport.handler = platform { _ in (200, tokenResponse(exp: later, refresh: "new")) }
+        let session = makeSession(transport, web, store)
+        try? await session.resumeOrSignIn()
+        check(web.calls.count == 1 && transport.requests(to: "/oauth2/token").count == 1 && store.items[sessionHost] == "new",
+              "로그인… without a stored session goes straight to the sign-in page")
     }
 
     // signIn retries the stored session first
