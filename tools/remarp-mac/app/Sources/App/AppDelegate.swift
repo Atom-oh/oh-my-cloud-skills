@@ -125,7 +125,7 @@ import os
         controller.onSignIn = {
             Task {
                 do {
-                    if session.shouldNotifyMemoryOnly(try await session.signIn(interactive: true)) {
+                    if session.shouldNotifyMemoryOnly(try await session.resumeOrSignIn()) {
                         Dialogs.alert(AccountMenu.unsavedTitle, AccountMenu.unsavedMessage)
                     }
                 } catch {
