@@ -1028,7 +1028,7 @@ func runSessionChecks() async {
         let session = makeSession(transport, web, store)
         try? await session.signIn(interactive: true)
         check(web.calls.count == 1 && store.calls == ["save"] && store.items[sessionHost] == "new",
-              "explicit login opens the browser without loading the previous account")
+              "an interactive signIn opens the browser without loading the previous account")
     }
     do {
         let transport = FakeTransport(), web = FakeWeb(), store = FakeStore()

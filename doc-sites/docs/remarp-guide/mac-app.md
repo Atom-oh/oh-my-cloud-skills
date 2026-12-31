@@ -224,7 +224,7 @@ On the phone, **이전** and **다음** move; swipe up to step back and down to 
 
 ## Sign in and accounts {#sign-in}
 
-Choose **Slidory → 플랫폼에 로그인…** or **로그인…** on the home screen. A browser window opens the platform's sign-in page; Slidory itself never asks for your password.
+Choose **Slidory → 플랫폼에 로그인…** or **로그인…** on the home screen. If this Mac still holds a valid sign-in, it is restored right away. Otherwise a browser window opens the platform's sign-in page; Slidory itself never asks for your password. To use another account, sign out first.
 
 - **Accounts are created by an administrator. There is no self sign-up.** If you have no account, ask your administrator. At your first sign-in you are asked to set a new password.
 - The session lasts up to 30 days from sign-in and is stored encrypted on this Mac. **로그아웃** removes it.

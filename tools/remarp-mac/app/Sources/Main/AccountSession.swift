@@ -189,7 +189,7 @@ final class AccountSession {
     }
 
     /// 로그인…: a session that the launch could not restore (no network, a server error) comes back
-    /// without a password. Anything else opens the sign-in page.
+    /// without a password. Anything else opens the sign-in page, also while the platform still fails.
     @discardableResult
     func resumeOrSignIn() async throws -> SignInResult {
         let started = generation
